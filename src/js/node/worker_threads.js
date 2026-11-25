@@ -874,9 +874,7 @@ function isMarkedAsUntransferable(object) {
     return object !== null && markedUntransferable.has(object);
 }
 
-function isInternalThread() {
-    return false;
-}
+const isInternalThread = false;
 
 function moveMessagePortToContext(port, contextifiedSandbox) {
     if (!(port instanceof MessagePort)) {

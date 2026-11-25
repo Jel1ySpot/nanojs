@@ -9,6 +9,7 @@ const codec = globalThis.__njs_codec;
 if (!codec) {
     throw new Error("nanojs:std-api bootstrap requires the private codec");
 }
+const nativeFs = globalThis.__njs_fs;
 const {
     asUint8Array,
     bytesFrom,
@@ -175,11 +176,11 @@ njs.process.stderr = makeStream(njs.process.stderrWrite);
 
 function promiseFromNative(name, ...args) {
     return new Promise((resolve, reject) => {
-        njs.fs[name](...args, resolve, reject);
+        nativeFs[name](...args, resolve, reject);
     });
 }
 
-if (typeof njs.fs._readFile === "function") {
+if (nativeFs && typeof nativeFs._readFile === "function") {
     njs.fs.readFile = (path) => promiseFromNative("_readFile", String(path));
     njs.fs.readTextFile = (path) =>
         promiseFromNative("_readTextFile", String(path));
@@ -202,4 +203,5 @@ if (typeof njs.fs._readFile === "function") {
     njs.fs.realpath = (path) => promiseFromNative("_realpath", String(path));
     njs.fs.access = (path) => promiseFromNative("_access", String(path));
 }
+if (!globalThis.__njs_node_bridge) delete globalThis.__njs_fs;
 })();

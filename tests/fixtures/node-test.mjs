@@ -7,6 +7,7 @@ import test, {
   it,
   skip,
   suite,
+  test as namedTest,
   todo,
 } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,9 +21,14 @@ assert.equal(typeof it, 'function');
 assert.equal(typeof suite, 'function');
 assert.equal(typeof skip, 'function');
 assert.equal(typeof todo, 'function');
+assert.equal(namedTest, test);
+assert.equal(cjs, test);
 assert.equal(cjs.test, test);
 assert.equal(cjs.describe, describe);
 assert.equal(cjs.default, undefined);
+cjs('registers through the CommonJS callable export', () => {
+  assert.equal(cjs, test);
+});
 
 const order = [];
 let globalBefore = 0;

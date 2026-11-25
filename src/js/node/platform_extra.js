@@ -1,43 +1,9 @@
 (function bootstrapNodePlatformExtra() {
 "use strict";
 
-const njs = globalThis.__njs_platform_njs;
-delete globalThis.__njs_platform_njs;
-if (!njs || typeof njs !== "object") {
-    throw new Error("nanojs:node:platform bootstrap requires the native bridge");
-}
-
-// ---------------------------------------------------------------------------
-// Finalize hook.
-//
-// The node bootstrap defines `__njs_finalize_builtins` near its end. Engine
-// bootstrap calls that global after every node module has loaded, which is the
-// first point where `node:fs`, `node:os`, `node:stream`, and `node:process`
-// are all reachable. Intercepting the assignment avoids changing the shared
-// engine bootstrap or the shared node bootstrap.
-// ---------------------------------------------------------------------------
-
-let finalizeOriginal = null;
-let installed = false;
-
-Object.defineProperty(globalThis, "__njs_finalize_builtins", {
-    configurable: true,
-    enumerable: false,
-    get() {
-        if (typeof finalizeOriginal !== "function") return undefined;
-        return function finalizeWithPlatformExtra() {
-            const result = finalizeOriginal();
-            if (!installed) {
-                installed = true;
-                installExtras();
-            }
-            return result;
-        };
-    },
-    set(value) {
-        finalizeOriginal = value;
-    },
-});
+const njs = globalThis.njs;
+const nativeFs = globalThis.__njs_fs;
+delete globalThis.__njs_fs;
 
 function installExtras() {
     const getBuiltin = globalThis.__njs_get_builtin;
@@ -52,9 +18,9 @@ function installExtras() {
 
     const fs = getBuiltin("node:fs");
     const os = getBuiltin("node:os");
-    const process = njs.process;
+    const process = getBuiltin("node:process");
     const nfs = njs.fs;
-    const hasAsync = typeof nfs._open === "function";
+    const hasAsync = nativeFs && typeof nativeFs._open === "function";
     let promises = null;
     if (hasAsync) {
         try {
@@ -168,6 +134,32 @@ function installExtras() {
         return Math.trunc(value);
     }
 
+    function normalizeOpenMode(mode) {
+        if (mode === undefined || mode === null) return 0o666;
+        if (typeof mode === "string") {
+            if (!/^[0-7]+$/.test(mode)) {
+                const error = new TypeError(
+                    "The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received '" +
+                        mode + "'",
+                );
+                error.code = "ERR_INVALID_ARG_VALUE";
+                throw error;
+            }
+            return Number.parseInt(mode, 8);
+        }
+        if (
+            typeof mode !== "number" ||
+            !Number.isInteger(mode) ||
+            mode < 0 ||
+            mode > 0xFFFFFFFF
+        ) {
+            const error = new RangeError("The argument 'mode' must be a 32-bit unsigned integer");
+            error.code = "ERR_OUT_OF_RANGE";
+            throw error;
+        }
+        return mode;
+    }
+
     function bufferFromBytes(bytes) {
         return BufferCtor.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     }
@@ -257,7 +249,7 @@ function installExtras() {
             const view = asView(buffer, "buffer");
             const bounds = normalizeOffset(offset, length, view.length);
             const bytesRead = await new Promise((resolve, reject) => {
-                nfs._read(this.fd, bounds.length, normalizePosition(position), resolve, reject);
+                nativeFs._read(this.fd, bounds.length, normalizePosition(position), resolve, reject);
             });
             if (bytesRead.length > 0) view.set(bytesRead, bounds.offset);
             return { bytesRead: bytesRead.length, buffer };
@@ -272,7 +264,7 @@ function installExtras() {
                 }
                 const bytes = codec.encodeString(data, length || "utf8");
                 const bytesWritten = await new Promise((resolve, reject) => {
-                    nfs._write(this.fd, bytes, normalizePosition(offset), resolve, reject);
+                    nativeFs._write(this.fd, bytes, normalizePosition(offset), resolve, reject);
                 });
                 return { bytesWritten, buffer: data };
             }
@@ -280,7 +272,7 @@ function installExtras() {
             const bounds = normalizeOffset(offset, length, view.length);
             const slice = view.subarray(bounds.offset, bounds.offset + bounds.length);
             const bytesWritten = await new Promise((resolve, reject) => {
-                nfs._write(this.fd, slice, normalizePosition(position), resolve, reject);
+                nativeFs._write(this.fd, slice, normalizePosition(position), resolve, reject);
             });
             return { bytesWritten, buffer: data };
         }
@@ -288,7 +280,7 @@ function installExtras() {
         async stat() {
             this._requireOpen();
             const data = await new Promise((resolve, reject) => {
-                nfs._fstat(this.fd, resolve, reject);
+                nativeFs._fstat(this.fd, resolve, reject);
             });
             return new PlatformStats(data);
         }
@@ -297,7 +289,7 @@ function installExtras() {
             if (this._closed) return;
             const fd = this.fd;
             await new Promise((resolve, reject) => {
-                nfs._close(fd, resolve, reject);
+                nativeFs._close(fd, resolve, reject);
             });
             this._closed = true;
             this.fd = -1;
@@ -306,35 +298,35 @@ function installExtras() {
         async sync() {
             this._requireOpen();
             await new Promise((resolve, reject) => {
-                nfs._fsync(this.fd, resolve, reject);
+                nativeFs._fsync(this.fd, resolve, reject);
             });
         }
 
         async datasync() {
             this._requireOpen();
             await new Promise((resolve, reject) => {
-                nfs._fdatasync(this.fd, resolve, reject);
+                nativeFs._fdatasync(this.fd, resolve, reject);
             });
         }
 
         async truncate(length = 0) {
             this._requireOpen();
             await new Promise((resolve, reject) => {
-                nfs._ftruncate(this.fd, Number(length) || 0, resolve, reject);
+                nativeFs._ftruncate(this.fd, Number(length) || 0, resolve, reject);
             });
         }
 
         async chmod(mode) {
             this._requireOpen();
             await new Promise((resolve, reject) => {
-                nfs._fchmod(this.fd, Number(mode) || 0, resolve, reject);
+                nativeFs._fchmod(this.fd, Number(mode) || 0, resolve, reject);
             });
         }
 
         async chown(uid, gid) {
             this._requireOpen();
             await new Promise((resolve, reject) => {
-                nfs._fchown(this.fd, Number(uid) || 0, Number(gid) || 0, resolve, reject);
+                nativeFs._fchown(this.fd, Number(uid) || 0, Number(gid) || 0, resolve, reject);
             });
         }
 
@@ -345,7 +337,7 @@ function installExtras() {
             let total = 0;
             for (;;) {
                 const bytes = await new Promise((resolve, reject) => {
-                    nfs._read(this.fd, 64 * 1024, -1, resolve, reject);
+                    nativeFs._read(this.fd, 64 * 1024, -1, resolve, reject);
                 });
                 if (bytes.length === 0) break;
                 const chunk = bufferFromBytes(bytes);
@@ -367,7 +359,7 @@ function installExtras() {
             while (written < bytes.length) {
                 const slice = bytes.subarray(written);
                 const count = await new Promise((resolve, reject) => {
-                    nfs._write(this.fd, slice, -1, resolve, reject);
+                    nativeFs._write(this.fd, slice, -1, resolve, reject);
                 });
                 if (count === 0) {
                     throw platformError("EIO", "write returned zero bytes", "write", this._path);
@@ -399,10 +391,10 @@ function installExtras() {
     // native descriptor layer reports the host value so this table cannot drift
     // from the flags `openSync`/`open` accept. Every other entry stays a fixed
     // Linux ABI value until the table is generated from native constants.
-    const nativeOpenFlags = nfs._nativeOpenFlags && typeof nfs._nativeOpenFlags === "object"
-        ? nfs._nativeOpenFlags
+    const nativeOpenFlags = nativeFs._nativeOpenFlags && typeof nativeFs._nativeOpenFlags === "object"
+        ? nativeFs._nativeOpenFlags
         : null;
-    if (nativeOpenFlags) delete nfs._nativeOpenFlags;
+    if (nativeOpenFlags) delete nativeFs._nativeOpenFlags;
     Object.assign(constants, {
         F_OK: 0,
         R_OK: 4,
@@ -488,22 +480,22 @@ function installExtras() {
     function openFdSync(file, flags, mode) {
         const path = toPath(file);
         const resolved = flags === undefined || flags === null ? "r" : flags;
-        const permissions = mode === undefined || mode === null ? 0o666 : Number(mode);
+        const permissions = normalizeOpenMode(mode);
         if (typeof resolved === "number") {
-            return nfs._openNumericSync(path, resolved, permissions);
+            return nativeFs._openNumericSync(path, resolved, permissions);
         }
-        return nfs._openSync(path, String(resolved), permissions);
+        return nativeFs._openSync(path, String(resolved), permissions);
     }
 
     async function openFd(file, flags, mode) {
         const path = toPath(file);
         const resolved = flags === undefined || flags === null ? "r" : flags;
-        const permissions = mode === undefined || mode === null ? 0o666 : Number(mode);
+        const permissions = normalizeOpenMode(mode);
         return new Promise((resolve, reject) => {
             if (typeof resolved === "number") {
-                nfs._openNumeric(path, resolved, permissions, resolve, reject);
+                nativeFs._openNumeric(path, resolved, permissions, resolve, reject);
             } else {
-                nfs._open(path, String(resolved), permissions, resolve, reject);
+                nativeFs._open(path, String(resolved), permissions, resolve, reject);
             }
         });
     }
@@ -512,15 +504,24 @@ function installExtras() {
         return openFdSync(file, flags, mode);
     };
 
+    fs.rmdirSync = (file, options) => nativeFs._removeEntrySync(toPath(file), true, Boolean(options?.recursive));
+    fs.unlinkSync = file => nativeFs._removeEntrySync(toPath(file), false, false);
+
     fs.closeSync = function closeSync(fd) {
-        nfs._closeSync(Number(fd));
+        nativeFs._closeSync(Number(fd));
     };
 
     fs.readSync = function readSync(fd, buffer, offset, length, position) {
         const view = asView(buffer, "buffer");
+        if (offset !== null && typeof offset === "object") {
+            const options = offset;
+            offset = options.offset;
+            length = options.length;
+            position = options.position;
+        }
         const bounds = normalizeOffset(offset, length, view.length);
         if (bounds.length === 0) return 0;
-        const bytes = nfs._readSync(Number(fd), bounds.length, normalizePosition(position));
+        const bytes = nativeFs._readSync(Number(fd), bounds.length, normalizePosition(position));
         view.set(bytes, bounds.offset);
         return bytes.length;
     };
@@ -528,75 +529,75 @@ function installExtras() {
     fs.writeSync = function writeSync(fd, data, offset, length, position) {
         if (typeof data === "string") {
             const bytes = codec.encodeString(data, length || "utf8");
-            return nfs._writeSync(Number(fd), bytes, normalizePosition(offset));
+            return nativeFs._writeSync(Number(fd), bytes, normalizePosition(offset));
         }
         const view = asView(data, "buffer");
         const bounds = normalizeOffset(offset, length, view.length);
         const slice = view.subarray(bounds.offset, bounds.offset + bounds.length);
-        return nfs._writeSync(Number(fd), slice, normalizePosition(position));
+        return nativeFs._writeSync(Number(fd), slice, normalizePosition(position));
     };
 
     fs.fstatSync = function fstatSync(fd) {
-        return new PlatformStats(nfs._fstatSync(Number(fd)));
+        return new PlatformStats(nativeFs._fstatSync(Number(fd)));
     };
 
     fs.fsyncSync = function fsyncSync(fd) {
-        nfs._fsyncSync(Number(fd));
+        nativeFs._fsyncSync(Number(fd));
     };
 
     fs.fdatasyncSync = function fdatasyncSync(fd) {
-        nfs._fdatasyncSync(Number(fd));
+        nativeFs._fdatasyncSync(Number(fd));
     };
 
     fs.ftruncateSync = function ftruncateSync(fd, length = 0) {
-        nfs._ftruncateSync(Number(fd), Number(length) || 0);
+        nativeFs._ftruncateSync(Number(fd), Number(length) || 0);
     };
 
     fs.fchmodSync = function fchmodSync(fd, mode) {
-        nfs._fchmodSync(Number(fd), Number(mode) || 0);
+        nativeFs._fchmodSync(Number(fd), Number(mode) || 0);
     };
 
     fs.fchownSync = function fchownSync(fd, uid, gid) {
-        nfs._fchownSync(Number(fd), Number(uid) || 0, Number(gid) || 0);
+        nativeFs._fchownSync(Number(fd), Number(uid) || 0, Number(gid) || 0);
     };
 
     fs.truncateSync = function truncateSync(file, length = 0) {
-        nfs.truncateSync(toPath(file), Number(length) || 0);
+        nativeFs.truncateSync(toPath(file), Number(length) || 0);
     };
 
     fs.chmodSync = function chmodSync(file, mode) {
-        nfs.chmodSync(toPath(file), Number(mode) || 0);
+        nativeFs.chmodSync(toPath(file), Number(mode) || 0);
     };
 
     fs.chownSync = function chownSync(file, uid, gid) {
-        nfs.chownSync(toPath(file), Number(uid) || 0, Number(gid) || 0);
+        nativeFs.chownSync(toPath(file), Number(uid) || 0, Number(gid) || 0);
     };
 
     fs.lchownSync = function lchownSync(file, uid, gid) {
-        nfs.lchownSync(toPath(file), Number(uid) || 0, Number(gid) || 0);
+        nativeFs.lchownSync(toPath(file), Number(uid) || 0, Number(gid) || 0);
     };
 
     fs.symlinkSync = function symlinkSync(target, path, type) {
         if (type !== undefined && type !== null && type !== "file" && type !== "dir" && type !== "junction") {
             throw new TypeError("unsupported symlink type: " + type);
         }
-        nfs.symlinkSync(String(target), toPath(path));
+        nativeFs.symlinkSync(String(target), toPath(path));
     };
 
     fs.readlinkSync = function readlinkSync(file) {
-        return nfs.readlinkSync(toPath(file));
+        return nativeFs.readlinkSync(toPath(file));
     };
 
     fs.linkSync = function linkSync(existing, path) {
-        nfs.linkSync(toPath(existing), toPath(path));
+        nativeFs.linkSync(toPath(existing), toPath(path));
     };
 
     fs.mkdtempSync = function mkdtempSync(prefix) {
-        return nfs.mkdtempSync(toPath(prefix));
+        return nativeFs.mkdtempSync(toPath(prefix));
     };
 
     fs.accessSync = function accessSync(file, mode = 0) {
-        nfs.accessModeSync(toPath(file), Number(mode) || 0);
+        nativeFs.accessModeSync(toPath(file), Number(mode) || 0);
     };
 
     fs.statSync = function statSync(file) {
@@ -628,19 +629,19 @@ function installExtras() {
     }
 
     fs.utimesSync = function utimesSync(file, atime, mtime) {
-        nfs.utimesSync(toPath(file), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
+        nativeFs.utimesSync(toPath(file), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
     };
 
     fs.lutimesSync = function lutimesSync(file, atime, mtime) {
-        nfs.lutimesSync(toPath(file), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
+        nativeFs.lutimesSync(toPath(file), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
     };
 
     fs.futimesSync = function futimesSync(fd, atime, mtime) {
-        nfs.futimesSync(Number(fd), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
+        nativeFs.futimesSync(Number(fd), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
     };
 
     fs.lchmodSync = function lchmodSync(file, mode) {
-        nfs.lchmodSync(toPath(file), Number(mode) || 0);
+        nativeFs.lchmodSync(toPath(file), Number(mode) || 0);
     };
 
     class StatFs {
@@ -659,7 +660,7 @@ function installExtras() {
     }
 
     fs.statfsSync = function statfsSync(file, options) {
-        return new StatFs(nfs.statfsSync(toPath(file)), options);
+        return new StatFs(nativeFs.statfsSync(toPath(file)), options);
     };
 
     fs.exists = function exists(file, callback) {
@@ -838,7 +839,7 @@ function installExtras() {
     };
 
     // -----------------------------------------------------------------------
-    // Recursive copy
+    // Path helpers
     // -----------------------------------------------------------------------
 
     function dirnameOf(path) {
@@ -848,108 +849,6 @@ function installExtras() {
         if (index === 0) return "/";
         return normalized.slice(0, index);
     }
-
-    function copyError(code, message, syscall, path) {
-        return platformError(code, message, syscall, path);
-    }
-
-    function copyEntrySync(src, dest, settings) {
-        if (settings.filter && !settings.filter(src, dest)) return;
-        const stat = settings.dereference ? fs.statSync(src) : fs.lstatSync(src);
-        if (stat.isDirectory()) {
-            if (!settings.recursive) {
-                throw copyError(
-                    "ERR_FS_EISDIR",
-                    "Recursive option not enabled, cannot copy a directory: " + src + "/",
-                    "cp",
-                    src,
-                );
-            }
-            let destStat = null;
-            try {
-                destStat = fs.lstatSync(dest);
-            } catch (_) {
-                destStat = null;
-            }
-            if (destStat !== null && !destStat.isDirectory()) {
-                if (!settings.force) {
-                    if (settings.errorOnExist) {
-                        throw copyError("EEXIST", "dest already exists", "cp", dest);
-                    }
-                    return;
-                }
-                fs.rmSync(dest, { recursive: true, force: true });
-                destStat = null;
-            }
-            if (destStat === null) {
-                fs.mkdirSync(dest, { recursive: true, mode: stat.mode & 0o777 });
-            }
-            for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-                copyEntrySync(src + "/" + entry.name, dest + "/" + entry.name, settings);
-            }
-            if (settings.preserveTimestamps) {
-                fs.utimesSync(dest, stat.atime, stat.mtime);
-            }
-            return;
-        }
-
-        if (stat.isSymbolicLink()) {
-            let destStat = null;
-            try {
-                destStat = fs.lstatSync(dest);
-            } catch (_) {
-                destStat = null;
-            }
-            if (destStat !== null) {
-                if (!settings.force) {
-                    if (settings.errorOnExist) {
-                        throw copyError("EEXIST", "dest already exists", "cp", dest);
-                    }
-                    return;
-                }
-                fs.rmSync(dest, { recursive: true, force: true });
-            }
-            fs.mkdirSync(dirnameOf(dest), { recursive: true });
-            fs.symlinkSync(fs.readlinkSync(src), dest);
-            return;
-        }
-
-        let destStat = null;
-        try {
-            destStat = fs.lstatSync(dest);
-        } catch (_) {
-            destStat = null;
-        }
-        if (destStat !== null) {
-            if (!settings.force) {
-                if (settings.errorOnExist) {
-                    throw copyError("EEXIST", "dest already exists", "cp", dest);
-                }
-                return;
-            }
-            if (destStat.isDirectory()) {
-                fs.rmSync(dest, { recursive: true, force: true });
-            }
-        }
-        fs.mkdirSync(dirnameOf(dest), { recursive: true });
-        fs.copyFileSync(src, dest);
-        fs.chmodSync(dest, stat.mode & 0o777);
-        if (settings.preserveTimestamps) {
-            fs.utimesSync(dest, stat.atime, stat.mtime);
-        }
-    }
-
-    fs.cpSync = function cpSync(src, dest, options) {
-        options = options && typeof options === "object" ? options : {};
-        copyEntrySync(toPath(src), toPath(dest), {
-            recursive: Boolean(options.recursive),
-            force: options.force !== false,
-            errorOnExist: Boolean(options.errorOnExist),
-            dereference: Boolean(options.dereference),
-            preserveTimestamps: Boolean(options.preserveTimestamps),
-            filter: typeof options.filter === "function" ? options.filter : null,
-        });
-    };
 
     // -----------------------------------------------------------------------
     // Glob
@@ -1118,7 +1017,7 @@ function installExtras() {
             normalized = normalized.replace(/\/+/g, "/").replace(/\/+$/, "");
             if (normalized === "" ) normalized = ".";
             if (normalized.startsWith("../")) {
-                throw copyError(
+                throw platformError(
                     "ERR_INVALID_ARG_VALUE",
                     "glob patterns must not contain '..' segments",
                     "glob",
@@ -1233,7 +1132,7 @@ function installExtras() {
     }
 
     fs.mkdtempDisposableSync = function mkdtempDisposableSync(prefix) {
-        const path = nfs.mkdtempSync(toPath(prefix));
+        const path = nativeFs.mkdtempSync(toPath(prefix));
         return disposableDirectory(path, function remove() {
             fs.rmSync(path, { recursive: true, force: true });
         });
@@ -1557,7 +1456,7 @@ function installExtras() {
 
     function nativePromise(name, ...args) {
         return new Promise((resolve, reject) => {
-            nfs[name](...args, resolve, reject);
+            nativeFs[name](...args, resolve, reject);
         });
     }
 
@@ -1597,6 +1496,8 @@ function installExtras() {
         }
 
         promises.open = openPromise;
+        promises.rmdir = (file, options) => nativePromise("_removeEntry", toPath(file), true, Boolean(options?.recursive));
+        promises.unlink = file => nativePromise("_removeEntry", toPath(file), false, false);
 
         promises.chmod = (file, mode) => nativePromise("_chmod", toPath(file), Number(mode) || 0);
         promises.chown = (file, uid, gid) =>
@@ -1635,9 +1536,6 @@ function installExtras() {
             nativePromise("_lchmod", toPath(file), Number(mode) || 0);
         promises.statfs = async (file, options) =>
             new StatFs(await nativePromise("_statfs", toPath(file)), options);
-        promises.cp = async (src, dest, options) => {
-            fs.cpSync(src, dest, options);
-        };
         promises.glob = async function* glob(pattern, options) {
             if (typeof pattern !== "string") {
                 throw new TypeError("The pattern argument must be a string");
@@ -1711,8 +1609,6 @@ function installExtras() {
         fs.lutimes = callbackify(promises.lutimes);
         fs.lchmod = callbackify(promises.lchmod);
         fs.statfs = callbackify(promises.statfs);
-        fs.cp = callbackify((src, dest, options) =>
-            Promise.resolve().then(() => fs.cpSync(src, dest, options)));
         fs.futimes = function futimes(fd, atime, mtime, callback) {
             if (typeof callback !== "function") {
                 throw new TypeError("The callback argument must be a function");
@@ -3057,4 +2953,5 @@ function installExtras() {
     fs.FileHandle = FileHandle;
 }
 
+installExtras();
 })();

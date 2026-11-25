@@ -227,7 +227,8 @@ function installPromiseThenPatch() {
 
 function installTimerWrappers() {
     if (!originalTimerStart) return;
-    globalThis.__njs_timer_start = function asyncHookTimerStart(kind, delay, callback) {
+    const originalRefresh = globalThis.__njs_timer_refresh;
+    function schedule(kind, delay, callback, existingId, refed) {
         if (typeof callback !== "function") {
             return originalTimerStart(kind, delay, callback);
         }
@@ -243,7 +244,7 @@ function installTimerWrappers() {
         resourceById.set(id, resource);
         emitInit(id, "Timeout", trigger, resource);
         let rawId = 0;
-        rawId = originalTimerStart(kind, delay, function asyncHookTimerCallback(...args) {
+        function asyncHookTimerCallback(...args) {
             const previous = currentAsyncId;
             const epochBefore = resolveEpoch;
             currentAsyncId = id;
@@ -252,16 +253,28 @@ function installTimerWrappers() {
                 return callback.apply(this, args);
             } finally {
                 emitAfter(id);
-                if (kind === 0) {
-                    timerIds.delete(rawId);
+                if (kind !== 1) {
+                    if (timerIds.get(rawId) === id) timerIds.delete(rawId);
                     resourceById.delete(id);
                     emitDestroy(id);
                 }
                 finishAsyncTurn(previous, epochBefore);
             }
-        });
+        }
+        if (existingId === undefined) {
+            rawId = originalTimerStart(kind, delay, asyncHookTimerCallback);
+        } else {
+            rawId = existingId;
+            originalRefresh(rawId, kind, delay, asyncHookTimerCallback, refed);
+        }
         timerIds.set(rawId, id);
         return rawId;
+    }
+    globalThis.__njs_timer_start = schedule;
+    globalThis.__njs_timer_refresh = function refresh(rawId, kind, delay, callback, refed, active) {
+        if (active) return originalRefresh(rawId, kind, delay, callback, refed);
+        schedule(kind, delay, callback, rawId, refed);
+        return true;
     };
     if (originalTimerClear) {
         globalThis.__njs_timer_clear = function asyncHookTimerClear(rawId) {

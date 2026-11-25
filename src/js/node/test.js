@@ -1181,24 +1181,5 @@ test.beforeEach = beforeEach;
 test.afterEach = afterEach;
 test.assert = assert;
 
-const moduleExports = {
-    test,
-    describe,
-    it,
-    suite,
-    before,
-    after,
-    beforeEach,
-    afterEach,
-    skip,
-    todo,
-    only,
-    expectFailure,
-    getTestContext,
-    mock,
-    run,
-    snapshot,
-    assert,
-};
-globalThis.__njs_register_builtin("node:test", moduleExports);
+globalThis.__njs_register_builtin("node:test", test);
 })();

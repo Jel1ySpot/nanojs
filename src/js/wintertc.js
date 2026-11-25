@@ -17,8 +17,7 @@ function writeStderr(text) {
 }
 
 function deferMicrotask(callback) {
-    if (nativeProcess) nativeProcess.nextTick(callback);
-    else __njs_defer(callback);
+    __njs_defer(callback);
 }
 
 // ---------------------------------------------------------------------------

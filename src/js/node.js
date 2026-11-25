@@ -18,13 +18,15 @@ if (
     !nodeBridge ||
     typeof nodeBridge.makeRequire !== "function" ||
     typeof nodeBridge.fileUrlToPath !== "function" ||
-    !Array.isArray(nodeBridge.builtinAliases)
+    !Array.isArray(nodeBridge.builtinAliases) ||
+    !Array.isArray(nodeBridge.asyncIoBuiltins)
 ) {
     throw new Error("nanojs:node bootstrap requires the private module bridge");
 }
 const cjsMakeRequire = nodeBridge.makeRequire;
 const nativeFileUrlToPath = nodeBridge.fileUrlToPath;
 const nativeBuiltinAliases = nodeBridge.builtinAliases;
+const nativeAsyncIoBuiltins = nodeBridge.asyncIoBuiltins;
 
 // Node exposes `global` as an alias of the realm's global object.
 globalThis.global = globalThis;
@@ -260,7 +262,7 @@ globalThis.Buffer = Buffer;
 // process
 // ---------------------------------------------------------------------------
 
-const process = njs.process;
+const process = Object.defineProperties({}, Object.getOwnPropertyDescriptors(njs.process));
 // Baseline reported to JavaScript bundles that gate features on a minimum Node
 // version. It is not the nanojs package version and does not imply API parity:
 // the supported Node surface is documented individually in README.md.
@@ -391,6 +393,20 @@ function writeFileSync(file, data, options) {
     const bytes = typeof data === "string"
         ? codec.encodeString(data, encoding)
         : codec.bytesFrom(data);
+    if (options?.flag !== undefined || options?.mode !== undefined) {
+        const fd = fs.openSync(file, options.flag ?? "w", options.mode);
+        try {
+            let offset = 0;
+            while (offset < bytes.length) {
+                const count = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+                if (!count) throw Object.assign(new Error("write returned zero bytes"), { code: "EIO" });
+                offset += count;
+            }
+        } finally {
+            fs.closeSync(fd);
+        }
+        return;
+    }
     nfs.writeFileSync(toPath(file), bytes);
 }
 
@@ -418,14 +434,6 @@ function mkdirSync(file, options) {
 
 function rmSync(file, options = {}) {
     nfs.removeSync(toPath(file), Boolean(options.recursive), Boolean(options.force));
-}
-
-function rmdirSync(file, options = {}) {
-    nfs.removeSync(toPath(file), Boolean(options.recursive), false);
-}
-
-function unlinkSync(file) {
-    nfs.removeSync(toPath(file), false, false);
 }
 
 function readdirSync(file, options = {}) {
@@ -470,8 +478,6 @@ const fs = {
     existsSync,
     mkdirSync,
     rmSync,
-    rmdirSync,
-    unlinkSync,
     renameSync(from, to) {
         nfs.renameSync(toPath(from), toPath(to));
     },
@@ -501,6 +507,11 @@ if (hasAsyncFs) {
         const bytes = typeof data === "string"
             ? codec.encodeString(data, encoding)
             : codec.bytesFrom(data);
+        if (options?.flag !== undefined || options?.mode !== undefined) {
+            const handle = await promises.open(file, options.flag ?? "w", options.mode);
+            try { await handle.writeFile(bytes); } finally { await handle.close(); }
+            return;
+        }
         await nfs.writeFile(toPath(file), bytes);
     }
     async function appendFile(file, data, options) {
@@ -516,12 +527,6 @@ if (hasAsyncFs) {
     async function rm(file, options = {}) {
         await nfs.remove(toPath(file), Boolean(options.recursive), Boolean(options.force));
     }
-    async function rmdir(file, options = {}) {
-        await nfs.remove(toPath(file), Boolean(options.recursive), false);
-    }
-    async function unlink(file) {
-        await nfs.remove(toPath(file), false, false);
-    }
     async function readdir(file, options = {}) {
         const entries = await nfs.readdir(toPath(file));
         if (options && options.withFileTypes) {
@@ -535,8 +540,6 @@ if (hasAsyncFs) {
         appendFile,
         mkdir,
         rm,
-        rmdir,
-        unlink,
         rename: (from, to) => nfs.rename(toPath(from), toPath(to)),
         copyFile: (from, to) => nfs.copyFile(toPath(from), toPath(to)),
         readdir,
@@ -758,23 +761,12 @@ const BUILTIN_ALIASES = nativeBuiltinAliases.map((pair) => {
 const BUILTIN_CANONICAL = new Map();
 for (const [alias, canonical] of BUILTIN_ALIASES) {
     BUILTIN_CANONICAL.set(alias, canonical);
-    BUILTIN_CANONICAL.set("node:" + alias, canonical);
+    if (!alias.startsWith("node:")) {
+        BUILTIN_CANONICAL.set("node:" + alias, canonical);
+    }
 }
 
-const ASYNC_ONLY_BUILTINS = new Set([
-    "node:child_process",
-    "node:dns",
-    "node:dns/promises",
-    "node:fs/promises",
-    "node:http",
-    "node:http2",
-    "node:https",
-    "node:net",
-    "node:tls",
-    "node:timers",
-    "node:timers/promises",
-    "node:tty",
-]);
+const ASYNC_IO_BUILTINS = new Set(nativeAsyncIoBuiltins);
 
 registry.set("node:fs", fs);
 if (promises) registry.set("node:fs/promises", promises);
@@ -917,7 +909,7 @@ globalThis.__njs_try_builtin = function tryBuiltin(specifier) {
         return null;
     }
     if (!registry.has(canonical)) {
-        const feature = ASYNC_ONLY_BUILTINS.has(canonical) ? "async-io" : "node";
+        const feature = ASYNC_IO_BUILTINS.has(canonical) ? "async-io" : "node";
         const error = new Error(
             "Node built-in '" + canonical + "' requires the " + feature + " feature",
         );

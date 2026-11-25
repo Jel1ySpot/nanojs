@@ -45,21 +45,11 @@ fn lock_registry() -> std::sync::MutexGuard<'static, HashMap<u32, Arc<Handle>>> 
 }
 
 fn bad_descriptor(syscall: &'static str) -> SysError {
-    SysError {
-        code: "EBADF",
-        message: "bad file descriptor".to_string(),
-        path: String::new(),
-        syscall,
-    }
+    SysError::new("EBADF", "bad file descriptor", "", syscall)
 }
 
 fn invalid_value(syscall: &'static str, message: &str) -> SysError {
-    SysError {
-        code: "EINVAL",
-        message: message.to_string(),
-        path: String::new(),
-        syscall,
-    }
+    SysError::new("EINVAL", message, "", syscall)
 }
 
 fn syscall_error(syscall: &'static str, path: &str, error: io::Error) -> SysError {
@@ -518,12 +508,12 @@ pub(crate) fn futimes(fd: u32, atime: f64, mtime: f64) -> std::result::Result<()
     #[cfg(not(all(unix, any(feature = "async-io", feature = "node"))))]
     {
         let _ = (fd, atime, mtime);
-        Err(SysError {
-            code: "ENOSYS",
-            message: "futimes is not supported on this platform".to_string(),
-            path: String::new(),
-            syscall: "futimes",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "futimes is not supported on this platform",
+            "",
+            "futimes",
+        ))
     }
 }
 
@@ -544,12 +534,12 @@ pub(crate) fn fchown(fd: u32, uid: u32, gid: u32) -> std::result::Result<(), Sys
     #[cfg(not(unix))]
     {
         let _ = (fd, uid, gid);
-        Err(SysError {
-            code: "ENOSYS",
-            message: "fchown is not supported on this platform".to_string(),
-            path: String::new(),
-            syscall: "fchown",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "fchown is not supported on this platform",
+            "",
+            "fchown",
+        ))
     }
 }
 

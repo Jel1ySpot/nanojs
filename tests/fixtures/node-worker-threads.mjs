@@ -419,7 +419,7 @@ parentPort.close();
     // Extended worker_threads surface
     // ------------------------------------------------------------------
     equal(SHARE_ENV, SHARE_ENV, "SHARE_ENV identity");
-    equal(isInternalThread(), false, "isInternalThread");
+    equal(isInternalThread, false, "isInternalThread");
     equal(typeof resourceLimits, "object", "resourceLimits export");
     for (const name of [
         "cpuUsage", "getHeapSnapshot", "getHeapStatistics", "resourceLimits",

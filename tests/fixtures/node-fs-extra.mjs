@@ -31,6 +31,24 @@ function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function expectedCreatedMode(mode) {
+    const requested = typeof mode === "string" ? parseInt(mode, 8) : mode;
+    return requested & ~0o027;
+}
+
+function checkCreatedMode(file, mode, label) {
+    const actual = fs.statSync(file).mode & 0o777;
+    check(actual === expectedCreatedMode(mode), label + " mode " + actual.toString(8));
+}
+
+function openCallback(file, flags, mode) {
+    return new Promise((resolve, reject) => {
+        const callback = (error, fd) => error ? reject(error) : resolve(fd);
+        if (mode === undefined) fs.open(file, flags, callback);
+        else fs.open(file, flags, mode, callback);
+    });
+}
+
 const base = path.join(
     os.tmpdir(),
     "nanojs-fs-extra-" + process.pid + "-" + Math.floor(Math.random() * 1_000_000),
@@ -39,12 +57,94 @@ const src = path.join(base, "src");
 const dst = path.join(base, "dst");
 
 try {
+    fs.mkdirSync(base, { recursive: true });
+    // open mode accepts numbers and octal strings, and zero remains explicit.
+    const originalUmask = process.umask();
+    process.umask(0o027);
+    try {
+        for (const [name, mode] of [
+            ["sync-zero", 0],
+            ["sync-octal-string", "600"],
+            ["sync-octal-number", 0o600],
+        ]) {
+            const file = path.join(base, name);
+            const fd = fs.openSync(file, "w", mode);
+            fs.closeSync(fd);
+            checkCreatedMode(file, mode, "openSync " + name);
+        }
+        const syncDefaultPath = path.join(base, "sync-default-mode");
+        const syncDefaultFd = fs.openSync(syncDefaultPath, "w");
+        fs.closeSync(syncDefaultFd);
+        check((fs.statSync(syncDefaultPath).mode & 0o777) === 0o640, "openSync default mode");
+
+        for (const [name, mode] of [
+            ["async-zero", 0],
+            ["async-octal-string", "600"],
+            ["async-octal-number", 0o600],
+        ]) {
+            const file = path.join(base, name);
+            const handle = await fsp.open(file, "w", mode);
+            await handle.close();
+            checkCreatedMode(file, mode, "promises.open " + name);
+        }
+        const defaultMode = path.join(base, "default-mode");
+        const defaultHandle = await fsp.open(defaultMode, "w");
+        await defaultHandle.close();
+        check((fs.statSync(defaultMode).mode & 0o777) === 0o640, "default open mode");
+
+        const callbackModePath = path.join(base, "callback-mode");
+        const callbackFd = await openCallback(callbackModePath, "w", "600");
+        fs.closeSync(callbackFd);
+        checkCreatedMode(callbackModePath, "600", "callback fs.open");
+
+        const callbackDefaultPath = path.join(base, "callback-default-mode");
+        const callbackDefaultFd = await openCallback(callbackDefaultPath, "w");
+        fs.closeSync(callbackDefaultFd);
+        check((fs.statSync(callbackDefaultPath).mode & 0o777) === 0o640, "callback fs.open default mode");
+
+        const numericFlags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL;
+        const numericSyncPath = path.join(base, "numeric-flags-sync");
+        const numericSyncFd = fs.openSync(numericSyncPath, numericFlags, 0o600);
+        fs.closeSync(numericSyncFd);
+        checkCreatedMode(numericSyncPath, 0o600, "numeric flags openSync");
+
+        const numericAsyncPath = path.join(base, "numeric-flags-async");
+        const numericAsyncHandle = await fsp.open(numericAsyncPath, numericFlags, 0o600);
+        await numericAsyncHandle.close();
+        checkCreatedMode(numericAsyncPath, 0o600, "numeric flags promises.open");
+
+        const numericCallbackPath = path.join(base, "numeric-flags-callback");
+        const numericCallbackFd = await openCallback(numericCallbackPath, numericFlags, 0o600);
+        fs.closeSync(numericCallbackFd);
+        checkCreatedMode(numericCallbackPath, 0o600, "numeric flags callback fs.open");
+    } finally {
+        process.umask(originalUmask);
+    }
+
     fs.mkdirSync(path.join(src, "sub"), { recursive: true });
     fs.mkdirSync(dst, { recursive: true });
     fs.writeFileSync(path.join(src, "a.txt"), "hello");
     fs.writeFileSync(path.join(src, "sub", "b.txt"), "sub");
     fs.writeFileSync(path.join(src, ".hidden.txt"), "hidden");
     fs.symlinkSync("a.txt", path.join(src, "link.txt"));
+
+    const sourceFile = path.join(src, "a.txt");
+    for (const [operation, code] of [
+        [() => fs.writeFileSync(sourceFile, "changed", { flag: "wx" }), "EEXIST"],
+        [() => fsp.writeFile(sourceFile, "changed", { flag: "wx" }), "EEXIST"],
+        [() => fs.rmdirSync(sourceFile), "ENOTDIR"],
+        [() => fsp.unlink(dst), "EISDIR"],
+        [() => fs.cpSync(sourceFile, dst), "ERR_FS_CP_NON_DIR_TO_DIR"],
+    ]) {
+        let caught;
+        try { await operation(); } catch (error) { caught = error; }
+        check(caught?.code === code, "expected " + code);
+    }
+    check(fs.readFileSync(sourceFile, "utf8") === "hello", "source preserved");
+    check(fs.statSync(dst).isDirectory(), "destination preserved");
+    const filteredCopy = path.join(dst, "excluded");
+    await fsp.cp(sourceFile, filteredCopy, { filter: async () => false });
+    check(!fs.existsSync(filteredCopy), "async filter excluded file");
 
     // Exported classes and constants.
     for (const value of [Dir, Dirent, ReadStream, WriteStream, Utf8Stream, Stats]) {
@@ -143,6 +243,22 @@ try {
     check(readvSync(readFd, [first, second]) === 4, "readvSync");
     check(first.toString() === "ab" && second.toString() === "cd", "readvSync bytes");
     fs.closeSync(readFd);
+    const optionsReadFd = fs.openSync(vectorPath, "r");
+    const optionsBuffer = Buffer.alloc(4);
+    check(fs.readSync(optionsReadFd, optionsBuffer, { offset: 1, length: 2, position: 1 }) === 2,
+        "readSync options count");
+    check(optionsBuffer.equals(Buffer.from([0, 98, 99, 0])), "readSync options bytes");
+    const optionsDefaults = Buffer.alloc(4);
+    check(fs.readSync(optionsReadFd, optionsDefaults, {}) === 4, "readSync options defaults count");
+    check(optionsDefaults.toString() === "abcd", "readSync options defaults bytes");
+    const positionOnly = Buffer.alloc(4);
+    check(fs.readSync(optionsReadFd, positionOnly, { position: 1 }) === 3,
+        "readSync options omitted offset and length");
+    check(positionOnly.subarray(0, 3).toString() === "bcd", "readSync options position");
+    const legacyRead = Buffer.alloc(4);
+    check(fs.readSync(optionsReadFd, legacyRead, 0, 4, 0) === 4, "readSync positional overload");
+    check(legacyRead.toString() === "abcd", "readSync positional bytes");
+    fs.closeSync(optionsReadFd);
     const asyncVector = fs.openSync(path.join(base, "vector2.bin"), "w+");
     await new Promise((resolve, reject) => {
         fs.writev(asyncVector, [Buffer.from("x"), Buffer.from("yz")], 0,

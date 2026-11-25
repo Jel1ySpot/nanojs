@@ -45,13 +45,13 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("querystring", "node:querystring"),
     ("readline", "node:readline"),
     ("readline/promises", "node:readline/promises"),
-    ("sqlite", "node:sqlite"),
+    ("node:sqlite", "node:sqlite"),
     ("stream", "node:stream"),
     ("stream/consumers", "node:stream/consumers"),
     ("stream/promises", "node:stream/promises"),
     ("stream/web", "node:stream/web"),
     ("string_decoder", "node:string_decoder"),
-    ("test", "node:test"),
+    ("node:test", "node:test"),
     ("timers", "node:timers"),
     ("timers/promises", "node:timers/promises"),
     ("tls", "node:tls"),
@@ -65,11 +65,44 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("zlib", "node:zlib"),
 ];
 
+/// Built-ins whose implementation is installed only with the async I/O
+/// feature. Keep this list beside the alias table so resolver and JS module
+/// metadata use the same feature boundary.
+pub const ASYNC_IO_BUILTINS: &[&str] = &[
+    "node:child_process",
+    "node:dgram",
+    "node:dns",
+    "node:dns/promises",
+    "node:fs/promises",
+    "node:http",
+    "node:http2",
+    "node:https",
+    "node:net",
+    "node:timers",
+    "node:timers/promises",
+    "node:tls",
+    "node:tty",
+    "node:worker_threads",
+];
+
+pub fn requires_async_io(canonical: &str) -> bool {
+    ASYNC_IO_BUILTINS.contains(&canonical)
+}
+
 /// Resolve a module specifier to a canonical built-in name when it names one.
 pub fn resolve(specifier: &str) -> Resolution {
-    let bare = specifier.strip_prefix("node:").unwrap_or(specifier);
-    let alias = ALIASES.iter().find(|(name, _)| *name == bare);
-    if alias.is_none() && !specifier.starts_with("node:") {
+    let prefixed = specifier.starts_with("node:");
+    let alias = if prefixed {
+        let bare = specifier.strip_prefix("node:").unwrap_or(specifier);
+        ALIASES
+            .iter()
+            .find(|(name, _)| *name == specifier || (*name == bare && !name.starts_with("node:")))
+    } else {
+        ALIASES
+            .iter()
+            .find(|(name, _)| *name == specifier && !name.starts_with("node:"))
+    };
+    if alias.is_none() && !prefixed {
         return Resolution::NotBuiltin;
     }
 
@@ -87,24 +120,7 @@ pub fn resolve(specifier: &str) -> Resolution {
         };
         let canonical = *canonical;
 
-        if matches!(
-            canonical,
-            "node:fs/promises"
-                | "node:timers"
-                | "node:timers/promises"
-                | "node:net"
-                | "node:http"
-                | "node:http2"
-                | "node:https"
-                | "node:tls"
-                | "node:dgram"
-                | "node:worker_threads"
-                | "node:child_process"
-                | "node:dns"
-                | "node:dns/promises"
-                | "node:tty"
-        ) && !cfg!(feature = "async-io")
-        {
+        if requires_async_io(canonical) && !cfg!(feature = "async-io") {
             return Resolution::Unsupported(
                 "this Node built-in module requires the `async-io` feature",
             );

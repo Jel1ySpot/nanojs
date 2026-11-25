@@ -20,6 +20,21 @@ function delay(ms) {
 }
 
 const started = Date.now();
+const { AsyncLocalStorage } = require("node:async_hooks");
+const storage = new AsyncLocalStorage();
+const observed = [];
+const refreshedHandle = storage.run("original", () => timers.setTimeout(() => {
+    observed.push(storage.getStore());
+}, 2));
+refreshedHandle.refresh();
+await delay(15);
+storage.run("reactivated", () => refreshedHandle.refresh());
+await delay(15);
+check(observed.join(",") === "original,reactivated", "refresh async context");
+const cancelledHandle = timers.setTimeout(() => { throw new Error("cancelled timeout fired"); }, 1);
+timers.clearTimeout(Number(cancelledHandle));
+cancelledHandle.refresh();
+
 let unrefLongFired = false;
 let unrefIntervalTicks = 0;
 
@@ -121,8 +136,10 @@ const refreshable = timers.setTimeout(() => {
     refreshed += 1;
     if (refreshed === 1) refreshable.refresh();
 }, 5);
+const refreshableId = Number(refreshable);
 await delay(40);
 check(refreshed >= 2, "refresh() did not reactivate a fired timeout");
+check(Number(refreshable) === refreshableId, "refresh() changed the timeout's numeric id");
 timers.clearTimeout(refreshable);
 
 // Callback `this` is the handle, and Symbol.dispose clears it.
@@ -149,6 +166,58 @@ iterator.next().then(() => {
 await delay(40);
 check(intervalPromiseSettled === false, "unref interval promise settled early");
 await iterator.return();
+
+// An already aborted interval rejects its first next() call, then completes.
+const abortedIntervalController = new AbortController();
+abortedIntervalController.abort();
+const abortedInterval = promises.setInterval(10, "tick", {
+    signal: abortedIntervalController.signal,
+});
+let intervalAbortCode;
+try {
+    await abortedInterval.next();
+} catch (error) {
+    intervalAbortCode = error.code;
+}
+check(intervalAbortCode === "ABORT_ERR", "pre-aborted interval did not reject next()");
+check((await abortedInterval.next()).done === true, "aborted interval did not finish after rejection");
+
+// Promise setImmediate shares the callback immediate queue and ordering.
+const immediateOrder = [];
+await new Promise((resolve) => timers.setImmediate(() => {
+    promises.setImmediate().then(() => immediateOrder.push("promise"));
+    timers.setImmediate(() => {
+        immediateOrder.push("callback");
+        resolve();
+    });
+}));
+check(
+    immediateOrder.join(",") === "promise,callback",
+    "timers/promises.setImmediate did not preserve immediate queue order",
+);
+
+// A recursive immediate chain must yield to an already-due timeout.
+const fairnessOrder = [];
+await new Promise((resolve) => timers.setImmediate(() => {
+    timers.setTimeout(() => fairnessOrder.push("timer"), 1);
+    const busyUntil = Date.now() + 5;
+    while (Date.now() < busyUntil) {}
+    let turns = 0;
+    const repeat = () => {
+        turns += 1;
+        if (turns === 8) {
+            fairnessOrder.push("immediates");
+            resolve();
+        } else {
+            timers.setImmediate(repeat);
+        }
+    };
+    timers.setImmediate(repeat);
+}));
+check(
+    fairnessOrder.join(",") === "timer,immediates",
+    "recursive immediates starved an already-due timeout",
+);
 
 // Numeric ids from clearTimeout also work.
 let numericCleared = false;

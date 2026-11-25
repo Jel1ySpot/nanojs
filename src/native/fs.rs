@@ -20,15 +20,33 @@ pub(crate) struct SysError {
     pub message: String,
     pub path: String,
     pub syscall: &'static str,
+    raw_errno: Option<i32>,
 }
 
 impl SysError {
     pub(crate) fn io(syscall: &'static str, path: &str, error: io::Error) -> Self {
+        let raw_errno = error.raw_os_error();
         Self {
             code: error_code(&error),
             message: error.to_string(),
             path: path.to_string(),
             syscall,
+            raw_errno,
+        }
+    }
+
+    pub(crate) fn new(
+        code: &'static str,
+        message: impl Into<String>,
+        path: impl Into<String>,
+        syscall: &'static str,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            path: path.into(),
+            syscall,
+            raw_errno: None,
         }
     }
 
@@ -49,7 +67,8 @@ impl SysError {
         }
         object.set("syscall", self.syscall)?;
         // Node reports errno as the negative platform error number.
-        object.set("errno", -error_number(self.code))?;
+        let errno = self.raw_errno.unwrap_or_else(|| error_number(self.code));
+        object.set("errno", -errno)?;
         Ok(object.clone().into_value())
     }
 }
@@ -77,8 +96,34 @@ fn error_number(code: &str) -> i32 {
         "ELOOP" => 40,
         "ENOTSUP" => 95,
         "EOPNOTSUPP" => 95,
+        "EIO" => 5,
         _ => 0,
     }
+}
+
+pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<Object<'js>> {
+    let fs_object = Object::new(ctx.clone())?;
+    fs_object.set("readFileSync", js_read_file_sync)?;
+    fs_object.set("readTextFileSync", js_read_text_file_sync)?;
+    fs_object.set("writeFileSync", js_write_file_sync)?;
+    fs_object.set("appendFileSync", js_append_file_sync)?;
+    fs_object.set("readdirSync", js_readdir_sync)?;
+    fs_object.set("mkdirSync", js_mkdir_sync)?;
+    fs_object.set("removeSync", js_remove_sync)?;
+    fs_object.set("renameSync", js_rename_sync)?;
+    fs_object.set("copyFileSync", js_copy_file_sync)?;
+    fs_object.set("statSync", js_stat_sync)?;
+    fs_object.set("realpathSync", js_realpath_sync)?;
+    fs_object.set("accessSync", js_access_sync)?;
+    njs.set("fs", fs_object)?;
+
+    // Keep extended and descriptor-level bindings on a separate object used by
+    // the JS adapters, so they do not become part of the public njs.fs surface.
+    let native_fs = Object::new(ctx.clone())?;
+    native_fs.set("_removeEntrySync", js_remove_entry_sync)?;
+    install_extended(ctx, &native_fs)?;
+    handles::install(ctx, &native_fs)?;
+    Ok(native_fs)
 }
 
 fn error_code(error: &io::Error) -> &'static str {
@@ -333,6 +378,35 @@ pub(crate) fn mkdir(path: &str, recursive: bool) -> std::result::Result<(), SysE
     }
 }
 
+pub(crate) fn remove_entry(
+    path: &str,
+    directory: bool,
+    recursive: bool,
+) -> std::result::Result<(), SysError> {
+    if directory {
+        if recursive
+            && fs::symlink_metadata(path)
+                .map_err(|e| SysError::io("rmdir", path, e))?
+                .is_dir()
+        {
+            return fs::remove_dir_all(path).map_err(|e| SysError::io("rmdir", path, e));
+        }
+        fs::remove_dir(path).map_err(|e| SysError::io("rmdir", path, e))
+    } else {
+        fs::remove_file(path).map_err(|e| SysError::io("unlink", path, e))
+    }
+}
+
+#[rquickjs::function]
+pub fn remove_entry_sync(
+    ctx: Ctx<'_>,
+    path: String,
+    directory: bool,
+    recursive: bool,
+) -> Result<()> {
+    remove_entry(&path, directory, recursive).map_err(|e| throw(&ctx, e))
+}
+
 pub(crate) fn remove(
     path: &str,
     recursive: bool,
@@ -417,12 +491,12 @@ pub(crate) fn chmod(path: &str, mode: u32) -> std::result::Result<(), SysError> 
     #[cfg(not(unix))]
     {
         let _ = mode;
-        Err(SysError {
-            code: "ENOSYS",
-            message: "chmod is not supported on this platform".to_string(),
-            path: path.to_string(),
-            syscall: "chmod",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "chmod is not supported on this platform",
+            path,
+            "chmod",
+        ))
     }
 }
 
@@ -455,12 +529,12 @@ pub(crate) fn chown(
     #[cfg(not(unix))]
     {
         let _ = (path, uid, gid, follow);
-        Err(SysError {
-            code: "ENOSYS",
-            message: "chown is not supported on this platform".to_string(),
-            path: path.to_string(),
-            syscall: "chown",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "chown is not supported on this platform",
+            path,
+            "chown",
+        ))
     }
 }
 
@@ -509,12 +583,12 @@ pub(crate) fn utimes(
     #[cfg(not(all(unix, any(feature = "async-io", feature = "node"))))]
     {
         let _ = (path, atime, mtime, follow);
-        Err(SysError {
-            code: "ENOSYS",
-            message: "utimes is not supported on this platform".to_string(),
-            path: path.to_string(),
-            syscall: "utime",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "utimes is not supported on this platform",
+            path,
+            "utime",
+        ))
     }
 }
 
@@ -524,24 +598,24 @@ pub(crate) fn lchmod(path: &str, mode: u32) -> std::result::Result<(), SysError>
         let metadata =
             fs::symlink_metadata(path).map_err(|error| SysError::io("lchmod", path, error))?;
         if metadata.file_type().is_symlink() {
-            return Err(SysError {
-                code: "ENOTSUP",
-                message: "lchmod is not supported for symbolic links on this platform".to_string(),
-                path: path.to_string(),
-                syscall: "lchmod",
-            });
+            return Err(SysError::new(
+                "ENOTSUP",
+                "lchmod is not supported for symbolic links on this platform",
+                path,
+                "lchmod",
+            ));
         }
         chmod(path, mode)
     }
     #[cfg(not(unix))]
     {
         let _ = mode;
-        Err(SysError {
-            code: "ENOSYS",
-            message: "lchmod is not supported on this platform".to_string(),
-            path: path.to_string(),
-            syscall: "lchmod",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "lchmod is not supported on this platform",
+            path,
+            "lchmod",
+        ))
     }
 }
 
@@ -594,12 +668,12 @@ pub(crate) fn statfs(path: &str) -> std::result::Result<StatFsData, SysError> {
     }
     #[cfg(not(all(target_os = "linux", any(feature = "async-io", feature = "node"))))]
     {
-        Err(SysError {
-            code: "ENOSYS",
-            message: "statfs is not supported on this platform".to_string(),
-            path: path.to_string(),
-            syscall: "statfs",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "statfs is not supported on this platform",
+            path,
+            "statfs",
+        ))
     }
 }
 
@@ -621,12 +695,12 @@ pub(crate) fn symlink(target: &str, path: &str) -> std::result::Result<(), SysEr
     #[cfg(not(unix))]
     {
         let _ = (target, path);
-        Err(SysError {
-            code: "ENOSYS",
-            message: "symlink is not supported on this platform".to_string(),
-            path: path.to_string(),
-            syscall: "symlink",
-        })
+        Err(SysError::new(
+            "ENOSYS",
+            "symlink is not supported on this platform",
+            path,
+            "symlink",
+        ))
     }
 }
 
@@ -672,22 +746,18 @@ pub(crate) fn mkdtemp(prefix: &str) -> std::result::Result<String, SysError> {
             Err(error) => return Err(SysError::io("mkdtemp", &candidate, error)),
         }
     }
-    Err(SysError {
-        code: "EEXIST",
-        message: "could not create a unique temporary directory".to_string(),
-        path: prefix.to_string(),
-        syscall: "mkdtemp",
-    })
+    Err(SysError::new(
+        "EEXIST",
+        "could not create a unique temporary directory",
+        prefix,
+        "mkdtemp",
+    ))
 }
 
 #[cfg(unix)]
 fn c_string(path: &str, syscall: &'static str) -> std::result::Result<std::ffi::CString, SysError> {
-    std::ffi::CString::new(path).map_err(|_| SysError {
-        code: "EINVAL",
-        message: "path must not contain null bytes".to_string(),
-        path: path.to_string(),
-        syscall,
-    })
+    std::ffi::CString::new(path)
+        .map_err(|_| SysError::new("EINVAL", "path must not contain null bytes", path, syscall))
 }
 
 #[cfg(unix)]

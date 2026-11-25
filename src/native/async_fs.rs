@@ -15,45 +15,45 @@ use crate::engine::Shared;
 use super::copy_typed_bytes;
 use super::fs::{self, DirEntryData};
 
-pub(crate) fn install<'js>(_ctx: &Ctx<'js>, njs: &Object<'js>, _shared: &Rc<Shared>) -> Result<()> {
-    let fs_object: Object = njs.get("fs")?;
-    fs_object.set("_readFile", js_read_file_async)?;
-    fs_object.set("_readTextFile", js_read_text_file_async)?;
-    fs_object.set("_writeFile", js_write_file_async)?;
-    fs_object.set("_appendFile", js_append_file_async)?;
-    fs_object.set("_readdir", js_readdir_async)?;
-    fs_object.set("_mkdir", js_mkdir_async)?;
-    fs_object.set("_remove", js_remove_async)?;
-    fs_object.set("_rename", js_rename_async)?;
-    fs_object.set("_copyFile", js_copy_file_async)?;
-    fs_object.set("_stat", js_stat_async)?;
-    fs_object.set("_realpath", js_realpath_async)?;
-    fs_object.set("_access", js_access_async)?;
-    fs_object.set("_accessMode", js_access_mode_async)?;
-    fs_object.set("_chmod", js_chmod_async)?;
-    fs_object.set("_chown", js_chown_async)?;
-    fs_object.set("_lchown", js_lchown_async)?;
-    fs_object.set("_truncate", js_truncate_async)?;
-    fs_object.set("_symlink", js_symlink_async)?;
-    fs_object.set("_readlink", js_readlink_async)?;
-    fs_object.set("_link", js_link_async)?;
-    fs_object.set("_mkdtemp", js_mkdtemp_async)?;
-    fs_object.set("_utimes", js_utimes_async)?;
-    fs_object.set("_lutimes", js_lutimes_async)?;
-    fs_object.set("_futimes", js_futimes_async)?;
-    fs_object.set("_lchmod", js_lchmod_async)?;
-    fs_object.set("_statfs", js_statfs_async)?;
-    fs_object.set("_open", js_open_async)?;
-    fs_object.set("_openNumeric", js_open_numeric_async)?;
-    fs_object.set("_close", js_close_async)?;
-    fs_object.set("_read", js_read_async)?;
-    fs_object.set("_write", js_handle_write_async)?;
-    fs_object.set("_fstat", js_fstat_async)?;
-    fs_object.set("_fsync", js_fsync_async)?;
-    fs_object.set("_fdatasync", js_fdatasync_async)?;
-    fs_object.set("_ftruncate", js_ftruncate_async)?;
-    fs_object.set("_fchmod", js_fchmod_async)?;
-    fs_object.set("_fchown", js_fchown_async)?;
+pub(crate) fn install<'js>(native_fs: &Object<'js>) -> Result<()> {
+    native_fs.set("_readFile", js_read_file_async)?;
+    native_fs.set("_readTextFile", js_read_text_file_async)?;
+    native_fs.set("_writeFile", js_write_file_async)?;
+    native_fs.set("_appendFile", js_append_file_async)?;
+    native_fs.set("_readdir", js_readdir_async)?;
+    native_fs.set("_mkdir", js_mkdir_async)?;
+    native_fs.set("_removeEntry", js_remove_entry_async)?;
+    native_fs.set("_remove", js_remove_async)?;
+    native_fs.set("_rename", js_rename_async)?;
+    native_fs.set("_copyFile", js_copy_file_async)?;
+    native_fs.set("_stat", js_stat_async)?;
+    native_fs.set("_realpath", js_realpath_async)?;
+    native_fs.set("_access", js_access_async)?;
+    native_fs.set("_accessMode", js_access_mode_async)?;
+    native_fs.set("_chmod", js_chmod_async)?;
+    native_fs.set("_chown", js_chown_async)?;
+    native_fs.set("_lchown", js_lchown_async)?;
+    native_fs.set("_truncate", js_truncate_async)?;
+    native_fs.set("_symlink", js_symlink_async)?;
+    native_fs.set("_readlink", js_readlink_async)?;
+    native_fs.set("_link", js_link_async)?;
+    native_fs.set("_mkdtemp", js_mkdtemp_async)?;
+    native_fs.set("_utimes", js_utimes_async)?;
+    native_fs.set("_lutimes", js_lutimes_async)?;
+    native_fs.set("_futimes", js_futimes_async)?;
+    native_fs.set("_lchmod", js_lchmod_async)?;
+    native_fs.set("_statfs", js_statfs_async)?;
+    native_fs.set("_open", js_open_async)?;
+    native_fs.set("_openNumeric", js_open_numeric_async)?;
+    native_fs.set("_close", js_close_async)?;
+    native_fs.set("_read", js_read_async)?;
+    native_fs.set("_write", js_handle_write_async)?;
+    native_fs.set("_fstat", js_fstat_async)?;
+    native_fs.set("_fsync", js_fsync_async)?;
+    native_fs.set("_fdatasync", js_fdatasync_async)?;
+    native_fs.set("_ftruncate", js_ftruncate_async)?;
+    native_fs.set("_fchmod", js_fchmod_async)?;
+    native_fs.set("_fchown", js_fchown_async)?;
     Ok(())
 }
 
@@ -182,6 +182,25 @@ pub fn remove_async<'js>(
     let shared = super::shared(&ctx)?;
     let future = async move {
         match blocking::unblock(move || fs::remove(&path, recursive, force)).await {
+            Ok(()) => unit_delivery(),
+            Err(error) => reject_delivery(error),
+        }
+    };
+    schedule(&shared, &ctx, resolve, reject, future)
+}
+
+#[rquickjs::function]
+pub fn remove_entry_async<'js>(
+    ctx: Ctx<'js>,
+    path: String,
+    directory: bool,
+    recursive: bool,
+    resolve: Function<'js>,
+    reject: Function<'js>,
+) -> Result<()> {
+    let shared = super::shared(&ctx)?;
+    let future = async move {
+        match blocking::unblock(move || fs::remove_entry(&path, directory, recursive)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
@@ -548,11 +567,7 @@ pub fn open_async<'js>(
 ) -> Result<()> {
     let shared = super::shared(&ctx)?;
     let future = async move {
-        let mode = if mode > 0.0 {
-            Some(mode as u32 & 0o7777)
-        } else {
-            None
-        };
+        let mode = Some(mode as u32 & 0o7777);
         match blocking::unblock(move || fs::handles::open(&path, &flags, mode)).await {
             Ok(fd) => TaskDelivery::resolve(move |ctx| (fd as f64).into_js(ctx)),
             Err(error) => reject_delivery(error),
@@ -572,11 +587,7 @@ pub fn open_numeric_async<'js>(
 ) -> Result<()> {
     let shared = super::shared(&ctx)?;
     let future = async move {
-        let mode = if mode > 0.0 {
-            Some(mode as u32 & 0o7777)
-        } else {
-            None
-        };
+        let mode = Some(mode as u32 & 0o7777);
         match blocking::unblock(move || fs::handles::open_numeric(&path, flags as i32, mode)).await
         {
             Ok(fd) => TaskDelivery::resolve(move |ctx| (fd as f64).into_js(ctx)),
@@ -676,14 +687,7 @@ pub fn fsync_async<'js>(
     resolve: Function<'js>,
     reject: Function<'js>,
 ) -> Result<()> {
-    let shared = super::shared(&ctx)?;
-    let future = async move {
-        match blocking::unblock(move || fs::handles::fsync(fd as u32)).await {
-            Ok(()) => unit_delivery(),
-            Err(error) => reject_delivery(error),
-        }
-    };
-    schedule(&shared, &ctx, resolve, reject, future)
+    handle_unit_async(ctx, fd, resolve, reject, fs::handles::fsync)
 }
 
 #[rquickjs::function]
@@ -693,14 +697,7 @@ pub fn fdatasync_async<'js>(
     resolve: Function<'js>,
     reject: Function<'js>,
 ) -> Result<()> {
-    let shared = super::shared(&ctx)?;
-    let future = async move {
-        match blocking::unblock(move || fs::handles::fdatasync(fd as u32)).await {
-            Ok(()) => unit_delivery(),
-            Err(error) => reject_delivery(error),
-        }
-    };
-    schedule(&shared, &ctx, resolve, reject, future)
+    handle_unit_async(ctx, fd, resolve, reject, fs::handles::fdatasync)
 }
 
 #[rquickjs::function]
@@ -777,6 +774,26 @@ where
         .borrow_mut()
         .spawn_task(ctx, resolve, reject, future)?;
     Ok(())
+}
+
+fn handle_unit_async<'js, F>(
+    ctx: Ctx<'js>,
+    fd: f64,
+    resolve: Function<'js>,
+    reject: Function<'js>,
+    operation: F,
+) -> Result<()>
+where
+    F: FnOnce(u32) -> std::result::Result<(), fs::SysError> + Send + 'static,
+{
+    let shared = super::shared(&ctx)?;
+    let future = async move {
+        match blocking::unblock(move || operation(fd as u32)).await {
+            Ok(()) => unit_delivery(),
+            Err(error) => reject_delivery(error),
+        }
+    };
+    schedule(&shared, &ctx, resolve, reject, future)
 }
 
 fn reject_delivery(error: fs::SysError) -> TaskDelivery {

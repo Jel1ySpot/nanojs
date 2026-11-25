@@ -81,8 +81,10 @@ use crate::engine::Shared;
 pub(crate) struct SharedData(pub Rc<Shared>);
 
 #[cfg(feature = "async-io")]
-// SharedData contains no JavaScript values; it is always safe to outlive a
-// context so long as the pointers themselves are not accessed after drop.
+// SAFETY: SharedData contains only Rust-owned values and rquickjs Persistent
+// handles, which have no borrowed `'js` lifetime. The handles belong to the
+// runtime that owns this userdata. Engine::run clears the queues containing
+// those handles before dropping the context and runtime.
 unsafe impl<'js> rquickjs::JsLifetime<'js> for SharedData {
     type Changed<'to> = SharedData;
 }
@@ -116,6 +118,11 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
             aliases.set(index, pair)?;
         }
         bridge.set("builtinAliases", aliases)?;
+        let async_io_builtins = Array::new(ctx.clone())?;
+        for (index, canonical) in crate::builtins::ASYNC_IO_BUILTINS.iter().enumerate() {
+            async_io_builtins.set(index, *canonical)?;
+        }
+        bridge.set("asyncIoBuiltins", async_io_builtins)?;
         globals.set("__njs_node_bridge", bridge)?;
     }
 
@@ -141,27 +148,14 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
     #[cfg(feature = "std-api")]
     {
         let njs = Object::new(ctx.clone())?;
-        let fs_object = Object::new(ctx.clone())?;
-        fs_object.set("readFileSync", fs::js_read_file_sync)?;
-        fs_object.set("readTextFileSync", fs::js_read_text_file_sync)?;
-        fs_object.set("writeFileSync", fs::js_write_file_sync)?;
-        fs_object.set("appendFileSync", fs::js_append_file_sync)?;
-        fs_object.set("readdirSync", fs::js_readdir_sync)?;
-        fs_object.set("mkdirSync", fs::js_mkdir_sync)?;
-        fs_object.set("removeSync", fs::js_remove_sync)?;
-        fs_object.set("renameSync", fs::js_rename_sync)?;
-        fs_object.set("copyFileSync", fs::js_copy_file_sync)?;
-        fs_object.set("statSync", fs::js_stat_sync)?;
-        fs_object.set("realpathSync", fs::js_realpath_sync)?;
-        fs_object.set("accessSync", fs::js_access_sync)?;
-        njs.set("fs", fs_object.clone())?;
+        let native_fs = fs::install(ctx, &njs)?;
+        globals.set("__njs_fs", native_fs.clone())?;
         heap::install(ctx, &njs)?;
         process::install(ctx, &njs, shared)?;
         #[cfg(feature = "async-io")]
-        async_fs::install(ctx, &njs, shared)?;
+        async_fs::install(&native_fs)?;
         #[cfg(feature = "node")]
         {
-            fs::handles::install(ctx, &fs_object)?;
             node_constants::install(ctx)?;
             node_perf::install(ctx, &njs)?;
             node_crypto::install(ctx, &njs)?;

@@ -5,14 +5,16 @@
 //! 1. Drain the QuickJS FIFO job queue (Promise reactions and
 //!    `queueMicrotask` share it).
 //! 2. Resolve every I/O/completion notification that is immediately ready.
-//! 3. Fire timers whose deadline has elapsed, ordered by `(deadline, id)`.
-//! 4. Drain jobs again after every JS callback.
-//! 5. Wait for one I/O completion or the nearest timer with
+//! 3. Run the immediates that were queued at the start of this check phase,
+//!    ordered by creation id.
+//! 4. Fire timers whose deadline has elapsed, ordered by `(deadline, id)`.
+//! 5. Drain jobs after every JS callback before dispatching the next callback.
+//! 6. Wait for one I/O completion or the nearest timer with
 //!    `async_io::block_on`.
 //!
-//! There are no check/close handler queues because nanojs does not expose
-//! handles with those semantics. Exit is automatic when no timers, I/O tasks,
-//! or runnable jobs remain. A bare pending Promise does not keep the loop alive.
+//! The immediate map provides the check phase. Nanojs does not expose a close
+//! callback phase. Exit is automatic when no referenced timers or I/O tasks
+//! remain. A bare pending Promise does not keep the loop alive.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
@@ -65,7 +67,7 @@ struct TimerRecord {
     deadline: Instant,
     delay: Duration,
     interval: Option<Duration>,
-    callback: JsCallback,
+    callback: Option<JsCallback>,
     generation: u64,
     scheduled: bool,
     // `false` timers still fire while other work keeps the loop alive, but
@@ -276,7 +278,7 @@ impl EventLoop {
             deadline,
             delay,
             interval,
-            callback,
+            callback: Some(callback),
             generation: 0,
             scheduled: true,
             refed: true,
@@ -320,15 +322,40 @@ impl EventLoop {
             .unwrap_or(false)
     }
 
-    /// Restart a timeout or interval from now. Returns `false` for a handle
-    /// that already fired or was cleared.
-    pub fn refresh_timer(&mut self, id: u64) -> bool {
-        let Some(record) = self.timers.get_mut(&id) else {
+    /// Restart a timeout or interval from now, reusing its numeric handle id.
+    /// A fired one-shot timeout can be restored from the callback and state
+    /// retained by its JavaScript Timeout object.
+    pub fn refresh_timer<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        id: u64,
+        kind: i32,
+        delay_ms: f64,
+        callback: Function<'js>,
+        refed: bool,
+    ) -> bool {
+        if id == 0 || kind < 0 || kind > 1 {
             return false;
-        };
-        record.deadline = Instant::now() + record.delay;
+        }
+        let delay = Duration::from_millis(normalize_delay(delay_ms));
+        let deadline = Instant::now() + delay;
+        let callback = Persistent::save(ctx, callback);
+        let record = self.timers.entry(id).or_insert_with(|| TimerRecord {
+            deadline,
+            delay,
+            interval: (kind == 1).then_some(delay),
+            callback: None,
+            generation: 0,
+            scheduled: false,
+            refed,
+        });
+        record.deadline = deadline;
+        record.delay = delay;
+        record.interval = (kind == 1).then_some(delay);
+        record.callback.get_or_insert(callback);
         record.generation = record.generation.wrapping_add(1);
         record.scheduled = true;
+        record.refed = refed;
         let key = (record.deadline, id, record.generation);
         self.timer_heap.push(Reverse(key));
         true
@@ -436,19 +463,19 @@ impl EventLoop {
                 continue;
             };
             if record.interval.is_none() {
-                // Keep the fired timeout record alive so `refresh()` can
-                // reactivate the same handle without allocating a new one.
                 record.scheduled = false;
                 record.generation = record.generation.wrapping_add(1);
+                let callback = record.callback.take()?;
+                self.timers.remove(&key.1);
                 return Some(DueTimer {
                     id: key.1,
-                    callback: record.callback.clone(),
+                    callback,
                     interval: None,
                 });
             }
             record.scheduled = false;
             record.generation = record.generation.wrapping_add(1);
-            let callback = record.callback.clone();
+            let callback = record.callback.as_ref()?.clone();
             let interval = record.interval;
             return Some(DueTimer {
                 id: key.1,
@@ -458,15 +485,18 @@ impl EventLoop {
         }
     }
 
-    /// Remove one ready immediate in creation order. Immediates are one-shot:
-    /// the record is retained so a later `refresh()` cannot resurrect it (Node
-    /// removed `Immediate.refresh()`), while `clearImmediate` still works.
+    /// Remove one ready immediate in creation order. Immediates are one-shot
+    /// and are removed before their callbacks are invoked.
     pub fn has_immediate(&self) -> bool {
         !self.immediates.is_empty()
     }
 
-    pub fn take_next_immediate(&mut self) -> Option<DueTimer> {
-        let id = *self.immediates.keys().next()?;
+    pub fn last_immediate_id(&self) -> Option<u64> {
+        self.immediates.keys().next_back().copied()
+    }
+
+    pub fn take_next_immediate(&mut self, cutoff: u64) -> Option<DueTimer> {
+        let id = *self.immediates.range(..=cutoff).next()?.0;
         let mut record = self.immediates.remove(&id)?;
         if !record.scheduled {
             return None;
@@ -474,7 +504,7 @@ impl EventLoop {
         record.scheduled = false;
         return Some(DueTimer {
             id,
-            callback: record.callback,
+            callback: record.callback.take()?,
             interval: None,
         });
     }
@@ -602,6 +632,14 @@ pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32
                 EntryCheckpoint::Pending | EntryCheckpoint::Resolved => {}
             }
 
+            if !shared.event_loop.borrow_mut().has_work() && entry.state() == PromiseState::Resolved
+            {
+                if let Some(code) = emit_natural_exit(ctx, shared, entry)? {
+                    return Ok(code);
+                }
+                continue;
+            }
+
             // Phase 2: ready I/O/completion notifications.
             loop {
                 let ready = {
@@ -629,30 +667,33 @@ pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32
 
             // Phase 3: the check phase. Immediates run before timers and are
             // dispatched in creation order.
-            loop {
-                let timer = {
-                    let mut event_loop = shared.event_loop.borrow_mut();
-                    event_loop.take_next_immediate()
-                };
-                let Some(timer) = timer else {
-                    break;
-                };
-                {
-                    let mut event_loop = shared.event_loop.borrow_mut();
-                    event_loop.events_processed = event_loop.events_processed.saturating_add(1);
-                }
-                let callback = timer.callback.restore(ctx).map_err(js_error)?;
-                match callback.call::<_, ()>(()) {
-                    Ok(()) => {}
-                    Err(error) => {
-                        if shared.exiting.get() {
-                            return Ok(shared.exit_code.get());
-                        }
-                        return Err(caught(ctx, error));
+            let immediate_cutoff = shared.event_loop.borrow().last_immediate_id();
+            if let Some(cutoff) = immediate_cutoff {
+                loop {
+                    let timer = {
+                        let mut event_loop = shared.event_loop.borrow_mut();
+                        event_loop.take_next_immediate(cutoff)
+                    };
+                    let Some(timer) = timer else {
+                        break;
+                    };
+                    {
+                        let mut event_loop = shared.event_loop.borrow_mut();
+                        event_loop.events_processed = event_loop.events_processed.saturating_add(1);
                     }
-                }
-                if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
-                    return Ok(shared.exit_code.get());
+                    let callback = timer.callback.restore(ctx).map_err(js_error)?;
+                    match callback.call::<_, ()>(()) {
+                        Ok(()) => {}
+                        Err(error) => {
+                            if shared.exiting.get() {
+                                return Ok(shared.exit_code.get());
+                            }
+                            return Err(caught(ctx, error));
+                        }
+                    }
+                    if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+                        return Ok(shared.exit_code.get());
+                    }
                 }
             }
 
@@ -856,19 +897,16 @@ fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
                 return Err(caught(ctx, error));
             }
         }
-        match super::execute_pending_job(ctx) {
-            Ok(true) => {}
-            Ok(false) => {
-                if shared.next_ticks.borrow().is_empty() {
-                    return Ok(());
-                }
+        while !shared.exiting.get() {
+            match super::execute_pending_job(ctx) {
+                Ok(true) => continue,
+                Ok(false) => break,
+                Err(_) if shared.exiting.get() => return Ok(()),
+                Err(error) => return Err(error),
             }
-            Err(error) => {
-                if shared.exiting.get() {
-                    return Ok(());
-                }
-                return Err(error);
-            }
+        }
+        if shared.exiting.get() || shared.next_ticks.borrow().is_empty() {
+            return Ok(());
         }
     }
 }

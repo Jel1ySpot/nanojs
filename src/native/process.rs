@@ -149,13 +149,6 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, shared: &Rc<Shared
     os.set("networkInterfaces", js_network_interfaces)?;
     njs.set("os", os)?;
 
-    let fs_object: Object = njs.get("fs")?;
-    super::fs::handles::install(ctx, &fs_object)?;
-    super::fs::install_extended(ctx, &fs_object)?;
-
-    #[cfg(feature = "node")]
-    install_platform_extra(ctx, njs)?;
-
     Ok(())
 }
 
@@ -180,17 +173,6 @@ pub fn next_tick<'js>(
             args: saved,
         });
     Ok(())
-}
-
-#[cfg(feature = "node")]
-fn install_platform_extra<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
-    let globals = ctx.globals();
-    globals.set("__njs_platform_njs", njs.clone())?;
-    let result: Result<Value<'js>> = ctx.eval(include_str!("../js/node/platform_extra.js"));
-    if result.is_err() {
-        globals.set("__njs_platform_njs", Value::new_undefined(ctx.clone()))?;
-    }
-    result.map(|_| ())
 }
 
 // Node stores exitCode as an int32 and lets the OS observe the low 8 bits, so
@@ -999,20 +981,7 @@ fn reset_errno() {
 #[cfg(unix)]
 fn errno_sys_error(syscall: &'static str) -> SysError {
     let raw = errno_value();
-    let code = match raw {
-        1 => "EPERM",
-        3 => "ESRCH",
-        9 => "EBADF",
-        13 => "EACCES",
-        22 => "EINVAL",
-        _ => "EIO",
-    };
-    SysError {
-        code,
-        message: io::Error::from_raw_os_error(raw).to_string(),
-        path: String::new(),
-        syscall,
-    }
+    SysError::io(syscall, "", io::Error::from_raw_os_error(raw))
 }
 
 #[rquickjs::function]
@@ -1414,12 +1383,12 @@ pub fn get_priority<'js>(ctx: Ctx<'js>, pid: f64) -> Result<f64> {
         Some(stat) => Ok(stat.nice as f64),
         None => Err(throw(
             &ctx,
-            SysError {
-                code: "ESRCH",
-                message: format!("no such process, pid {}", pid as u32),
-                path: String::new(),
-                syscall: "getpriority",
-            },
+            SysError::new(
+                "ESRCH",
+                format!("no such process, pid {}", pid as u32),
+                "",
+                "getpriority",
+            ),
         )),
     }
 }

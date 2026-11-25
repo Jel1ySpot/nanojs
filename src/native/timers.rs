@@ -69,14 +69,24 @@ pub fn timer_has_ref(ctx: Ctx<'_>, id: f64) -> bool {
     }
 }
 
-/// Restart a timeout or interval from now. False for fired/cleared handles.
+/// Restart a timeout or interval from now, including a fired Timeout handle.
 #[rquickjs::function]
-pub fn timer_refresh(ctx: Ctx<'_>, id: f64) -> bool {
+pub fn timer_refresh<'js>(
+    ctx: Ctx<'js>,
+    id: f64,
+    kind: i32,
+    delay: f64,
+    callback: Function<'js>,
+    refed: bool,
+) -> bool {
     if !id.is_finite() || id <= 0.0 {
         return false;
     }
     match super::shared(&ctx) {
-        Ok(shared) => shared.event_loop.borrow_mut().refresh_timer(id as u64),
+        Ok(shared) => shared
+            .event_loop
+            .borrow_mut()
+            .refresh_timer(&ctx, id as u64, kind, delay, callback, refed),
         Err(_) => false,
     }
 }

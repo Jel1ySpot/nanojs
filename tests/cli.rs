@@ -6,6 +6,8 @@ use std::io::{Read, Write};
 use std::net::UdpSocket;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+#[cfg(all(feature = "node", feature = "async-io"))]
+use std::process::Stdio;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -1047,10 +1049,21 @@ for (const bad of ["node:sea", "definitely-not-builtin", 123, null, undefined]) 
     if (isBuiltin(bad)) throw new Error("isBuiltin false positive: " + String(bad));
 }
 for (const name of builtinModules) {
-    if (typeof name !== "string" || name.startsWith("node:")) throw new Error("bad name: " + name);
+    if (typeof name !== "string") throw new Error("bad name: " + name);
+    if (name.startsWith("node:") && name !== "node:test" && name !== "node:sqlite") {
+        throw new Error("unexpected prefix-only builtin: " + name);
+    }
     const value = require(name);
     if (!value) throw new Error("unloadable builtin: " + name);
     if (!isBuiltin(name)) throw new Error("unregistered builtin: " + name);
+}
+for (const bare of ["test", "sqlite"]) {
+    if (builtinModules.includes(bare) || isBuiltin(bare)) {
+        throw new Error("prefix-only builtin exposed as bare name: " + bare);
+    }
+}
+if (!builtinModules.includes("node:test") || !builtinModules.includes("node:sqlite")) {
+    throw new Error("builtinModules missing prefix-only names");
 }
 
 process.stdout.write("module-ok\n");
@@ -2039,11 +2052,66 @@ fn node_fixture_fs_extra() {
 
 #[cfg(all(feature = "node", feature = "async-io"))]
 #[test]
+fn node_checkpoint_and_unref_immediate() {
+    let dir = TempDir::new("node-checkpoint");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+if (njs.process.platform() !== process.platform || njs.process.pid() !== process.pid)
+    throw new Error("njs.process primitive changed");
+Promise.resolve().then(() => process.nextTick(() => console.log("tick")));
+Promise.resolve().then(() => console.log("promise"));
+setImmediate(() => console.log("unreferenced")).unref();
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "promise\ntick");
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
 fn node_fixture_timer_refs() {
     run_node_fixture(
         "node-timer-refs",
         include_str!("fixtures/node-timer-refs.mjs"),
     );
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn unconsumed_timer_promise_interval_does_not_keep_process_alive() {
+    let dir = TempDir::new("timer-promises-unconsumed-interval");
+    let entry = dir.write(
+        "entry.mjs",
+        "import { setInterval } from 'node:timers/promises';\n\
+         setInterval(1);\n\
+         console.log('done');\n",
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg(entry)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run nanojs with an unconsumed interval iterator");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(status) = child.try_wait().expect("wait for nanojs") {
+            let output = child.wait_with_output().expect("collect nanojs output");
+            assert!(status.success(), "stderr: {}", stderr(&output));
+            assert_eq!(stdout(&output).trim(), "done");
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().expect("stop nanojs after the timeout");
+            let output = child.wait_with_output().expect("collect timed out output");
+            panic!(
+                "unconsumed timer promise interval kept the process alive\nstderr: {}",
+                stderr(&output)
+            );
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[cfg(all(feature = "node", feature = "async-io"))]
@@ -2183,10 +2251,17 @@ for (const name of disabled) {
     try { require("node:" + name); } catch (caught) { error = caught; }
     if (!error || error.code !== "ERR_NANOJS_UNAVAILABLE") throw new Error(name + " should fail with a feature error: " + (error && error.code));
 }
-for (const name of ["v8", "vm", "async_hooks", "zlib", "readline", "path/win32", "console", "constants", "diagnostics_channel", "perf_hooks", "querystring", "readline/promises", "sqlite", "string_decoder", "stream/consumers", "stream/web", "test", "util/types"]) {
+for (const name of ["v8", "vm", "async_hooks", "zlib", "readline", "path/win32", "console", "constants", "diagnostics_channel", "perf_hooks", "querystring", "readline/promises", "string_decoder", "stream/consumers", "stream/web", "util/types"]) {
     if (!isBuiltin(name) || !builtinModules.includes(name)) throw new Error(name + " should be available");
     if (typeof require("node:" + name) !== "object") throw new Error(name + " should load");
 }
+for (const name of ["node:sqlite", "node:test"]) {
+    const bare = name.slice("node:".length);
+    if (isBuiltin(bare) || builtinModules.includes(bare)) throw new Error(bare + " must require node: prefix");
+    if (!isBuiltin(name) || !builtinModules.includes(name)) throw new Error(name + " should be available");
+}
+if (typeof require("node:sqlite") !== "object") throw new Error("node:sqlite should load");
+if (typeof require("node:test") !== "function") throw new Error("node:test should be callable");
 process.stdout.write("node-async-only-disabled-ok\n");
 "#,
     );
@@ -2244,9 +2319,9 @@ const specs = [
     "constants", "crypto", "dgram", "diagnostics_channel", "dns", "dns/promises",
     "events", "fs", "fs/promises", "http", "http2", "https", "module", "net",
     "os", "path", "path/posix", "path/win32", "perf_hooks", "process",
-    "querystring", "readline", "readline/promises", "sqlite", "stream",
+    "querystring", "readline", "readline/promises", "stream",
     "stream/consumers", "stream/promises", "stream/web", "string_decoder",
-    "test", "timers",
+    "timers",
     "timers/promises", "tty", "url", "util", "util/types", "v8", "vm",
     "worker_threads", "zlib",
 ];
@@ -2299,6 +2374,20 @@ for (const bare of specs) {
     }
     if (!builtinModules.includes(bare)) throw new Error("builtinModules missing: " + bare);
 }
+for (const [bare, prefixed] of [["test", "node:test"], ["sqlite", "node:sqlite"]]) {
+    if (isBuiltin(bare) || builtinModules.includes(bare)) throw new Error("bare alias should be absent: " + bare);
+    if (typeof process.getBuiltinModule(bare) !== "undefined") throw new Error("getBuiltinModule accepted " + bare);
+    if (!isBuiltin(prefixed) || !builtinModules.includes(prefixed)) throw new Error("missing prefix-only builtin: " + prefixed);
+    if (typeof require(prefixed) !== (bare === "test" ? "function" : "object")) throw new Error("CJS prefix-only load: " + prefixed);
+    let requireError;
+    try { require(bare); } catch (error) { requireError = error; }
+    if (!requireError) throw new Error("bare require unexpectedly loaded: " + bare);
+    let importError;
+    try { await import(bare); } catch (error) { importError = error; }
+    if (!importError) throw new Error("bare import unexpectedly loaded: " + bare);
+    await import(prefixed);
+}
+if (require("node:fs") !== require("fs") || !isBuiltin("fs")) throw new Error("ordinary fs alias changed");
 const path = require("node:path");
 if (require("node:path/posix") !== path) throw new Error("path/posix canonical identity");
 if (path.posix !== path) throw new Error("path.posix identity");

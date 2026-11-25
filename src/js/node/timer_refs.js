@@ -11,6 +11,7 @@ if (
     typeof globalThis.__njs_timer_start !== "function" ||
     typeof globalThis.__njs_timer_set_ref !== "function" ||
     typeof globalThis.__njs_timer_has_ref !== "function" ||
+    typeof globalThis.__njs_timer_refresh !== "function" ||
     typeof globalThis.__njs_get_builtin !== "function"
 ) {
     return;
@@ -27,6 +28,8 @@ function timerDelay(delay) {
 }
 
 const dispose = typeof Symbol.dispose === "symbol" ? Symbol.dispose : Symbol.for("nodejs.dispose");
+
+const activeTimeouts = new Map();
 
 class Timeout {
     constructor(kind, delay, callback, args) {
@@ -53,14 +56,22 @@ class Timeout {
 
     hasRef() {
         if (this._destroyed) return this._refed;
-        return globalThis.__njs_timer_has_ref(this._id);
+        if (globalThis.__njs_timer_has_ref(this._id)) return true;
+        return this._refed;
     }
 
     refresh() {
-        // A fired timeout keeps its native record so refresh() reactivates the
-        // same handle, just like Node.
         if (!this._destroyed) {
-            globalThis.__njs_timer_refresh(this._id);
+            const active = activeTimeouts.has(this._id);
+            activeTimeouts.set(this._id, this);
+            globalThis.__njs_timer_refresh(
+                this._id,
+                this._kind,
+                this._delay,
+                this._nativeCallback,
+                this._refed,
+                active,
+            );
         }
         return this;
     }
@@ -126,11 +137,14 @@ function startTimer(kind, delay, callback, args) {
     const handle = kind === 2
         ? new Immediate(callback, args)
         : new Timeout(kind, delay, callback, args);
-    handle._id = globalThis.__njs_timer_start(kind, delay, () => {
+    handle._nativeCallback = () => {
         // Node binds the callback's `this` to the handle, including for
         // setImmediate.
+        if (kind === 0) activeTimeouts.delete(handle._id);
         handle._callback.apply(handle, handle._args);
-    });
+    };
+    handle._id = globalThis.__njs_timer_start(kind, delay, handle._nativeCallback);
+    if (kind !== 2) activeTimeouts.set(handle._id, handle);
     return handle;
 }
 
@@ -151,7 +165,9 @@ function nodeSetImmediate(callback, ...args) {
 
 function clearTimer(handle) {
     if (handle === undefined || handle === null) return;
+    if (typeof handle !== "object") handle = activeTimeouts.get(Number(handle)) ?? handle;
     if (typeof handle === "object") {
+        activeTimeouts.delete(handle._id);
         if (handle._destroyed) return;
         globalThis.__njs_timer_clear(handle._id);
         handle._destroyed = true;
@@ -217,36 +233,76 @@ function timerPromise(ms, value, options) {
     });
 }
 
+function immediatePromise(value, options) {
+    return new Promise((resolve, reject) => {
+        const signal = options && options.signal;
+        if (signal && signal.aborted) {
+            reject(rejectionFor(signal));
+            return;
+        }
+        let handle;
+        const onAbort = () => {
+            clearTimer(handle);
+            reject(rejectionFor(signal));
+        };
+        handle = nodeSetImmediate(() => {
+            if (signal) signal.removeEventListener("abort", onAbort);
+            resolve(value);
+        });
+        applyRef(handle._id, options);
+        if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
 function intervalPromise(ms, value, options) {
     const signal = options && options.signal;
     let done = false;
-    let queue = [];
+    let abortErrorValue = null;
+    let pendingTicks = 0;
     let waiters = [];
+    let id = 0;
     const finish = (reason) => {
         if (done) return;
         done = true;
-        globalThis.__njs_timer_clear(id);
+        if (id !== 0) globalThis.__njs_timer_clear(id);
+        if (reason && signal && signal.aborted && waiters.length === 0) {
+            abortErrorValue = reason;
+        }
         for (const waiter of waiters) {
             if (reason === undefined) waiter.resolve({ value: undefined, done: true });
             else waiter.reject(reason);
         }
         waiters = [];
     };
-    const id = globalThis.__njs_timer_start(1, ms, () => {
-        if (waiters.length) waiters.shift().resolve({ value, done: false });
-        else queue.push(value);
-    });
-    applyRef(id, options);
     const onAbort = () => finish(rejectionFor(signal));
+    const start = () => {
+        if (id !== 0 || done) return;
+        id = globalThis.__njs_timer_start(1, ms, () => {
+            if (waiters.length) waiters.shift().resolve({ value, done: false });
+            else if (pendingTicks < Number.MAX_SAFE_INTEGER) pendingTicks += 1;
+        });
+        applyRef(id, options);
+    };
     if (signal) {
         if (signal.aborted) finish(rejectionFor(signal));
         else signal.addEventListener("abort", onAbort, { once: true });
     }
     return {
         next() {
-            if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
+            if (pendingTicks > 0) {
+                pendingTicks -= 1;
+                return Promise.resolve({ value, done: false });
+            }
+            if (abortErrorValue) {
+                const error = abortErrorValue;
+                abortErrorValue = null;
+                return Promise.reject(error);
+            }
             if (done) return Promise.resolve({ value: undefined, done: true });
-            return new Promise((resolve, reject) => waiters.push({ resolve, reject }));
+            return new Promise((resolve, reject) => {
+                waiters.push({ resolve, reject });
+                start();
+            });
         },
         return() {
             finish(undefined);
@@ -266,7 +322,7 @@ function intervalPromise(ms, value, options) {
 
 timerPromises.setTimeout = (ms, value, options) =>
     timerPromise(Math.max(0, Number(ms) || 0), value, options);
-timerPromises.setImmediate = (value, options) => timerPromise(0, value, options);
+timerPromises.setImmediate = immediatePromise;
 timerPromises.setInterval = (ms, value, options) =>
     intervalPromise(Math.max(0, Number(ms) || 0), value, options);
 timerPromises.scheduler.wait = (ms, options) =>

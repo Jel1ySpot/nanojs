@@ -1,0 +1,719 @@
+//! Terminal primitives for `node:tty`.
+//!
+//! `tty.isatty` and termios/window-size operations are synchronous syscalls.
+//! Reading is registered with the `async-io` reactor so a TTY or pipe is
+//! integrated with the nanojs event loop instead of blocking it. Descriptors
+//! the reactor cannot watch, such as regular files and `/dev/null`, are read
+//! through an owned duplicate on the blocking pool. Each read task carries the
+//! stream's referenced state, so `ref`/`unref` flips liveness of that exact
+//! read without touching the descriptor. Writing uses the raw fd because
+//! `process.stdout` must not lose data if a script exits immediately after
+//! `console.log`.
+//!
+//! Caller file descriptors are borrowed, never owned: nanojs never closes fd
+//! 0/1/2 (or any other fd passed by the caller), so the host process keeps its
+//! standard streams. `setRawMode` saves the original termios once and restores
+//! it when raw mode is disabled or the stream is destroyed.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::Future;
+use std::io;
+
+use async_channel::{Receiver, Sender};
+use rquickjs::{Ctx, Exception, Function, Object, Result, TypedArray};
+
+use crate::engine::event_loop::TaskDelivery;
+
+const DEFAULT_READ: usize = 64 * 1024;
+const MAX_READ: usize = 1024 * 1024;
+
+#[derive(Clone)]
+struct Cancel {
+    tx: Sender<()>,
+    rx: Receiver<()>,
+}
+
+impl Cancel {
+    fn new() -> Self {
+        let (tx, rx) = async_channel::bounded(1);
+        Self { tx, rx }
+    }
+
+    fn close(&self) {
+        self.tx.close();
+    }
+}
+
+struct ReadSlot {
+    id: u64,
+    task_id: u64,
+    cancel: Cancel,
+}
+
+#[derive(Default)]
+struct TtyState {
+    next_read: u64,
+    reads: HashMap<i32, ReadSlot>,
+    #[cfg(unix)]
+    saved_termios: HashMap<i32, libc::termios>,
+}
+
+thread_local! {
+    static STATE: RefCell<TtyState> = RefCell::new(TtyState::default());
+}
+
+struct TtyError {
+    code: &'static str,
+    message: String,
+    syscall: &'static str,
+    errno: Option<i32>,
+}
+
+impl TtyError {
+    fn new(code: &'static str, message: impl Into<String>, syscall: &'static str) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            syscall,
+            errno: None,
+        }
+    }
+
+    fn from_io(syscall: &'static str, error: io::Error) -> Self {
+        Self {
+            code: io_code(&error),
+            message: error.to_string(),
+            syscall,
+            errno: error.raw_os_error(),
+        }
+    }
+
+    fn cancelled() -> Self {
+        Self::new("ECANCELLED", "The operation was cancelled", "read")
+    }
+
+    fn delivery(self) -> TaskDelivery {
+        TaskDelivery::reject(move |ctx| {
+            let object = Object::new(ctx.clone())?;
+            object.set("code", self.code)?;
+            object.set("message", self.message.as_str())?;
+            object.set("syscall", self.syscall)?;
+            if let Some(errno) = self.errno {
+                object.set("errno", errno)?;
+            }
+            Ok(object.into_value())
+        })
+    }
+}
+
+fn throw_tt<'js>(ctx: &Ctx<'js>, error: TtyError) -> rquickjs::Error {
+    match Exception::from_message(ctx.clone(), &error.message) {
+        Ok(exception) => {
+            let object = exception.as_object();
+            let _ = object.set("code", error.code);
+            let _ = object.set("syscall", error.syscall);
+            if let Some(errno) = error.errno {
+                let _ = object.set("errno", errno);
+            }
+            exception.throw()
+        }
+        Err(caught) => caught,
+    }
+}
+
+pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        for (_, slot) in state.reads.drain() {
+            slot.cancel.close();
+        }
+        state.next_read = 1;
+        #[cfg(unix)]
+        state.saved_termios.clear();
+    });
+
+    let tty = Object::new(ctx.clone())?;
+    tty.set("_isatty", js_is_tty)?;
+    tty.set("_getWindowSize", js_get_window_size)?;
+    tty.set("_setRawMode", js_set_raw_mode)?;
+    tty.set("_writeSync", js_write_sync)?;
+    tty.set("_read", js_read)?;
+    tty.set("_setReadRef", js_set_read_ref)?;
+    tty.set("_cancelRead", js_cancel_read)?;
+    njs.set("tty", tty)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[rquickjs::function]
+pub fn is_tty(fd: f64) -> bool {
+    let Some(fd) = fd_number(fd) else {
+        return false;
+    };
+    unsafe { libc::isatty(fd) == 1 }
+}
+
+#[cfg(not(unix))]
+#[rquickjs::function]
+pub fn is_tty(fd: f64) -> bool {
+    use std::io::IsTerminal;
+    match fd_number(fd) {
+        Some(0) => std::io::stdin().is_terminal(),
+        Some(1) => std::io::stdout().is_terminal(),
+        Some(2) => std::io::stderr().is_terminal(),
+        _ => false,
+    }
+}
+
+#[cfg(unix)]
+#[rquickjs::function]
+pub fn get_window_size<'js>(ctx: Ctx<'js>, fd: f64) -> Result<Object<'js>> {
+    let fd = require_fd(&ctx, fd)?;
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut size) };
+    if result != 0 {
+        return Err(throw_tt(
+            &ctx,
+            TtyError::from_io("ioctl", io::Error::last_os_error()),
+        ));
+    }
+    let object = Object::new(ctx.clone())?;
+    object.set("columns", size.ws_col)?;
+    object.set("rows", size.ws_row)?;
+    Ok(object)
+}
+
+#[cfg(not(unix))]
+#[rquickjs::function]
+pub fn get_window_size<'js>(ctx: Ctx<'js>, _fd: f64) -> Result<Object<'js>> {
+    Err(throw_tt(
+        &ctx,
+        TtyError::new(
+            "ENOTSUP",
+            "tty window size is not implemented on this platform",
+            "ioctl",
+        ),
+    ))
+}
+
+#[cfg(unix)]
+#[rquickjs::function]
+pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
+    let fd = require_fd(&ctx, fd)?;
+    if unsafe { libc::isatty(fd) } != 1 {
+        return Err(throw_tt(
+            &ctx,
+            TtyError::new(
+                "ERR_TTY_INVALID_FD",
+                "setRawMode EIO: Cannot set raw mode on a non-TTY",
+                "setRawMode",
+            ),
+        ));
+    }
+    let mut current: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(fd, &mut current) } != 0 {
+        return Err(throw_tt(
+            &ctx,
+            TtyError::from_io("tcgetattr", io::Error::last_os_error()),
+        ));
+    }
+    if enabled {
+        let original = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            *state.saved_termios.entry(fd).or_insert(current)
+        });
+        let mut raw = original;
+        unsafe { libc::cfmakeraw(&mut raw) };
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } != 0 {
+            return Err(throw_tt(
+                &ctx,
+                TtyError::from_io("tcsetattr", io::Error::last_os_error()),
+            ));
+        }
+    } else {
+        let original = STATE.with(|state| state.borrow_mut().saved_termios.remove(&fd));
+        if let Some(original) = original {
+            if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &original) } != 0 {
+                return Err(throw_tt(
+                    &ctx,
+                    TtyError::from_io("tcsetattr", io::Error::last_os_error()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+#[rquickjs::function]
+pub fn set_raw_mode<'js>(ctx: Ctx<'js>, _fd: f64, _enabled: bool) -> Result<()> {
+    Err(throw_tt(
+        &ctx,
+        TtyError::new(
+            "ENOTSUP",
+            "raw mode is not implemented on this platform",
+            "setRawMode",
+        ),
+    ))
+}
+
+#[cfg(unix)]
+#[rquickjs::function]
+pub fn write_sync<'js>(ctx: Ctx<'js>, fd: f64, data: TypedArray<'js, u8>) -> Result<f64> {
+    let fd = require_fd(&ctx, fd)?;
+    let bytes = super::copy_typed_bytes(&data);
+    let mut written = 0usize;
+    while written < bytes.len() {
+        let result = unsafe {
+            libc::write(
+                fd,
+                bytes[written..].as_ptr() as *const libc::c_void,
+                (bytes.len() - written) as libc::size_t,
+            )
+        };
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(throw_tt(&ctx, TtyError::from_io("write", error)));
+        }
+        if result == 0 {
+            break;
+        }
+        written += result as usize;
+    }
+    Ok(written as f64)
+}
+
+#[cfg(not(unix))]
+#[rquickjs::function]
+pub fn write_sync<'js>(ctx: Ctx<'js>, fd: f64, data: TypedArray<'js, u8>) -> Result<f64> {
+    use std::io::Write;
+    let fd = require_fd(&ctx, fd)?;
+    let bytes = super::copy_typed_bytes(&data);
+    let mut handle: Box<dyn Write> = match fd {
+        1 => Box::new(io::stdout()),
+        2 => Box::new(io::stderr()),
+        _ => {
+            return Err(throw_tt(
+                &ctx,
+                TtyError::new(
+                    "ENOTSUP",
+                    "writing to a non-stdio descriptor is not implemented on this platform",
+                    "write",
+                ),
+            ))
+        }
+    };
+    handle
+        .write_all(&bytes)
+        .map_err(|error| throw_tt(&ctx, TtyError::from_io("write", error)))?;
+    Ok(bytes.len() as f64)
+}
+
+#[rquickjs::function]
+pub fn read<'js>(
+    ctx: Ctx<'js>,
+    fd: f64,
+    max_bytes: f64,
+    refed: bool,
+    resolve: Function<'js>,
+    reject: Function<'js>,
+) -> Result<f64> {
+    let fd = require_fd(&ctx, fd)?;
+    let limit = normalize_limit(max_bytes);
+    let cancel = Cancel::new();
+    let read_id = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if let Some(previous) = state.reads.remove(&fd) {
+            previous.cancel.close();
+        }
+        let id = state.next_read.max(1);
+        state.next_read = id.wrapping_add(1).max(1);
+        id
+    });
+
+    let future = {
+        let cancel = cancel.clone();
+        async move {
+            let result = read_fd(fd, limit, &cancel).await;
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let remove = state
+                    .reads
+                    .get(&fd)
+                    .map(|slot| slot.id == read_id)
+                    .unwrap_or(false);
+                if remove {
+                    state.reads.remove(&fd);
+                }
+            });
+            match result {
+                Ok(None) => TaskDelivery::resolve(|ctx| Ok(rquickjs::Value::new_null(ctx.clone()))),
+                Ok(Some(bytes)) => TaskDelivery::resolve(move |ctx| {
+                    let data = TypedArray::new(ctx.clone(), bytes)?;
+                    Ok(data.into_value())
+                }),
+                Err(error) => error.delivery(),
+            }
+        }
+    };
+    let task_id = schedule(&ctx, resolve, reject, future, refed)?;
+    STATE.with(|state| {
+        state.borrow_mut().reads.insert(
+            fd,
+            ReadSlot {
+                id: read_id,
+                task_id,
+                cancel,
+            },
+        );
+    });
+    Ok(read_id as f64)
+}
+
+/// Flip event-loop liveness for the exact read generation that started on
+/// `fd`. A stale generation belongs to a replaced or completed read and is
+/// ignored so another stream's pending read is never affected.
+#[rquickjs::function]
+pub fn set_read_ref(ctx: Ctx<'_>, fd: f64, read_id: f64, refed: bool) -> bool {
+    let Some(fd) = fd_number(fd) else {
+        return false;
+    };
+    if !read_id.is_finite() || read_id < 1.0 || read_id.fract() != 0.0 {
+        return false;
+    }
+    let read_id = read_id as u64;
+    let Ok(shared) = super::shared(&ctx) else {
+        return false;
+    };
+    let task_id = STATE.with(|state| {
+        state
+            .borrow()
+            .reads
+            .get(&fd)
+            .filter(|slot| slot.id == read_id)
+            .map(|slot| slot.task_id)
+    });
+    let Some(task_id) = task_id else {
+        return false;
+    };
+    let mut event_loop = shared.event_loop.borrow_mut();
+    if !event_loop.has_task(task_id) {
+        return false;
+    }
+    event_loop.set_task_ref(task_id, refed);
+    true
+}
+
+#[rquickjs::function]
+pub fn cancel_read(fd: f64) {
+    let Some(fd) = fd_number(fd) else { return };
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if let Some(slot) = state.reads.remove(&fd) {
+            slot.cancel.close();
+        }
+    });
+}
+
+fn schedule<'js, F>(
+    ctx: &Ctx<'js>,
+    resolve: Function<'js>,
+    reject: Function<'js>,
+    future: F,
+    refed: bool,
+) -> Result<u64>
+where
+    F: Future<Output = TaskDelivery> + 'static,
+{
+    let shared = super::shared(ctx)?;
+    let task_id = shared
+        .event_loop
+        .borrow_mut()
+        .spawn_task_with_ref(ctx, resolve, reject, future, refed)?;
+    Ok(task_id)
+}
+
+#[cfg(unix)]
+async fn read_fd(
+    fd: i32,
+    limit: usize,
+    cancel: &Cancel,
+) -> std::result::Result<Option<Vec<u8>>, TtyError> {
+    use std::os::fd::BorrowedFd;
+
+    // Set O_NONBLOCK explicitly instead of letting `Async::new` do it so a
+    // failed registration can restore the caller's flags before falling back.
+    let original_flags = status_flags(fd).map_err(|error| TtyError::from_io("read", error))?;
+    let was_nonblocking = original_flags & libc::O_NONBLOCK != 0;
+    if !was_nonblocking {
+        set_status_flags(fd, original_flags | libc::O_NONBLOCK)
+            .map_err(|error| TtyError::from_io("read", error))?;
+    }
+
+    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+    let source = match async_io::Async::new_nonblocking(borrowed) {
+        Ok(source) => source,
+        Err(error) => {
+            if !was_nonblocking {
+                set_status_flags(fd, original_flags)
+                    .map_err(|restore| TtyError::from_io("read", restore))?;
+            }
+            if !is_nonpollable_error(&error) {
+                return Err(TtyError::from_io("read", error));
+            }
+            // Regular files and nonpollable devices such as /dev/null cannot be
+            // registered with the reactor. Read a private duplicate on the
+            // blocking pool so the host keeps fd 0 (including its close/flags)
+            // and cancellation still returns through the existing slot.
+            return read_nonpollable(fd, limit, cancel).await;
+        }
+    };
+
+    let mut buffer = vec![0u8; limit];
+    loop {
+        let ready = Box::pin(source.readable());
+        let closed = Box::pin(cancel.rx.recv());
+        match futures_util::future::select(ready, closed).await {
+            futures_util::future::Either::Right((_, _)) => return Err(TtyError::cancelled()),
+            futures_util::future::Either::Left((Err(error), _)) => {
+                // kqueue reports an unsupported read filter when the interest
+                // is first registered, so the fallback decision can surface
+                // here rather than during `Async::new_nonblocking`.
+                if !is_nonpollable_error(&error) {
+                    return Err(TtyError::from_io("read", error));
+                }
+                if !was_nonblocking {
+                    set_status_flags(fd, original_flags)
+                        .map_err(|restore| TtyError::from_io("read", restore))?;
+                }
+                return read_nonpollable(fd, limit, cancel).await;
+            }
+            futures_util::future::Either::Left((Ok(_guard), _)) => {
+                match read_once(fd, &mut buffer) {
+                    Ok(0) => return Ok(None),
+                    Ok(read) => {
+                        buffer.truncate(read);
+                        return Ok(Some(buffer));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                    Err(error) => return Err(TtyError::from_io("read", error)),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn read_nonpollable(
+    fd: i32,
+    limit: usize,
+    cancel: &Cancel,
+) -> std::result::Result<Option<Vec<u8>>, TtyError> {
+    use std::os::fd::AsRawFd;
+
+    let duplicate = duplicate_fd(fd).map_err(|error| TtyError::from_io("read", error))?;
+    let read = blocking::unblock(move || {
+        let mut buffer = vec![0u8; limit];
+        loop {
+            match read_once(duplicate.as_raw_fd(), &mut buffer) {
+                Ok(0) => return Ok(None),
+                Ok(read) => {
+                    buffer.truncate(read);
+                    return Ok(Some(buffer));
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(TtyError::from_io("read", error)),
+            }
+        }
+    });
+    let ready = Box::pin(read);
+    let closed = Box::pin(cancel.rx.recv());
+    match futures_util::future::select(ready, closed).await {
+        futures_util::future::Either::Right((_, _)) => Err(TtyError::cancelled()),
+        futures_util::future::Either::Left((result, _)) => result,
+    }
+}
+
+/// One raw `read(2)` with no retry policy; callers decide how to handle errors.
+#[cfg(unix)]
+fn read_once(fd: i32, buffer: &mut [u8]) -> io::Result<usize> {
+    let result = unsafe {
+        libc::read(
+            fd,
+            buffer.as_mut_ptr() as *mut libc::c_void,
+            buffer.len() as libc::size_t,
+        )
+    };
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(result as usize)
+    }
+}
+
+#[cfg(unix)]
+fn status_flags(fd: i32) -> io::Result<i32> {
+    loop {
+        let result = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if result >= 0 {
+            return Ok(result);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(error);
+    }
+}
+
+#[cfg(unix)]
+fn set_status_flags(fd: i32, flags: i32) -> io::Result<()> {
+    loop {
+        let result = unsafe { libc::fcntl(fd, libc::F_SETFL, flags) };
+        if result >= 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(error);
+    }
+}
+
+/// Duplicates a borrowed descriptor for use on a worker thread. The duplicate
+/// is owned and closed by the closure; nanojs never closes the original fd.
+#[cfg(unix)]
+fn duplicate_fd(fd: i32) -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+
+    loop {
+        let result = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+        if result >= 0 {
+            return Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(result) });
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(error);
+    }
+}
+
+/// Registration failures that mean the descriptor is valid but cannot be
+/// watched by the platform poller. Other failures are real errors and are
+/// propagated instead of silently falling back to a blocking read.
+#[cfg(unix)]
+fn is_nonpollable_error(error: &io::Error) -> bool {
+    let Some(errno) = error.raw_os_error() else {
+        return false;
+    };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // epoll_ctl(EPOLL_CTL_ADD) rejects regular files, /dev/null, and other
+        // descriptors without poll support with EPERM.
+        errno == libc::EPERM
+    }
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+    ))]
+    {
+        // kqueue reports unsupported vnode/descriptor registrations as EINVAL
+        // and some kernels as ENOTSUP.
+        errno == libc::EINVAL || errno == libc::ENOTSUP
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+    )))]
+    {
+        let _ = errno;
+        false
+    }
+}
+
+#[cfg(not(unix))]
+async fn read_fd(
+    _fd: i32,
+    _limit: usize,
+    _cancel: &Cancel,
+) -> std::result::Result<Option<Vec<u8>>, TtyError> {
+    Err(TtyError::new(
+        "ENOTSUP",
+        "reading from a descriptor is not implemented on this platform",
+        "read",
+    ))
+}
+
+fn normalize_limit(value: f64) -> usize {
+    if !value.is_finite() || value <= 0.0 {
+        DEFAULT_READ
+    } else {
+        (value as usize).clamp(1, MAX_READ)
+    }
+}
+
+fn fd_number(value: f64) -> Option<i32> {
+    if value.is_finite() && value >= 0.0 && value <= i32::MAX as f64 && value.fract() == 0.0 {
+        Some(value as i32)
+    } else {
+        None
+    }
+}
+
+fn require_fd(ctx: &Ctx<'_>, value: f64) -> Result<i32> {
+    fd_number(value).ok_or_else(|| {
+        throw_tt(
+            ctx,
+            TtyError::new(
+                "ERR_INVALID_ARG_TYPE",
+                "The file descriptor must be a non-negative integer",
+                "tty",
+            ),
+        )
+    })
+}
+
+fn io_code(error: &io::Error) -> &'static str {
+    use io::ErrorKind::*;
+    match error.kind() {
+        PermissionDenied => "EACCES",
+        NotFound => "ENOENT",
+        BrokenPipe => "EPIPE",
+        ConnectionReset => "ECONNRESET",
+        TimedOut => "ETIMEDOUT",
+        WouldBlock => "EAGAIN",
+        Interrupted => "EINTR",
+        InvalidInput | InvalidData => "EINVAL",
+        _ => {
+            #[cfg(unix)]
+            {
+                match error.raw_os_error() {
+                    Some(libc::EBADF) => "EBADF",
+                    Some(libc::ENOTTY) => "ENOTTY",
+                    Some(libc::EIO) => "EIO",
+                    Some(libc::ENOSPC) => "ENOSPC",
+                    _ => "EIO",
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                "EIO"
+            }
+        }
+    }
+}

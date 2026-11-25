@@ -1,0 +1,250 @@
+//! ESM resolver and loader.
+//!
+//! Module identifiers are absolute filesystem paths (or explicit built-in
+//! pseudo-URLs). The resolver normalizes every relative/absolute specifier so
+//! nested imports, dynamic imports, and cached modules all agree on one stable
+//! identity. There is no npm/node_modules lookup and no Node subprocess.
+
+use std::path::{Component, Path, PathBuf};
+
+use rquickjs::loader::{ImportAttributes, Loader, Resolver};
+use rquickjs::{Ctx, Error, Module, Result};
+
+use crate::builtins::Resolution;
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NanoResolver;
+
+impl Resolver for NanoResolver {
+    fn resolve<'js>(
+        &mut self,
+        _ctx: &Ctx<'js>,
+        base: &str,
+        name: &str,
+        _attributes: Option<ImportAttributes<'js>>,
+    ) -> Result<String> {
+        match crate::builtins::resolve(name) {
+            Resolution::Enabled(canonical) => {
+                return Ok(format!("njs:builtin:{canonical}"));
+            }
+            Resolution::Unsupported(message) => {
+                return Err(Error::new_resolving_message(
+                    base,
+                    name,
+                    format!("{message}: '{name}'"),
+                ));
+            }
+            Resolution::NotBuiltin => {}
+        }
+
+        if name == "nanojs:runtime-info" {
+            return Ok(name.to_string());
+        }
+        if name.starts_with("file://") {
+            return Err(Error::new_resolving_message(
+                base,
+                name,
+                "file:// module specifiers are not supported; use a filesystem path".to_string(),
+            ));
+        }
+        if has_url_scheme(name) {
+            return Err(Error::new_resolving_message(
+                base,
+                name,
+                "unsupported non-file module specifier".to_string(),
+            ));
+        }
+
+        let is_relative = name.starts_with("./") || name.starts_with("../");
+        let is_absolute = Path::new(name).is_absolute();
+        if !is_relative && !is_absolute {
+            return Err(Error::new_resolving_message(
+                base,
+                name,
+                "bare specifier is not a supported built-in and npm resolution is not provided"
+                    .to_string(),
+            ));
+        }
+
+        let base_path = if base.starts_with("njs:") || base.starts_with("nanojs:") {
+            return Err(Error::new_resolving_message(
+                base,
+                name,
+                "relative imports from a built-in module are not supported".to_string(),
+            ));
+        } else {
+            PathBuf::from(base)
+        };
+
+        let joined = if is_absolute {
+            PathBuf::from(name)
+        } else {
+            let parent = base_path.parent().unwrap_or_else(|| Path::new("/"));
+            parent.join(name)
+        };
+        let joined = normalize_lexical(&joined);
+
+        match resolve_file(&joined) {
+            Some(path) => Ok(path.to_string_lossy().into_owned()),
+            None => Err(Error::new_resolving_message(
+                base,
+                name,
+                format!("module not found: {}", joined.display()),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NanoLoader;
+
+impl Loader for NanoLoader {
+    fn load<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        name: &str,
+        _attributes: Option<ImportAttributes<'js>>,
+    ) -> Result<Module<'js, rquickjs::module::Declared>> {
+        if let Some(canonical) = name.strip_prefix("njs:builtin:") {
+            let source = crate::builtins::module_source(canonical).ok_or_else(|| {
+                Error::new_loading_message(
+                    name,
+                    format!("built-in module '{canonical}' is not available in this build"),
+                )
+            })?;
+            return Module::declare(ctx.clone(), name.to_string(), source);
+        }
+
+        if name == "nanojs:runtime-info" {
+            return Module::declare_def::<crate::info::js_runtime_info, _>(
+                ctx.clone(),
+                name.to_string(),
+            );
+        }
+
+        let path = Path::new(name);
+        let bytes = std::fs::read(path).map_err(|error| {
+            Error::new_loading_message(name, format!("{}: {error}", path.display()))
+        })?;
+        let text = String::from_utf8(bytes).map_err(|error| {
+            Error::new_loading_message(name, format!("module source is not UTF-8: {error}"))
+        })?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+
+        if path.extension().and_then(|ext| ext.to_str()) == Some("cjs") {
+            let source = format!(
+                "const __njs_cjs = globalThis.__njs_load_cjs_entry({});\nexport default __njs_cjs;\n",
+                js_string(name)
+            );
+            return declare_file_module(ctx, name, source);
+        }
+
+        declare_file_module(ctx, name, text.to_string())
+    }
+}
+
+fn declare_file_module<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    source: String,
+) -> Result<Module<'js, rquickjs::module::Declared>> {
+    let module = Module::declare(ctx.clone(), name.to_string(), source)?;
+    #[cfg(feature = "node")]
+    {
+        let url = crate::node_url::from_file_path(Path::new(name))
+            .map_err(|error| Error::new_loading_message(name, error.message().to_string()))?;
+        module.meta()?.set("url", url)?;
+    }
+    Ok(module)
+}
+
+#[cfg(feature = "node")]
+pub(crate) fn evaluate_file_module<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    source: String,
+) -> Result<rquickjs::Promise<'js>> {
+    let module = declare_file_module(ctx, name, source)?;
+    let (_, promise) = module.eval()?;
+    Ok(promise)
+}
+
+fn has_url_scheme(name: &str) -> bool {
+    let Some((scheme, _)) = name.split_once(':') else {
+        return false;
+    };
+    !scheme.is_empty()
+        && scheme
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+}
+
+fn resolve_file(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(canonical(path));
+    }
+    if path.is_dir() {
+        for index in ["index.mjs", "index.js", "index.cjs"] {
+            let candidate = path.join(index);
+            if candidate.is_file() {
+                return Some(canonical(&candidate));
+            }
+        }
+        return None;
+    }
+
+    if path.extension().is_none() {
+        for ext in ["mjs", "js", "cjs"] {
+            let candidate = path.with_extension(ext);
+            if candidate.is_file() {
+                return Some(canonical(&candidate));
+            }
+        }
+    }
+    None
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn js_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if ch.is_control() => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", ch as u32);
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}

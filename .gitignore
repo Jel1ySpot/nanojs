@@ -1,0 +1,20 @@
+# Local environment (secrets and machine-specific overrides)
+/.env
+/.env.*
+!/.env.example
+/.direnv/
+
+# Nix build results
+/result
+/result-*
+
+# Rust build output
+/target/
+
+# JavaScript tooling
+/node_modules/
+
+# Local logs and editor/OS artifacts
+*.log
+.DS_Store
+*.swp

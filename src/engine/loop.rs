@@ -1,0 +1,931 @@
+//! The nanojs event loop.
+//!
+//! Phase order per iteration is deliberately fixed:
+//!
+//! 1. Drain the QuickJS FIFO job queue (Promise reactions and
+//!    `queueMicrotask` share it).
+//! 2. Resolve every I/O/completion notification that is immediately ready.
+//! 3. Fire timers whose deadline has elapsed, ordered by `(deadline, id)`.
+//! 4. Drain jobs again after every JS callback.
+//! 5. Wait for one I/O completion or the nearest timer with
+//!    `async_io::block_on`.
+//!
+//! There are no check/close handler queues because nanojs does not expose
+//! handles with those semantics. Exit is automatic when no timers, I/O tasks,
+//! or runnable jobs remain. A bare pending Promise does not keep the loop alive.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use futures_lite::future::poll_once;
+use futures_util::future::{select, Either};
+use futures_util::stream::FuturesUnordered;
+use futures_util::StreamExt;
+use rquickjs::promise::PromiseState;
+use rquickjs::{Ctx, Function, Persistent, Promise, Value};
+
+use super::{caught, format_thrown, js_error, EngineError, Shared};
+
+/// A builder that converts an owned task payload into a JavaScript value on
+/// the JS-owning thread. It never captures a `Ctx` or any other JS value.
+pub type JsValueBuilder = Box<dyn for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<Value<'js>>>;
+
+/// How a completed I/O task settles its JS promise.
+#[allow(dead_code)]
+pub enum TaskDelivery {
+    Resolve(JsValueBuilder),
+    Reject(JsValueBuilder),
+}
+
+#[allow(dead_code)]
+impl TaskDelivery {
+    pub fn resolve<F>(build: F) -> Self
+    where
+        F: for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<Value<'js>> + 'static,
+    {
+        Self::Resolve(Box::new(build))
+    }
+
+    pub fn reject<F>(build: F) -> Self
+    where
+        F: for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<Value<'js>> + 'static,
+    {
+        Self::Reject(Box::new(build))
+    }
+}
+
+type TaskFuture = Pin<Box<dyn Future<Output = (u64, TaskDelivery)> + 'static>>;
+type JsCallback = Persistent<Function<'static>>;
+
+struct TimerRecord {
+    deadline: Instant,
+    delay: Duration,
+    interval: Option<Duration>,
+    callback: JsCallback,
+    generation: u64,
+    scheduled: bool,
+    // `false` timers still fire while other work keeps the loop alive, but
+    // they do not keep the process alive by themselves.
+    refed: bool,
+}
+
+pub struct DueTimer {
+    pub id: u64,
+    pub callback: JsCallback,
+    pub interval: Option<Duration>,
+}
+
+/// Snapshot of the event loop clock used by `perf_hooks`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LoopStats {
+    pub started: bool,
+    pub exited: bool,
+    pub elapsed_ms: f64,
+    pub idle_ms: f64,
+    pub exit_offset_ms: f64,
+    pub loop_count: u64,
+    pub events: u64,
+    pub events_waiting: u64,
+}
+
+struct EldState {
+    enabled: bool,
+    sample_per_iteration: bool,
+    resolution: Duration,
+    last_sample: Option<Instant>,
+    samples: Vec<f64>,
+}
+
+impl Default for EldState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            sample_per_iteration: false,
+            resolution: Duration::from_millis(10),
+            last_sample: None,
+            samples: Vec::new(),
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub struct EventLoop {
+    timers: BTreeMap<u64, TimerRecord>,
+    timer_heap: BinaryHeap<Reverse<(Instant, u64, u64)>>,
+    // `setImmediate` lives in the check phase: always ready, ordered by id,
+    // and never conflated with a zero-delay timeout.
+    immediates: BTreeMap<u64, TimerRecord>,
+    next_timer_id: u64,
+    tasks: FuturesUnordered<TaskFuture>,
+    task_callbacks: HashMap<u64, (JsCallback, JsCallback)>,
+    // `false` tasks keep running while the loop is alive for other work, but
+    // they do not keep it alive by themselves. `net` uses this for unref'd
+    // handles.
+    task_refs: HashMap<u64, bool>,
+    next_task_id: u64,
+    // Real loop instrumentation for `perf_hooks.eventLoopUtilization()`,
+    // `performance.nodeTiming`, and `monitorEventLoopDelay()`.
+    loop_start: Option<Instant>,
+    loop_idle: Duration,
+    loop_exit: Option<Duration>,
+    loop_count: u64,
+    events_processed: u64,
+    eld: EldState,
+}
+
+impl Default for EventLoop {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[allow(dead_code)]
+impl EventLoop {
+    pub fn new() -> Self {
+        Self {
+            timers: BTreeMap::new(),
+            timer_heap: BinaryHeap::new(),
+            immediates: BTreeMap::new(),
+            next_timer_id: 1,
+            tasks: FuturesUnordered::new(),
+            task_callbacks: HashMap::new(),
+            task_refs: HashMap::new(),
+            next_task_id: 1,
+            loop_start: None,
+            loop_idle: Duration::ZERO,
+            loop_exit: None,
+            loop_count: 0,
+            events_processed: 0,
+            eld: EldState::default(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.timers.clear();
+        self.timer_heap.clear();
+        self.immediates.clear();
+        self.task_callbacks.clear();
+        self.task_refs.clear();
+        self.tasks = FuturesUnordered::new();
+        self.loop_start = None;
+        self.loop_idle = Duration::ZERO;
+        self.loop_exit = None;
+        self.loop_count = 0;
+        self.events_processed = 0;
+        self.eld = EldState::default();
+    }
+
+    /// Mark the beginning of the event-loop lifetime. Called once by
+    /// `event_loop::run` before the first iteration.
+    pub fn begin_run(&mut self) {
+        self.loop_start = Some(Instant::now());
+        self.loop_idle = Duration::ZERO;
+        self.loop_exit = None;
+        self.loop_count = 0;
+        self.events_processed = 0;
+    }
+
+    /// Freeze the loop timestamps when the driver returns.
+    pub fn finish_run(&mut self) {
+        if let (Some(start), None) = (self.loop_start, self.loop_exit) {
+            self.loop_exit = Some(start.elapsed());
+        }
+    }
+
+    /// Add time spent blocked waiting for I/O or a timer.
+    pub fn add_idle(&mut self, idle: Duration) {
+        self.loop_idle += idle;
+    }
+
+    pub fn loop_stats(&self) -> LoopStats {
+        let Some(start) = self.loop_start else {
+            return LoopStats::default();
+        };
+        let exit = self.loop_exit;
+        let elapsed = exit.unwrap_or_else(|| start.elapsed());
+        LoopStats {
+            started: true,
+            exited: exit.is_some(),
+            elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+            idle_ms: self.loop_idle.as_secs_f64() * 1000.0,
+            exit_offset_ms: exit
+                .map(|value| value.as_secs_f64() * 1000.0)
+                .unwrap_or(-1.0),
+            loop_count: self.loop_count,
+            events: self.events_processed,
+            events_waiting: self.tasks.len() as u64,
+        }
+    }
+
+    pub fn start_eld(&mut self, resolution_ms: f64, sample_per_iteration: bool) {
+        self.eld.enabled = true;
+        self.eld.sample_per_iteration = sample_per_iteration;
+        self.eld.resolution = Duration::from_secs_f64((resolution_ms.max(1.0)) / 1000.0);
+        self.eld.last_sample = Some(Instant::now());
+    }
+
+    pub fn stop_eld(&mut self) {
+        self.eld.enabled = false;
+        self.eld.last_sample = None;
+    }
+
+    pub fn take_eld_samples(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.eld.samples)
+    }
+
+    /// Sample the interval between event-loop turns, matching Node's
+    /// `monitorEventLoopDelay`: a sample is the elapsed wall time since the
+    /// previous sample (nanoseconds), gated by the resolution unless
+    /// `samplePerIteration` was requested.
+    pub fn maybe_record_eld(&mut self, now: Instant) {
+        if !self.eld.enabled {
+            return;
+        }
+        let last = self.eld.last_sample.unwrap_or(now);
+        let elapsed = now.saturating_duration_since(last);
+        if self.eld.sample_per_iteration || elapsed >= self.eld.resolution {
+            let nanos = elapsed.as_secs_f64() * 1_000_000_000.0;
+            self.eld.samples.push(nanos.max(1.0));
+            self.eld.last_sample = Some(now);
+        }
+    }
+
+    pub fn set_timer<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        kind: i32,
+        delay_ms: f64,
+        callback: Function<'js>,
+    ) -> rquickjs::Result<u64> {
+        let interval = match kind {
+            0 => None,
+            1 => Some(Duration::from_millis(normalize_delay(delay_ms))),
+            2 => None,
+            _ => return Err(rquickjs::Exception::throw_type(ctx, "invalid timer kind")),
+        };
+        let delay = interval.unwrap_or_else(|| Duration::from_millis(normalize_delay(delay_ms)));
+        let id = self.next_timer_id;
+        self.next_timer_id = self.next_timer_id.wrapping_add(1).max(1);
+        let deadline = Instant::now() + delay;
+        let callback = Persistent::save(ctx, callback);
+        let record = TimerRecord {
+            deadline,
+            delay,
+            interval,
+            callback,
+            generation: 0,
+            scheduled: true,
+            refed: true,
+        };
+        if kind == 2 {
+            self.immediates.insert(id, record);
+        } else {
+            self.timer_heap.push(Reverse((deadline, id, 0)));
+            self.timers.insert(id, record);
+        }
+        Ok(id)
+    }
+
+    pub fn clear_timer(&mut self, id: u64) {
+        self.timers.remove(&id);
+        self.immediates.remove(&id);
+    }
+
+    /// Flip a timer's event-loop liveness. Node's `unref()` keeps the timer
+    /// dispatchable while other work is alive but lets the process exit when
+    /// nothing else holds it.
+    pub fn set_timer_ref(&mut self, id: u64, refed: bool) -> bool {
+        let record = self
+            .timers
+            .get_mut(&id)
+            .or_else(|| self.immediates.get_mut(&id));
+        match record {
+            Some(record) => {
+                record.refed = refed;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn timer_has_ref(&self, id: u64) -> bool {
+        self.timers
+            .get(&id)
+            .or_else(|| self.immediates.get(&id))
+            .map(|record| record.refed)
+            .unwrap_or(false)
+    }
+
+    /// Restart a timeout or interval from now. Returns `false` for a handle
+    /// that already fired or was cleared.
+    pub fn refresh_timer(&mut self, id: u64) -> bool {
+        let Some(record) = self.timers.get_mut(&id) else {
+            return false;
+        };
+        record.deadline = Instant::now() + record.delay;
+        record.generation = record.generation.wrapping_add(1);
+        record.scheduled = true;
+        let key = (record.deadline, id, record.generation);
+        self.timer_heap.push(Reverse(key));
+        true
+    }
+
+    pub fn spawn_task<'js, F>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        resolve: Function<'js>,
+        reject: Function<'js>,
+        future: F,
+    ) -> rquickjs::Result<u64>
+    where
+        F: Future<Output = TaskDelivery> + 'static,
+    {
+        self.spawn_task_with_ref(ctx, resolve, reject, future, true)
+    }
+
+    /// Spawn a task with explicit event-loop liveness. A `false` task is
+    /// polled whenever the loop is alive, but does not by itself keep the
+    /// process running. `set_task_ref` can flip a pending task later.
+    pub fn spawn_task_with_ref<'js, F>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        resolve: Function<'js>,
+        reject: Function<'js>,
+        future: F,
+        refed: bool,
+    ) -> rquickjs::Result<u64>
+    where
+        F: Future<Output = TaskDelivery> + 'static,
+    {
+        let id = self.next_task_id;
+        self.next_task_id = self.next_task_id.wrapping_add(1).max(1);
+        self.task_callbacks.insert(
+            id,
+            (
+                Persistent::save(ctx, resolve),
+                Persistent::save(ctx, reject),
+            ),
+        );
+        self.task_refs.insert(id, refed);
+        self.tasks.push(Box::pin(async move { (id, future.await) }));
+        Ok(id)
+    }
+
+    pub fn set_task_ref(&mut self, id: u64, refed: bool) {
+        if let Some(value) = self.task_refs.get_mut(&id) {
+            *value = refed;
+        }
+    }
+
+    pub fn has_task(&self, id: u64) -> bool {
+        self.task_callbacks.contains_key(&id)
+    }
+
+    fn has_ref_task(&self) -> bool {
+        self.task_refs.values().any(|refed| *refed)
+    }
+
+    fn timer_is_live(&self, key: &(Instant, u64, u64)) -> bool {
+        self.timers
+            .get(&key.1)
+            .map(|record| record.scheduled && record.generation == key.2)
+            .unwrap_or(false)
+    }
+
+    fn has_ref_timer(&self) -> bool {
+        self.timers
+            .values()
+            .any(|record| record.refed && record.scheduled)
+            || self
+                .immediates
+                .values()
+                .any(|record| record.refed && record.scheduled)
+    }
+
+    pub fn next_deadline(&mut self) -> Option<Instant> {
+        loop {
+            let key = self.timer_heap.peek()?.0;
+            if self.timer_is_live(&key) {
+                return Some(key.0);
+            }
+            self.timer_heap.pop();
+        }
+    }
+
+    /// Remove and return the next due timer at or before `now`.
+    ///
+    /// The cutoff is fixed by the caller for one timer round, so callbacks
+    /// added during the round cannot extend it. Liveness is rechecked after
+    /// popping: a timer cleared by an earlier callback in the same round is
+    /// skipped instead of dispatched from a stale batch.
+    pub fn take_next_due(&mut self, now: Instant) -> Option<DueTimer> {
+        loop {
+            let key = match self.timer_heap.peek() {
+                Some(Reverse(key)) if key.0 <= now => *key,
+                _ => return None,
+            };
+            self.timer_heap.pop();
+            if !self.timer_is_live(&key) {
+                continue;
+            }
+            let Some(record) = self.timers.get_mut(&key.1) else {
+                continue;
+            };
+            if record.interval.is_none() {
+                // Keep the fired timeout record alive so `refresh()` can
+                // reactivate the same handle without allocating a new one.
+                record.scheduled = false;
+                record.generation = record.generation.wrapping_add(1);
+                return Some(DueTimer {
+                    id: key.1,
+                    callback: record.callback.clone(),
+                    interval: None,
+                });
+            }
+            record.scheduled = false;
+            record.generation = record.generation.wrapping_add(1);
+            let callback = record.callback.clone();
+            let interval = record.interval;
+            return Some(DueTimer {
+                id: key.1,
+                callback,
+                interval,
+            });
+        }
+    }
+
+    /// Remove one ready immediate in creation order. Immediates are one-shot:
+    /// the record is retained so a later `refresh()` cannot resurrect it (Node
+    /// removed `Immediate.refresh()`), while `clearImmediate` still works.
+    pub fn has_immediate(&self) -> bool {
+        !self.immediates.is_empty()
+    }
+
+    pub fn take_next_immediate(&mut self) -> Option<DueTimer> {
+        let id = *self.immediates.keys().next()?;
+        let mut record = self.immediates.remove(&id)?;
+        if !record.scheduled {
+            return None;
+        }
+        record.scheduled = false;
+        return Some(DueTimer {
+            id,
+            callback: record.callback,
+            interval: None,
+        });
+    }
+
+    pub fn reschedule_interval(&mut self, id: u64, interval: Duration) {
+        let Some(record) = self.timers.get_mut(&id) else {
+            return;
+        };
+        if record.scheduled {
+            return;
+        }
+        record.deadline = Instant::now() + interval;
+        record.generation = record.generation.wrapping_add(1);
+        record.scheduled = true;
+        let key = (record.deadline, id, record.generation);
+        self.timer_heap.push(Reverse(key));
+    }
+
+    pub async fn poll_ready(&mut self) -> Option<(u64, TaskDelivery)> {
+        poll_once(self.tasks.next()).await.flatten()
+    }
+
+    fn take_task_callbacks(&mut self, id: u64) -> Option<(JsCallback, JsCallback)> {
+        self.task_refs.remove(&id);
+        self.task_callbacks.remove(&id)
+    }
+
+    fn has_work(&mut self) -> bool {
+        self.has_ref_task() || self.has_ref_timer()
+    }
+
+    /// True when pending tasks exist only to observe handles the user has
+    /// unreferenced. They are still polled while other work keeps the loop
+    /// alive, but they must not delay exit on their own.
+    fn only_unref_tasks(&mut self) -> bool {
+        !self.tasks.is_empty() && !self.has_ref_task() && self.next_deadline().is_none()
+    }
+}
+
+enum WaitEvent {
+    Task(u64, TaskDelivery),
+    Timer,
+    Idle,
+}
+
+async fn wait_for_event(shared: &Rc<Shared>) -> WaitEvent {
+    let mut state = shared.event_loop.borrow_mut();
+    if state.has_immediate() || state.only_unref_tasks() {
+        return WaitEvent::Idle;
+    }
+    if state.tasks.is_empty() {
+        if let Some(deadline) = state.next_deadline() {
+            async_io::Timer::at(deadline).await;
+            WaitEvent::Timer
+        } else {
+            WaitEvent::Idle
+        }
+    } else if let Some(deadline) = state.next_deadline() {
+        let timer = async_io::Timer::at(deadline);
+        let tasks = &mut state.tasks;
+        let task_next = std::pin::pin!(tasks.next());
+        let timer = std::pin::pin!(timer);
+        match select(task_next, timer).await {
+            Either::Left((Some((id, delivery)), _)) => WaitEvent::Task(id, delivery),
+            Either::Left((None, _)) => WaitEvent::Timer,
+            Either::Right((_, _)) => WaitEvent::Timer,
+        }
+    } else {
+        match state.tasks.next().await {
+            Some((id, delivery)) => WaitEvent::Task(id, delivery),
+            None => WaitEvent::Idle,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum EntryCheckpoint {
+    Pending,
+    Resolved,
+    Exited,
+}
+
+/// Drain jobs, honor `process.exit`, and recheck the entry promise.
+///
+/// This runs after the initial job drain and after every I/O or timer
+/// callback. A rejected entry promise is a fatal module error immediately;
+/// it must never fall through to the quiescence check and look like a
+/// successfully completed process.
+fn checkpoint(ctx: &Ctx, shared: &Shared, entry: &Promise) -> Result<EntryCheckpoint, EngineError> {
+    drain_jobs(ctx, shared)?;
+    dispatch_unhandled_rejections(ctx, shared)?;
+    if shared.exiting.get() {
+        return Ok(EntryCheckpoint::Exited);
+    }
+    match entry.state() {
+        PromiseState::Rejected => Err(entry_rejection(ctx, entry)),
+        PromiseState::Resolved => {
+            let _ = entry.result::<Value>();
+            Ok(EntryCheckpoint::Resolved)
+        }
+        PromiseState::Pending => Ok(EntryCheckpoint::Pending),
+    }
+}
+
+fn pending_without_work(shared: &Shared) -> EngineError {
+    EngineError::new(format!(
+        "top-level await is still pending, but no timers, I/O operations, or Promise jobs remain (entry: {})",
+        shared.entry_display
+    ))
+}
+
+/// Drive the module promise to completion, then drain timers and I/O until
+/// the loop is quiescent. Returns the process exit code.
+pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32, EngineError> {
+    shared.event_loop.borrow_mut().begin_run();
+    let result = async_io::block_on(async {
+        loop {
+            {
+                let mut event_loop = shared.event_loop.borrow_mut();
+                event_loop.loop_count = event_loop.loop_count.saturating_add(1);
+                event_loop.maybe_record_eld(Instant::now());
+            }
+            match checkpoint(ctx, shared, entry)? {
+                EntryCheckpoint::Exited => return Ok(shared.exit_code.get()),
+                EntryCheckpoint::Pending | EntryCheckpoint::Resolved => {}
+            }
+
+            // Phase 2: ready I/O/completion notifications.
+            loop {
+                let ready = {
+                    let mut event_loop = shared.event_loop.borrow_mut();
+                    event_loop.poll_ready().await
+                };
+                let Some((id, delivery)) = ready else {
+                    break;
+                };
+                let callbacks = {
+                    let mut event_loop = shared.event_loop.borrow_mut();
+                    let callbacks = event_loop.take_task_callbacks(id);
+                    if callbacks.is_some() {
+                        event_loop.events_processed = event_loop.events_processed.saturating_add(1);
+                    }
+                    callbacks
+                };
+                if let Some((resolve, reject)) = callbacks {
+                    deliver(ctx, shared, delivery, resolve, reject)?;
+                }
+                if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+                    return Ok(shared.exit_code.get());
+                }
+            }
+
+            // Phase 3: the check phase. Immediates run before timers and are
+            // dispatched in creation order.
+            loop {
+                let timer = {
+                    let mut event_loop = shared.event_loop.borrow_mut();
+                    event_loop.take_next_immediate()
+                };
+                let Some(timer) = timer else {
+                    break;
+                };
+                {
+                    let mut event_loop = shared.event_loop.borrow_mut();
+                    event_loop.events_processed = event_loop.events_processed.saturating_add(1);
+                }
+                let callback = timer.callback.restore(ctx).map_err(js_error)?;
+                match callback.call::<_, ()>(()) {
+                    Ok(()) => {}
+                    Err(error) => {
+                        if shared.exiting.get() {
+                            return Ok(shared.exit_code.get());
+                        }
+                        return Err(caught(ctx, error));
+                    }
+                }
+                if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+                    return Ok(shared.exit_code.get());
+                }
+            }
+
+            // Phase 4: due timers in stable (deadline, id) order. The cutoff
+            // is fixed for this round, and each callback is dispatched one at
+            // a time so cancellation from an earlier callback takes effect.
+            let now = Instant::now();
+            loop {
+                let timer = {
+                    let mut event_loop = shared.event_loop.borrow_mut();
+                    event_loop.take_next_due(now)
+                };
+                let Some(timer) = timer else {
+                    break;
+                };
+                {
+                    let mut event_loop = shared.event_loop.borrow_mut();
+                    event_loop.events_processed = event_loop.events_processed.saturating_add(1);
+                }
+                let callback = timer.callback.restore(ctx).map_err(js_error)?;
+                match callback.call::<_, ()>(()) {
+                    Ok(()) => {}
+                    Err(error) => {
+                        if shared.exiting.get() {
+                            return Ok(shared.exit_code.get());
+                        }
+                        return Err(caught(ctx, error));
+                    }
+                }
+                if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+                    return Ok(shared.exit_code.get());
+                }
+                if let Some(interval) = timer.interval {
+                    shared
+                        .event_loop
+                        .borrow_mut()
+                        .reschedule_interval(timer.id, interval);
+                }
+            }
+
+            // Confirm the entry state once more before deciding whether the
+            // process may exit or must wait.
+            let status = checkpoint(ctx, shared, entry)?;
+            if let EntryCheckpoint::Exited = status {
+                return Ok(shared.exit_code.get());
+            }
+            let has_work = {
+                let mut event_loop = shared.event_loop.borrow_mut();
+                event_loop.has_work()
+            };
+            if !has_work {
+                return match status {
+                    EntryCheckpoint::Pending => Err(pending_without_work(shared)),
+                    EntryCheckpoint::Resolved | EntryCheckpoint::Exited => {
+                        if let Some(code) = emit_natural_exit(ctx, shared, entry)? {
+                            return Ok(code);
+                        }
+                        continue;
+                    }
+                };
+            }
+
+            let idle_started = Instant::now();
+            let event = wait_for_event(shared).await;
+            shared
+                .event_loop
+                .borrow_mut()
+                .add_idle(idle_started.elapsed());
+            match event {
+                WaitEvent::Task(id, delivery) => {
+                    let callbacks = {
+                        let mut event_loop = shared.event_loop.borrow_mut();
+                        let callbacks = event_loop.take_task_callbacks(id);
+                        if callbacks.is_some() {
+                            event_loop.events_processed =
+                                event_loop.events_processed.saturating_add(1);
+                        }
+                        callbacks
+                    };
+                    if let Some((resolve, reject)) = callbacks {
+                        deliver(ctx, shared, delivery, resolve, reject)?;
+                    }
+                    if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+                        return Ok(shared.exit_code.get());
+                    }
+                }
+                WaitEvent::Timer => {}
+                WaitEvent::Idle => {
+                    let status = checkpoint(ctx, shared, entry)?;
+                    if let EntryCheckpoint::Exited = status {
+                        return Ok(shared.exit_code.get());
+                    }
+                    let has_work = {
+                        let mut event_loop = shared.event_loop.borrow_mut();
+                        event_loop.has_work()
+                    };
+                    if !has_work {
+                        match status {
+                            EntryCheckpoint::Pending => return Err(pending_without_work(shared)),
+                            EntryCheckpoint::Resolved | EntryCheckpoint::Exited => {
+                                if let Some(code) = emit_natural_exit(ctx, shared, entry)? {
+                                    return Ok(code);
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+    shared.event_loop.borrow_mut().finish_run();
+    result
+}
+
+/// Emit Node's natural-shutdown events. Returns `Some(code)` when the process
+/// may exit, or `None` when a `beforeExit` listener scheduled new work.
+fn emit_natural_exit(
+    ctx: &Ctx,
+    shared: &Shared,
+    entry: &Promise,
+) -> Result<Option<i32>, EngineError> {
+    let emit: Function = match ctx.globals().get("__njs_process_emit_event") {
+        Ok(function) => function,
+        Err(_) => {
+            // A build without the Node process facade has no lifecycle events.
+            return Ok(Some(shared.exit_code.get()));
+        }
+    };
+    emit.call::<_, ()>(("beforeExit", shared.exit_code.get()))
+        .map_err(|error| caught(ctx, error))?;
+    if shared.exiting.get() {
+        return Ok(Some(shared.exit_code.get()));
+    }
+    if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+        return Ok(Some(shared.exit_code.get()));
+    }
+    let has_work = {
+        let mut event_loop = shared.event_loop.borrow_mut();
+        event_loop.has_work()
+    };
+    if has_work {
+        return Ok(None);
+    }
+    emit.call::<_, ()>(("exit", shared.exit_code.get()))
+        .map_err(|error| caught(ctx, error))?;
+    Ok(Some(shared.exit_code.get()))
+}
+
+fn deliver(
+    ctx: &Ctx,
+    shared: &Shared,
+    delivery: TaskDelivery,
+    resolve: JsCallback,
+    reject: JsCallback,
+) -> Result<(), EngineError> {
+    let (builder, function, label) = match delivery {
+        TaskDelivery::Resolve(build) => (build, resolve, "resolve"),
+        TaskDelivery::Reject(build) => (build, reject, "reject"),
+    };
+    let value = builder(ctx).map_err(js_error)?;
+    let function = function.restore(ctx).map_err(js_error)?;
+    if let Err(error) = function.call::<_, ()>((value,)) {
+        // `process.exit()` unwinds the current JavaScript frame with a
+        // sentinel exception. A completion callback may invoke it (for
+        // example an IPC send callback), and that must terminate the
+        // process with the requested code instead of becoming a failed
+        // promise-delivery diagnostic.
+        if shared.exiting.get() {
+            return Ok(());
+        }
+        let detail = caught(ctx, error);
+        return Err(EngineError::new(format!(
+            "Promise {label} callback failed: {detail}"
+        )));
+    }
+    Ok(())
+}
+
+fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
+    loop {
+        // Node's nextTick queue has priority over Promise reactions, and a
+        // nextTick scheduled by a nextTick still runs before microtasks.
+        loop {
+            let tick = shared.next_ticks.borrow_mut().pop_front();
+            let Some(tick) = tick else {
+                break;
+            };
+            let callback = tick.callback.restore(ctx).map_err(js_error)?;
+            let args = tick
+                .args
+                .into_iter()
+                .map(|arg| arg.restore(ctx).map_err(js_error))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut call_args = rquickjs::function::Args::new(ctx.clone(), args.len());
+            call_args.push_args(args).map_err(js_error)?;
+            if let Err(error) = callback.call_arg::<()>(call_args) {
+                if shared.exiting.get() {
+                    return Ok(());
+                }
+                return Err(caught(ctx, error));
+            }
+        }
+        match super::execute_pending_job(ctx) {
+            Ok(true) => {}
+            Ok(false) => {
+                if shared.next_ticks.borrow().is_empty() {
+                    return Ok(());
+                }
+            }
+            Err(error) => {
+                if shared.exiting.get() {
+                    return Ok(());
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// Emit `unhandledRejection` once per turn when a listener exists. Without a
+/// listener the entries stay in the list so `Engine::run` can fail the process
+/// with the historical diagnostic.
+fn dispatch_unhandled_rejections(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
+    if shared.unhandled.borrow().is_empty() {
+        return Ok(());
+    }
+    let globals = ctx.globals();
+    let emit: Function = match globals.get("__njs_emit_unhandled_rejection") {
+        Ok(function) => function,
+        Err(_) => return Ok(()),
+    };
+    let has_listener: bool = emit
+        .call::<_, bool>(())
+        .map_err(|error| caught(ctx, error))?;
+    if !has_listener {
+        return Ok(());
+    }
+    let entries = {
+        let mut list = shared.unhandled.borrow_mut();
+        list.drain(..)
+            .map(|item| (item.reason, item.promise))
+            .collect::<Vec<_>>()
+    };
+    for (reason, promise) in entries {
+        let reason = reason.restore(ctx).map_err(js_error)?;
+        let promise = promise.restore(ctx).map_err(js_error)?;
+        if let Err(error) = emit.call::<_, ()>((reason, promise)) {
+            if shared.exiting.get() {
+                return Ok(());
+            }
+            return Err(caught(ctx, error));
+        }
+    }
+    Ok(())
+}
+
+fn entry_rejection(ctx: &Ctx, entry: &Promise) -> EngineError {
+    let _ = entry.result::<Value>();
+    let value = ctx.catch();
+    EngineError::new(format!(
+        "Uncaught exception while evaluating entry module:\n{}",
+        format_thrown(ctx, value)
+    ))
+}
+
+#[allow(dead_code)]
+fn normalize_delay(delay_ms: f64) -> u64 {
+    if !delay_ms.is_finite() || delay_ms <= 0.0 {
+        0
+    } else if delay_ms >= i32::MAX as f64 {
+        i32::MAX as u64
+    } else {
+        delay_ms as u64
+    }
+}

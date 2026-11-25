@@ -1,0 +1,117 @@
+[package]
+name = "nanojs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+build = "build.rs"
+description = "A small QuickJS-based JavaScript CLI with an async-io event loop and selected WinterTC/Node APIs"
+license = "MIT"
+
+[[bin]]
+name = "nanojs"
+path = "src/main.rs"
+
+[lib]
+name = "nanojs"
+path = "src/lib.rs"
+
+[features]
+default = ["async-io", "std-api", "winter-tc", "node"]
+
+async-io = [
+    "dep:async-io",
+    "dep:async-net",
+    "dep:async-channel",
+    "dep:async-process",
+    "dep:async-h1",
+    "dep:blocking",
+    "dep:futures-lite",
+    "dep:futures-util",
+    "dep:http-types",
+    "dep:libc",
+    "dep:async-dup",
+    "dep:futures-rustls",
+    "dep:rustls",
+    "dep:webpki-roots",
+    "dep:hickory-proto",
+    "dep:libnghttp2-sys",
+]
+std-api = ["rquickjs-sys/nanojs-heap"]
+winter-tc = [
+    "async-io",
+    "dep:url",
+    "dep:ring",
+    "dep:subtle",
+    "dep:flate2",
+    "dep:brotli",
+    "dep:zstd",
+]
+node = [
+    "std-api",
+    "dep:libc",
+    "dep:idna",
+    "dep:ring",
+    "dep:subtle",
+    "dep:url",
+    "dep:flate2",
+    "dep:brotli",
+    "dep:zstd",
+    "dep:rusqlite",
+    "dep:num-bigint",
+    "dep:num-traits",
+    "dep:scrypt",
+    "dep:argon2",
+    "dep:p256",
+    "dep:p384",
+]
+
+[build-dependencies]
+cc = "1.11.2"
+pkg-config = "0.3.34"
+
+[dependencies]
+rquickjs = { version = "0.14.0", features = ["loader", "macro", "array-buffer"] }
+rquickjs-sys = "0.14.0"
+
+async-io = { version = "2.6.0", optional = true }
+async-net = { version = "2.0.0", optional = true }
+async-channel = { version = "2.5.0", optional = true }
+async-process = { version = "2.5.0", optional = true }
+blocking = { version = "1.7.0", optional = true }
+futures-lite = { version = "2.6.1", optional = true }
+futures-util = { version = "0.3.31", default-features = false, features = ["std"], optional = true }
+libc = { version = "0.2.191", optional = true }
+
+async-h1 = { version = "2.3.4", optional = true }
+async-dup = { version = "1.2.4", optional = true }
+http-types = { version = "2.12.0", default-features = false, optional = true }
+idna = { version = "1.1.0", optional = true }
+ring = { version = "0.17.14", optional = true }
+subtle = { version = "2.6.1", optional = true }
+rustls = { version = "0.23.35", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+futures-rustls = { version = "0.26.0", default-features = false, features = ["ring", "tls12"], optional = true }
+webpki-roots = { version = "1.0.4", optional = true }
+url = { version = "2.5.7", optional = true }
+hickory-proto = { version = "0.25.2", default-features = false, features = ["std"], optional = true }
+libnghttp2-sys = { version = "0.1.13", optional = true }
+flate2 = { version = "1.1.10", optional = true }
+brotli = { version = "8.0.4", optional = true }
+zstd = { version = "0.14.4", default-features = false, features = ["zstdmt"], optional = true }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "column_decltype", "column_metadata", "functions", "hooks", "load_extension", "serialize", "session", "window"], optional = true }
+num-bigint = { version = "0.4.8", optional = true }
+num-traits = { version = "0.2.19", optional = true }
+scrypt = { version = "0.11.0", default-features = false, features = ["std"], optional = true }
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc"], optional = true }
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "ecdh", "std"], optional = true }
+p384 = { version = "0.13.1", default-features = false, features = ["arithmetic", "ecdh", "std"], optional = true }
+
+[patch.crates-io]
+# The vendored copy adds the read-only QuickJS GC graph visitor used by
+# `njs.heap` (`rquickjs-sys/nanojs-heap`). Keep the version pinned to the
+# upstream release so Cargo still resolves the dependency graph exactly.
+rquickjs-sys = { path = "vendor/rquickjs-sys" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

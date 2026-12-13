@@ -589,6 +589,32 @@ fn cjs_shebang_in_entry_and_required_module() {
 
 #[cfg(feature = "std-api")]
 #[test]
+fn cjs_bare_names_do_not_resolve_to_entry_or_siblings() {
+    let dir = TempDir::new("cjs-bare");
+    dir.write("dep.js", "module.exports = 42;");
+    let entry = dir.write(
+        "esprima.cjs",
+        r#"
+for (const name of ["esprima", "dep"]) {
+    for (const lookup of [require, require.resolve]) {
+        try {
+            lookup(name);
+            throw new Error("unexpected local match: " + name);
+        } catch (error) {
+            if (error.code !== "MODULE_NOT_FOUND") throw error;
+        }
+    }
+}
+if (require("./dep") !== 42) throw new Error("relative lookup failed");
+if (require(__filename) !== module.exports) throw new Error("entry cache missed");
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+}
+
+#[cfg(feature = "std-api")]
+#[test]
 fn cjs_wrapper_relative_require_and_filename() {
     let dir = TempDir::new("cjs");
     dir.write("dep.cjs", "exports.value = 41;\n");

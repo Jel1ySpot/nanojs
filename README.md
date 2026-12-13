@@ -548,7 +548,9 @@ cache entries are created through the `Module` constructor; `Module._cache` is
 - Returned require functions share the ordinary CJS cache, resolver, and
   built-in registry, including `require.resolve`, `require.cache`, and
   `require.main`. Relative `.js`/`.cjs`, `.json`, and directory/index lookup
-  match the existing loader; npm lookup and `require(ESM)` are not added.
+  match the existing loader. Bare names that no built-in or resolve hook
+  handles throw `MODULE_NOT_FOUND` even if a local file has the same name.
+  Use `./name` for local files. npm lookup and `require(ESM)` are unsupported.
 - In `node` builds, file ESM modules receive `import.meta.url` as a
   percent-encoded `file:` URL (`#`, `%`, spaces, and Unicode are escaped).
   This applies to the entry module, static nested imports, and dynamic

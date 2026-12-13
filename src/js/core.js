@@ -631,6 +631,15 @@ function cjsIsFile(path) {
 }
 
 function cjsResolveDefault(specifier, fromDirectory) {
+    // Bare package names must not match siblings or the running bundle itself.
+    const relative = specifier === "." || specifier === ".." ||
+        specifier.startsWith("./") || specifier.startsWith("../");
+    if (!relative && !isAbsolute(specifier)) {
+        throw cjsError(
+            "Cannot find module '" + specifier + "' from '" + fromDirectory + "'",
+            "MODULE_NOT_FOUND",
+        );
+    }
     const base = isAbsolute(specifier)
         ? normalizeParts(specifier)
         : normalizeParts(fromDirectory + "/" + specifier);

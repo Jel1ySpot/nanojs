@@ -349,7 +349,7 @@ function findPath(request, paths, _isMain) {
     for (const directory of search) {
         if (typeof directory !== "string") continue;
         try {
-            return cjsResolveDefault(request, directory);
+            return cjsResolveDefault(path.resolve(directory, request), directory);
         } catch (_) {
             // Fall through to a package.json `main` lookup.
         }
@@ -359,7 +359,7 @@ function findPath(request, paths, _isMain) {
         if (!info.exists) continue;
         const main = typeof info.main === "string" && info.main ? info.main : "index.js";
         try {
-            return cjsResolveDefault(main, packageDirectory);
+            return cjsResolveDefault(path.resolve(packageDirectory, main), packageDirectory);
         } catch (_) {
             // Keep searching the remaining lookup paths.
         }
@@ -1051,7 +1051,7 @@ function runMain(main) {
         );
     }
     if (isBuiltin(main)) return load(main, null, true);
-    const resolved = resolveFilename(main, null, true);
+    const resolved = resolveFilename(path.resolve(main), null, true);
     if (typeof resolved !== "string") return undefined;
     if (path.extname(resolved) === ".mjs") {
         throw moduleError(

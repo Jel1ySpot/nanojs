@@ -575,6 +575,20 @@ process.stdout.write("done\n");
 
 #[cfg(feature = "std-api")]
 #[test]
+fn cjs_shebang_in_entry_and_required_module() {
+    let dir = TempDir::new("cjs-shebang");
+    dir.write("dep.cjs", "#!/usr/bin/node\r\nmodule.exports = 42;");
+    dir.write("empty.cjs", "#!/usr/bin/env node");
+    let entry = dir.write(
+        "entry.cjs",
+        "#!/usr/bin/env node\n'use strict';\nrequire('./empty.cjs');\nif (require('./dep.cjs') !== 42) throw Error('bad export');",
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+}
+
+#[cfg(feature = "std-api")]
+#[test]
 fn cjs_wrapper_relative_require_and_filename() {
     let dir = TempDir::new("cjs");
     dir.write("dep.cjs", "exports.value = 41;\n");

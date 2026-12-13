@@ -5,9 +5,9 @@
 // formatting plus formatToParts), Intl.ListFormat (unit lists) and
 // Intl.DateTimeFormat (the locale's digital time separator).  The core
 // bootstrap installs those services before evaluating this file.
-(function (C) {
-    "use strict";
+import C from "./core.js";
 
+function install() {
     var IntlObject = C.Intl;
     var NumberFormat = IntlObject.NumberFormat;
     var ListFormat = IntlObject.ListFormat;
@@ -1087,4 +1087,6 @@
     });
 
     C.define("DurationFormat", DurationFormat);
-})(globalThis.__njs_intl);
+}
+
+install();

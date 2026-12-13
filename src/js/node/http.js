@@ -1,5 +1,7 @@
-(function bootstrapHttp() {
-"use strict";
+import { Buffer } from "../node.js";
+import { Readable } from "./stream.js";
+import EventEmitter from "./events.js";
+import { getBuiltin } from "../registry.js";
 
 // node:http is only mounted when both the `node` and `async-io` features are
 // enabled; the native object exposes HTTP/1.1 framing driven by async-io.
@@ -8,13 +10,7 @@ if (!njs || !njs.http) {
     throw new Error("nanojs:http requires the node and async-io features");
 }
 const native = njs.http;
-
-// These siblings are loaded before node:http by the runtime bootstrap. The
-// shared EventEmitter, Readable, and Buffer identities are required so that
-// instanceof checks across built-ins remain meaningful.
-const EventEmitter = globalThis.__njs_get_builtin("node:events").EventEmitter;
-const Readable = globalThis.__njs_get_builtin("node:stream").Readable;
-const Buffer = globalThis.__njs_get_builtin("node:buffer").Buffer;
+let agentId = 0;
 
 // node:http and node:https share one implementation. The factory keeps the
 // module-local classes and parameter normalization separate while differing
@@ -565,10 +561,6 @@ Object.defineProperties(IncomingMessage.prototype, {
 });
 
 function createUpgradeSocket(info) {
-    const getBuiltin = globalThis.__njs_get_builtin;
-    if (typeof getBuiltin !== "function") {
-        throw new Error("nanojs HTTP upgrades require the node built-in registry");
-    }
     const net = getBuiltin("node:net");
     if (!net || typeof net.Socket !== "function") {
         throw new Error("nanojs HTTP upgrades require node:net");
@@ -605,9 +597,7 @@ function normalizeAgentMaxSockets(value) {
 }
 
 function nextAgentId() {
-    const next = (globalThis.__njs_http_agent_next || 0) + 1;
-    globalThis.__njs_http_agent_next = next;
-    return next;
+    return ++agentId;
 }
 
 const AgentBase = config.agentBase;
@@ -697,10 +687,10 @@ const BaseAgent = class Agent extends EventEmitter {
         const connectOptions = Object.assign({}, this.options, options);
         let socket;
         if (secure) {
-            const tls = globalThis.__njs_get_builtin("node:tls");
+            const tls = getBuiltin("node:tls");
             socket = tls.connect(connectOptions);
         } else {
-            const net = globalThis.__njs_get_builtin("node:net");
+            const net = getBuiltin("node:net");
             socket = net.createConnection(connectOptions);
         }
         if (typeof callback === "function") {
@@ -2128,8 +2118,7 @@ WebSocket.prototype.OPEN = 1;
 WebSocket.prototype.CLOSING = 2;
 WebSocket.prototype.CLOSED = 3;
 
-
-const moduleExports = {
+const moduleExports = secure ? { Agent, Server, createServer, get, request } : {
     STATUS_CODES: STATUS_CODES,
     METHODS: METHODS,
     Agent: Agent,
@@ -2164,7 +2153,7 @@ Object.defineProperty(moduleExports, "globalAgent", {
 return moduleExports;
 }
 
-globalThis.__njs_make_http_module = createHttpModule;
+export { createHttpModule };
 const httpModule = createHttpModule({
     protocol: "http:",
     defaultPort: 80,
@@ -2186,6 +2175,4 @@ const httpModule = createHttpModule({
     }
 });
 
-globalThis.__njs_http_agent_base = httpModule.Agent;
-globalThis.__njs_register_builtin("node:http", httpModule);
-})();
+export default httpModule;

@@ -1,5 +1,5 @@
-(function bootstrapNodeConstants() {
-"use strict";
+import cryptoModule from "./crypto.js";
+import { nativeConstants as native, fs as fsModule, os as osModule } from "../node.js";
 
 // Node's legacy `constants` module is a frozen flat object assembled from the
 // filesystem, OS, and crypto constant tables.  It is not an implementation of
@@ -11,22 +11,6 @@
 // not include it.  OpenSSL option/version constants come from
 // `crypto.constants`, which carries Node's OpenSSL ABI values even though the
 // crypto and TLS implementations are ring/rustls-based.
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:constants requires the built-in registry");
-}
-if (typeof globalThis.__njs_get_builtin !== "function") {
-    throw new Error("nanojs:node:constants requires __njs_get_builtin");
-}
-
-const registerBuiltin = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
-const native = globalThis.__njs_node_constants;
-delete globalThis.__njs_node_constants;
-
-const fsModule = getBuiltin("node:fs");
-const osModule = getBuiltin("node:os");
-const cryptoModule = getBuiltin("node:crypto");
 
 const hasOwn = (object, name) => Object.prototype.hasOwnProperty.call(object, name);
 const isObject = (value) => value !== null && typeof value === "object";
@@ -189,14 +173,5 @@ for (const group of ["errno", "signals", "priority", "dlopen"]) {
 copyMissing(constants, cryptoConstants);
 
 Object.freeze(constants);
-registerBuiltin("node:constants", constants);
 
-// This module is bootstrapped after `__njs_finalize_builtins()` so it can see
-// the platform-extended fs/os tables.  The finalized `builtinModules` array
-// therefore predates this registration; keep it truthful for consumers.
-const moduleModule = getBuiltin("node:module");
-if (moduleModule && Array.isArray(moduleModule.builtinModules)) {
-    const builtins = moduleModule.builtinModules;
-    if (!builtins.includes("constants")) builtins.push("constants");
-}
-})();
+export default constants;

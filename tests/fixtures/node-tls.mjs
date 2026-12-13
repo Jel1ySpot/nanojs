@@ -1,4 +1,7 @@
 import tls, {
+    CLIENT_RENEG_LIMIT, CLIENT_RENEG_WINDOW, DEFAULT_CIPHERS, DEFAULT_ECDH_CURVE,
+    getCiphers, getCertificateCompressionAlgorithms, checkServerIdentity,
+    convertALPNProtocols, rootCertificates, getCACertificates, setDefaultCACertificates,
     DEFAULT_MAX_VERSION,
     DEFAULT_MIN_VERSION,
     Server,
@@ -126,6 +129,54 @@ function identityTests() {
     assertEqual(DEFAULT_MAX_VERSION, "TLSv1.3", "DEFAULT_MAX_VERSION");
     assert(TLSSocket.prototype instanceof net.Socket, "TLSSocket extends net.Socket");
     assert(Server.prototype instanceof net.Server, "Server extends net.Server");
+}
+
+function helperTests() {
+    const throws = (fn, code) => {
+        let seen;
+        try { fn(); } catch (error) { seen = error.code; }
+        assertEqual(seen, code, "TLS error");
+    };
+    assertEqual(CLIENT_RENEG_LIMIT, 3, "renegotiation limit");
+    assertEqual(CLIENT_RENEG_WINDOW, 600, "renegotiation window");
+    assertEqual(DEFAULT_ECDH_CURVE, "auto", "default curve");
+    assertEqual(DEFAULT_CIPHERS, require("crypto").constants.defaultCoreCipherList, "cipher defaults");
+    assert(getCiphers().includes("tls_aes_128_gcm_sha256"), "TLS 1.3 suite");
+    assert(getCiphers() !== getCiphers(), "cipher list mutation isolation");
+    assert(Array.isArray(getCertificateCompressionAlgorithms()), "certificate compression");
+    const out = {};
+    convertALPNProtocols(["h2", "é"], out);
+    assertEqual(out.ALPNProtocols.toString("hex"), "02683202c3a9", "ALPN byte lengths");
+    const source = new Uint8Array([0, 2, 104, 50]);
+    convertALPNProtocols(new DataView(source.buffer, 1), out);
+    source[2] = 0;
+    assertEqual(out.ALPNProtocols.toString("hex"), "026832", "ALPN copy");
+    throws(() => convertALPNProtocols([""], out), "ERR_INVALID_ARG_VALUE");
+    throws(() => convertALPNProtocols(["é".repeat(128)], out), "ERR_OUT_OF_RANGE");
+    throws(() => convertALPNProtocols(Buffer.from([2, 1]), out), "ERR_INVALID_ARG_VALUE");
+    const peer = {
+        subject: { CN: "other.test" },
+        subjectaltname: 'DNS:*.example.test, IP Address:0:0:0:0:0:0:0:1, URI:"https://x, DNS:bad.test"',
+    };
+    assertEqual(checkServerIdentity("WWW.EXAMPLE.TEST.", peer), undefined, "wildcard");
+    assertEqual(checkServerIdentity("::1", peer), undefined, "IPv6 SAN");
+    assertEqual(checkServerIdentity("foo", { subject: { CN: ["bar", "foo"] } }), undefined, "CN");
+    for (const host of ["other.test", "bad.test", "example.test", "foo.bar.example.test", "127.0.0.1"]) {
+        const error = checkServerIdentity(host, peer);
+        assert(error?.code === "ERR_TLS_CERT_ALTNAME_INVALID" && error.host === host &&
+            error.cert === peer && error.reason, "SAN mismatch: " + host);
+    }
+    throws(() => checkServerIdentity("x", { subjectaltname: 'DNS:"bad' }), "ERR_TLS_CERT_ALTNAME_FORMAT");
+    assertEqual(getCACertificates("bundled"), rootCertificates, "bundled root identity");
+    assert(rootCertificates.length > 0 && Object.isFrozen(rootCertificates), "frozen roots");
+    assert(rootCertificates[0].startsWith("-----BEGIN CERTIFICATE-----"), "root PEM");
+    assert(Object.isFrozen(getCACertificates("extra")), "extras");
+    throws(() => getCACertificates("unknown"), "ERR_INVALID_ARG_VALUE");
+    throws(() => getCACertificates(null), "ERR_INVALID_ARG_TYPE");
+    throws(() => setDefaultCACertificates([1]), "ERR_INVALID_ARG_TYPE");
+    const before = getCACertificates();
+    throws(() => setDefaultCACertificates(["invalid"]), "ERR_CRYPTO_OPERATION_FAILED");
+    assertEqual(getCACertificates(), before, "invalid update is atomic");
 }
 
 function unsupportedTests() {
@@ -427,6 +478,32 @@ async function trustFailureTests() {
     goodServername.destroy();
     await closeOnce(goodServername);
 
+    const originalRoots = getCACertificates();
+    setDefaultCACertificates([Buffer.from(ca), ca]);
+    assertEqual(getCACertificates().length, 1, "deduplicated CA");
+    let verified = false;
+    const trusted = connect({ port, host: "localhost", checkServerIdentity(host, peer) {
+        verified = true;
+        return checkServerIdentity(host, peer);
+    } });
+    await eventOnce(trusted, "secureConnect");
+    assert(verified && trusted.authorized, "new trust store and identity callback");
+    trusted.destroy();
+    await closeOnce(trusted);
+    const rejected = new Error("identity callback rejected");
+    const denied = connect({ port, host: "localhost", checkServerIdentity: () => rejected });
+    assertEqual(await eventualError(denied), rejected, "identity callback rejects");
+    setDefaultCACertificates([]);
+    assertEqual(getCACertificates().length, 0, "empty trust store");
+    const untrustedAgain = connect({ port, host: "localhost" });
+    assert(await eventualError(untrustedAgain), "removed CA must stop working");
+    const explicit = connect({ port, host: "localhost", ca });
+    await eventOnce(explicit, "secureConnect");
+    explicit.destroy();
+    await closeOnce(explicit);
+    setDefaultCACertificates(originalRoots);
+    assertEqual(getCACertificates().length, originalRoots.length, "restore trust store");
+
     const badServer = createServer();
     const badErrorPromise = eventualError(badServer);
     badServer.listen(0, "127.0.0.1");
@@ -526,6 +603,7 @@ async function closeDuringHandshakeTest() {
 }
 
 identityTests();
+helperTests();
 unsupportedTests();
 await echoServerTest();
 await halfCloseTest();

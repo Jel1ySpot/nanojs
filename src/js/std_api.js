@@ -1,11 +1,8 @@
-(function bootstrapStdApi() {
-"use strict";
-
+import codec from "./codec.js";
 const njs = globalThis.njs;
 if (!njs || typeof njs !== "object") {
     throw new Error("nanojs:std-api bootstrap requires globalThis.njs");
 }
-const codec = globalThis.__njs_codec;
 if (!codec) {
     throw new Error("nanojs:std-api bootstrap requires the private codec");
 }
@@ -204,4 +201,3 @@ if (nativeFs && typeof nativeFs._readFile === "function") {
     njs.fs.access = (path) => promiseFromNative("_access", String(path));
 }
 if (!globalThis.__njs_node_bridge) delete globalThis.__njs_fs;
-})();

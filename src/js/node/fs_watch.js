@@ -1,3 +1,6 @@
+import { fs, Buffer as BufferCtor } from "../node.js";
+import EventEmitter from "./events.js";
+
 // Node-compatible `fs.watch` / `fs.promises.watch` on top of the native
 // inotify bridge. The native layer reports raw event names and filename bytes;
 // this bootstrap adds Node's EventEmitter surface, encoding, abort, ref/unref,
@@ -8,15 +11,10 @@
 if (
     typeof globalThis.__njs_fs_watch_start !== "function" ||
     typeof globalThis.__njs_fs_watch_next !== "function" ||
-    typeof globalThis.__njs_fs_watch_close !== "function" ||
-    typeof globalThis.__njs_get_builtin !== "function"
+    typeof globalThis.__njs_fs_watch_close !== "function"
 ) {
     return;
 }
-
-const fs = globalThis.__njs_get_builtin("node:fs");
-const EventEmitter = globalThis.__njs_get_builtin("node:events");
-const BufferCtor = globalThis.__njs_get_builtin("node:buffer").Buffer;
 
 function invalidOption(value) {
     const error = new TypeError("The argument 'options.encoding' is invalid. Received " + String(value));

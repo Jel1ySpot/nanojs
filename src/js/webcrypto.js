@@ -1,24 +1,18 @@
-(function bootstrapWebCrypto() {
-"use strict";
-
+import codec from "./codec.js";
+import webPlatform from "./web_platform.js";
 // Shared WinterTC/Node WebCrypto facade. Loaded before the Node bootstrap so
 // `require("node:crypto").webcrypto === globalThis.crypto` is a single object.
 // The native bridge owns key material and every cryptographic operation; this
 // file owns WebCrypto argument normalization, CryptoKey state, usages, and
 // DOMException error names.
 
-if (globalThis.crypto && globalThis.crypto.subtle && typeof globalThis.CryptoKey === "function") {
-    return;
-}
-
 const bridge = globalThis.__njs_webcrypto;
 delete globalThis.__njs_webcrypto;
-const codec = globalThis.__njs_codec;
 if (!bridge || !codec) {
     throw new Error("nanojs:webcrypto requires the native WebCrypto bridge and codec");
 }
 
-const DOMExceptionClass = globalThis.__njs_web_platform.DOMException;
+const DOMExceptionClass = webPlatform.DOMException;
 // WebCrypto also exposes DOMException in node-only builds.
 globalThis.DOMException = DOMExceptionClass;
 
@@ -988,146 +982,136 @@ const crypto = Object.freeze(Object.create(Crypto.prototype));
 if (typeof globalThis.Crypto !== "function") globalThis.Crypto = Crypto;
 if (typeof globalThis.SubtleCrypto !== "function") globalThis.SubtleCrypto = SubtleCrypto;
 if (typeof globalThis.CryptoKey !== "function") globalThis.CryptoKey = CryptoKey;
-Object.defineProperty(globalThis, "__njs_is_crypto_key", {
-    configurable: true,
-    enumerable: false,
-    writable: false,
-    value: (value) => keyStates.has(value),
-});
-Object.defineProperty(globalThis, "__njs_crypto_key_state", {
-    configurable: true,
-    enumerable: false,
-    writable: false,
-    value: (value) => {
-        const state = keyStates.get(value);
-        if (!state) return null;
-        return {
-            type: state.type,
-            raw: state.raw ? new Uint8Array(state.raw) : null,
-            handle: state.handle,
-            algorithm: state.algorithm,
-        };
-    },
-});
-Object.defineProperty(globalThis, "__njs_crypto_key_from_handle", {
-    configurable: true,
-    enumerable: false,
-    writable: false,
-    value: (descriptor, algorithm, extractable, usages) => {
-        const type = descriptor.type;
-        const raw = descriptor.raw ? new Uint8Array(descriptor.raw) : null;
-        const handle = descriptor.handle;
-        const checkedUsages = checkUsages(usages);
-        const extractableFlag = Boolean(extractable);
-        if (type === "secret") {
-            if (raw === null) throw typeError("The key material is missing");
-            const name = normalizedName(algorithm);
-            if (name === "HMAC") {
-                const params = normalizeHmac(algorithm, false);
-                const allowed = validateUsages(checkedUsages, ["sign", "verify"], "HMAC");
-                return makeCryptoKey({
-                    type: "secret",
-                    extractable: extractableFlag,
-                    algorithm: freezeAlgorithm({
-                        name: "HMAC",
-                        hash: { name: params.hash.name },
-                        length: raw.byteLength * 8,
-                    }),
-                    usages: allowed,
-                    raw,
-                    handle: null,
-                });
-            }
-            if (name === "AES-GCM") {
-                normalizeAesGcm(algorithm, false);
-                if (raw.byteLength !== 16 && raw.byteLength !== 32) {
-                    throw webError(
-                        "NotSupportedError",
-                        "This build implements AES-GCM with 128-bit and 256-bit keys only",
-                    );
-                }
-                const allowed = validateUsages(checkedUsages, ["encrypt", "decrypt"], "AES-GCM");
-                return makeCryptoKey({
-                    type: "secret",
-                    extractable: extractableFlag,
-                    algorithm: freezeAlgorithm({
-                        name: "AES-GCM",
-                        length: raw.byteLength * 8,
-                    }),
-                    usages: allowed,
-                    raw,
-                    handle: null,
-                });
-            }
-            throw webError("NotSupportedError", "Unsupported secret key algorithm");
-        }
-        if (handle === null || handle === undefined) {
-            throw typeError("The key handle is missing");
-        }
-        const details = handle.details();
-        const kind = details && details.kind;
-        if (kind === "ed25519") {
-            normalizeEd25519(algorithm);
-            if (type === "private") {
-                return makeCryptoKey({
-                    type: "private",
-                    extractable: extractableFlag,
-                    algorithm: freezeAlgorithm({ name: "Ed25519" }),
-                    usages: validateAsymmetricUsages(checkedUsages, "private", "Ed25519"),
-                    raw: null,
-                    handle,
-                });
-            }
+
+export function isCryptoKey(value) {
+    return keyStates.has(value);
+}
+
+export function cryptoKeyStateOf(value) {
+    const state = keyStates.get(value);
+    if (!state) return null;
+    return {
+        type: state.type,
+        raw: state.raw ? new Uint8Array(state.raw) : null,
+        handle: state.handle,
+        algorithm: state.algorithm,
+    };
+}
+
+export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) {
+    const type = descriptor.type;
+    const raw = descriptor.raw ? new Uint8Array(descriptor.raw) : null;
+    const handle = descriptor.handle;
+    const checkedUsages = checkUsages(usages);
+    const extractableFlag = Boolean(extractable);
+    if (type === "secret") {
+        if (raw === null) throw typeError("The key material is missing");
+        const name = normalizedName(algorithm);
+        if (name === "HMAC") {
+            const params = normalizeHmac(algorithm, false);
+            const allowed = validateUsages(checkedUsages, ["sign", "verify"], "HMAC");
             return makeCryptoKey({
-                type: "public",
+                type: "secret",
                 extractable: extractableFlag,
-                algorithm: freezeAlgorithm({ name: "Ed25519" }),
-                usages: validateAsymmetricUsages(checkedUsages, "public", "Ed25519"),
-                raw: null,
-                handle,
+                algorithm: freezeAlgorithm({
+                    name: "HMAC",
+                    hash: { name: params.hash.name },
+                    length: raw.byteLength * 8,
+                }),
+                usages: allowed,
+                raw,
+                handle: null,
             });
         }
-        if (kind === "ec") {
-            const params = normalizeEcdsa(algorithm);
-            if (params.curve.nativeName !== details.namedCurve) {
+        if (name === "AES-GCM") {
+            normalizeAesGcm(algorithm, false);
+            if (raw.byteLength !== 16 && raw.byteLength !== 32) {
                 throw webError(
-                    "InvalidAccessError",
-                    "The algorithm namedCurve does not match the key",
+                    "NotSupportedError",
+                    "This build implements AES-GCM with 128-bit and 256-bit keys only",
                 );
             }
-            const algorithmObject = freezeAlgorithm({
-                name: "ECDSA",
-                namedCurve: params.curve.label,
-            });
-            if (type === "private") {
-                return makeCryptoKey({
-                    type: "private",
-                    extractable: extractableFlag,
-                    algorithm: algorithmObject,
-                    usages: validateAsymmetricUsages(checkedUsages, "private", "ECDSA"),
-                    raw: null,
-                    handle,
-                });
-            }
+            const allowed = validateUsages(checkedUsages, ["encrypt", "decrypt"], "AES-GCM");
             return makeCryptoKey({
-                type: "public",
+                type: "secret",
                 extractable: extractableFlag,
-                algorithm: algorithmObject,
-                usages: validateAsymmetricUsages(checkedUsages, "public", "ECDSA"),
+                algorithm: freezeAlgorithm({
+                    name: "AES-GCM",
+                    length: raw.byteLength * 8,
+                }),
+                usages: allowed,
+                raw,
+                handle: null,
+            });
+        }
+        throw webError("NotSupportedError", "Unsupported secret key algorithm");
+    }
+    if (handle === null || handle === undefined) {
+        throw typeError("The key handle is missing");
+    }
+    const details = handle.details();
+    const kind = details && details.kind;
+    if (kind === "ed25519") {
+        normalizeEd25519(algorithm);
+        if (type === "private") {
+            return makeCryptoKey({
+                type: "private",
+                extractable: extractableFlag,
+                algorithm: freezeAlgorithm({ name: "Ed25519" }),
+                usages: validateAsymmetricUsages(checkedUsages, "private", "Ed25519"),
                 raw: null,
                 handle,
             });
         }
-        throw webError(
-            "NotSupportedError",
-            "This build cannot convert " + String(kind) + " keys to CryptoKey",
-        );
-    },
-});
+        return makeCryptoKey({
+            type: "public",
+            extractable: extractableFlag,
+            algorithm: freezeAlgorithm({ name: "Ed25519" }),
+            usages: validateAsymmetricUsages(checkedUsages, "public", "Ed25519"),
+            raw: null,
+            handle,
+        });
+    }
+    if (kind === "ec") {
+        const params = normalizeEcdsa(algorithm);
+        if (params.curve.nativeName !== details.namedCurve) {
+            throw webError(
+                "InvalidAccessError",
+                "The algorithm namedCurve does not match the key",
+            );
+        }
+        const algorithmObject = freezeAlgorithm({
+            name: "ECDSA",
+            namedCurve: params.curve.label,
+        });
+        if (type === "private") {
+            return makeCryptoKey({
+                type: "private",
+                extractable: extractableFlag,
+                algorithm: algorithmObject,
+                usages: validateAsymmetricUsages(checkedUsages, "private", "ECDSA"),
+                raw: null,
+                handle,
+            });
+        }
+        return makeCryptoKey({
+            type: "public",
+            extractable: extractableFlag,
+            algorithm: algorithmObject,
+            usages: validateAsymmetricUsages(checkedUsages, "public", "ECDSA"),
+            raw: null,
+            handle,
+        });
+    }
+    throw webError(
+        "NotSupportedError",
+        "This build cannot convert " + String(kind) + " keys to CryptoKey",
+    );
+}
+
 Object.defineProperty(globalThis, "crypto", {
     configurable: true,
     enumerable: false,
     writable: false,
     value: crypto,
 });
-})();

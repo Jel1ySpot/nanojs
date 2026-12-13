@@ -1,5 +1,4 @@
-(function registerReadlinePromises() {
-"use strict";
+import readline from "./readline.js";
 
 // Promise facade over node:readline. It reuses the callback module's
 // Interface, including its byte-stream parsing and terminal line editor; only
@@ -9,13 +8,6 @@
 // because this module implements its real queue/commit/rollback semantics;
 // cursor helpers are methods on that class rather than module exports.
 
-const register = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
-if (typeof register !== "function" || typeof getBuiltin !== "function") {
-    throw new Error("nanojs:node:readline/promises requires the built-in registry");
-}
-
-const readline = getBuiltin("node:readline");
 const BaseInterface = readline && readline.Interface;
 if (typeof BaseInterface !== "function") {
     throw new Error("nanojs:node:readline/promises requires node:readline.Interface");
@@ -176,9 +168,4 @@ const readlinePromises = {
     createInterface,
 };
 
-// Node exposes the promise module as readline.promises on the callback
-// module while keeping the two module objects distinct.
-readline.promises = readlinePromises;
-
-register("node:readline/promises", readlinePromises);
-})();
+export default readlinePromises;

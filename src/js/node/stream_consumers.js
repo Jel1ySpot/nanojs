@@ -1,18 +1,10 @@
-(function bootstrapNodeStreamConsumers() {
-"use strict";
+import codec from "../codec.js";
+import { Buffer, bufferModule } from "../node.js";
 
 // node:stream/consumers over Node Readables, Web ReadableStreams, and async
 // iterables. Chunks are accumulated as bytes; strings are UTF-8. Iterators and
 // Web readers are always released, including when normalization or JSON parse
 // fails.
-
-const codec = globalThis.__njs_codec;
-const getBuiltin = typeof globalThis.__njs_get_builtin === "function"
-    ? globalThis.__njs_get_builtin
-    : null;
-if (!codec || !getBuiltin) {
-    throw new Error("nanojs:node:stream/consumers requires the node bootstrap");
-}
 
 function consumerError(code, message, Type) {
     const Constructor = Type || TypeError;
@@ -45,18 +37,6 @@ function chunkBytes(value, lenient) {
     }
     if (lenient) return codec.encodeString(String(value), "utf8");
     throw invalidChunk(value);
-}
-
-function bufferConstructor() {
-    const buffer = getBuiltin("node:buffer");
-    if (!buffer || typeof buffer.Buffer !== "function") {
-        throw consumerError(
-            "ERR_NANOJS_UNAVAILABLE",
-            "node:buffer is required by node:stream/consumers",
-            Error,
-        );
-    }
-    return buffer.Buffer;
 }
 
 async function collect(input, lenient) {
@@ -121,7 +101,6 @@ async function collect(input, lenient) {
 }
 
 function combine(collected) {
-    const Buffer = bufferConstructor();
     const output = Buffer.allocUnsafe(collected.total);
     let offset = 0;
     for (const chunk of collected.chunks) {
@@ -141,7 +120,6 @@ const consumers = {
 
     async blob(stream) {
         const buffer = combine(await collect(stream, true));
-        const bufferModule = getBuiltin("node:buffer");
         if (!bufferModule || typeof bufferModule.Blob !== "function") {
             throw consumerError(
                 "ERR_NANOJS_UNAVAILABLE",
@@ -178,7 +156,4 @@ const consumers = {
     },
 };
 
-if (typeof globalThis.__njs_register_builtin === "function") {
-    globalThis.__njs_register_builtin("node:stream/consumers", consumers);
-}
-})();
+export default consumers;

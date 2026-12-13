@@ -1,3 +1,4 @@
+import webPlatform from "../web_platform.js";
 // Node-compatible `node:perf_hooks` subset.
 //
 // `performance.now()` is a real monotonic clock: it reuses the engine's
@@ -28,13 +29,6 @@
 // QuickJS and winter-tc; this module exposes its own Node-shaped singleton
 // rather than replacing that object.  When winter-tc is enabled both clocks
 // read the same underlying primitives.
-(function bootstrapNodePerfHooks() {
-"use strict";
-
-const registerBuiltin = globalThis.__njs_register_builtin;
-if (typeof registerBuiltin !== "function") {
-    throw new Error("nanojs:node:perf_hooks requires the built-in registry");
-}
 const njs = globalThis.njs;
 if (!njs || !njs.process) {
     throw new Error("nanojs:node:perf_hooks requires the native std-api process bridge");
@@ -603,7 +597,7 @@ function markResourceTiming(
 // ---------------------------------------------------------------------------
 
 const { EventTarget: EventTargetBase, Event: EventBase, TextDecoder } =
-    globalThis.__njs_web_platform;
+    webPlatform;
 
 // ---------------------------------------------------------------------------
 // Performance
@@ -2335,5 +2329,4 @@ const perfHooks = {
     timerify,
 };
 
-registerBuiltin("node:perf_hooks", perfHooks);
-})();
+export default perfHooks;

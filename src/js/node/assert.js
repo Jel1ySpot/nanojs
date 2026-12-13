@@ -1,15 +1,4 @@
-(function bootstrapNodeAssert() {
-"use strict";
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:assert requires the built-in registry");
-}
-
-const util = globalThis.__njs_get_builtin("node:util");
-const internal = globalThis.__njs_util_internal;
-if (!util || !internal) {
-    throw new Error("nanojs:node:assert requires the util module");
-}
+import util, { internal } from "./util.js";
 
 const inspectImpl = internal.inspect;
 const isDeepStrictEqual = (left, right) => internal.deepEqual(left, right, true);
@@ -109,11 +98,11 @@ function assertionError(actual, expected, operator, message) {
     });
 }
 
-function assert(value, message) {
+const assert = function ok(value, message) {
     if (!value) {
         throw assertionError(value, true, "==", message);
     }
-}
+};
 
 function fail(message) {
     throw assertionError(undefined, undefined, "fail", message || "Failed");
@@ -606,6 +595,5 @@ assert.strict.Assert = Assert;
 assert.strict.strict = strict;
 assert.Assert = Assert;
 
-globalThis.__njs_register_builtin("node:assert", assert);
-globalThis.__njs_register_builtin("node:assert/strict", strict);
-})();
+export default assert;
+export { strict };

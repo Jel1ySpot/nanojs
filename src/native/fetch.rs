@@ -402,6 +402,13 @@ fn copy_headers(ctx: &Ctx, headers: &Array) -> Result<Vec<(String, String)>> {
     Ok(result)
 }
 
+#[cfg(feature = "node")]
+pub(crate) fn clear_client_config(ctx: &Ctx) {
+    if let Some(data) = ctx.userdata::<FetchData>() {
+        data.config.borrow_mut().take();
+    }
+}
+
 fn get_client_config(
     cache: &Rc<RefCell<Option<Arc<rustls::ClientConfig>>>>,
 ) -> std::result::Result<Arc<rustls::ClientConfig>, String> {
@@ -427,12 +434,19 @@ fn build_client_config(
                 .map_err(|error| format!("unusable CA certificate: {error}"))?;
         }
     } else {
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        if let Ok(path) = std::env::var("NODE_EXTRA_CA_CERTS") {
-            if let Ok(contents) = std::fs::read(&path) {
-                for item in CertificateDer::pem_slice_iter(&contents) {
-                    if let Ok(item) = item {
-                        let _ = roots.add(item);
+        #[cfg(feature = "node")]
+        {
+            roots = super::node_tls::ca::default_roots();
+        }
+        #[cfg(not(feature = "node"))]
+        {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            if let Ok(path) = std::env::var("NODE_EXTRA_CA_CERTS") {
+                if let Ok(contents) = std::fs::read(&path) {
+                    for item in CertificateDer::pem_slice_iter(&contents) {
+                        if let Ok(item) = item {
+                            let _ = roots.add(item);
+                        }
                     }
                 }
             }

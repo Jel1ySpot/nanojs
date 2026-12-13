@@ -1,5 +1,7 @@
-(function bootstrapHttp2() {
-"use strict";
+import { Buffer as BufferCtor } from "../node.js";
+import { Readable, Duplex } from "./stream.js";
+import EventEmitter from "./events.js";
+import urlClasses from "../url.js";
 
 // Real HTTP/2 (h2c prior knowledge) through libnghttp2. The native object
 // owns sessions and sockets; this file owns the Node-facing EventEmitter,
@@ -10,18 +12,7 @@ if (!njs || !njs.http2) {
 }
 const native = njs.http2;
 
-const getBuiltin = globalThis.__njs_get_builtin;
-const registerBuiltin = globalThis.__njs_register_builtin;
-if (typeof getBuiltin !== "function" || typeof registerBuiltin !== "function") {
-    throw new Error("nanojs:http2 requires the Node built-in registry");
-}
-
-const EventEmitter = getBuiltin("node:events").EventEmitter;
-const streamModule = getBuiltin("node:stream");
-const Duplex = streamModule.Duplex;
-const Readable = streamModule.Readable;
-const BufferCtor = getBuiltin("node:buffer").Buffer;
-const URLClass = globalThis.__njs_url.URL;
+const URLClass = urlClasses.URL;
 const nextTick = (function () {
     if (typeof process !== "undefined" && process && typeof process.nextTick === "function") {
         return function schedule(callback, ...args) {
@@ -1773,5 +1764,4 @@ const http2 = {
     Http2SecureServer,
 };
 
-globalThis.__njs_register_builtin("node:http2", http2);
-})();
+export default http2;

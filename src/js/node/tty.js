@@ -1,5 +1,5 @@
-(function registerTty() {
-"use strict";
+import { Readable, Writable } from "./stream.js";
+import codec from "../codec.js";
 
 // Loaded for node+async-io builds after node:stream. `process.stdin`,
 // `process.stdout`, and `process.stderr` become real streams; isTTY and raw
@@ -7,19 +7,10 @@
 // never closed.
 
 const njs = globalThis.njs;
-const register = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
-const codec = globalThis.__njs_codec;
-if (typeof register !== "function" || typeof getBuiltin !== "function") {
-    throw new Error("nanojs:node:tty requires the built-in registry");
-}
 if (!njs || !njs.tty || !codec) {
     throw new Error("nanojs:node:tty requires the async-io native bridge");
 }
 
-const stream = getBuiltin("node:stream");
-const Readable = stream.Readable;
-const Writable = stream.Writable;
 if (typeof Readable !== "function" || typeof Writable !== "function") {
     throw new Error("nanojs:node:tty requires node:stream");
 }
@@ -393,5 +384,4 @@ const tty = {
     WriteStream,
 };
 
-register("node:tty", tty);
-})();
+export default tty;

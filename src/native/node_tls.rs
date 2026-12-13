@@ -10,6 +10,8 @@
 //! sends rustls `close_notify` while leaving the read side open, matching the
 //! half-close semantics of a TLS stream.
 
+pub(crate) mod ca;
+use ca::default_roots;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -91,6 +93,7 @@ struct ServerEntry {
 }
 
 struct State {
+    ca: ca::Authorities,
     next_socket_id: u64,
     sockets: HashMap<u64, SocketEntry>,
     next_server_id: u64,
@@ -102,6 +105,7 @@ struct State {
 impl State {
     fn new() -> Self {
         Self {
+            ca: ca::Authorities::default(),
             next_socket_id: 1,
             sockets: HashMap::new(),
             next_server_id: 1,
@@ -137,9 +141,18 @@ thread_local! {
 
 pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    STATE.with(|state| *state.borrow_mut() = State::new());
+    STATE.with(|state| {
+        *state.borrow_mut() = State {
+            ca: ca::Authorities::new(),
+            ..State::new()
+        }
+    });
 
     let tls = Object::new(ctx.clone())?;
+    ca::install(&tls)?;
+    tls.set("_cipherSuites", js_cipher_suites)?;
+    tls.set("_certificateCompression", js_certificate_compression)?;
+    tls.set("_canonicalIp", js_canonical_ip)?;
     tls.set("_createContext", js_create_context)?;
     tls.set("_createSocket", js_create_socket)?;
     tls.set("_connect", js_connect)?;
@@ -946,7 +959,7 @@ fn parse_private_key(ctx: &Ctx<'_>, pem: &str) -> Result<PrivateKeyDer<'static>>
         .map_err(|error| Exception::throw_type(ctx, &format!("invalid private key PEM: {error}")))
 }
 
-fn parse_roots(ctx: &Ctx<'_>, pem: &str) -> Result<RootCertStore> {
+pub(super) fn parse_roots(ctx: &Ctx<'_>, pem: &str) -> Result<RootCertStore> {
     let mut roots = RootCertStore::empty();
     let mut certificates = Vec::new();
     for item in CertificateDer::pem_slice_iter(pem.as_bytes()) {
@@ -970,10 +983,40 @@ fn parse_roots(ctx: &Ctx<'_>, pem: &str) -> Result<RootCertStore> {
     Ok(roots)
 }
 
-fn default_roots() -> RootCertStore {
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    roots
+#[rquickjs::function]
+pub fn canonical_ip(name: String) -> Option<String> {
+    name.parse::<std::net::IpAddr>()
+        .ok()
+        .map(|ip| ip.to_string())
+}
+
+#[rquickjs::function]
+pub fn cipher_suites() -> Vec<String> {
+    rustls::crypto::CryptoProvider::get_default()
+        .unwrap()
+        .cipher_suites
+        .iter()
+        .map(|suite| {
+            let (name, _) = cipher_details(Some(*suite));
+            if name.starts_with("TLS_ECDHE_") {
+                name.trim_start_matches("TLS_")
+                    .replace("_WITH_", "-")
+                    .replace("AES_", "AES")
+                    .replace('_', "-")
+                    .replace("CHACHA20-POLY1305-SHA256", "CHACHA20-POLY1305")
+            } else {
+                name
+            }
+        })
+        .collect()
+}
+
+#[rquickjs::function]
+pub fn certificate_compression() -> Vec<String> {
+    rustls::compress::default_cert_compressors()
+        .iter()
+        .map(|c| format!("{:?}", c.algorithm()).to_lowercase())
+        .collect()
 }
 
 fn protocol_versions(

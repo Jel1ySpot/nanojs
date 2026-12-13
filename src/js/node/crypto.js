@@ -1,9 +1,11 @@
-(function bootstrapCrypto() {
-"use strict";
+import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
+import { cryptoKeyFromHandle, cryptoKeyStateOf } from "../webcrypto.js";
+import { keyObjectStates } from "./key_object.js";
+import { Buffer as BufferClass } from "../node.js";
+import codec from "../codec.js";
+import groups from "./crypto_dh_groups.js";
 
 const njs = globalThis.njs;
-const codec = globalThis.__njs_codec;
-const BufferClass = globalThis.Buffer;
 if (!njs || !njs.crypto) {
     throw new Error("nanojs:node:crypto requires the native crypto bridge");
 }
@@ -151,11 +153,6 @@ function modPow(base, exponent, modulus) {
 function bitLength(value) {
     if (value <= 0n) return 0;
     return value.toString(2).length;
-}
-
-function cryptoKeyStateOf(value) {
-    if (typeof globalThis.__njs_crypto_key_state !== "function") return null;
-    return globalThis.__njs_crypto_key_state(value);
 }
 
 function secretKeyBytes(value) {
@@ -1333,7 +1330,6 @@ function timingSafeEqual(left, right) {
 // Key objects and asymmetric signatures
 // ---------------------------------------------------------------------------
 
-const keyObjectStates = new WeakMap();
 
 function unsupported(message) {
     return codeError(Error, "ERR_NANOJS_UNSUPPORTED", message);
@@ -1547,9 +1543,6 @@ class KeyObject {
     }
 
     static from(key) {
-        if (typeof globalThis.__njs_is_crypto_key !== "function" || !globalThis.__njs_is_crypto_key(key)) {
-            throw invalidArgType("key", "an instance of CryptoKey", key);
-        }
         const cryptoState = cryptoKeyStateOf(key);
         if (!cryptoState) {
             throw invalidArgType("key", "an instance of CryptoKey", key);
@@ -1585,24 +1578,12 @@ class KeyObject {
 
     toCryptoKey(algorithm, extractable, usages) {
         const state = keyStateOf(this);
-        if (typeof globalThis.__njs_crypto_key_from_handle !== "function") {
-            throw unsupported("CryptoKey conversion requires the WebCrypto bootstrap");
-        }
         const descriptor = {
             type: state.type,
             raw: state.type === "secret" ? new Uint8Array(state.secret) : null,
             handle: state.type === "secret" ? null : state.handle,
         };
-        try {
-            return globalThis.__njs_crypto_key_from_handle(
-                descriptor,
-                algorithm,
-                extractable,
-                usages,
-            );
-        } catch (error) {
-            throw error;
-        }
+        return cryptoKeyFromHandle(descriptor, algorithm, extractable, usages);
     }
 
     export(options) {
@@ -2398,9 +2379,7 @@ class DiffieHellmanGroup extends DiffieHellman {
         if (typeof name !== "string") {
             throw invalidArgType("name", "of type string", name);
         }
-        const group = globalThis.__njs_dh_groups
-            ? globalThis.__njs_dh_groups[name.toLowerCase()]
-            : undefined;
+        const group = groups[name.toLowerCase()];
         if (!group) {
             throw codeError(
                 Error,
@@ -2469,10 +2448,6 @@ function toBigIntValue(value, name) {
 }
 
 function createDiffieHellmanGroup(name) {
-    return new DiffieHellmanGroup(name);
-}
-
-function getDiffieHellman(name) {
     return new DiffieHellmanGroup(name);
 }
 
@@ -3263,6 +3238,10 @@ function decimalString(bytes) {
     return value.toString();
 }
 
+function formatAltName(value) {
+    return /[,"\\\x00-\x1f\x7f]/.test(value) ? JSON.stringify(value) : value;
+}
+
 function parseCertificateExtensions(bytes, extensionsNode) {
     const parsed = {
         subjectAltName: undefined,
@@ -3289,15 +3268,15 @@ function parseCertificateExtensions(bytes, extensionsNode) {
                 if (tag === 0x82) {
                     const host = BufferClass.from(content).toString("utf8");
                     parsed.subjectAltNames.dns.push(host);
-                    names.push("DNS:" + host);
+                    names.push("DNS:" + formatAltName(host));
                 } else if (tag === 0x81) {
                     const email = BufferClass.from(content).toString("utf8");
                     parsed.subjectAltNames.email.push(email);
-                    names.push("email:" + email);
+                    names.push("email:" + formatAltName(email));
                 } else if (tag === 0x86) {
                     const uri = BufferClass.from(content).toString("utf8");
                     parsed.subjectAltNames.uri.push(uri);
-                    names.push("URI:" + uri);
+                    names.push("URI:" + formatAltName(uri));
                 } else if (tag === 0x87) {
                     const address = ipText(content);
                     if (address !== null) {
@@ -3766,19 +3745,7 @@ class Certificate {
 // Module object
 // ---------------------------------------------------------------------------
 
-// Reuse a pre-registered object when the integration provides one so commonjs
-// and ESM observe exactly one module instance.
-let crypto = {};
-if (typeof globalThis.__njs_get_builtin === "function") {
-    try {
-        crypto = globalThis.__njs_get_builtin("node:crypto") || {};
-    } catch (_) {
-        crypto = {};
-    }
-}
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:crypto requires __njs_register_builtin");
-}
+const crypto = {};
 
 crypto.createHash = createHash;
 crypto.createHmac = createHmac;
@@ -3832,7 +3799,7 @@ crypto.DiffieHellman = DiffieHellman;
 crypto.DiffieHellmanGroup = DiffieHellmanGroup;
 crypto.createDiffieHellman = createDiffieHellman;
 crypto.createDiffieHellmanGroup = createDiffieHellmanGroup;
-crypto.getDiffieHellman = getDiffieHellman;
+crypto.getDiffieHellman = createDiffieHellmanGroup;
 crypto.ECDH = ECDH;
 crypto.createECDH = createECDH;
 crypto.diffieHellman = diffieHellman;
@@ -3862,14 +3829,6 @@ crypto.parsePKCS12 = function parsePKCS12() {
 // options and compare capability flags.  Keep the ABI values aligned with the
 // OpenSSL 3.x build Node 24 reports.  The cipher lists are descriptive only;
 // node:tls is rustls-based and does not accept a `ciphers` option.
-const DEFAULT_CIPHER_LIST =
-    "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:" +
-    "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:" +
-    "ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:" +
-    "DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:" +
-    "ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:" +
-    "DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA";
-
 crypto.constants = Object.freeze({
     OPENSSL_VERSION_NUMBER: 0x30600050, // OpenSSL 3.6.5
     SSL_OP_ALL: 0x80000850,
@@ -3969,11 +3928,5 @@ Object.defineProperties(crypto, {
         set: setFips,
     },
 });
-Object.defineProperty(globalThis, "__njs_is_key_object", {
-    configurable: true,
-    enumerable: false,
-    writable: false,
-    value: (value) => keyObjectStates.has(value),
-});
-globalThis.__njs_register_builtin("node:crypto", crypto);
-})();
+
+export default crypto;

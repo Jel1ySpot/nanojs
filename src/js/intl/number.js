@@ -4,8 +4,7 @@
 // performed by the native "number" backend.  This file implements the
 // ECMA-402 option processing, object surface and error behaviour.
 
-(function (C) {
-"use strict";
+import C from "./core.js";
 
 if (!C || typeof C.call !== "function" || typeof C.options !== "function") {
     throw new Error("nanojs:intl:number requires the Intl bootstrap");
@@ -1049,5 +1048,3 @@ Object.defineProperty(PluralRules, "supportedLocalesOf", {
 
 C.define("NumberFormat", NumberFormat);
 C.define("PluralRules", PluralRules);
-
-})(globalThis.__njs_intl);

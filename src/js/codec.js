@@ -1,6 +1,3 @@
-(function bootstrapCodec() {
-"use strict";
-
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -215,7 +212,7 @@ function invalidCharacterError(message) {
     return error;
 }
 
-globalThis.__njs_btoa = function btoa(value) {
+function btoa(value) {
     const text = String(value);
     let bytes;
     try {
@@ -224,9 +221,9 @@ globalThis.__njs_btoa = function btoa(value) {
         throw invalidCharacterError("btoa: input contains a character outside Latin-1");
     }
     return bytesToBase64(bytes, false);
-};
+}
 
-globalThis.__njs_atob = function atob(value) {
+function atob(value) {
     const text = String(value).replace(/[\t\n\f\r ]+/g, "");
     if (text.includes("=") && !/={1,2}$/.test(text)) {
         throw invalidCharacterError("atob: invalid padding");
@@ -236,9 +233,10 @@ globalThis.__njs_atob = function atob(value) {
     } catch (_) {
         throw invalidCharacterError("atob: invalid base64 input");
     }
-};
+}
 
-globalThis.__njs_codec = {
+export default {
+    atob, btoa,
     asUint8Array,
     bytesFrom,
     encodeString,
@@ -250,4 +248,3 @@ globalThis.__njs_codec = {
     bytesToBinaryString,
     invalidCharacterError,
 };
-})();

@@ -1,5 +1,5 @@
-(function registerReadline() {
-"use strict";
+import codec from "../codec.js";
+import { getBuiltin } from "../registry.js";
 
 // Line-oriented readline module for nanojs. Non-terminal input is parsed as a
 // byte stream so CR/LF/CRLF boundaries and split UTF-8 sequences are handled
@@ -8,13 +8,6 @@
 // history, cursor movement, word/line deletion, completion, and prompts.
 // Prompt rendering and the keypress parser follow Node's readline behaviour;
 // persistent history files are not implemented.
-
-const register = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
-const codec = globalThis.__njs_codec;
-if (typeof register !== "function" || typeof getBuiltin !== "function" || !codec) {
-    throw new Error("nanojs:node:readline requires the built-in registry");
-}
 
 const eventsModule = getBuiltin("node:events");
 const EventEmitter = typeof eventsModule === "function"
@@ -1649,6 +1642,10 @@ const readline = {
     clearScreenDown,
     emitKeypressEvents,
 };
+Object.defineProperty(readline, "promises", {
+    enumerable: true,
+    configurable: true,
+    get() { return getBuiltin("node:readline/promises"); },
+});
 
-register("node:readline", readline);
-})();
+export default readline;

@@ -1,19 +1,11 @@
-(function bootstrapNodePathWin32() {
-"use strict";
+import { path as posix } from "../core.js";
+import { matchesGlobPath } from "../core.js";
 
 // Windows path semantics on every host. The implementation follows Node's
 // lib/path.js win32 branch, but keeps the default `node:path` object POSIX
 // shaped: `path === path.posix`, while `path.win32` and the canonical
 // `node:path/win32` built-in expose this object.
 
-if (typeof globalThis.__njs_get_builtin !== "function") {
-    throw new Error("nanojs:node:path/win32 requires the built-in registry");
-}
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:path/win32 requires the built-in registry");
-}
-
-const posix = globalThis.__njs_get_builtin("node:path");
 if (!posix || typeof posix.dirname !== "function") {
     throw new Error("nanojs:node:path/win32 requires node:path");
 }
@@ -837,7 +829,7 @@ const win32 = {
     format,
     parse,
     matchesGlob(path, pattern) {
-        return globalThis.__njs_path_matches_glob(path, pattern, true);
+        return matchesGlobPath(path, pattern, true);
     },
     sep: "\\",
     delimiter: ";",
@@ -851,5 +843,4 @@ posix.win32 = win32;
 if (posix.posix === undefined) posix.posix = posix;
 if (posix._makeLong === undefined) posix._makeLong = posix.toNamespacedPath;
 
-globalThis.__njs_register_builtin("node:path/win32", win32);
-})();
+export default win32;

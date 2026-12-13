@@ -4,9 +4,9 @@
 // lives in the native names backend.  This file implements the ECMA-402
 // observable steps: option reads, StringListFromIterable, unit validation,
 // prototype shapes, brands and resolved options.
-(function (C) {
-  'use strict';
+import C from "./core.js";
 
+function install() {
   const Intl = C.Intl;
   const call = C.call;
 
@@ -634,4 +634,6 @@
   C.define('ListFormat', ListFormat);
   C.define('RelativeTimeFormat', RelativeTimeFormat);
   C.define('DisplayNames', DisplayNames);
-})(globalThis.__njs_intl);
+}
+
+install();

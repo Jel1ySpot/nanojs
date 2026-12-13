@@ -1,27 +1,17 @@
-(function bootstrapNodeV8() {
-"use strict";
+import { Buffer as BufferCtor, fs as fsModule } from "../node.js";
+import { Readable } from "./stream.js";
 
 // node:v8 is a thin adapter over the native `njs.heap` primitive. QuickJS
 // does not have V8's generational heap, so this module reports QuickJS
 // allocator/GC counters and emits a DevTools-format heap snapshot from the
 // real `gc_obj_list` graph. Nothing here fabricates V8 heap spaces.
 
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:v8 requires the built-in registry");
-}
-if (typeof globalThis.__njs_get_builtin !== "function") {
-    throw new Error("nanojs:node:v8 requires __njs_get_builtin");
-}
-
-const registerBuiltin = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
 const njs = globalThis.njs;
 const heap = njs && njs.heap;
 if (!heap || typeof heap.statistics !== "function" || typeof heap.capture !== "function") {
     throw new Error("nanojs:node:v8 requires the native njs.heap primitive");
 }
 
-const Readable = getBuiltin("node:stream").Readable;
 if (typeof Readable !== "function") {
     throw new Error("nanojs:node:v8 requires node:stream.Readable");
 }
@@ -418,9 +408,6 @@ if (
     throw new Error("nanojs:node:v8 requires the native value serializer");
 }
 
-const bufferModule = getBuiltin("node:buffer");
-const BufferCtor = (bufferModule && bufferModule.Buffer) || globalThis.Buffer;
-const fsModule = getBuiltin("node:fs");
 
 const WIRE_VERSION = 1;
 const ENTRY_VALUE = 0;
@@ -1152,5 +1139,4 @@ const v8 = {
     writeHeapSnapshot,
 };
 
-registerBuiltin("node:v8", v8);
-})();
+export default v8;

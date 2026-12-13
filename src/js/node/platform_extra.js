@@ -1,19 +1,17 @@
-(function bootstrapNodePlatformExtra() {
-"use strict";
+import { nativeConstants } from "../node.js";
+import { matchesGlobPath } from "../core.js";
+import codec from "../codec.js";
+import urlClasses from "../url.js";
+import { getBuiltin } from "../registry.js";
 
-const { URL } = globalThis.__njs_url;
+const { URL } = urlClasses;
 
 const njs = globalThis.njs;
 const nativeFs = globalThis.__njs_fs;
 delete globalThis.__njs_fs;
 
 function installExtras() {
-    const getBuiltin = globalThis.__njs_get_builtin;
-    const codec = globalThis.__njs_codec;
     const BufferCtor = globalThis.Buffer;
-    if (typeof getBuiltin !== "function") {
-        throw new Error("nanojs:node:platform requires the built-in registry");
-    }
     if (!codec || typeof BufferCtor !== "function") {
         throw new Error("nanojs:node:platform requires codec and Buffer");
     }
@@ -459,10 +457,9 @@ function installExtras() {
         COPYFILE_FICLONE_FORCE: 4,
     });
     fs.constants = constants;
-    fs.F_OK = constants.F_OK;
-    fs.R_OK = constants.R_OK;
-    fs.W_OK = constants.W_OK;
-    fs.X_OK = constants.X_OK;
+    for (const key of ["F_OK", "R_OK", "W_OK", "X_OK"]) {
+        Object.defineProperty(fs, key, { get: () => constants[key] });
+    }
 
     if (typeof fs.realpathSync === "function") {
         fs.realpathSync.native = fs.realpathSync;
@@ -956,8 +953,7 @@ function installExtras() {
             if (relativePath !== "" && relativePath !== ".") {
                 if (excludeFunction && excludeFunction(relativePath, dirent)) return true;
                 for (const excludePattern of excludes) {
-                    if (typeof globalThis.__njs_path_matches_glob === "function" &&
-                        globalThis.__njs_path_matches_glob(relativePath, excludePattern, false)) {
+                    if (matchesGlobPath(relativePath, excludePattern, false)) {
                         return true;
                     }
                 }
@@ -2035,21 +2031,7 @@ function installExtras() {
     // -----------------------------------------------------------------------
 
     function installProcessExtensions() {
-        if (process.__njs_platform_extended) return;
-        process.__njs_platform_extended = true;
-
-        const events = new Map();
-        let maxListeners;
-
-        function listenersFor(event) {
-            let list = events.get(event);
-            if (!list) {
-                list = [];
-                events.set(event, list);
-            }
-            return list;
-        }
-
+        const nativeProcess = njs.process;
         const watchedSignals = new Set();
 
         function isSignalEvent(event) {
@@ -2085,103 +2067,16 @@ function installExtras() {
             }
         }
 
-        function add(event, listener, once, prepend) {
-            if (typeof listener !== "function") {
-                throw new TypeError("The listener argument must be a function");
-            }
-            const record = { listener, once };
-            const list = listenersFor(event);
-            if (prepend) list.unshift(record);
-            else list.push(record);
-            if (isSignalEvent(event)) watchSignal(event, true);
-            return process;
-        }
-
-        function remove(event, listener) {
-            const list = events.get(event);
-            if (!list) return process;
-            for (let index = list.length - 1; index >= 0; index -= 1) {
-                if (list[index].listener === listener) {
-                    list.splice(index, 1);
-                    break;
-                }
-            }
-            if (list.length === 0) {
-                events.delete(event);
+        // EventEmitter reports newListener before insertion and removeListener
+        // after removal. Release a signal only when its last listener leaves.
+        process.on("newListener", (event) => watchSignal(event, true));
+        process.on("removeListener", (event) => {
+            if (watchedSignals.has(event) && process.listenerCount(event) === 0) {
                 unwatchSignal(event);
             }
-            return process;
-        }
-
-        function emit(event, ...args) {
-            const list = events.get(event);
-            if ((!list || list.length === 0) && event === "error") {
-                const error = args[0] instanceof Error
-                    ? args[0]
-                    : new Error("Unhandled error. (" + String(args[0]) + ")");
-                throw error;
-            }
-            if (!list || list.length === 0) return false;
-            for (const record of list.slice()) {
-                if (record.once) remove(event, record.listener);
-                record.listener.apply(process, args);
-            }
-            return true;
-        }
-
-        process.on = process.addListener = (event, listener) =>
-            add(event, listener, false, false);
-        process.prependListener = (event, listener) =>
-            add(event, listener, false, true);
-        process.once = (event, listener) => add(event, listener, true, false);
-        process.prependOnceListener = (event, listener) =>
-            add(event, listener, true, true);
-        process.off = process.removeListener = remove;
-        process.removeAllListeners = (event) => {
-            if (event === undefined) {
-                events.clear();
-                for (const name of Array.from(watchedSignals)) unwatchSignal(name);
-            } else {
-                events.delete(event);
-                unwatchSignal(event);
-            }
-            return process;
-        };
-        process.emit = emit;
-        process.listeners = (event) => {
-            const list = events.get(event) || [];
-            return list.map((record) => record.listener);
-        };
-        process.rawListeners = process.listeners;
-        process.listenerCount = (event) => (events.get(event) || []).length;
-        process.eventNames = () => Array.from(events.keys());
-        process.setMaxListeners = (value) => {
-            maxListeners = Number(value);
-            process._maxListeners = maxListeners;
-            return process;
-        };
-        process.getMaxListeners = () => (maxListeners === undefined ? 10 : maxListeners);
-        process._maxListeners = undefined;
-        Object.defineProperty(process, "_events", {
-            configurable: true,
-            enumerable: true,
-            get() {
-                const output = Object.create(null);
-                for (const [event, list] of events) {
-                    output[event] = list.map((record) => record.listener);
-                }
-                return output;
-            },
-        });
-        Object.defineProperty(process, "_eventsCount", {
-            configurable: true,
-            enumerable: true,
-            get() {
-                return events.size;
-            },
         });
 
-        const nativeHrtime = process._hrtime;
+        const nativeHrtime = nativeProcess._hrtime;
         process.hrtime = function hrtime(previous) {
             const now = nativeHrtime();
             if (!previous) return now;
@@ -2198,11 +2093,11 @@ function installExtras() {
             return BigInt(now[0]) * 1000000000n + BigInt(now[1]);
         };
 
-        process.uptime = () => process._uptime();
-        process.memoryUsage = () => process._memoryUsage();
-        process.memoryUsage.rss = () => process._memoryUsage().rss;
+        process.uptime = () => nativeProcess._uptime();
+        process.memoryUsage = () => nativeProcess._memoryUsage();
+        process.memoryUsage.rss = () => nativeProcess._memoryUsage().rss;
         process.cpuUsage = function cpuUsage(previous) {
-            const current = process._cpuUsage();
+            const current = nativeProcess._cpuUsage();
             if (!previous) return current;
             return {
                 user: Math.max(0, current.user - (previous.user || 0)),
@@ -2219,41 +2114,39 @@ function installExtras() {
             ? String(process.argv[0])
             : "";
         if (typeof process.execPath !== "string" || process.execPath.length === 0) {
-            process.execPath = typeof process._execPath === "function"
-                ? process._execPath()
+            process.execPath = typeof nativeProcess._execPath === "function"
+                ? nativeProcess._execPath()
                 : process.argv0;
         }
         process.debugPort = 9229;
         process.domain = null;
-        process.noProcessWarnings = false;
         process._exiting = false;
         process._preload_modules = [];
-        process.moduleLoadList = [];
 
-        process.availableMemory = () => process._availableMemory();
+        process.availableMemory = () => nativeProcess._availableMemory();
         process.constrainedMemory = () => {
-            const bytes = process._constrainedMemory();
+            const bytes = nativeProcess._constrainedMemory();
             return bytes > 0 ? bytes : undefined;
         };
-        process.resourceUsage = () => process._resourceUsage();
-        process.threadCpuUsage = () => process._threadCpuUsage();
+        process.resourceUsage = () => nativeProcess._resourceUsage();
+        process.threadCpuUsage = () => nativeProcess._threadCpuUsage();
         process.getgroups = () => {
-            const groups = typeof process._getgroups === "function" ? process._getgroups() : [];
+            const groups = typeof nativeProcess._getgroups === "function" ? nativeProcess._getgroups() : [];
             return Array.from(groups, (group) => Number(group));
         };
         process.setgroups = (groups) => {
             if (!Array.isArray(groups)) {
                 throw new TypeError("The 'groups' argument must be an array");
             }
-            return process._setgroups(groups);
+            return nativeProcess._setgroups(groups);
         };
-        process.setuid = (uid) => process._setuid(uid);
-        process.seteuid = (euid) => process._seteuid(euid);
-        process.setgid = (gid) => process._setgid(gid);
-        process.setegid = (egid) => process._setegid(egid);
-        process.initgroups = (user, extraGroup) => process._initgroups(String(user), extraGroup);
+        process.setuid = (uid) => nativeProcess._setuid(uid);
+        process.seteuid = (euid) => nativeProcess._seteuid(euid);
+        process.setgid = (gid) => nativeProcess._setgid(gid);
+        process.setegid = (egid) => nativeProcess._setegid(egid);
+        process.initgroups = (user, extraGroup) => nativeProcess._initgroups(String(user), extraGroup);
         process.umask = (mask) => {
-            if (mask === undefined) return process._umask();
+            if (mask === undefined) return nativeProcess._umask();
             const value = typeof mask === "string" ? parseInt(mask, 8) : Number(mask);
             if (!Number.isFinite(value) || value < 0 || value > 0o777) {
                 const error = new RangeError(
@@ -2262,7 +2155,7 @@ function installExtras() {
                 error.code = "ERR_OUT_OF_RANGE";
                 throw error;
             }
-            return process._setUmask(Math.trunc(value));
+            return nativeProcess._setUmask(Math.trunc(value));
         };
         process.execve = (file, args, env) => {
             if (typeof file !== "string" || file.length === 0) {
@@ -2285,11 +2178,11 @@ function installExtras() {
                 error.code = "ERR_INVALID_ARG_TYPE";
                 throw error;
             }
-            return process._execve(file, args.map(String), entries);
+            return nativeProcess._execve(file, args.map(String), entries);
         };
         process.abort = () => {
             process._exiting = true;
-            return process._abort();
+            return nativeProcess._abort();
         };
 
         process._debugEnd = function _debugEnd() {};
@@ -2725,15 +2618,18 @@ function installExtras() {
             },
         };
 
-        if (typeof process._uid === "function") {
-            process.getuid = () => process._uid();
-            process.geteuid = () => process._euid();
-            process.getgid = () => process._gid();
-            process.getegid = () => process._egid();
-            process.uid = process._uid();
-            process.euid = process._euid();
-            process.gid = process._gid();
-            process.egid = process._egid();
+        if (typeof nativeProcess._uid === "function") {
+            process.getuid = () => nativeProcess._uid();
+            process.geteuid = () => nativeProcess._euid();
+            process.getgid = () => nativeProcess._gid();
+            process.getegid = () => nativeProcess._egid();
+            // Keep nanojs identity shortcuts available on the default object.
+            for (const name of ["uid", "euid", "gid", "egid"]) {
+                Object.defineProperty(process, name, {
+                    configurable: true,
+                    get: process["get" + name],
+                });
+            }
         }
 
         const nativeExit = process.exit;
@@ -2746,7 +2642,7 @@ function installExtras() {
                 exiting = true;
                 process._exiting = true;
                 try {
-                    emit("exit", process.exitCode || 0);
+                    process.emit("exit", process.exitCode || 0);
                 } catch (error) {
                     try {
                         process.stderr.write(String(error && error.stack || error) + "\n");
@@ -2794,7 +2690,6 @@ function installExtras() {
         }
         process.emit(name);
     };
-
 
     // -----------------------------------------------------------------------
     // os
@@ -2876,7 +2771,6 @@ function installExtras() {
             os.setPriority = (priority, pid = 0) => nativeOs.setPriority(priority, pid);
         }
         if (!os.constants || typeof os.constants !== "object") os.constants = {};
-        const nativeConstants = globalThis.__njs_node_constants;
         os.constants.UV_UDP_REUSEADDR = 4;
         if (
             nativeConstants &&
@@ -2947,4 +2841,3 @@ function installExtras() {
 }
 
 installExtras();
-})();

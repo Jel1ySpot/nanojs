@@ -1,25 +1,20 @@
-(function bootstrapHttps() {
-"use strict";
+import { getBuiltin } from "../registry.js";
 
-// node:https reuses the node:http implementation through the private factory
-// installed by nanojs:node:http. Only the protocol defaults, TLS credentials,
+import http, { createHttpModule } from "./http.js";
+
+// node:https reuses the node:http implementation through its shared
+// factory. Only the protocol defaults, TLS credentials,
 // and the native transport entry points differ.
 const njs = globalThis.njs;
 if (!njs || !njs.http || typeof njs.http.httpsClientRequest !== "function") {
     throw new Error("nanojs:https requires the node and async-io features");
 }
 const native = njs.http;
-const createHttpModule = globalThis.__njs_make_http_module;
-delete globalThis.__njs_make_http_module;
-if (typeof createHttpModule !== "function") {
-    throw new Error("nanojs:https requires node:http to be initialized first");
-}
-
 const httpsModule = createHttpModule({
     protocol: "https:",
     defaultPort: 443,
     secure: true,
-    agentBase: globalThis.__njs_http_agent_base,
+    agentBase: http.Agent,
     clientRequest(method, url, headers, body, tls, agentId, keepAlive, resolve, reject) {
         return native.httpsClientRequest(
             method,
@@ -72,7 +67,7 @@ httpsAgentPrototype._evictSession = function _evictSession(host) {
     if (index !== -1) cache.list.splice(index, 1);
 };
 httpsAgentPrototype.createConnection = function createConnection(options, callback) {
-    const tls = globalThis.__njs_get_builtin("node:tls");
+    const tls = getBuiltin("node:tls");
     const socket = tls.connect(Object.assign({}, this.options, options));
     if (typeof callback === "function") {
         socket.once("connect", () => callback(null, socket));
@@ -92,5 +87,4 @@ httpsGlobalAgent.domain = null;
 httpsGlobalAgent.maxCachedSessions = 100;
 httpsGlobalAgent._sessionCache = { map: new Map(), list: [] };
 
-globalThis.__njs_register_builtin("node:https", httpsModule);
-})();
+export default httpsModule;

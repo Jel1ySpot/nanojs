@@ -1,16 +1,8 @@
-(function registerDns() {
-"use strict";
-
 // Loaded only for node+async-io builds. The native bridge owns the OS lookup
 // path and the DNS wire protocol; this file provides Node's callback,
 // Resolver, and promises shapes on top of one shared implementation.
 
 const njs = globalThis.njs;
-const register = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
-if (typeof register !== "function" || typeof getBuiltin !== "function") {
-    throw new Error("nanojs:node:dns requires the built-in registry");
-}
 if (!njs || !njs.dns) {
     throw new Error("nanojs:node:dns requires the async-io native bridge");
 }
@@ -629,8 +621,8 @@ const promises = {
     resolveNaptr(hostname) { return defaultResolver._query(hostname, "NAPTR"); },
     resolveTlsa(hostname) { return defaultResolver._query(hostname, "TLSA"); },
     reverse(ip) { return defaultResolver._reverse(ip); },
-    getServers,
-    setServers,
+    getServers: defaultResolver.getServers.bind(defaultResolver),
+    setServers(list) { defaultResolver.setServers(list); },
     getDefaultResultOrder,
     setDefaultResultOrder,
 };
@@ -698,6 +690,5 @@ Object.assign(dns, DNS_ERROR_CONSTANTS, {
 });
 Object.assign(promises, DNS_ERROR_CONSTANTS);
 
-register("node:dns", dns);
-register("node:dns/promises", promises);
-})();
+export default dns;
+export { promises };

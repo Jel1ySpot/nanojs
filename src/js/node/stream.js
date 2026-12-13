@@ -1,23 +1,17 @@
-(function bootstrapNodeStream() {
-"use strict";
+import { types } from "./util.js";
+import EventEmitter from "./events.js";
+import { Buffer as BufferCtor } from "../node.js";
+import codec from "../codec.js";
+import webStreams from "../web_streams.js";
+import webPlatform from "../web_platform.js";
 
-const { AbortController } = globalThis.__njs_web_platform;
+const { AbortController } = webPlatform;
 
 // Node-compatible subset of node:stream built on the shared node:events
 // EventEmitter and node:buffer Buffer. Everything is single-threaded: the
 // callbacks deferred through process.nextTick/microtasks are run by nanojs's
 // job queue. No native handle is involved, so this module also works in node
 // builds without async-io.
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:stream requires the built-in registry");
-}
-
-const getBuiltin = typeof globalThis.__njs_get_builtin === "function"
-    ? globalThis.__njs_get_builtin
-    : null;
-const registerBuiltin = globalThis.__njs_register_builtin;
-const codec = globalThis.__njs_codec || null;
 
 // ---------------------------------------------------------------------------
 // Default high water marks
@@ -69,19 +63,6 @@ const nextTick = (function () {
 // ---------------------------------------------------------------------------
 // Buffer helpers
 // ---------------------------------------------------------------------------
-
-let BufferCtor = typeof globalThis.Buffer === "function" ? globalThis.Buffer : null;
-if (getBuiltin) {
-    try {
-        const bufferModule = getBuiltin("node:buffer");
-        if (bufferModule && typeof bufferModule.Buffer === "function") {
-            BufferCtor = bufferModule.Buffer;
-        }
-    } catch (_) {
-        // node:buffer is expected to exist in node builds; the fallback below
-        // keeps this script usable while modules are loaded in isolation.
-    }
-}
 
 function isBuffer(value) {
     if (BufferCtor && typeof BufferCtor.isBuffer === "function") return BufferCtor.isBuffer(value);
@@ -280,13 +261,7 @@ function abortError() {
     return error;
 }
 
-function isArrayBufferView(value) {
-    return typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(value);
-}
-
-function isUint8Array(value) {
-    return typeof Uint8Array !== "undefined" && value instanceof Uint8Array;
-}
+const { isArrayBufferView, isUint8Array } = types;
 
 function uint8ArrayToBuffer(value) {
     if (!isUint8Array(value)) {
@@ -331,19 +306,6 @@ function undestroyStream(stream) {
 // EventEmitter base
 // ---------------------------------------------------------------------------
 
-let EventEmitter = null;
-if (getBuiltin) {
-    try {
-        const eventsModule = getBuiltin("node:events");
-        if (eventsModule && typeof eventsModule.EventEmitter === "function") {
-            EventEmitter = eventsModule.EventEmitter;
-        }
-    } catch (_) {
-        // Fall back to the compatible emitter below when node:events has not
-        // been registered yet (isolated loading, partial builds).
-    }
-}
-
 function emitterEvents(target) {
     if (!target._events) {
         target._events = Object.create(null);
@@ -352,191 +314,10 @@ function emitterEvents(target) {
     return target._events;
 }
 
-function checkListener(listener) {
-    if (typeof listener !== "function") {
-        throw streamError(
-            "ERR_INVALID_ARG_TYPE",
-            "The \"listener\" argument must be of type function. Received " + typeof listener,
-            TypeError,
-        );
-    }
-}
-
-function addListener(target, type, listener, prepend) {
-    checkListener(listener);
-    const events = emitterEvents(target);
-    const existing = events[type];
-    if (!existing) {
-        events[type] = listener;
-        target._eventsCount = (target._eventsCount || 0) + 1;
-    } else if (typeof existing === "function") {
-        events[type] = prepend ? [listener, existing] : [existing, listener];
-    } else if (prepend) {
-        existing.unshift(listener);
-    } else {
-        existing.push(listener);
-    }
-    return target;
-}
-
-function onceWrapper(target, type, listener) {
-    function wrapper(...args) {
-        target.removeListener(type, wrapper);
-        return listener.apply(target, args);
-    }
-    wrapper.listener = listener;
-    return wrapper;
-}
-
-class FallbackEmitter {
-    on(type, listener) {
-        return addListener(this, type, listener, false);
-    }
-    addListener(type, listener) {
-        return addListener(this, type, listener, false);
-    }
-    prependListener(type, listener) {
-        return addListener(this, type, listener, true);
-    }
-    once(type, listener) {
-        checkListener(listener);
-        return addListener(this, type, onceWrapper(this, type, listener), false);
-    }
-    prependOnceListener(type, listener) {
-        checkListener(listener);
-        return addListener(this, type, onceWrapper(this, type, listener), true);
-    }
-    off(type, listener) {
-        return this.removeListener(type, listener);
-    }
-    removeListener(type, listener) {
-        checkListener(listener);
-        const events = emitterEvents(this);
-        const existing = events[type];
-        if (!existing) return this;
-        if (existing === listener || existing.listener === listener) {
-            delete events[type];
-            this._eventsCount = Math.max(0, (this._eventsCount || 1) - 1);
-            return this;
-        }
-        if (Array.isArray(existing)) {
-            for (let index = existing.length - 1; index >= 0; index -= 1) {
-                if (existing[index] === listener || existing[index].listener === listener) {
-                    existing.splice(index, 1);
-                    break;
-                }
-            }
-            if (existing.length === 0) {
-                delete events[type];
-                this._eventsCount = Math.max(0, (this._eventsCount || 1) - 1);
-            } else if (existing.length === 1) {
-                events[type] = existing[0];
-            }
-        }
-        return this;
-    }
-    removeAllListeners(type) {
-        const events = emitterEvents(this);
-        if (type === undefined) {
-            this._events = Object.create(null);
-            this._eventsCount = 0;
-        } else if (events[type] !== undefined) {
-            delete events[type];
-            this._eventsCount = Math.max(0, (this._eventsCount || 1) - 1);
-        }
-        return this;
-    }
-    emit(type, ...args) {
-        const events = emitterEvents(this);
-        const handler = events[type];
-        if (handler === undefined) {
-            if (type === "error") {
-                const error = args[0];
-                throw error instanceof Error ? error : new Error("Unhandled error event");
-            }
-            return false;
-        }
-        if (typeof handler === "function") {
-            handler.apply(this, args);
-        } else {
-            const copy = handler.slice();
-            for (const listener of copy) listener.apply(this, args);
-        }
-        return true;
-    }
-    listenerCount(type) {
-        const events = emitterEvents(this);
-        const existing = events[type];
-        if (existing === undefined) return 0;
-        return typeof existing === "function" ? 1 : existing.length;
-    }
-    listeners(type) {
-        const events = emitterEvents(this);
-        const existing = events[type];
-        if (existing === undefined) return [];
-        if (typeof existing === "function") return [existing];
-        return existing.map((listener) => listener.listener || listener);
-    }
-    rawListeners(type) {
-        const events = emitterEvents(this);
-        const existing = events[type];
-        if (existing === undefined) return [];
-        return typeof existing === "function" ? [existing] : existing.slice();
-    }
-    eventNames() {
-        return Object.keys(emitterEvents(this));
-    }
-    setMaxListeners(value) {
-        this._maxListeners = Number(value);
-        return this;
-    }
-    getMaxListeners() {
-        return this._maxListeners === undefined ? 10 : this._maxListeners;
-    }
-}
-
-const emitterPrototype = EventEmitter && EventEmitter.prototype
-    ? EventEmitter.prototype
-    : FallbackEmitter.prototype;
-
-function initEmitter(target) {
-    if (EventEmitter) {
-        try {
-            EventEmitter.call(target);
-        } catch (_) {
-            // ES class constructors cannot be called; seed the public fields
-            // from a constructed instance below.
-        }
-        if (!target._events) {
-            try {
-                const template = new EventEmitter();
-                for (const key of Object.keys(template)) target[key] = template[key];
-            } catch (_) {
-                // The fallback fields below still make common emitters work.
-            }
-        }
-    }
-    if (!target._events) {
-        target._events = Object.create(null);
-        target._eventsCount = 0;
-    }
-    if (target._eventsCount === undefined) target._eventsCount = 0;
-}
-
-const baseOn = typeof emitterPrototype.on === "function"
-    ? emitterPrototype.on
-    : emitterPrototype.addListener;
-const baseOnce = typeof emitterPrototype.once === "function"
-    ? emitterPrototype.once
-    : function onceFallback(type, listener) {
-        checkListener(listener);
-        return addListener(this, type, onceWrapper(this, type, listener), false);
-    };
-const baseRemoveListener = typeof emitterPrototype.removeListener === "function"
-    ? emitterPrototype.removeListener
-    : function removeFallback(type, listener) {
-        return FallbackEmitter.prototype.removeListener.call(this, type, listener);
-    };
+const emitterPrototype = EventEmitter.prototype;
+const baseOn = emitterPrototype.on;
+const baseOnce = emitterPrototype.once;
+const baseRemoveListener = emitterPrototype.removeListener;
 
 // ---------------------------------------------------------------------------
 // Stream base
@@ -544,7 +325,7 @@ const baseRemoveListener = typeof emitterPrototype.removeListener === "function"
 
 function Stream(options) {
     if (!(this instanceof Stream)) return new Stream(options);
-    initEmitter(this);
+    EventEmitter.call(this);
     this._readableState = null;
     this._writableState = null;
     this._closed = false;
@@ -2678,22 +2459,6 @@ function isDestroyed(stream) {
 // Web Streams bridges
 // ---------------------------------------------------------------------------
 
-function webStreamClasses() {
-    if (globalThis.__njs_web_streams) return globalThis.__njs_web_streams;
-    if (getBuiltin) {
-        try {
-            return getBuiltin("node:stream/web");
-        } catch (_) {
-            // The explicit failure below names the missing bootstrap.
-        }
-    }
-    throw streamError(
-        "ERR_NANOJS_UNAVAILABLE",
-        "node:stream/web requires the Web Streams bootstrap",
-        Error,
-    );
-}
-
 function copyOptions(options) {
     const copy = {};
     if (options && typeof options === "object") {
@@ -2720,7 +2485,7 @@ function attachAbortSignal(stream, signal) {
 }
 
 function readableToWeb(stream) {
-    const classes = webStreamClasses();
+    const classes = webStreams;
     if (!stream || !stream._readableState) {
         throw invalidArgType("streamReadable", "stream.Readable", stream);
     }
@@ -2923,7 +2688,7 @@ function readableFromWeb(webStream, options) {
 }
 
 function writableToWeb(stream) {
-    const classes = webStreamClasses();
+    const classes = webStreams;
     if (!stream || !stream._writableState) {
         throw invalidArgType("streamWritable", "stream.Writable", stream);
     }
@@ -3479,8 +3244,5 @@ Object.defineProperty(Stream.prototype, "eventNames", {
     },
 });
 
-if (registerBuiltin) {
-    registerBuiltin("node:stream", Stream);
-    registerBuiltin("node:stream/promises", promisesModule);
-}
-})();
+export default Stream;
+export { Readable, Writable, Duplex, Transform, promisesModule as promises };

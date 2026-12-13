@@ -1,25 +1,18 @@
-(function registerDgram() {
-"use strict";
+import util from "./util.js";
+import netModule from "./net.js";
+import EventEmitter from "./events.js";
+import { Buffer as BufferCtor } from "../node.js";
 
 // Loaded after node:events and the Buffer compatibility layer. The native
 // async-io bridge owns the UDP socket; this file owns Node's argument
 // normalization, implicit bind, EventEmitter surface, and the receive loop.
-const eventsModule = globalThis.__njs_get_builtin("node:events");
+
 const njs = globalThis.njs;
 if (!njs || !njs.dgram) {
     throw new Error("nanojs:node:dgram requires the async-io native bridge");
 }
 const native = njs.dgram;
-const EventEmitter = typeof eventsModule === "function"
-    ? eventsModule
-    : eventsModule.EventEmitter;
-const BufferCtor = globalThis.Buffer;
-const utilModule = globalThis.__njs_get_builtin("node:util");
-const deprecate = utilModule && typeof utilModule.deprecate === "function"
-    ? utilModule.deprecate
-    : function deprecateFallback(fn) {
-        return fn;
-    };
+const deprecate = util.deprecate;
 
 if (typeof EventEmitter !== "function") {
     throw new Error("nanojs:node:dgram requires node:events.EventEmitter");
@@ -30,7 +23,7 @@ if (typeof BufferCtor !== "function") {
 
 const RECV_BUFFER_SIZE = 64 * 1024;
 const VALID_TYPES = new Set(["udp4", "udp6"]);
-const netModule = globalThis.__njs_get_builtin("node:net");
+
 const isIP = netModule && typeof netModule.isIP === "function"
     ? netModule.isIP
     : function isIPFallback(value) {
@@ -1239,5 +1232,4 @@ const dgram = {
     Socket: Socket,
 };
 
-globalThis.__njs_register_builtin("node:dgram", dgram);
-})();
+export default dgram;

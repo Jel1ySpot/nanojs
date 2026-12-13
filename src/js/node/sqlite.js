@@ -1,7 +1,8 @@
-(function bootstrapNodeSqlite() {
-"use strict";
+import codec from "../codec.js";
+import urlClasses from "../url.js";
+import { getBuiltin } from "../registry.js";
 
-const { URL } = globalThis.__njs_url;
+const { URL } = urlClasses;
 
 const sqlite = globalThis.njs && globalThis.njs.sqlite;
 if (
@@ -12,9 +13,6 @@ if (
     typeof sqlite.backupSync !== "function"
 ) {
     throw new Error("nanojs:node:sqlite requires the native sqlite bindings");
-}
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:sqlite requires the built-in registry");
 }
 
 const nativeDatabase = sqlite.DatabaseSync;
@@ -348,10 +346,10 @@ if (typeof Symbol.dispose === "symbol") {
 function normalizeBackupPath(path) {
     if (typeof path === "string") return path;
     if (path !== null && typeof path === "object") {
-        if (path instanceof URL) return globalThis.__njs_get_builtin("node:url").fileURLToPath(path);
+        if (path instanceof URL) return getBuiltin("node:url").fileURLToPath(path);
         if (ArrayBuffer.isView(path)) {
             const bytes = new Uint8Array(path.buffer, path.byteOffset, path.byteLength);
-            return globalThis.__njs_codec.decodeBytes(bytes, "utf8");
+            return codec.decodeBytes(bytes, "utf8");
         }
     }
     throw nodeError(
@@ -379,13 +377,13 @@ function backup(sourceDb, path) {
     });
 }
 
-const moduleExports = {
-    DatabaseSync,
-    StatementSync,
-    Session,
-    constants: sqlite.constants,
-    backup,
-};
-
-globalThis.__njs_register_builtin("node:sqlite", moduleExports);
+// The native SQLite namespace has a distinct, anonymous constructor.
+const moduleExports = new (function () {
+    this.DatabaseSync = DatabaseSync;
+    this.StatementSync = StatementSync;
+    this.Session = Session;
+    this.constants = sqlite.constants;
+    this.backup = backup;
 })();
+
+export default moduleExports;

@@ -1,12 +1,9 @@
-(function bootstrapNodeUrl() {
-"use strict";
+import urlClasses from "../url.js";
+import { getBuiltin } from "../registry.js";
 
-const shared = globalThis.__njs_url;
+const shared = urlClasses;
 if (!shared || typeof shared.URL !== "function") {
     throw new Error("nanojs:node:url requires the shared URL bootstrap");
-}
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:url requires the built-in registry");
 }
 
 const { URL, URLSearchParams } = shared;
@@ -46,7 +43,7 @@ function createFileURL(href) {
 }
 
 function pathToFileURLPosix(filepath) {
-    const pathModule = globalThis.__njs_get_builtin("node:path");
+    const pathModule = getBuiltin("node:path");
     let resolved = pathModule.resolve(filepath);
     if (filepath.endsWith("/") && !resolved.endsWith("/")) resolved += "/";
     if (!resolved.startsWith("/")) resolved = "/" + resolved;
@@ -54,7 +51,7 @@ function pathToFileURLPosix(filepath) {
 }
 
 function pathToFileURLWindows(filepath) {
-    const pathModule = globalThis.__njs_get_builtin("node:path");
+    const pathModule = getBuiltin("node:path");
     const win32 = pathModule && pathModule.win32;
     if (!win32) {
         throw typeError(
@@ -416,14 +413,6 @@ function format(urlObject) {
         }
     }
     return protocol + host + pathname + search + hash;
-}
-
-function parse(input, parseQueryString, slashesDenoteHost) {
-    return parseFields(
-        input,
-        Boolean(parseQueryString),
-        Boolean(slashesDenoteHost),
-    );
 }
 
 function resolve(from, to) {
@@ -1126,5 +1115,4 @@ const moduleExports = {
     urlToHttpOptions,
 };
 
-globalThis.__njs_register_builtin("node:url", moduleExports);
-})();
+export default moduleExports;

@@ -1,20 +1,12 @@
-(function bootstrapWebFormData() {
-"use strict";
-
+import codec from "./codec.js";
+import { Blob as BlobClass, File as FileClass } from "./blob.js";
 // Non-DOM FormData. Entry values are strings or File objects; the multipart
 // encoder is synchronous because the buffered fetch transport consumes the
 // complete body before dispatch. Blob and File live in nanojs:blob and expose
 // byte-backed storage that File copies through the codec-backed Blob path.
 
-const codec = globalThis.__njs_codec;
 if (!codec) {
     throw new Error("nanojs:FormData requires the codec bootstrap");
-}
-
-const BlobClass = globalThis.__njs_blob_class;
-const FileClass = globalThis.__njs_file_class;
-if (typeof BlobClass !== "function" || typeof FileClass !== "function") {
-    throw new Error("nanojs:FormData requires the Blob bootstrap");
 }
 
 const CRLF = codec.encodeString("\r\n", "utf8");
@@ -323,4 +315,3 @@ Object.defineProperty(globalThis, "__njs_form_data_encode", {
     writable: false,
     value: encodeFormData,
 });
-})();

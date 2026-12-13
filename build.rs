@@ -1,10 +1,13 @@
-//! Build the ICU-backed Intl bridge.
+//! Embed internal JS and build the ICU-backed Intl bridge.
 //!
 //! All group backends are compiled together whenever Intl is enabled, so the
 //! JavaScript and C++ surfaces are identical in every build. ICU is only
 //! probed for builds that expose Intl (`node` or `winter-tc`). The C++ archive
 //! is linked before the ICU libraries so static-archive references resolve
 //! under `--as-needed`.
+
+#[path = "build/javascript.rs"]
+mod javascript;
 
 const GROUPS: &[(&str, &str)] = &[
     ("NUMBER", "src/native/intl/number.cc"),
@@ -16,7 +19,7 @@ const GROUPS: &[(&str, &str)] = &[
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/native/intl");
-    println!("cargo:rerun-if-changed=src/js/intl");
+    javascript::build();
 
     let node = std::env::var_os("CARGO_FEATURE_NODE").is_some();
     let winter = std::env::var_os("CARGO_FEATURE_WINTER_TC").is_some();

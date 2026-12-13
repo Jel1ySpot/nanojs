@@ -1,18 +1,12 @@
-(function bootstrapNodeConsole() {
-"use strict";
+import { process as processObject } from "../node.js";
+import util from "./util.js";
+import { getBuiltin } from "../registry.js";
 
 // node:console. Loaded for node builds after node:util and node:process.
 // The module object is a Console instance whose stdout/stderr follow the
 // current process streams. node-only builds do not publish a global console;
 // a WinterTC build keeps the global console created by nanojs:winter-tc.
 
-const register = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
-if (typeof register !== "function" || typeof getBuiltin !== "function") {
-    throw new Error("nanojs:node:console requires the built-in registry");
-}
-
-const util = getBuiltin("node:util");
 if (
     !util ||
     typeof util.formatWithOptions !== "function" ||
@@ -21,7 +15,6 @@ if (
     throw new Error("nanojs:node:console requires node:util");
 }
 
-const processObject = globalThis.process || getBuiltin("node:process");
 if (!processObject) {
     throw new Error("nanojs:node:console requires node:process");
 }
@@ -1019,6 +1012,10 @@ const consoleObject = new Console({
     stderr: currentStderr(),
 });
 
+// The singleton has its own bound methods and an ordinary object
+// prototype. Console[Symbol.hasInstance] recognizes the shared brand.
+Object.setPrototypeOf(consoleObject, Object.create(Object.prototype));
+
 // Node's global console reads process.stdout/stderr lazily so that replacing
 // process streams is reflected. Do the same for the module singleton.
 let stdoutOverride;
@@ -1065,5 +1062,4 @@ Object.defineProperty(consoleObject, "context", {
     value: boundContext,
 });
 
-register("node:console", consoleObject);
-})();
+export default consoleObject;

@@ -1,17 +1,9 @@
-(function bootstrapNodeTest() {
-"use strict";
+import { getBuiltin } from "../registry.js";
 
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:test requires the built-in registry");
-}
-if (typeof globalThis.__njs_get_builtin !== "function") {
-    throw new Error("nanojs:node:test requires the built-in getter");
-}
 if (!globalThis.process || typeof globalThis.process.stdout !== "object") {
     throw new Error("nanojs:node:test requires the process bridge");
 }
 
-const getBuiltin = globalThis.__njs_get_builtin;
 const assertModule = getBuiltin("node:assert");
 const process = globalThis.process;
 const SIGNAL = Symbol("nanojs.test.signal");
@@ -1181,5 +1173,4 @@ test.beforeEach = beforeEach;
 test.afterEach = afterEach;
 test.assert = assert;
 
-globalThis.__njs_register_builtin("node:test", test);
-})();
+export default test;

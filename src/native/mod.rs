@@ -106,19 +106,19 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
         globals.set("__njs_is_proxy", Function::new(ctx.clone(), js_is_proxy)?)?;
         let bridge = Object::new(ctx.clone())?;
         bridge.set("fileUrlToPath", js_file_url_to_path)?;
-        let aliases = Array::new(ctx.clone())?;
-        for (index, (alias, canonical)) in crate::builtins::ALIASES.iter().enumerate() {
-            let pair = Array::new(ctx.clone())?;
-            pair.set(0, *alias)?;
-            pair.set(1, *canonical)?;
-            aliases.set(index, pair)?;
+        let catalog = Array::new(ctx.clone())?;
+        for (index, spec) in crate::builtins::BUILTINS.iter().enumerate() {
+            let entry = Object::new(ctx.clone())?;
+            entry.set("id", spec.id)?;
+            entry.set("name", spec.name)?;
+            entry.set("entry", spec.entry)?;
+            entry.set("binding", spec.binding)?;
+            entry.set("enabled", spec.enabled())?;
+            catalog.set(index, entry)?;
         }
-        bridge.set("builtinAliases", aliases)?;
-        let async_io_builtins = Array::new(ctx.clone())?;
-        for (index, canonical) in crate::builtins::ASYNC_IO_BUILTINS.iter().enumerate() {
-            async_io_builtins.set(index, *canonical)?;
-        }
-        bridge.set("asyncIoBuiltins", async_io_builtins)?;
+        bridge.set("catalog", catalog)?;
+        bridge.set("load", crate::builtins::facade::js_load_builtin)?;
+        bridge.set("sync", crate::builtins::facade::js_sync_builtin)?;
         globals.set("__njs_node_bridge", bridge)?;
     }
 

@@ -1,8 +1,8 @@
-(function bootstrapWinterTc() {
-"use strict";
-
+import codec from "./codec.js";
+import urlClasses from "./url.js";
+import webPlatform from "./web_platform.js";
 const nativeProcess = globalThis.njs && globalThis.njs.process;
-if (typeof __njs_timer_start !== "function" || typeof __njs_codec !== "object") {
+if (typeof __njs_timer_start !== "function" || typeof codec !== "object") {
     throw new Error("nanojs:winter-tc bootstrap requires async-io");
 }
 
@@ -156,10 +156,10 @@ globalThis.clearInterval = function clearInterval(handle) {
     __njs_timer_clear(Number(handle));
 };
 
-const { TextDecoder, AbortSignal } = globalThis.__njs_web_platform;
-Object.assign(globalThis, globalThis.__njs_web_platform);
-globalThis.atob = globalThis.__njs_atob;
-globalThis.btoa = globalThis.__njs_btoa;
+const { TextDecoder, AbortSignal } = webPlatform;
+Object.assign(globalThis, webPlatform);
+globalThis.atob = codec.atob;
+globalThis.btoa = codec.btoa;
 
 // ---------------------------------------------------------------------------
 // URL / URLSearchParams
@@ -168,7 +168,6 @@ globalThis.btoa = globalThis.__njs_btoa;
 // The classes live in nanojs:url so WinterTC and node:url expose the same
 // objects. node-only builds never call this bootstrap and therefore get no
 // Web globals.
-const urlClasses = globalThis.__njs_url;
 if (!urlClasses) {
     throw new Error("nanojs:winter-tc bootstrap requires nanojs:url");
 }
@@ -281,11 +280,11 @@ class Headers {
 function bodyToBytes(body) {
     if (body === undefined || body === null) return { bytes: null, contentType: null };
     if (typeof body === "string") {
-        return { bytes: __njs_codec.encodeString(body, "utf8"), contentType: null };
+        return { bytes: codec.encodeString(body, "utf8"), contentType: null };
     }
     if (body instanceof URLSearchParams) {
         return {
-            bytes: __njs_codec.encodeString(body.toString(), "utf8"),
+            bytes: codec.encodeString(body.toString(), "utf8"),
             contentType: null,
         };
     }
@@ -300,7 +299,7 @@ function bodyToBytes(body) {
             contentType: body.type || null,
         };
     }
-    const view = __njs_codec.asUint8Array(body);
+    const view = codec.asUint8Array(body);
     if (view) return { bytes: new Uint8Array(view), contentType: null };
     throw new TypeError("Unsupported body type");
 }
@@ -339,21 +338,21 @@ function findBytes(haystack, needle) {
 function multipartFormData(bytes, boundary) {
     const form = new FormData();
     const FileClass = globalThis.File;
-    const marker = __njs_codec.encodeString("--" + boundary, "utf8");
+    const marker = codec.encodeString("--" + boundary, "utf8");
     let position = findBytes(bytes, marker);
     if (position < 0) return form;
     while (position >= 0) {
         let cursor = position + marker.length;
         if (bytes[cursor] === 0x2d && bytes[cursor + 1] === 0x2d) break;
         if (bytes[cursor] === 0x0d && bytes[cursor + 1] === 0x0a) cursor += 2;
-        const headerEnd = findBytes(bytes.subarray(cursor), __njs_codec.encodeString("\r\n\r\n", "utf8"));
+        const headerEnd = findBytes(bytes.subarray(cursor), codec.encodeString("\r\n\r\n", "utf8"));
         if (headerEnd < 0) break;
         const headerBytes = bytes.subarray(cursor, cursor + headerEnd);
         const contentStart = cursor + headerEnd + 4;
-        const next = findBytes(bytes.subarray(contentStart), __njs_codec.encodeString("\r\n--" + boundary, "utf8"));
+        const next = findBytes(bytes.subarray(contentStart), codec.encodeString("\r\n--" + boundary, "utf8"));
         if (next < 0) break;
         const content = bytes.subarray(contentStart, contentStart + next);
-        const headerText = __njs_codec.decodeBytes(headerBytes, "utf8");
+        const headerText = codec.decodeBytes(headerBytes, "utf8");
         let name = null;
         let filename = null;
         let type = "application/octet-stream";
@@ -372,7 +371,7 @@ function multipartFormData(bytes, boundary) {
             if (filename !== null && typeof FileClass === "function") {
                 form.append(name, new FileClass([content], filename, { type }));
             } else {
-                form.append(name, __njs_codec.decodeBytes(content, "utf8"));
+                form.append(name, codec.decodeBytes(content, "utf8"));
             }
         }
         position = contentStart + next + 2;
@@ -1077,7 +1076,7 @@ function tlsOptionValue(value) {
     }
     if (typeof value === "string") return value;
     if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-        return __njs_codec.decodeBytes(value, "utf8");
+        return codec.decodeBytes(value, "utf8");
     }
     return String(value);
 }
@@ -1176,4 +1175,3 @@ globalThis.fetch = async function fetch(input, init = {}) {
         },
     );
 };
-})();

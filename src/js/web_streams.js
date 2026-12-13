@@ -1,15 +1,11 @@
-(function bootstrapWebStreams() {
-"use strict";
-
-const { AbortController } = globalThis.__njs_web_platform;
+import webPlatform from "./web_platform.js";
+const { AbortController } = webPlatform;
 
 // Web Streams bootstrap. The implementation below is the vendored
 // web-streams-polyfill v4.5.1 UMD ponyfill (MIT); see
 // vendor/web-streams-polyfill/README.md for provenance. The UMD wrapper is
 // evaluated with local CommonJS bindings so it cannot install globals on its
 // own. nanojs decides whether WinterTC globals are exposed.
-
-if (globalThis.__njs_web_streams_installed) return;
 
 const webStreamsExports = {};
 const module = { exports: webStreamsExports };
@@ -49,17 +45,9 @@ for (const name of STREAM_NAMES) {
     }
     webStreams[name] = value;
 }
-Object.freeze(webStreams);
-globalThis.__njs_web_streams = webStreams;
-globalThis.__njs_web_streams_installed = true;
+export default Object.freeze(webStreams);
 
-// WinterTC builds expose the standard constructors. Node-only builds register
-// the same classes as node:stream/web and must not add new Web globals. The
-// fallback keeps winter-tc-only embedding working if the engine does not set
-// the explicit flag.
-const exposeGlobals = globalThis.__njs_expose_web_globals === true ||
-    (globalThis.__njs_expose_web_globals === undefined &&
-        typeof globalThis.__njs_register_builtin !== "function");
+const exposeGlobals = globalThis.__njs_expose_web_globals;
 if (exposeGlobals) {
     for (const name of [
         "ReadableStream",
@@ -75,4 +63,3 @@ if (exposeGlobals) {
         });
     }
 }
-})();

@@ -1,21 +1,14 @@
-(function bootstrapNodeStreamWeb() {
-"use strict";
+import codec from "../codec.js";
+import streams from "../web_streams.js";
+import webPlatform from "../web_platform.js";
+import { getBuiltin } from "../registry.js";
 
-const { TextEncoder } = globalThis.__njs_web_platform;
+const { TextEncoder } = webPlatform;
 
 // node:stream/web shares the exact classes installed by the Web Streams
 // bootstrap. In node-only builds those classes deliberately do not become
 // Web globals; this module is the only public surface.
 
-const streams = globalThis.__njs_web_streams;
-if (!streams) {
-    throw new Error("nanojs:node:stream/web requires the Web Streams bootstrap");
-}
-
-const getBuiltin = typeof globalThis.__njs_get_builtin === "function"
-    ? globalThis.__njs_get_builtin
-    : null;
-const codec = globalThis.__njs_codec || null;
 const TransformStream = streams.TransformStream;
 
 function unavailable(name, detail) {
@@ -147,9 +140,6 @@ class TextDecoderStream {
 
     _start() {
         if (this._decoder) return;
-        if (!getBuiltin) {
-            throw unavailable("TextDecoderStream", "missing node:string_decoder");
-        }
         const module = getBuiltin("node:string_decoder");
         if (!module || typeof module.StringDecoder !== "function") {
             throw unavailable("TextDecoderStream", "missing node:string_decoder");
@@ -174,9 +164,6 @@ function createCompressionPair(format, decompress, label) {
         throw new TypeError(
             "Failed to construct '" + label + "': Unsupported compression format: '" + format + "'",
         );
-    }
-    if (!getBuiltin) {
-        throw unavailable(label, "missing node:zlib");
     }
     const zlib = getBuiltin("node:zlib");
     const streamModule = getBuiltin("node:stream");
@@ -293,7 +280,4 @@ module.DecompressionStream = DecompressionStream;
 module.ReadableStreamTee = ReadableStreamTee;
 Object.freeze(module);
 
-if (typeof globalThis.__njs_register_builtin === "function") {
-    globalThis.__njs_register_builtin("node:stream/web", module);
-}
-})();
+export default module;

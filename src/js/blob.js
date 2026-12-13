@@ -1,30 +1,13 @@
-(function bootstrapBlob() {
-"use strict";
-
+import codec from "./codec.js";
+import urlClasses from "./url.js";
+import webStreams from "./web_streams.js";
 // Blob is implemented once and shared by node:buffer and the WinterTC global.
 // It stores an immutable copy of its bytes; every accessor returns a fresh
 // view so callers cannot mutate the blob. File is a Blob subclass exported by
 // node:buffer. Blob object URLs are backed by a process-local registry.
 
-const codec = globalThis.__njs_codec;
 if (!codec) {
     throw new Error("nanojs:Blob requires the codec bootstrap");
-}
-
-function attachToBufferModule() {
-    if (typeof globalThis.__njs_get_builtin !== "function") return;
-    try {
-        const buffer = globalThis.__njs_get_builtin("node:buffer");
-        if (buffer && typeof buffer === "object") buffer.Blob = Blob;
-    } catch (_) {
-        // A winter-tc-only build has no node:buffer registry.
-    }
-}
-
-const existing = globalThis.__njs_blob_class;
-if (existing) {
-    attachToBufferModule();
-    return;
 }
 
 function blobError(message, code, Type) {
@@ -124,23 +107,6 @@ function relativeIndex(value, size) {
     return index;
 }
 
-function webStreams() {
-    const streams = globalThis.__njs_web_streams;
-    if (streams) return streams;
-    if (typeof globalThis.__njs_get_builtin === "function") {
-        try {
-            return globalThis.__njs_get_builtin("node:stream/web");
-        } catch (_) {
-            // Fall through to the explicit failure below.
-        }
-    }
-    throw blobError(
-        "Blob streams require the Web Streams bootstrap",
-        "ERR_NANOJS_UNAVAILABLE",
-        Error,
-    );
-}
-
 class Blob {
     constructor(sources, options) {
         if (!(this instanceof Blob)) {
@@ -192,7 +158,7 @@ class Blob {
 
     stream() {
         assertBlob(this);
-        const ReadableStreamCtor = webStreams().ReadableStream;
+        const ReadableStreamCtor = webStreams.ReadableStream;
         const bytes = this._bytes.slice();
         return new ReadableStreamCtor({
             start(controller) {
@@ -204,7 +170,7 @@ class Blob {
 
     textStream() {
         assertBlob(this);
-        const ReadableStreamCtor = webStreams().ReadableStream;
+        const ReadableStreamCtor = webStreams.ReadableStream;
         const text = codec.decodeBytes(this._bytes, "utf8");
         return new ReadableStreamCtor({
             start(controller) {
@@ -259,7 +225,6 @@ Object.defineProperty(File.prototype, Symbol.toStringTag, {
 });
 
 // FormData (nanojs:web-form-data) and other Web globals share this class.
-globalThis.__njs_file_class = File;
 
 const objectURLs = new Map();
 let objectURLCounter = 0;
@@ -313,7 +278,6 @@ function resolveObjectURL(id) {
     return objectURLs.get(id);
 }
 
-const urlClasses = globalThis.__njs_url;
 if (urlClasses && typeof urlClasses.URL === "function") {
     const URLClass = urlClasses.URL;
     if (typeof URLClass.createObjectURL !== "function") {
@@ -334,24 +298,9 @@ if (urlClasses && typeof urlClasses.URL === "function") {
     }
 }
 
-globalThis.__njs_blob_class = Blob;
-attachToBufferModule();
-if (typeof globalThis.__njs_get_builtin === "function") {
-    try {
-        const buffer = globalThis.__njs_get_builtin("node:buffer");
-        if (buffer && typeof buffer === "object") {
-            buffer.File = File;
-            buffer.resolveObjectURL = resolveObjectURL;
-        }
-    } catch (_) {
-        // A winter-tc-only build has no node:buffer registry.
-    }
-}
+export { Blob, File, resolveObjectURL };
 
-const exposeGlobal = globalThis.__njs_expose_web_globals === true ||
-    (globalThis.__njs_expose_web_globals === undefined &&
-        typeof globalThis.__njs_register_builtin !== "function");
-if (exposeGlobal) {
+if (globalThis.__njs_expose_web_globals) {
     Object.defineProperty(globalThis, "Blob", {
         value: Blob,
         writable: true,
@@ -363,4 +312,3 @@ if (exposeGlobal) {
         configurable: true,
     });
 }
-})();

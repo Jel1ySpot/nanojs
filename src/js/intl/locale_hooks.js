@@ -1,5 +1,4 @@
-(function installLocaleHooks(C) {
-"use strict";
+import C from "./core.js";
 
 if (!C || typeof C.call !== "function") {
     throw new Error("nanojs:Intl locale hooks require the Intl core");
@@ -250,4 +249,3 @@ define(Date.prototype, "toLocaleDateString", dateHooks.toLocaleDateString, 0);
 define(Date.prototype, "toLocaleTimeString", dateHooks.toLocaleTimeString, 0);
 define(Array.prototype, "toLocaleString", arrayHooks.toLocaleString, 0);
 define(typedArrayPrototype, "toLocaleString", typedArrayHooks.toLocaleString, 0);
-})(globalThis.__njs_intl);

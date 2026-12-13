@@ -1,6 +1,3 @@
-(function bootstrapUrlClasses() {
-"use strict";
-
 // URL and URLSearchParams are shared by WinterTC globals and node:url. This
 // bootstrap only publishes a private namespace; node-only builds therefore do
 // not create Web globals.
@@ -301,10 +298,4 @@ class URL {
     }
 }
 
-Object.defineProperty(globalThis, "__njs_url", {
-    value: Object.freeze({ URL, URLSearchParams }),
-    configurable: true,
-    enumerable: false,
-    writable: false,
-});
-})();
+export default Object.freeze({ URL, URLSearchParams });

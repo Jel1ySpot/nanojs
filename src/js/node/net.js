@@ -1,35 +1,13 @@
-(function registerNet() {
-"use strict";
+import EventEmitter from "./events.js";
+import { Duplex } from "./stream.js";
+import { Buffer as BufferCtor } from "../node.js";
 
-// Loaded after node:events and node:stream. Both classes are the shared
-// registry objects, so a Socket is a real Duplex and a Server is a real
-// EventEmitter for every consumer.
-const eventsModule = globalThis.__njs_get_builtin("node:events");
-const streamModule = globalThis.__njs_get_builtin("node:stream");
 const njs = globalThis.njs;
 if (!njs || !njs.net) {
     throw new Error("nanojs:node:net requires the async-io native bridge");
 }
 
 const native = njs.net;
-const EventEmitter = typeof eventsModule === "function"
-    ? eventsModule
-    : eventsModule.EventEmitter;
-const Duplex = streamModule.Duplex
-    || (streamModule.Stream && streamModule.Stream.Duplex)
-    || (streamModule.default && streamModule.default.Duplex);
-const BufferCtor = globalThis.Buffer;
-
-if (typeof EventEmitter !== "function") {
-    throw new Error("nanojs:node:net requires node:events.EventEmitter");
-}
-if (typeof Duplex !== "function") {
-    throw new Error("nanojs:node:net requires node:stream.Duplex");
-}
-if (typeof BufferCtor !== "function") {
-    throw new Error("nanojs:node:net requires the node:buffer Buffer");
-}
-
 function nodeError(info) {
     if (info instanceof Error) return info;
     const message = info && typeof info.message === "string" && info.message
@@ -827,7 +805,7 @@ class Server extends EventEmitter {
     }
 }
 
-function createConnection() {
+function connect() {
     const socket = new Socket();
     socket.connect.apply(socket, arguments);
     return socket;
@@ -1336,14 +1314,12 @@ const net = {
     BlockList: BlockList,
     SocketAddress: SocketAddress,
     BoundSocket: BoundSocket,
-    _TransferredBoundSocket: BoundSocket,
+    _TransferredBoundSocket: class _TransferredBoundSocket extends BoundSocket {},
     _createServerHandle: createServerHandle,
     _normalizeArgs: normalizeArgs,
     createServer: createServer,
-    createConnection: createConnection,
-    connect: function () {
-        return createConnection.apply(null, arguments);
-    },
+    createConnection: connect,
+    connect,
     isIP: isIP,
     isIPv4: isIPv4,
     isIPv6: isIPv6,
@@ -1353,5 +1329,4 @@ const net = {
     setDefaultAutoSelectFamilyAttemptTimeout: setDefaultAutoSelectFamilyAttemptTimeout,
 };
 
-globalThis.__njs_register_builtin("node:net", net);
-})();
+export default net;

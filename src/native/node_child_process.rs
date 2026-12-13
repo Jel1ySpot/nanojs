@@ -1603,8 +1603,7 @@ pub fn ipc_child_set_ref(ctx: Ctx<'_>, refed: bool) -> Result<()> {
 
 #[rquickjs::function]
 pub fn install_process_ipc<'js>(ctx: Ctx<'js>) -> Result<()> {
-    let result: Result<Value<'js>> = ctx.eval(include_str!("../js/node/process_ipc.js"));
-    result.map(|_| ())
+    crate::engine::internal::import(&ctx, "node/process_ipc.js").map(|_| ())
 }
 
 // Non-Unix builds keep the bridge shape so the JS module can report a clean

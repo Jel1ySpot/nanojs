@@ -1,6 +1,3 @@
-(function bootstrapIntl() {
-"use strict";
-
 const nativeCall = globalThis.__njs_intl_call;
 delete globalThis.__njs_intl_call;
 if (typeof nativeCall !== "function") {
@@ -1278,16 +1275,10 @@ const C = {
         return registry[name];
     },
 };
-Object.defineProperty(globalThis, "__njs_intl", {
-    value: C,
-    writable: false,
-    enumerable: false,
-    configurable: true,
-});
+export default C;
 Object.defineProperty(globalThis, "Intl", {
     value: Intl,
     writable: true,
     enumerable: false,
     configurable: true,
 });
-})();

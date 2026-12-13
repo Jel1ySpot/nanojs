@@ -1101,6 +1101,11 @@ for (const name of builtinModules) {
     }
     const value = require(name);
     if (!value) throw new Error("unloadable builtin: " + name);
+    const ns = await import(name);
+    const id = name.startsWith("node:") ? name : "node:" + name;
+    if (ns.default !== value || ns !== await import(id) || require(id) !== value) {
+        throw new Error("inconsistent builtin identity: " + name);
+    }
     if (!isBuiltin(name)) throw new Error("unregistered builtin: " + name);
 }
 for (const bare of ["test", "sqlite"]) {
@@ -3504,4 +3509,126 @@ if (error !== reason || canceled !== reason || body.locked || ac.signal.__listen
 }
 "#,
     );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn native_builtin_facades_and_lazy_loading() {
+    let dir = TempDir::new("builtin-records");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import { createRequire, isBuiltin, builtinModules, syncBuiltinESMExports } from "node:module";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as posix from "path/posix";
+const require = createRequire(import.meta.url);
+function check(ok, message) { if (!ok) throw new Error(message); }
+const proc = await import("node:process");
+check(proc.default === process && process instanceof require("node:events"), "process emitter");
+check(Object.prototype.toString.call(process) === "[object process]", "process tag");
+check(!("on" in proc) && !Object.hasOwn(process, "on"), "inherited event methods");
+for (const key of ["envSnapshot", "_memoryUsage", "__njs_platform_extended", "setExitCode"]) {
+    check(!(key in process), "private process operation: " + key);
+}
+check(fs.default.F_OK === fs.constants.F_OK && !("F_OK" in fs), "legacy access flags");
+check(require.resolve.paths("node:fs") === null, "builtin lookup paths");
+check(Array.isArray(require.resolve.paths("./file")), "relative lookup paths");
+function throws(fn, code) {
+    let error;
+    try { fn(); } catch (e) { error = e; }
+    check(error?.code === code, code + " got " + error);
+}
+for (const id of [undefined, null, {}, 123, new String("fs")]) {
+    throws(() => require(id), "ERR_INVALID_ARG_TYPE");
+    throws(() => require.resolve(id), "ERR_INVALID_ARG_TYPE");
+    throws(() => process.getBuiltinModule(id), "ERR_INVALID_ARG_TYPE");
+}
+throws(() => require(""), "ERR_INVALID_ARG_VALUE");
+throws(() => require("node:unknown"), "ERR_UNKNOWN_BUILTIN_MODULE");
+throws(() => require.resolve("node:unknown"), "MODULE_NOT_FOUND");
+let unknown;
+try { await import("node:unknown"); } catch (error) { unknown = error; }
+check(unknown?.code === "ERR_UNKNOWN_BUILTIN_MODULE", "unknown ESM builtin");
+check(Object.getPrototypeOf(fs) === null && !Object.isExtensible(fs), "namespace object");
+check(Object.prototype.toString.call(fs) === "[object Module]", "module tag");
+check(require("assert").name === "ok", "assert function name");
+const types = require("util/types");
+const stream = require("stream");
+check(stream._isUint8Array === types.isUint8Array &&
+    stream._isArrayBufferView === types.isArrayBufferView, "stream type helpers");
+if (isBuiltin("https")) {
+    const https = require("https");
+    check(Object.keys(https).sort().join() === "Agent,Server,createServer,get,globalAgent,request",
+        "HTTPS public surface");
+    const net = require("net");
+    check(net.connect === net.createConnection, "net.connect identity");
+    const timers = require("timers");
+    check(timers.clearTimeout !== timers.clearInterval, "timer identities");
+}
+check(Object.isFrozen(builtinModules), "mutable builtin list");
+check(path !== posix && path.default === posix.default, "alias namespace");
+check(fs === await import("fs"), "fs namespace");
+check(fs.default === process.getBuiltinModule("fs"), "fs object");
+for (const name of ["__njs_register_builtin", "__njs_get_builtin", "__njs_try_builtin",
+                    "__njs_register_esm_exports", "__njs_finalize_builtins",
+                    "__njs_codec", "__njs_url", "__njs_node_bridge", "__njs_util_internal",
+                    "__njs_web_streams", "__njs_cjs_cache", "__njs_node_constants",
+                    "__njs_is_crypto_key", "__njs_crypto_key_state", "__njs_crypto_key_from_handle"]) {
+    check(!(name in globalThis), "leaked " + name);
+}
+for (const name of ["njs:internal/registry.js", "njs:internal/node/crypto.js"]) {
+    let denied = false;
+    try { await import(name); } catch { denied = true; }
+    check(denied, "internal module exposed");
+}
+check(isBuiltin("node:sqlite") && builtinModules.includes("node:sqlite"), "missing sqlite");
+check(!require("util/types").isKeyObject({}), "key object brand");
+check(!process.moduleLoadList.includes("NativeModule crypto"), "brand check loaded crypto");
+const loads = () => process.moduleLoadList.filter(s => s === "NativeModule sqlite").length;
+check(require.resolve("node:sqlite") === "node:sqlite", "resolve sqlite");
+check(loads() === 0, "introspection loaded sqlite");
+let jobRan = false;
+Promise.resolve().then(() => { jobRan = true; });
+const sqlite = require("node:sqlite");
+check(!jobRan, "require pumped the Promise queue");
+const crypto = require("crypto");
+check(crypto.getDiffieHellman === crypto.createDiffieHellmanGroup, "crypto factory identity");
+check(sqlite === (await import("node:sqlite")).default && loads() === 1, "duplicate sqlite");
+const test = require("node:test");
+test.test = () => {};
+const ns = await import("node:test");
+check(ns.default === test && ns.test === test.test, "callable default");
+const original = fs.readFileSync;
+const obj = fs.default;
+obj.readFileSync = () => 123;
+obj.newKey = 1;
+check(fs.readFileSync === original, "premature update");
+syncBuiltinESMExports();
+check(fs.readFileSync === obj.readFileSync && !("newKey" in fs), "sync");
+const proto = Object.getPrototypeOf(obj);
+Object.setPrototypeOf(obj, { readFileSync: original });
+delete obj.readFileSync;
+syncBuiltinESMExports();
+check("readFileSync" in fs && fs.readFileSync === undefined, "inherited export");
+Object.setPrototypeOf(obj, proto);
+obj.readFileSync = original;
+syncBuiltinESMExports();
+check(fs.readFileSync === original, "restore");
+const sentinel = new Error("get");
+Object.defineProperty(obj, "readFileSync", { configurable: true, get() { throw sentinel; } });
+let thrown;
+try { syncBuiltinESMExports(); } catch (error) { thrown = error; }
+check(thrown === sentinel, "sync swallowed getter exception");
+Object.defineProperty(obj, "readFileSync", { configurable: true, value: original });
+const { runInThisContext } = require("node:vm");
+let rejected = false;
+try {
+    await runInThisContext('import("./registry.js")', { filename: "njs:internal/test.js" });
+} catch { rejected = true; }
+check(rejected, "vm filename exposed internal imports");
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
 }

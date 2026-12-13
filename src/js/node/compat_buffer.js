@@ -1,16 +1,12 @@
-(function bootstrapNodeBufferCompat() {
-"use strict";
+import codec from "../codec.js";
+import { bufferModule } from "../node.js";
+import { Blob, File, resolveObjectURL } from "../blob.js";
 
 // Extends the Buffer class created by the node bootstrap. The additions stay
 // on the shared `node:buffer` object/prototype so CJS and ESM keep identity.
 
-if (typeof globalThis.__njs_get_builtin !== "function") {
-    throw new Error("nanojs:node:buffer compatibility requires the built-in registry");
-}
-
-const bufferModule = globalThis.__njs_get_builtin("node:buffer");
+Object.assign(bufferModule, { Blob, File, resolveObjectURL });
 const Buffer = bufferModule && bufferModule.Buffer;
-const codec = globalThis.__njs_codec;
 if (typeof Buffer !== "function" || !codec) {
     throw new Error("nanojs:node:buffer compatibility requires next Buffer and codec");
 }
@@ -1137,4 +1133,3 @@ bufferModule.transcode = function transcode(source, fromEnc, toEnc) {
 
 // Keep the old name reachable for callers that used it through the module.
 bufferModule.Buffer = Buffer;
-})();

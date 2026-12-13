@@ -1,3 +1,6 @@
+import urlClasses from "../url.js";
+import { getBuiltin } from "../registry.js";
+
 // Node-compatible `node:worker_threads` subset backed by real OS threads.
 //
 // Each Worker runs its own quickjs runtime and async event loop on a dedicated
@@ -15,17 +18,9 @@
 // Not provided: eval/data: workers, moveMessagePortToContext, per-worker
 // stdio/env routing, worker resource limits, SharedArrayBuffer/ArrayBuffer
 // transfer, and worker heap/CPU profiling. See README's worker_threads section.
-(function bootstrapWorkerThreads() {
-"use strict";
+const { URL } = urlClasses;
 
-const { URL } = globalThis.__njs_url;
-
-const register = globalThis.__njs_register_builtin;
-const getBuiltin = globalThis.__njs_get_builtin;
 const njs = globalThis.njs;
-if (typeof register !== "function" || typeof getBuiltin !== "function") {
-    throw new Error("nanojs:node:worker_threads requires the built-in registry");
-}
 if (!njs || !njs.workerThreads) {
     throw new Error("nanojs:node:worker_threads requires the async-io native bridge");
 }
@@ -1226,5 +1221,4 @@ const workerThreads = {
     locks,
 };
 
-register("node:worker_threads", workerThreads);
-})();
+export default workerThreads;

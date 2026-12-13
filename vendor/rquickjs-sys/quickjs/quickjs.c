@@ -65393,6 +65393,72 @@ uintptr_t js_std_cmd(int cmd, ...) {
     return rv;
 }
 
+/* nanojs: synchronous, context-local import for trusted bootstrap modules.
+   JS_LoadModule schedules a reaction even for synchronous modules. Never pump
+   jobs here: require() can run in the middle of an application callback. */
+JSValue njs_import_sync(JSContext *ctx, const char *specifier)
+{
+    JSModuleDef *m = js_host_resolve_imported_module(ctx, "njs:internal/",
+                                                    specifier, JS_UNDEFINED);
+    JSValue promise, error;
+    if (!m)
+        return JS_EXCEPTION;
+    if (m->status == JS_MODULE_STATUS_EVALUATING)
+        return JS_ThrowReferenceError(ctx, "recursive builtin load: %s", specifier);
+    if (m->status == JS_MODULE_STATUS_EVALUATED && !m->eval_has_exception)
+        return JS_GetModuleNamespace(ctx, m);
+    if (js_resolve_module(ctx, m) < 0)
+        return JS_EXCEPTION;
+    promise = JS_EvalFunction(ctx, JS_NewModuleValue(ctx, m));
+    if (JS_IsException(promise))
+        return promise;
+    switch (JS_PromiseState(ctx, promise)) {
+    case JS_PROMISE_FULFILLED:
+        JS_FreeValue(ctx, promise);
+        return JS_GetModuleNamespace(ctx, m);
+    case JS_PROMISE_REJECTED:
+        JS_PromiseMarkAsHandled(ctx, promise);
+        error = JS_PromiseResult(ctx, promise);
+        JS_FreeValue(ctx, promise);
+        return JS_Throw(ctx, error);
+    default:
+        JS_FreeValue(ctx, promise);
+        return JS_ThrowTypeError(ctx, "async builtin initialization: %s", specifier);
+    }
+}
+
+/* Only evaluated native modules have live local export slots. Look them
+   up in the owning context instead of retaining module pointers in Rust. */
+int njs_sync_builtin(JSContext *ctx, const char *name, JSValueConst exports)
+{
+    JSAtom id = JS_NewAtom(ctx, name);
+    JSModuleDef *m;
+    int i;
+    if (id == JS_ATOM_NULL)
+        return -1;
+    m = js_find_loaded_module_by_name(ctx, id);
+    JS_FreeAtom(ctx, id);
+    if (!m || !m->init_func || m->status != JS_MODULE_STATUS_EVALUATED ||
+        m->eval_has_exception)
+        return 0;
+    for (i = 0; i < m->export_entries_count; i++) {
+        JSExportEntry *entry = &m->export_entries[i];
+        JSAtom key = entry->export_name;
+        JSValue value;
+        int own;
+        if (key == JS_ATOM_default)
+            continue;
+        own = JS_GetOwnProperty(ctx, NULL, exports, key);
+        if (own < 0)
+            return -1;
+        value = own ? JS_GetProperty(ctx, exports, key) : JS_UNDEFINED;
+        if (JS_IsException(value))
+            return -1;
+        set_value(ctx, entry->u.local.var_ref->pvalue, value);
+    }
+    return 0;
+}
+
 /* nanojs: read-only graph helpers used by `vm.SourceTextModule`.
    The public QuickJS API does not expose a module's requested module
    specifiers or let an embedder supply an already-compiled dependency, so

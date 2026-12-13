@@ -16,13 +16,6 @@
 // Store binding is intentionally stateless here: `bindStore` accepts the
 // caller's `AsyncLocalStorage` instance and `runStores` nests its `run`
 // calls, exactly like Node.  No ALS instance is created or owned internally.
-(function bootstrapNodeDiagnosticsChannel() {
-"use strict";
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:diagnostics_channel requires the built-in registry");
-}
-
 // Node keeps this registry weakly; a strong Map preserves identity for the
 // lifetime of the process, which is observable only after a channel has
 // become unreachable and been garbage-collected in Node.
@@ -469,5 +462,4 @@ const diagnosticsChannel = {
     Channel,
 };
 
-globalThis.__njs_register_builtin("node:diagnostics_channel", diagnosticsChannel);
-})();
+export default diagnosticsChannel;

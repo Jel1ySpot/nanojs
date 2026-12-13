@@ -20,10 +20,10 @@ The `session` feature makes `libsqlite3-sys` regenerate its bindings with
 `bindgen`, so a `libclang` shared library must be available at build time. The
 repository's Nix development shell provides it and sets `LIBCLANG_PATH`.
 
-The module is registered in `native::install` under `#[cfg(feature = "node")]`,
-and `src/js/node/sqlite.js` boots after the native install. The alias is
-`("sqlite", "node:sqlite")`; ESM exports are `DatabaseSync`, `StatementSync`,
-`Session`, `constants`, `backup`, and the module object as default.
+The `node` build installs the SQLite native bridge. The catalog in
+`src/builtins/catalog.rs` loads `src/js/node/sqlite.js` on demand through
+`node:sqlite` only. The default export is the CommonJS object. Its named
+exports are `DatabaseSync`, `StatementSync`, `Session`, `constants` and `backup`.
 
 ## Supported surface
 

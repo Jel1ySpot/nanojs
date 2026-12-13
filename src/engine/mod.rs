@@ -3,6 +3,7 @@
 #[cfg(feature = "async-io")]
 #[path = "loop.rs"]
 pub(crate) mod event_loop;
+pub(crate) mod internal;
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[path = "../native/intl/mod.rs"]
 pub(crate) mod intl;
@@ -238,33 +239,7 @@ impl Engine {
         #[cfg(any(feature = "std-api", feature = "winter-tc"))]
         crate::native::install(ctx, shared).map_err(|error| caught(ctx, error))?;
 
-        install_core_bootstraps(ctx)?;
-
-        #[cfg(feature = "std-api")]
-        eval_bootstrap(ctx, include_str!("../js/std_api.js"), "nanojs:std-api")?;
-
-        #[cfg(feature = "winter-tc")]
-        eval_bootstrap(ctx, include_str!("../js/wintertc.js"), "nanojs:winter-tc")?;
-
-        #[cfg(feature = "node")]
-        install_node_bootstraps(ctx)?;
-
-        #[cfg(all(feature = "winter-tc", not(feature = "node")))]
-        install_winter_tc_web_bootstraps(ctx)?;
-
-        // FormData uses the Blob and File classes installed by the feature
-        // specific bootstrap stages above.
-        #[cfg(feature = "winter-tc")]
-        eval_bootstrap(
-            ctx,
-            include_str!("../js/web_form_data.js"),
-            "nanojs:web-form-data",
-        )?;
-
-        // The platform bootstrap is a temporary handoff. Modules have captured
-        // the constructors they need, including those not exposed as globals.
-        #[cfg(any(feature = "node", feature = "winter-tc"))]
-        globals.remove("__njs_web_platform").map_err(js_error)?;
+        bootstrap(ctx).map_err(|error| caught(ctx, error))?;
 
         match self.options.format {
             Format::Esm => self.run_esm(ctx, shared),
@@ -364,207 +339,57 @@ impl Engine {
     }
 }
 
-fn install_core_bootstraps(ctx: &Ctx) -> Result<(), EngineError> {
-    eval_bootstrap(ctx, include_str!("../js/core.js"), "nanojs:core")?;
-
-    #[cfg(any(feature = "std-api", feature = "winter-tc"))]
-    eval_bootstrap(ctx, include_str!("../js/codec.js"), "nanojs:codec")?;
-
+fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
+    use internal::import;
+    import(ctx, "core.js")?;
     #[cfg(any(feature = "node", feature = "winter-tc"))]
-    eval_bootstrap(
-        ctx,
-        include_str!("../js/web_platform.js"),
-        "nanojs:web-platform",
-    )?;
-
-    #[cfg(any(feature = "node", feature = "winter-tc"))]
-    eval_bootstrap(ctx, include_str!("../js/webcrypto.js"), "nanojs:webcrypto")?;
-
-    #[cfg(any(feature = "node", feature = "winter-tc"))]
-    eval_bootstrap(ctx, include_str!("../js/url.js"), "nanojs:url")?;
-
-    // Intl is an engine global for both Node and WinterTC builds. The
-    // installer also evaluates the ICU group wrappers from the source tree.
-    #[cfg(any(feature = "node", feature = "winter-tc"))]
-    intl::install(ctx).map_err(|error| caught(ctx, error))?;
-
-    Ok(())
-}
-
-#[cfg(feature = "node")]
-fn install_node_bootstraps(ctx: &Ctx) -> Result<(), EngineError> {
-    eval_bootstrap(ctx, include_str!("../js/node.js"), "nanojs:node")?;
-    eval_bootstraps(
-        ctx,
-        &[
-            (
-                include_str!("../js/node/querystring.js"),
-                "nanojs:node:querystring",
-            ),
-            (include_str!("../js/node/url.js"), "nanojs:node:url"),
-            (include_str!("../js/node/util.js"), "nanojs:node:util"),
-            (
-                include_str!("../js/node/util_types.js"),
-                "nanojs:node:util/types",
-            ),
-            (include_str!("../js/node/console.js"), "nanojs:node:console"),
-            (include_str!("../js/node/events.js"), "nanojs:node:events"),
-            (
-                include_str!("../js/node/async_hooks.js"),
-                "nanojs:node:async-hooks",
-            ),
-            (
-                include_str!("../js/node/diagnostics_channel.js"),
-                "nanojs:node:diagnostics-channel",
-            ),
-        ],
-    )?;
-
-    #[cfg(feature = "async-io")]
     {
-        eval_bootstrap(
-            ctx,
-            include_str!("../js/node/timer_refs.js"),
-            "nanojs:node:timer-refs",
-        )?;
-        #[cfg(target_os = "linux")]
-        eval_bootstrap(
-            ctx,
-            include_str!("../js/node/fs_watch.js"),
-            "nanojs:node:fs-watch",
-        )?;
+        ctx.globals()
+            .set("__njs_expose_web_globals", cfg!(feature = "winter-tc"))?;
+        import(ctx, "webcrypto.js")?;
+        intl::install(ctx)?;
     }
+    #[cfg(feature = "std-api")]
+    import(ctx, "std_api.js")?;
+    #[cfg(feature = "winter-tc")]
+    import(ctx, "wintertc.js")?;
 
-    eval_bootstraps(
-        ctx,
-        &[
-            (include_str!("../js/node/assert.js"), "nanojs:node:assert"),
-            (include_str!("../js/node/stream.js"), "nanojs:node:stream"),
-            (
-                include_str!("../js/node/compat_buffer.js"),
-                "nanojs:node:compat-buffer",
-            ),
-            (
-                include_str!("../js/node/compat_module.js"),
-                "nanojs:node:compat-module",
-            ),
-            (
-                include_str!("../js/node/path_win32.js"),
-                "nanojs:node:path-win32",
-            ),
-            (include_str!("../js/node/v8.js"), "nanojs:node:v8"),
-            (
-                include_str!("../js/node/perf_hooks.js"),
-                "nanojs:node:perf_hooks",
-            ),
-            (
-                include_str!("../js/node/crypto_dh_groups.js"),
-                "nanojs:node:crypto:dh-groups",
-            ),
-            (include_str!("../js/node/crypto.js"), "nanojs:node:crypto"),
-            (include_str!("../js/node/zlib.js"), "nanojs:node:zlib"),
-            (include_str!("../js/node/vm.js"), "nanojs:node:vm"),
-            (
-                include_str!("../js/node/readline.js"),
-                "nanojs:node:readline",
-            ),
-            (
-                include_str!("../js/node/readline_promises.js"),
-                "nanojs:node:readline/promises",
-            ),
-            (include_str!("../js/node/sqlite.js"), "nanojs:node:sqlite"),
-            (include_str!("../js/node/test.js"), "nanojs:node:test"),
-        ],
-    )?;
-
-    #[cfg(feature = "async-io")]
-    eval_bootstraps(
-        ctx,
-        &[
-            (include_str!("../js/node/net.js"), "nanojs:node:net"),
-            (include_str!("../js/node/dgram.js"), "nanojs:node:dgram"),
-            (include_str!("../js/node/tls.js"), "nanojs:node:tls"),
-            (include_str!("../js/node/http.js"), "nanojs:node:http"),
-            (include_str!("../js/node/https.js"), "nanojs:node:https"),
-            (
-                include_str!("../js/node/child_process.js"),
-                "nanojs:node:child_process",
-            ),
-            (include_str!("../js/node/dns.js"), "nanojs:node:dns"),
-            (include_str!("../js/node/http2.js"), "nanojs:node:http2"),
-            (include_str!("../js/node/tty.js"), "nanojs:node:tty"),
-            (
-                include_str!("../js/node/worker_threads.js"),
-                "nanojs:node:worker_threads",
-            ),
-        ],
-    )?;
-
-    ctx.globals()
-        .set("__njs_expose_web_globals", cfg!(feature = "winter-tc"))
-        .map_err(js_error)?;
-    eval_bootstraps(
-        ctx,
-        &[
-            (include_str!("../js/web_streams.js"), "nanojs:web-streams"),
-            (include_str!("../js/blob.js"), "nanojs:blob"),
-            (
-                include_str!("../js/node/stream_web.js"),
-                "nanojs:node:stream-web",
-            ),
-            (
-                include_str!("../js/node/stream_consumers.js"),
-                "nanojs:node:stream-consumers",
-            ),
-            (
-                include_str!("../js/node/string_decoder.js"),
-                "nanojs:node:string-decoder",
-            ),
-        ],
-    )?;
-
-    eval_bootstrap(
-        ctx,
-        "globalThis.__njs_finalize_builtins();",
-        "nanojs:node:finalize",
-    )?;
-    eval_bootstrap(
-        ctx,
-        include_str!("../js/node/platform_extra.js"),
-        "nanojs:node:platform",
-    )?;
-    eval_bootstrap(
-        ctx,
-        include_str!("../js/node/fs_copy.js"),
-        "nanojs:node:fs-copy",
-    )?;
-    // The legacy constants object reads tables installed by finalization.
-    eval_bootstrap(
-        ctx,
-        include_str!("../js/node/constants.js"),
-        "nanojs:node:constants",
-    )?;
-    Ok(())
-}
-
-#[cfg(all(feature = "winter-tc", not(feature = "node")))]
-fn install_winter_tc_web_bootstraps(ctx: &Ctx) -> Result<(), EngineError> {
-    ctx.globals()
-        .set("__njs_expose_web_globals", true)
-        .map_err(js_error)?;
-    eval_bootstraps(
-        ctx,
-        &[
-            (include_str!("../js/web_streams.js"), "nanojs:web-streams"),
-            (include_str!("../js/blob.js"), "nanojs:blob"),
-        ],
-    )
-}
-
-#[cfg(any(feature = "node", feature = "winter-tc"))]
-fn eval_bootstraps(ctx: &Ctx, scripts: &[(&str, &str)]) -> Result<(), EngineError> {
-    for (source, filename) in scripts {
-        eval_bootstrap(ctx, source, filename)?;
+    // Only modules that install globals, hooks or extend shared objects
+    // must run before the entry point. The registry loads the rest on demand.
+    #[cfg(feature = "node")]
+    {
+        import(ctx, "node.js")?;
+        import(ctx, "node/console.js")?;
+        import(ctx, "node/async_hooks.js")?;
+        #[cfg(feature = "async-io")]
+        {
+            import(ctx, "node/timer_refs.js")?;
+            #[cfg(target_os = "linux")]
+            import(ctx, "node/fs_watch.js")?;
+        }
+        import(ctx, "node/compat_buffer.js")?;
+        import(ctx, "node/compat_module.js")?;
+        import(ctx, "node/path_win32.js")?;
+        #[cfg(feature = "async-io")]
+        {
+            import(ctx, "node/tty.js")?;
+            import(ctx, "node/process_ipc.js")?;
+            if ctx.globals().get::<_, Option<bool>>("__njs_worker_mode")? == Some(true) {
+                import(ctx, "node/worker_threads.js")?;
+            }
+        }
+    }
+    #[cfg(any(feature = "node", feature = "winter-tc"))]
+    {
+        let globals = ctx.globals();
+        #[cfg(feature = "node")]
+        {
+            import(ctx, "node/platform_extra.js")?;
+            import(ctx, "node/fs_copy.js")?;
+        }
+        #[cfg(feature = "winter-tc")]
+        import(ctx, "web_form_data.js")?;
+        globals.remove("__njs_expose_web_globals")?;
     }
     Ok(())
 }
@@ -584,17 +409,6 @@ fn run_without_event_loop(
             jobs::emit_natural_exit(ctx, shared, promise)?;
             Ok(shared.exit_code.get())
         }
-    }
-}
-
-fn eval_bootstrap(ctx: &Ctx, source: &str, filename: &str) -> Result<(), EngineError> {
-    let mut options = rquickjs::context::EvalOptions::default();
-    options.global = true;
-    options.strict = true;
-    options.filename = Some(filename.to_string());
-    match ctx.eval_with_options::<Value, _>(source.to_string(), options) {
-        Ok(_) => Ok(()),
-        Err(error) => Err(caught(ctx, error)),
     }
 }
 

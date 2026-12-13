@@ -847,6 +847,9 @@ fn client_pool_key(agent_id: u64, connect_host: &str, port: u16, mode: &ClientMo
         } => {
             let mut hasher = DefaultHasher::new();
             ca.hash(&mut hasher);
+            if ca.is_none() {
+                super::node_tls::ca::generation().hash(&mut hasher);
+            }
             let ca_hash = hasher.finish();
             format!(
                 "{agent_id}|https|{host}|{port}|{}|{}|{ca_hash}|http/1.1",
@@ -1876,31 +1879,10 @@ pub(crate) fn build_client_tls_with_alpn(
         Exception::throw_type(ctx, &format!("invalid TLS server name: {error}"))
     })?;
 
-    let mut roots = rustls::RootCertStore::empty();
-    match ca {
-        Some(pem) => {
-            let mut certificates = Vec::new();
-            for item in CertificateDer::pem_slice_iter(pem.as_bytes()) {
-                certificates.push(item.map_err(|error| {
-                    Exception::throw_type(ctx, &format!("invalid CA certificate PEM: {error}"))
-                })?);
-            }
-            if certificates.is_empty() {
-                return Err(Exception::throw_type(
-                    ctx,
-                    "ca must contain at least one PEM certificate",
-                ));
-            }
-            let (added, ignored) = roots.add_parsable_certificates(certificates);
-            if added == 0 || ignored > 0 {
-                return Err(Exception::throw_type(
-                    ctx,
-                    "ca contains an invalid certificate",
-                ));
-            }
-        }
-        None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-    }
+    let roots = match ca {
+        Some(pem) => super::node_tls::parse_roots(ctx, pem)?,
+        None => super::node_tls::ca::default_roots(),
+    };
 
     let mut config = rustls::ClientConfig::builder()
         .with_root_certificates(roots)

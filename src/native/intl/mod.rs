@@ -10,7 +10,6 @@
 use std::ffi::CString;
 use std::os::raw::c_char;
 
-use rquickjs::context::EvalOptions;
 use rquickjs::{Array, Ctx, Exception, Result, Value};
 
 extern "C" {
@@ -81,61 +80,11 @@ fn intl_call<'js>(ctx: Ctx<'js>, group: String, op: String, args: Array<'js>) ->
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn eval(ctx: &Ctx<'_>, source: &str, filename: &str) -> Result<()> {
-    let mut options = EvalOptions::default();
-    options.global = true;
-    options.strict = true;
-    options.filename = Some(filename.to_string());
-    ctx.eval_with_options::<Value, _>(source.to_string(), options)?;
-    Ok(())
-}
-
 /// Install Intl into a QuickJS realm.
 ///
 /// Used by the main engine bootstrap and by every `node:vm` context; each
 /// realm gets independent constructors and WeakMap slots.
 pub(crate) fn install(ctx: &Ctx<'_>) -> Result<()> {
     ctx.globals().set("__njs_intl_call", js_intl_call)?;
-    eval(
-        ctx,
-        include_str!("../../js/intl/core.js"),
-        "nanojs:Intl:core",
-    )?;
-    // All backends are always present.  Locale hooks are installed after the
-    // constructors so they can capture the internal implementations.
-    eval(
-        ctx,
-        include_str!("../../js/intl/number.js"),
-        "nanojs:Intl:number",
-    )?;
-    eval(
-        ctx,
-        include_str!("../../js/intl/date.js"),
-        "nanojs:Intl:date",
-    )?;
-    eval(
-        ctx,
-        include_str!("../../js/intl/text.js"),
-        "nanojs:Intl:text",
-    )?;
-    eval(
-        ctx,
-        include_str!("../../js/intl/names.js"),
-        "nanojs:Intl:names",
-    )?;
-    eval(
-        ctx,
-        include_str!("../../js/intl/duration.js"),
-        "nanojs:Intl:duration",
-    )?;
-    eval(
-        ctx,
-        include_str!("../../js/intl/locale_hooks.js"),
-        "nanojs:Intl:locale-hooks",
-    )?;
-    // Backends and hooks have captured the helper object.  Do not leave the
-    // callable bridge or shared helpers reachable from user code.
-    ctx.globals().remove("__njs_intl_call")?;
-    ctx.globals().remove("__njs_intl")?;
-    Ok(())
+    crate::engine::internal::import(ctx, "intl/index.js").map(|_| ())
 }

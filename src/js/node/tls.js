@@ -1,40 +1,19 @@
-(function registerTls() {
-"use strict";
+import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
+import { getBuiltin } from "../registry.js";
+import {
+    getCACertificates, setDefaultCACertificates, checkServerIdentity, convertALPNProtocols,
+} from "./tls_helpers.js";
+import netModule from "./net.js";
+import { Buffer as BufferCtor } from "../node.js";
 
-// Loaded after node:events, node:stream, and node:net. TLSSocket extends the
-// shared net.Socket class and Server extends net.Server, so Node identity and
-// stream/event semantics stay consistent across node:net and node:tls.
-const eventsModule = globalThis.__njs_get_builtin("node:events");
-const streamModule = globalThis.__njs_get_builtin("node:stream");
-const netModule = globalThis.__njs_get_builtin("node:net");
 const njs = globalThis.njs;
 if (!njs || !njs.tls) {
     throw new Error("nanojs:node:tls requires the async-io native TLS bridge");
 }
 
 const native = njs.tls;
-const EventEmitter = typeof eventsModule === "function"
-    ? eventsModule
-    : eventsModule.EventEmitter;
-const Duplex = streamModule.Duplex
-    || (streamModule.Stream && streamModule.Stream.Duplex)
-    || (streamModule.default && streamModule.default.Duplex);
-const BufferCtor = globalThis.Buffer;
 const NetSocket = netModule.Socket;
 const NetServer = netModule.Server;
-
-if (typeof EventEmitter !== "function") {
-    throw new Error("nanojs:node:tls requires node:events.EventEmitter");
-}
-if (typeof Duplex !== "function") {
-    throw new Error("nanojs:node:tls requires node:stream.Duplex");
-}
-if (typeof BufferCtor !== "function") {
-    throw new Error("nanojs:node:tls requires the node:buffer Buffer");
-}
-if (typeof NetSocket !== "function" || typeof NetServer !== "function") {
-    throw new Error("nanojs:node:tls requires node:net Socket and Server");
-}
 
 const DEFAULT_MIN_VERSION = "TLSv1.2";
 const DEFAULT_MAX_VERSION = "TLSv1.3";
@@ -438,8 +417,11 @@ class TLSSocket extends NetSocket {
                 "nanojs:node:tls cannot disable certificate verification (rejectUnauthorized: false is unsupported)",
             );
         }
+        const verify = options.checkServerIdentity;
+        if (verify !== undefined && typeof verify !== "function") {
+            throw invalidArgument("checkServerIdentity must be a function", "ERR_INVALID_ARG_TYPE");
+        }
         rejectOptions(options, [
-            "checkServerIdentity",
             "pskCallback",
             "session",
             "key",
@@ -491,12 +473,23 @@ class TLSSocket extends NetSocket {
 
         const connected = (info) => {
             if (this._njsIsDestroyed() || this._handle !== id) return;
+            this._njsAttachAddresses(info);
+            this._njsAttachTls(info);
+            // rustls already verified the chain and host. A user callback
+            // may impose further checks before any application data flows.
+            if (verify) {
+                try {
+                    const error = verify(options.servername || options.host, this.getPeerCertificate());
+                    if (error) return failed(error);
+                } catch (error) {
+                    return failed(error);
+                }
+                if (this._njsIsDestroyed()) return;
+            }
             this.connecting = false;
             this.readyState = "open";
             this.secureConnecting = false;
             this._njsTlsSecure = true;
-            this._njsAttachAddresses(info);
-            this._njsAttachTls(info);
             this._njsApplyConnectedOptions();
             this._njsFlushConnected();
             this.emit("connect");
@@ -507,6 +500,8 @@ class TLSSocket extends NetSocket {
             this.connecting = false;
             this.readyState = "closed";
             this.secureConnecting = false;
+            this.authorized = false;
+            this.authorizationError = error?.code || error?.message;
             try {
                 native._destroy(id);
             } catch (_) {
@@ -711,7 +706,17 @@ class TLSSocket extends NetSocket {
 
     getPeerCertificate(_detailed) {
         if (this._njsPeerCertificate === null) return {};
-        return { raw: this._njsPeerCertificate };
+        const raw = this._njsPeerCertificate;
+        const { X509Certificate } = getBuiltin("node:crypto");
+        const cert = new X509Certificate(raw);
+        return {
+            raw,
+            subject: { CN: cert._subjectValue("CN") },
+            subjectaltname: cert.subjectAltName,
+            valid_from: cert.validFrom,
+            valid_to: cert.validTo,
+            serialNumber: cert.serialNumber,
+        };
     }
 
     getALPNProtocol() {
@@ -1032,7 +1037,26 @@ function createServer(options, secureConnectionListener) {
     return new Server(options, secureConnectionListener);
 }
 
+function getCiphers() {
+    return native._cipherSuites().map(name => name.toLowerCase()).sort();
+}
+
+function getCertificateCompressionAlgorithms() {
+    return native._certificateCompression();
+}
+
 const tls = {
+    CLIENT_RENEG_LIMIT: 3,
+    CLIENT_RENEG_WINDOW: 600,
+    DEFAULT_CIPHERS: DEFAULT_CIPHER_LIST,
+    DEFAULT_ECDH_CURVE: "auto",
+    getCiphers,
+    getCertificateCompressionAlgorithms,
+    get rootCertificates() { return getCACertificates("bundled"); },
+    getCACertificates,
+    setDefaultCACertificates,
+    convertALPNProtocols,
+    checkServerIdentity,
     connect: connect,
     createServer: createServer,
     createSecureContext: createSecureContext,
@@ -1043,6 +1067,4 @@ const tls = {
     DEFAULT_MAX_VERSION: DEFAULT_MAX_VERSION,
 };
 
-globalThis.__njs_register_builtin("node:tls", tls);
-})();
-
+export default tls;

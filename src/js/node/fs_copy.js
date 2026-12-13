@@ -1,9 +1,8 @@
-(function installFileCopy() {
-"use strict";
+import { fs, path } from "../node.js";
+import url from "./url.js";
+import util from "./util.js";
 
-const fs = globalThis.__njs_get_builtin("node:fs");
-const path = globalThis.__njs_get_builtin("node:path");
-const { fileURLToPath } = globalThis.__njs_get_builtin("node:url");
+const { fileURLToPath } = url;
 
 function copyError(code, message, dest) {
     return Object.assign(new Error(message), { code, path: dest, syscall: "cp" });
@@ -114,6 +113,5 @@ if (fs.promises) {
             step = steps.next(value);
         }
     };
-    fs.cp = globalThis.__njs_get_builtin("node:util").callbackify(fs.promises.cp);
+    fs.cp = util.callbackify(fs.promises.cp);
 }
-})();

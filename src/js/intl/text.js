@@ -3,9 +3,9 @@
 // The ICU work (collation weights, break iteration) lives in the native text
 // backend.  This file implements ECMA-402 synchronization, option
 // normalization, prototype shapes, brands, and the segment iterators.
-(function (C) {
-  'use strict';
+import C from "./core.js";
 
+function install() {
   const Intl = C.Intl;
   const collatorSlots = new WeakMap();
   const segmenterSlots = new WeakMap();
@@ -681,4 +681,6 @@
 
   C.define('Collator', Collator);
   C.define('Segmenter', Segmenter);
-})(globalThis.__njs_intl);
+}
+
+install();

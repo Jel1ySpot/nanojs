@@ -1,9 +1,7 @@
-(function bootstrapNodeUtil() {
-"use strict";
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:util requires the built-in registry");
-}
+import { isCryptoKey } from "../webcrypto.js";
+import { isKeyObject } from "./key_object.js";
+import webPlatform from "../web_platform.js";
+import { getBuiltin } from "../registry.js";
 
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const tagOf = (value) => Object.prototype.toString.call(value);
@@ -1085,22 +1083,6 @@ function makeTypes() {
         const predicate = globalThis.__njs_is_proxy;
         return typeof predicate === "function" ? Boolean(predicate(value)) : false;
     };
-    const isCryptoKey = (value) => {
-        const predicate = globalThis.__njs_is_crypto_key;
-        if (typeof predicate === "function") return Boolean(predicate(value));
-        const constructor = globalThis.CryptoKey;
-        return typeof constructor === "function" && value instanceof constructor;
-    };
-    const isKeyObject = (value) => {
-        const predicate = globalThis.__njs_is_key_object;
-        if (typeof predicate === "function") return Boolean(predicate(value));
-        try {
-            const constructor = globalThis.__njs_get_builtin("node:crypto").KeyObject;
-            return typeof constructor === "function" && value instanceof constructor;
-        } catch (_) {
-            return false;
-        }
-    };
 
     const types = {
         isAnyArrayBuffer(value) {
@@ -1123,9 +1105,7 @@ function makeTypes() {
             return Object.getOwnPropertyDescriptor(value, "callee") !== undefined;
         },
         isArrayBuffer,
-        isArrayBufferView(value) {
-            return ArrayBuffer.isView(value);
-        },
+        isArrayBufferView: ArrayBuffer.isView,
         isAsyncFunction,
         isBigInt64Array(value) {
             return typedArrayName(value) === "BigInt64Array";
@@ -1844,7 +1824,7 @@ function toUSVString(value) {
 
 function getSignalTable() {
     try {
-        const os = globalThis.__njs_get_builtin("node:os");
+        const os = getBuiltin("node:os");
         const signals = os && os.constants && os.constants.signals;
         if (signals && typeof signals === "object") return signals;
     } catch (_) {
@@ -1891,7 +1871,7 @@ function abortError(reason) {
     return error;
 }
 
-const { AbortSignal, AbortController } = globalThis.__njs_web_platform;
+const { AbortSignal, AbortController } = webPlatform;
 
 function isAbortSignal(value) {
     return value instanceof AbortSignal;
@@ -2439,22 +2419,17 @@ inspect.styles = INSPECT_STYLES;
 util.inspect.custom = inspectCustom;
 util.promisify.custom = promisifyCustom;
 
-util.TextEncoder = globalThis.__njs_web_platform.TextEncoder;
-util.TextDecoder = globalThis.__njs_web_platform.TextDecoder;
+util.TextEncoder = webPlatform.TextEncoder;
+util.TextDecoder = webPlatform.TextDecoder;
 
-Object.defineProperty(globalThis, "__njs_util_internal", {
-    value: Object.freeze({
-        inspect,
-        format,
-        deepEqual: (left, right, strict) => deepEqual(left, right, strict !== false, null),
-        partialEqual: (left, right) => partialEqual(left, right, null),
-        promisifyCustom,
-        inspectCustom,
-    }),
-    configurable: true,
-    enumerable: false,
-    writable: false,
+export const internal = Object.freeze({
+    inspect,
+    format,
+    deepEqual: (left, right, strict) => deepEqual(left, right, strict !== false, null),
+    partialEqual: (left, right) => partialEqual(left, right, null),
+    promisifyCustom,
+    inspectCustom,
 });
 
-globalThis.__njs_register_builtin("node:util", util);
-})();
+export default util;
+export { types };

@@ -1,20 +1,11 @@
-(function bootstrapChildProcess() {
-"use strict";
+import { Buffer, path } from "../node.js";
+import { Readable, Writable } from "./stream.js";
+import EventEmitter from "./events.js";
 
 const njs = globalThis.njs;
-if (!njs || !njs.childProcess) return;
+if (!njs || !njs.childProcess) throw new Error("missing child process bridge");
 
 const native = njs.childProcess;
-const getBuiltin = globalThis.__njs_get_builtin;
-const registerBuiltin = globalThis.__njs_register_builtin;
-if (typeof getBuiltin !== "function" || typeof registerBuiltin !== "function") {
-    throw new Error("nanojs:child_process requires the Node built-in registry");
-}
-
-const { EventEmitter } = getBuiltin("node:events");
-const { Readable, Writable } = getBuiltin("node:stream");
-const { Buffer } = getBuiltin("node:buffer");
-const path = getBuiltin("node:path");
 
 // Keep in sync with MAX_IPC_FRAME in src/native/node_child_process.rs.
 const MAX_IPC_MESSAGE = 4 * 1024 * 1024;
@@ -1367,14 +1358,7 @@ if (typeof process.execPath !== "string" || process.execPath.length === 0) {
     }
 }
 
-// A forked child inherits a private descriptor. The independent process_ipc
-// bootstrap is evaluated here, after node:events and node:stream exist, and
-// only when that descriptor was validated by the native layer.
-if (typeof native.ipcChildAvailable === "function" && native.ipcChildAvailable()) {
-    native.installProcessIpc();
-}
-
-registerBuiltin("node:child_process", {
+export default {
     _forkChild,
     ChildProcess,
     spawn,
@@ -1384,5 +1368,4 @@ registerBuiltin("node:child_process", {
     execFileSync,
     execSync,
     fork,
-});
-})();
+};

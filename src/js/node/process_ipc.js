@@ -1,29 +1,14 @@
 (function bootstrapProcessIpc() {
 "use strict";
 
-if (globalThis.__njs_process_ipc_installed) return;
-
 const njs = globalThis.njs;
 const native = njs && njs.childProcess;
 if (!native || typeof native.ipcChildAvailable !== "function") return;
 if (!native.ipcChildAvailable()) return;
 
-const getBuiltin = globalThis.__njs_get_builtin;
-if (typeof getBuiltin !== "function") {
-    throw new Error("nanojs:process IPC requires the Node built-in registry");
-}
 const process = globalThis.process;
 if (!process) {
     throw new Error("nanojs:process IPC requires globalThis.process");
-}
-
-globalThis.__njs_process_ipc_installed = true;
-
-const { EventEmitter } = getBuiltin("node:events");
-// Node's process object is an EventEmitter. The native object is a plain
-// object, so install the shared prototype before adding IPC listeners.
-if (!(process instanceof EventEmitter)) {
-    Object.setPrototypeOf(process, EventEmitter.prototype);
 }
 
 // Keep in sync with MAX_IPC_FRAME in src/native/node_child_process.rs.

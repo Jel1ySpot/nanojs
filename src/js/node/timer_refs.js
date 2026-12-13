@@ -1,8 +1,5 @@
 // One implementation for globals, node:timers and node:timers/promises.
 // The native registry owns scheduling, cancellation and loop liveness.
-(function bootstrapNodeTimers() {
-"use strict";
-
 function timerDelay(delay) {
     const value = Number(delay);
     if (value > 2147483647) {
@@ -288,11 +285,11 @@ function intervalPromise(ms, value, options) {
 
 const timers = {
     setTimeout: nodeSetTimeout,
-    clearTimeout: clearTimer,
+    clearTimeout(handle) { clearTimer(handle); },
     setInterval: nodeSetInterval,
-    clearInterval: clearTimer,
+    clearInterval(handle) { clearTimer(handle); },
     setImmediate: nodeSetImmediate,
-    clearImmediate: clearTimer,
+    clearImmediate(handle) { clearTimer(handle); },
 };
 Object.assign(globalThis, timers);
 
@@ -305,6 +302,6 @@ timers.promises = {
         yield: () => immediatePromise(),
     },
 };
-globalThis.__njs_register_builtin("node:timers", timers);
-globalThis.__njs_register_builtin("node:timers/promises", timers.promises);
-})();
+
+export default timers;
+export const promises = timers.promises;

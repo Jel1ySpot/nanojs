@@ -240,6 +240,25 @@ const origin = "https://127.0.0.1:" + address.port;
 }
 
 {
+    const tls = require("node:tls");
+    const previous = tls.getCACertificates();
+    tls.setDefaultCACertificates([ca]);
+    const { body } = await done(get(origin + "/echo"));
+    equal(body.toString(), "echo:GET:", "https uses new default roots");
+    if (typeof fetch === "function") {
+        equal(await (await fetch(origin + "/echo")).text(), "echo:GET:", "fetch uses new roots");
+    }
+    tls.setDefaultCACertificates(previous);
+    const error = await failed(get(origin + "/echo"));
+    check(error instanceof Error, "https must not reuse a connection from the previous trust store");
+    if (typeof fetch === "function") {
+        let rejected = false;
+        try { await fetch(origin + "/echo"); } catch { rejected = true; }
+        check(rejected, "fetch must invalidate its cached TLS configuration");
+    }
+}
+
+{
     const error = await failed(get(origin + "/echo", { ca, servername: "wrong.example" }));
     equal(error.code, "ERR_TLS_CERT_ALTNAME_INVALID", "wrong servername should fail hostname verification");
 }

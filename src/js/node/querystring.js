@@ -1,14 +1,7 @@
-(function bootstrapNodeQuerystring() {
-"use strict";
-
 // node:querystring is a pure JavaScript codec over Buffer. The algorithms
 // below intentionally follow Node 24's lib/querystring.js so that malformed
 // percent escapes, plus handling, multi-character separators, maxKeys, and
 // custom codec functions behave the same way, including its quirks.
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:querystring requires the built-in registry");
-}
 
 const BufferImpl = globalThis.Buffer;
 if (typeof BufferImpl !== "function" || typeof BufferImpl.allocUnsafe !== "function") {
@@ -441,5 +434,4 @@ const QueryString = {
     decode: parse,
 };
 
-globalThis.__njs_register_builtin("node:querystring", QueryString);
-})();
+export default QueryString;

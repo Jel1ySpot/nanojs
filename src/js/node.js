@@ -1,33 +1,24 @@
-(function bootstrapNode() {
-"use strict";
+import EventEmitter from "./node/events.js";
+import { path, cjsMakeRequire } from "./core.js";
+import codec from "./codec.js";
+import urlClasses from "./url.js";
+import { builtinModules, getBuiltinModule, isBuiltin, moduleLoadList } from "./registry.js";
 
-const { URL } = globalThis.__njs_url;
+const { URL } = urlClasses;
 
 const njs = globalThis.njs;
-const codec = globalThis.__njs_codec;
 if (!njs || !codec) {
     throw new Error("nanojs:node bootstrap requires std-api");
 }
 
-const path = globalThis.__njs_path;
+export const nativeConstants = globalThis.__njs_node_constants;
+delete globalThis.__njs_node_constants;
 const nfs = njs.fs;
 const hasAsyncFs = typeof nfs.readFile === "function";
 
 const nodeBridge = globalThis.__njs_node_bridge;
 delete globalThis.__njs_node_bridge;
-if (
-    !nodeBridge ||
-    typeof nodeBridge.makeRequire !== "function" ||
-    typeof nodeBridge.fileUrlToPath !== "function" ||
-    !Array.isArray(nodeBridge.builtinAliases) ||
-    !Array.isArray(nodeBridge.asyncIoBuiltins)
-) {
-    throw new Error("nanojs:node bootstrap requires the private module bridge");
-}
-const cjsMakeRequire = nodeBridge.makeRequire;
 const nativeFileUrlToPath = nodeBridge.fileUrlToPath;
-const nativeBuiltinAliases = nodeBridge.builtinAliases;
-const nativeAsyncIoBuiltins = nodeBridge.asyncIoBuiltins;
 
 // Node exposes `global` as an alias of the realm's global object.
 globalThis.global = globalThis;
@@ -263,7 +254,18 @@ globalThis.Buffer = Buffer;
 // process
 // ---------------------------------------------------------------------------
 
-const process = Object.defineProperties({}, Object.getOwnPropertyDescriptors(njs.process));
+// Share the exitCode accessor and public primitives with std-api. Private
+// operations stay on njs.process and never become Node exports.
+const process = new (class process extends EventEmitter {
+    get [Symbol.toStringTag]() { return "process"; }
+})();
+Object.defineProperty(process, "_captureRejections", { enumerable: false });
+for (const key of [
+    "argv", "execArgv", "env", "cwd", "chdir", "exit", "exitCode", "nextTick",
+    "stdout", "stderr", "_kill",
+]) {
+    Object.defineProperty(process, key, Object.getOwnPropertyDescriptor(njs.process, key));
+}
 // Baseline reported to JavaScript bundles that gate features on a minimum Node
 // version. It is not the nanojs package version and does not imply API parity:
 // the supported Node surface is documented individually in README.md.
@@ -583,72 +585,12 @@ const os = {
 const bufferModule = {
     Buffer,
     constants: { MAX_LENGTH: 0x7fffffff, MAX_STRING_LENGTH: 0x1fffffe8 },
-    atob: globalThis.__njs_atob,
-    btoa: globalThis.__njs_btoa,
+    atob: codec.atob,
+    btoa: codec.btoa,
 };
 
-// ---------------------------------------------------------------------------
-// Built-in registry shared by CJS require and ESM facades.
-// ---------------------------------------------------------------------------
-
-const registry = new Map();
-
-function registerBuiltin(canonical, value) {
-    if (typeof canonical !== "string" || !canonical.startsWith("node:")) {
-        throw new TypeError("built-in names must use the node: prefix");
-    }
-    if (registry.has(canonical)) {
-        throw new Error("Node built-in already registered: " + canonical);
-    }
-    registry.set(canonical, value);
-}
-
-// The alias pairs come from the Rust resolver through the private bridge, so
-// CJS, ESM facade resolution, `isBuiltin`, and `builtinModules` share one
-// source of truth.
-const BUILTIN_ALIASES = nativeBuiltinAliases.map((pair) => {
-    if (
-        !Array.isArray(pair) ||
-        typeof pair[0] !== "string" ||
-        typeof pair[1] !== "string" ||
-        !pair[1].startsWith("node:")
-    ) {
-        throw new Error("nanojs:node bootstrap received an invalid alias table");
-    }
-    return [pair[0], pair[1]];
-});
-const BUILTIN_CANONICAL = new Map();
-for (const [alias, canonical] of BUILTIN_ALIASES) {
-    BUILTIN_CANONICAL.set(alias, canonical);
-    if (!alias.startsWith("node:")) {
-        BUILTIN_CANONICAL.set("node:" + alias, canonical);
-    }
-}
-
-const ASYNC_IO_BUILTINS = new Set(nativeAsyncIoBuiltins);
-
-registry.set("node:fs", fs);
-if (promises) registry.set("node:fs/promises", promises);
-registry.set("node:path", path);
-registry.set("node:process", process);
-registry.set("node:os", os);
-registry.set("node:buffer", bufferModule);
-
-function canonicalBuiltin(specifier) {
-    if (typeof specifier !== "string") return null;
-    return BUILTIN_CANONICAL.get(specifier) || null;
-}
-
-process.getBuiltinModule = function getBuiltinModule(specifier) {
-    if (typeof specifier !== "string") {
-        const error = new TypeError("The 'id' argument must be a string");
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
-    const canonical = canonicalBuiltin(specifier);
-    if (canonical === null || !registry.has(canonical)) return undefined;
-    return registry.get(canonical);
-};
+process.getBuiltinModule = getBuiltinModule;
+process.moduleLoadList = moduleLoadList;
 
 function createRequireError(code, message) {
     const error = new TypeError(message);
@@ -703,12 +645,6 @@ function createRequire(filename) {
     return cjsMakeRequire(target, path.dirname(target));
 }
 
-function isBuiltin(specifier) {
-    if (typeof specifier !== "string") return false;
-    const canonical = canonicalBuiltin(specifier);
-    return canonical !== null && registry.has(canonical);
-}
-
 function Module(id = "", parent = null) {
     // Node's `Module` is an ordinary function, not a class: calling it without
     // `new` returns undefined instead of throwing.
@@ -724,11 +660,7 @@ function Module(id = "", parent = null) {
 }
 
 Module.prototype.require = function require(specifier) {
-    if (typeof this.filename !== "string" || this.filename.length === 0) {
-        const error = new TypeError("Module.require() requires a module with a filename");
-        error.code = "ERR_INVALID_ARG_VALUE";
-        throw error;
-    }
+    if (!this.filename) return cjsMakeRequire(this.id, this.path)(specifier);
     return createRequire(this.filename)(specifier);
 };
 
@@ -737,49 +669,6 @@ Module.prototype.require = function require(specifier) {
 const moduleModule = Module;
 moduleModule.createRequire = createRequire;
 moduleModule.isBuiltin = isBuiltin;
-moduleModule.builtinModules = [];
-registry.set("node:module", moduleModule);
+moduleModule.builtinModules = builtinModules;
 
-function finalizeBuiltins() {
-    moduleModule.builtinModules = BUILTIN_ALIASES
-        .filter(([, canonical]) => registry.has(canonical))
-        .map(([alias]) => alias);
-}
-
-globalThis.__njs_finalize_builtins = finalizeBuiltins;
-finalizeBuiltins();
-
-globalThis.__njs_try_builtin = function tryBuiltin(specifier) {
-    specifier = String(specifier);
-    const canonical = canonicalBuiltin(specifier);
-    if (!canonical) {
-        if (specifier.startsWith("node:")) {
-            const error = new Error("Unsupported Node built-in module '" + specifier + "'");
-            error.code = "ERR_UNSUPPORTED_BUILTIN";
-            throw error;
-        }
-        return null;
-    }
-    if (!registry.has(canonical)) {
-        const feature = ASYNC_IO_BUILTINS.has(canonical) ? "async-io" : "node";
-        const error = new Error(
-            "Node built-in '" + canonical + "' requires the " + feature + " feature",
-        );
-        error.code = "ERR_NANOJS_UNAVAILABLE";
-        throw error;
-    }
-    return registry.get(canonical);
-};
-
-globalThis.__njs_register_builtin = registerBuiltin;
-
-globalThis.__njs_get_builtin = function getBuiltin(canonical) {
-    const value = registry.get(canonical);
-    if (!value) {
-        const error = new Error("Node built-in module is not available: " + canonical);
-        error.code = "ERR_UNSUPPORTED_BUILTIN";
-        throw error;
-    }
-    return value;
-};
-})();
+export { fs, promises, os, path, Buffer, bufferModule, process, Module };

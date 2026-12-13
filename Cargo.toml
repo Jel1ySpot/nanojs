@@ -33,6 +33,9 @@ async-io = [
     "dep:futures-rustls",
     "dep:rustls",
     "dep:webpki-roots",
+    "dep:webpki-root-certs",
+    "dep:rustls-native-certs",
+    "dep:base64ct",
     "dep:hickory-proto",
     "dep:libnghttp2-sys",
 ]
@@ -66,6 +69,7 @@ node = [
 ]
 
 [build-dependencies]
+rquickjs = { version = "=0.14.0", features = ["loader"] }
 cc = "1.11.2"
 pkg-config = "0.3.34"
 
@@ -90,7 +94,10 @@ ring = { version = "0.17.14", optional = true }
 subtle = { version = "2.6.1", optional = true }
 rustls = { version = "0.23.35", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
 futures-rustls = { version = "0.26.0", default-features = false, features = ["ring", "tls12"], optional = true }
-webpki-roots = { version = "1.0.4", optional = true }
+webpki-roots = { version = "1.0.12", optional = true }
+webpki-root-certs = { version = "1.0.12", optional = true }
+rustls-native-certs = { version = "0.8.5", optional = true }
+base64ct = { version = "1.8.3", features = ["alloc"], optional = true }
 url = { version = "2.5.7", optional = true }
 hickory-proto = { version = "0.25.2", default-features = false, features = ["std"], optional = true }
 libnghttp2-sys = { version = "0.1.13", optional = true }

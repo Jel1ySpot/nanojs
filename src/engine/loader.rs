@@ -18,14 +18,27 @@ pub struct NanoResolver;
 impl Resolver for NanoResolver {
     fn resolve<'js>(
         &mut self,
-        _ctx: &Ctx<'js>,
+        ctx: &Ctx<'js>,
         base: &str,
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> Result<String> {
+        if let Some(id) = super::internal::resolve(base, name)? {
+            return Ok(id);
+        }
         match crate::builtins::resolve(name) {
             Resolution::Enabled(canonical) => {
                 return Ok(format!("njs:builtin:{canonical}"));
+            }
+            Resolution::Unknown => {
+                let error = rquickjs::Exception::from_message(
+                    ctx.clone(),
+                    &format!("No such built-in module: {name}"),
+                )?;
+                error
+                    .as_object()
+                    .set("code", "ERR_UNKNOWN_BUILTIN_MODULE")?;
+                return Err(error.throw());
             }
             Resolution::Unsupported(message) => {
                 return Err(Error::new_resolving_message(
@@ -105,14 +118,13 @@ impl Loader for NanoLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> Result<Module<'js, rquickjs::module::Declared>> {
-        if let Some(canonical) = name.strip_prefix("njs:builtin:") {
-            let source = crate::builtins::module_source(canonical).ok_or_else(|| {
-                Error::new_loading_message(
-                    name,
-                    format!("built-in module '{canonical}' is not available in this build"),
-                )
-            })?;
-            return Module::declare(ctx.clone(), name.to_string(), source);
+        if name.starts_with("njs:internal/") {
+            return super::internal::load(ctx, name);
+        }
+
+        #[cfg(feature = "node")]
+        if name.starts_with("njs:builtin:") {
+            return Module::declare_def::<crate::builtins::facade::Builtin, _>(ctx.clone(), name);
         }
 
         if name == "nanojs:runtime-info" {

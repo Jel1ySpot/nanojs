@@ -1,6 +1,3 @@
-(function bootstrapCore() {
-"use strict";
-
 // ---------------------------------------------------------------------------
 // POSIX path helpers shared by the CJS loader and node:path.
 // ---------------------------------------------------------------------------
@@ -602,8 +599,7 @@ const posixPath = {
 };
 posixPath._makeLong = posixPath.toNamespacedPath;
 posixPath.posix = posixPath;
-globalThis.__njs_path_matches_glob = matchesGlobPath;
-globalThis.__njs_path = posixPath;
+export { posixPath as path, matchesGlobPath };
 
 // ---------------------------------------------------------------------------
 // CommonJS loader. The Rust loader resolves built-ins and bridges; this layer
@@ -666,8 +662,8 @@ function cjsResolve(specifier, fromDirectory, parentFilename) {
     // `node:module.registerHooks()` installs synchronous resolve hooks for the
     // CommonJS loader. The hook bridge falls back to `cjsResolveDefault`, so a
     // passing hook never re-enters this wrapper.
-    if (typeof globalThis.__njs_cjs_resolve_hook === "function") {
-        const hooked = globalThis.__njs_cjs_resolve_hook(
+    if (typeof cjsHooks.resolve === "function") {
+        const hooked = cjsHooks.resolve(
             specifier,
             fromDirectory,
             parentFilename,
@@ -677,9 +673,10 @@ function cjsResolve(specifier, fromDirectory, parentFilename) {
     return cjsResolveDefault(specifier, fromDirectory);
 }
 
+export const cjsHooks = Object.create(null);
+
 function cjsBuiltin(specifier) {
-    if (typeof globalThis.__njs_try_builtin !== "function") return null;
-    return globalThis.__njs_try_builtin(specifier);
+    return cjsHooks.tryBuiltin?.(specifier) ?? null;
 }
 
 function cjsRead(filename) {
@@ -696,9 +693,23 @@ function cjsRead(filename) {
     return fs.readTextFileSync(filename);
 }
 
+function validateRequest(value, resolving) {
+    if (typeof value !== "string") {
+        const arg = resolving ? "request" : "id";
+        const error = new TypeError('The "' + arg + '" argument must be of type string');
+        error.code = "ERR_INVALID_ARG_TYPE";
+        throw error;
+    }
+    if (!resolving && value.length === 0) {
+        const error = new TypeError("The argument 'id' must be a non-empty string. Received ''");
+        error.code = "ERR_INVALID_ARG_VALUE";
+        throw error;
+    }
+}
+
 function cjsMakeRequire(filename, dirname) {
     const require = function require(specifier) {
-        specifier = String(specifier);
+        validateRequest(specifier, false);
         const builtin = cjsBuiltin(specifier);
         if (builtin) return builtin;
         if (specifier.startsWith("node:")) {
@@ -714,11 +725,16 @@ function cjsMakeRequire(filename, dirname) {
         return cjsLoadResolved(resolved, filename);
     };
     require.resolve = function resolve(specifier) {
-        specifier = String(specifier);
-        const builtin = cjsBuiltin(specifier);
-        if (builtin) return specifier;
+        validateRequest(specifier, true);
+        if (cjsHooks.resolveBuiltin?.(specifier)) return specifier;
         return cjsResolve(specifier, dirname, filename);
     };
+    if (cjsHooks.resolveLookupPaths) {
+        require.resolve.paths = function paths(request) {
+            validateRequest(request, true);
+            return cjsHooks.resolveLookupPaths(request, { filename, path: dirname });
+        };
+    }
     require.cache = cjsCache;
     require.main = cjsMain;
     return require;
@@ -769,8 +785,8 @@ function cjsEvaluate(module, source, parent) {
 // Without the hook (for example a build where the compatibility bootstrap did
 // not run), the loader keeps its plain record shape.
 function cjsModuleRecord(filename, parentFilename, exports, loaded) {
-    if (typeof globalThis.__njs_create_module === "function") {
-        const module = globalThis.__njs_create_module(filename, parentFilename);
+    if (typeof cjsHooks.createModule === "function") {
+        const module = cjsHooks.createModule(filename, parentFilename);
         module.exports = exports;
         module.loaded = loaded;
         return module;
@@ -789,8 +805,8 @@ function cjsModuleRecord(filename, parentFilename, exports, loaded) {
 function cjsLoadResolved(filename, parentFilename) {
     if (cjsCache[filename]) return cjsCache[filename].exports;
     let ext = extnamePath(filename);
-    const hooked = typeof globalThis.__njs_cjs_load_hook === "function"
-        ? globalThis.__njs_cjs_load_hook(filename)
+    const hooked = typeof cjsHooks.load === "function"
+        ? cjsHooks.load(filename)
         : undefined;
     if (hooked && typeof hooked.format === "string") ext = "." + hooked.format;
     const hookedSource = hooked && hooked.source !== undefined && hooked.source !== null
@@ -841,14 +857,6 @@ function cjsLoadEntry(filename) {
     return cjsLoadResolved(filename, null);
 }
 
-if (globalThis.__njs_node_bridge && typeof globalThis.__njs_node_bridge === "object") {
-    globalThis.__njs_node_bridge.makeRequire = cjsMakeRequire;
-}
-
-globalThis.__njs_cjs_cache = cjsCache;
+export { cjsMakeRequire, cjsCache, cjsResolve, cjsResolveDefault, cjsEvaluate };
 globalThis.__njs_cjs_execute = cjsExecuteEntry;
 globalThis.__njs_load_cjs_entry = cjsLoadEntry;
-globalThis.__njs_cjs_resolve = cjsResolve;
-globalThis.__njs_cjs_resolve_default = cjsResolveDefault;
-globalThis.__njs_cjs_evaluate = cjsEvaluate;
-})();

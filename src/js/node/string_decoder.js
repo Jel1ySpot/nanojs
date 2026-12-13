@@ -1,7 +1,4 @@
-(function bootstrapNodeStringDecoder() {
-"use strict";
-
-const codec = globalThis.__njs_codec;
+import codec from "../codec.js";
 if (!codec) {
     throw new Error("nanojs:node:string_decoder requires the codec bootstrap");
 }
@@ -179,7 +176,5 @@ Object.defineProperty(StringDecoder.prototype, Symbol.toStringTag, {
 });
 
 const module = { StringDecoder };
-if (typeof globalThis.__njs_register_builtin === "function") {
-    globalThis.__njs_register_builtin("node:string_decoder", module);
-}
-})();
+
+export default module;

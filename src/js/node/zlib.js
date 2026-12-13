@@ -1,9 +1,8 @@
-(function bootstrapZlib() {
-"use strict";
+import { Buffer as BufferClass } from "../node.js";
+import { Transform } from "./stream.js";
+import codec from "../codec.js";
 
 const njs = globalThis.njs;
-const codec = globalThis.__njs_codec;
-const BufferClass = globalThis.Buffer;
 if (!njs || !njs.zlib) {
     throw new Error("nanojs:node:zlib requires the native zlib bridge");
 }
@@ -15,17 +14,6 @@ const native = njs.zlib;
 const defer = njs.process && typeof njs.process.nextTick === "function"
     ? njs.process.nextTick
     : function deferMicrotask(callback) { queueMicrotask(callback); };
-
-let streamModule;
-try {
-    streamModule = globalThis.__njs_get_builtin("node:stream");
-} catch (_) {
-    streamModule = null;
-}
-const Transform = streamModule && streamModule.Transform;
-if (typeof Transform !== "function") {
-    throw new Error("nanojs:node:zlib requires node:stream.Transform");
-}
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -1172,17 +1160,7 @@ function crc32(data, value) {
 // Module object
 // ---------------------------------------------------------------------------
 
-let zlib = {};
-if (typeof globalThis.__njs_get_builtin === "function") {
-    try {
-        zlib = globalThis.__njs_get_builtin("node:zlib") || {};
-    } catch (_) {
-        zlib = {};
-    }
-}
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:zlib requires __njs_register_builtin");
-}
+const zlib = {};
 
 zlib.constants = constants;
 zlib.codes = codes;
@@ -1254,8 +1232,7 @@ if (supported.has("brotli")) {
 // well as through `zlib.constants`; Brotli constants stay constants-only.
 for (const name of Object.keys(constants)) {
     if (name.startsWith("BROTLI_")) continue;
-    if (!(name in zlib)) zlib[name] = constants[name];
+    if (!(name in zlib)) Object.defineProperty(zlib, name, { value: constants[name] });
 }
 
-globalThis.__njs_register_builtin("node:zlib", zlib);
-})();
+export default zlib;

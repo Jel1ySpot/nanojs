@@ -1,9 +1,3 @@
-(function bootstrapNodeVm() {
-"use strict";
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:vm requires the built-in registry");
-}
 const njs = globalThis.njs;
 if (!njs || !njs.vm || typeof njs.vm.createContext !== "function") {
     throw new Error("nanojs:node:vm requires the native vm bridge");
@@ -846,5 +840,4 @@ const vm = {
     measureMemory,
 };
 
-globalThis.__njs_register_builtin("node:vm", vm);
-})();
+export default vm;

@@ -34,7 +34,9 @@ async-io = ["dep:async-io", "dep:async-net", "dep:async-channel",
             "dep:async-process", "dep:async-h1", "dep:async-dup",
             "dep:blocking", "dep:futures-lite", "dep:futures-util",
             "dep:http-types", "dep:libc", "dep:futures-rustls",
-            "dep:rustls", "dep:webpki-roots", "dep:hickory-proto"]
+            "dep:rustls", "dep:webpki-roots", "dep:webpki-root-certs",
+            "dep:rustls-native-certs", "dep:base64ct", "dep:hickory-proto",
+            "dep:libnghttp2-sys"]
 std-api  = ["rquickjs-sys/nanojs-heap"]
 winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle"]
 node     = ["std-api", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
@@ -93,6 +95,35 @@ those are engine globals, not feature-specific additions. With both enabled,
 Web globals remain Web-shaped and Node built-ins are available through
 `node:*`/bare specifiers.
 
+## Building the embedded JavaScript
+
+`cargo build` embeds the selected internal ES modules as source. Editing a JS
+file and running Cargo again picks up the change. `cargo build --release`
+compiles those modules with the vendored QuickJS on the build host. Cargo
+embeds the resulting bytecode from `OUT_DIR`. No separate `qjsc`, Node, or npm
+installation is needed for this step.
+
+```sh
+NANOJS_BYTECODE=1 cargo test       # exercise the bytecode path in debug builds
+NANOJS_BYTECODE=0 cargo build --release  # keep source in an optimized build
+```
+
+Precompilation covers only the private module index. User files still go
+through the normal source loader. Bytecode is engine-specific and trusted
+only as part of this build. Source text is stripped from compiled functions,
+so `Function.prototype.toString()` can show `[native code]` for those functions.
+Debug line information and virtual filenames remain available.
+
+To add a Node built-in, export its public object or function from an internal
+module in `src/js/node/` and add a record to `src/builtins/catalog.rs`. The
+default binding is `default`. Use `.binding(...)` to share an implementation
+between entries, `.io()` for asynchronous I/O requirements and `prefixed` for
+a `node:`-only id. List additional private helper files in
+`build/javascript.rs`. Use relative imports for implementation dependencies.
+Keep internal modules synchronous so CommonJS can load them without draining
+the microtask queue. Startup side effects such as installing globals or
+patching the shared filesystem object belong in the bootstrap sequence.
+
 ## Architecture
 
 - **One thread owns all JS values.** Rust futures produce owned payloads
@@ -114,9 +145,14 @@ Web globals remain Web-shaped and Node built-ins are available through
   synchronously available. Unknown modules fail explicitly. ESM importing a
   `.cjs` file receives its `module.exports` as the default export; there are no
   statically declared named CJS exports.
-- **One built-in implementation.** CJS `require` and ESM facades read the same
-  JS registry (`globalThis.__njs_get_builtin`). ESM facades only declare named
-  exports for properties of that shared object.
+- **One built-in implementation.** The private `src/js/registry.js` keeps
+  records per realm. `require()`, `process.getBuiltinModule()` and native
+  QuickJS ESM facades share each public value. QuickJS evaluates dependencies
+  once per context. Modules such as SQLite, crypto and HTTP load on demand.
+  Bootstrap installs the globals, process streams and hooks needed before
+  the application runs. Each VM context installs its own Intl graph.
+  Application imports cannot select `njs:internal/` modules. VM labels
+  beginning with `njs:internal/` or `njs:builtin:` get a `vm:` prefix.
 - **Native bridge macros.** The bridge uses `rquickjs`'s actual `#[function]`
   and `#[module]` macros; `nanojs:runtime-info` is a real native module built
   with `#[module]` and `#[function]`.
@@ -469,7 +505,7 @@ Supported built-ins and bare aliases:
 | `node:dgram`, `dgram` | Requires `async-io`; UDP `Socket`/`createSocket`/`_createSocketHandle` for `udp4`/`udp6` with real bind/connect (including `bindSync`/`connectSync`), `send`/`sendto`/close, multicast membership and interface selection, TTL/loopback options, broadcast, `address()`/`remoteAddress()`, buffer/string messages, `ref`/`unref`, deprecated `_handle`/`_bindState`/`_queue`/`_receiving`/`_reuseAddr` accessors, and Node-shaped `message`/`listening`/`close`/`error` events. Source-specific multicast requires Linux; binding to an existing fd, cross-process handle transfer, and Windows-specific behavior are not implemented |
 | `node:http`, `http` | Requires `async-io`; HTTP/1.1 client and server (`request`, `get`, `createServer`, `IncomingMessage`, `ServerResponse`, `OutgoingMessage`, `STATUS_CODES`, `METHODS`, header validators), URL userinfo Basic auth, repeated headers, 2 MiB-class buffered bodies, `AbortSignal`, request `setTimeout`/`options.timeout`, `destroy()`/`abort()`, and server `requestTimeout`. Request `Transfer-Encoding` bodies are rejected and chunked responses decoded. Real `Agent`/`globalAgent` connection pooling with `keepAlive`, `maxSockets` queuing, and `agent.destroy()`, including HTTP/1.1 server keep-alive and `Connection: upgrade` transfer to real `net.Socket` instances with buffered head bytes. Also exposes `maxHeaderSize`, `setMaxIdleHTTPParsers`, `setGlobalProxyFromEnv`, `_connectionListener`, `CloseEvent`/`MessageEvent`, and Node-shaped `headersDistinct`/`trailersDistinct`, server connection-close methods, and Agent prototype hooks. `WebSocket` aliases `globalThis.WebSocket` when the runtime installs one; current nanojs builds do not add a global WebSocket, so the node-only fallback throws `ERR_NANOJS_UNSUPPORTED` for a new transport. HTTPS uses `node:https`; streaming request bodies, CONNECT/WebSocket framing, and TLS-stream upgrades are not implemented |
 | `node:https`, `https` | Requires `node` and `async-io`; reuses the HTTP/1.1 client/server surface (ESM named `request`, `get`, `createServer`, `Server`; the default export also carries the shared classes) over rustls with the Mozilla roots. Supports `ca` (string, Buffer/view, or array) replacing the trust roots, `servername` for SNI and hostname verification, and `{ key, cert }` PEM server credentials. `rejectUnauthorized: false`, client certificates, and disabling verification are rejected explicitly. A real `Agent`/`globalAgent` pools keep-alive TLS connections keyed by trust roots and SNI/servername. No HTTP/2, mTLS, TLS-stream upgrade transfer, or streaming bodies |
-| `node:tls`, `tls` | Requires `node` and `async-io`; real rustls TLS over `async-net` TCP with `connect`, `createServer`, `createSecureContext`, `TLSSocket`, and `Server`. `TLSSocket` extends the shared `net.Socket` and `Server` extends `net.Server`; data is a real `Duplex` with backpressure, queued writes before `secureConnect`, `close_notify`/half-close, `timeout`, `ref`/`unref`/`hasRef`, `address()`, and `setNoDelay`/`setKeepAlive`. Supports Mozilla roots or `ca` PEM strings/Buffers/arrays (including a reusable `secureContext`), an explicit `servername` used as both SNI and certificate verification name (without it, `host` is verified and no SNI is sent), TLSv1.2/TLSv1.3 `minVersion`/`maxVersion`, ALPN arrays or length-prefixed Buffers, and `{ key, cert }` PEM server credentials. `secureConnect`/`secureConnection`/`tlsClientError`/`error`/`close` use Node shapes; `getProtocol`, `getCipher`, and `getPeerCertificate()` (raw DER only) report negotiated values. `rejectUnauthorized: false`, client certificates/mTLS, `requestCert`, `SNICallback`/`pskCallback`, wrapping an existing socket, Unix-domain TLS, session resumption APIs, and OCSP are rejected or absent explicitly. Event timing differs slightly: `connect` is emitted after the TLS handshake rather than immediately after TCP connect. `getCipher().name` uses IANA cipher names rather than OpenSSL's legacy aliases |
+| `node:tls`, `tls` | Requires `node` and `async-io`; real rustls TLS over `async-net` TCP with `connect`, `createServer`, `createSecureContext`, `TLSSocket`, and `Server`. `TLSSocket` extends the shared `net.Socket` and `Server` extends `net.Server`; data is a real `Duplex` with backpressure, queued writes before `secureConnect`, `close_notify`/half-close, `timeout`, `ref`/`unref`/`hasRef`, `address()`, and `setNoDelay`/`setKeepAlive`. Supports Mozilla roots or `ca` PEM strings/Buffers/arrays (including a reusable `secureContext`), an explicit `servername` used as both SNI and certificate verification name (without it, `host` is verified and no SNI is sent), TLSv1.2/TLSv1.3 `minVersion`/`maxVersion`, ALPN arrays or length-prefixed Buffers, and `{ key, cert }` PEM server credentials. `secureConnect`/`secureConnection`/`tlsClientError`/`error`/`close` use Node shapes; `getProtocol`, `getCipher`, and `getPeerCertificate()` report negotiated values. `rejectUnauthorized: false`, client certificates/mTLS, `requestCert`, `SNICallback`/`pskCallback`, wrapping an existing socket, Unix-domain TLS, session resumption APIs, and OCSP are rejected or absent explicitly. Event timing differs slightly: `connect` is emitted after the TLS handshake rather than immediately after TCP connect. `getCipher().name` uses IANA cipher names rather than OpenSSL's legacy aliases |
 | `node:worker_threads`, `worker_threads` | Requires `node` and `async-io`; real OS threads with separate QuickJS runtimes: `Worker`, `isMainThread`, `parentPort`, `workerData`, `threadId`, `threadName`, `argv`, `MessageChannel`/`MessagePort` (transferable), `terminate`, and online/message/error/exit ordering. `BroadcastChannel` is a process-wide, cross-thread channel; `receiveMessageOnPort` reads queued messages synchronously; `postMessageToThread` delivers `workerMessage` events to another thread's `process` object; `getEnvironmentData`/`setEnvironmentData`, `markAsUncloneable`, `markAsUntransferable`, `isMarkedAsUntransferable`, `SHARE_ENV`, `resourceLimits`, and a per-thread Web Locks `locks` facade are provided. Wire values are a JSON-structured-clone subset with MessagePort transfer; no SharedArrayBuffer/ArrayBuffer transfer, `eval: true`, per-worker stdio/env routing, worker memory limits, `moveMessagePortToContext`, `Worker` CPU/heap profiling, or Node's worker pool |
 | `node:test` | Mandatory `node:` prefix. Node-shaped test runner subset: `test`/`describe`/`it`/`suite`/`before`/`after`/`beforeEach`/`afterEach`/`skip`/`todo`/`only`/`expectFailure`, nested subtests, TAP output, deterministic hook order, failure exit code, `test.assert` with `register`, and `getTestContext`. `mock` covers functions, methods, getters/setters/properties, reset/restore, and a virtual `mock.timers` (`enable`/`disable`/`reset`/`tick`/`runAll`). `snapshot`/`t.assert.snapshot`/`fileSnapshot` persist Node's snapshot file format; missing snapshots are written with `--test-update-snapshots`. `run()` returns a Readable reporter stream (`test:pass`/`test:fail`/`test:summary` events). `import test from "node:test"` exposes the test function as the default. No concurrency, timeout, plan, signal, file discovery, coverage, or isolated test processes |
 | `node:sqlite` | Mandatory `node:` prefix. Synchronous SQLite facade backed by the bundled amalgamation through `rusqlite`: `DatabaseSync` (`:memory:`/files/file URIs; readOnly, timeout, open, foreign-key, defensive, extension, and double-quoted-literal options), `exec`/`prepare`/`open`/`close`/`location`, `StatementSync` (`run`/`get`/`all`/`iterate`, positional and named binding, blobs, BigInt mode, array rows, `columns`, `sourceSQL`), and `constants`. Also provides `function`/`aggregate` user-defined functions, `setAuthorizer`, `serialize`/`deserialize`, `createTagStore`, `createSession`/`Session`/`applyChangeset`, `enableDefensive`, `enableLoadExtension`/`loadExtension`, and `backup`. Parameters are bound through SQLite's API; `iterate()` and tag-store iteration materialize rows. No `expandedSQL`, `limits`, or streaming cursors, and `prepare` rejects trailing SQL statements |
@@ -555,22 +591,28 @@ cache entries are created through the `Module` constructor; `Module._cache` is
   percent-encoded `file:` URL (`#`, `%`, spaces, and Unicode are escaped).
   This applies to the entry module, static nested imports, and dynamic
   imports.
-- `builtinModules` is derived from the active registry: it lists only bare
-  names that can actually be loaded in this build, including `path/posix`,
-  and omits `node:` duplicates and disabled modules (`fs/promises` and timers
-  without `async-io`). `isBuiltin()` uses the same registry check without
-  loading a module; non-strings, unknown names, and disabled built-ins return
-  `false`.
+- `builtinModules` is a frozen list of the active catalog names. It includes
+  `path/posix`, lists prefix-only entries as `node:sqlite` and `node:test`,
+  and omits disabled modules. `isBuiltin()` and `require.resolve()` consult
+  the catalog without initializing modules. Unknown or disabled names and
+  non-string inputs return `false` from `isBuiltin()`. Unknown `node:` ids
+  throw `ERR_UNKNOWN_BUILTIN_MODULE` on import or require and
+  `MODULE_NOT_FOUND` on `require.resolve()`. `require.resolve.paths()`
+  returns `null` for active built-ins. Its other results describe lookup
+  paths without enabling npm resolution.
 - Invalid input throws `TypeError`: non-string/URL and non-file URLs use
   `ERR_INVALID_ARG_TYPE`, relative paths and NUL bytes use
   `ERR_INVALID_ARG_VALUE`, non-empty file URL hosts use
   `ERR_INVALID_FILE_URL_HOST`, and encoded separators or invalid UTF-8 use
   `ERR_INVALID_FILE_URL_PATH`.
-- Built-in ESM facades export mutable `let` bindings plus an updater table.
-  After a consumer mutates the shared CJS built-in object,
-  `syncBuiltinESMExports()` refreshes every already-evaluated facade named
-  binding; the default export remains the same shared object. Newly added
-  properties are not turned into new static exports.
+- The first public load snapshots enumerable own string keys for named
+  exports, excluding `default`. Inherited process event methods and legacy
+  non-enumerable filesystem access flags remain available on the default
+  objects. The default export always points to
+  the CommonJS object, including callable modules. `syncBuiltinESMExports()`
+  updates existing native module bindings from own properties. Deleted names
+  read as `undefined` and newly added names stay outside the namespace.
+  `path` and `path/posix` share a default object and have distinct namespaces.
 - `SourceMap` parses v3 payloads (including sections) with `payload`,
   `lineLengths`, `findEntry`, and `findOrigin`. `setSourceMapsSupport()` only
   records the flags returned by `getSourceMapsSupport()`, and `findSourceMap()`
@@ -656,14 +698,36 @@ mounts an empty built-in module. `node:path/win32` provides Windows path
 semantics on every host, but the rest of the filesystem and process surface is
 POSIX-oriented.
 
-`node:tls` keeps certificate verification mandatory: the default trust store is
-Mozilla's roots, a supplied `ca` replaces it, and `rejectUnauthorized: false` is
-rejected instead of silently disabling verification. An explicit non-empty
-`servername` is both the SNI and certificate verification name, matching Node;
-without it `host` is verified and no SNI is sent. Private keys supplied through
-`createSecureContext` or server options stay in the native rustls configuration
-and are never exposed on the JS object. `getPeerCertificate()` returns the
-peer's raw DER only; parsed X.509 fields are not synthesized. TCP acceptance is
+`node:tls` verifies certificates with rustls. The initial trust store uses
+Mozilla roots and certificates from `NODE_EXTRA_CA_CERTS` at engine startup.
+`rootCertificates` and `getCACertificates("bundled")` share the frozen
+Mozilla PEM array. `getCACertificates()` returns the current defaults. The
+`"extra"` and `"system"` selectors expose the extra file and the platform
+store separately. System roots are only used if explicitly selected.
+
+`setDefaultCACertificates(certs)` replaces the defaults on this engine thread
+for new TLS, HTTPS, HTTP/2 and fetch connections. The array accepts PEM strings
+and ArrayBuffer views. An empty array clears trust. A nonempty array with no
+valid certificates throws and leaves trust unchanged. Previously established
+connections continue using their original credentials. Supplying `ca` selects
+an explicit store. Certificate verification cannot be disabled.
+A non-empty `servername` selects both SNI and the verification name.
+Otherwise the client verifies `host` without sending SNI.
+`tls.connect({ checkServerIdentity })` runs the callback after rustls has
+verified the peer. It can reject the connection before application writes.
+`tls.checkServerIdentity()` checks DNS and IP alternative names and uses a
+subject common name only when there are no DNS names for a DNS lookup.
+`getPeerCertificate()` exposes raw DER, subject CN, subject alternative names,
+validity dates and the serial number. Private keys stay in the native config.
+
+`convertALPNProtocols()` validates and copies length-prefixed views or encodes
+a list of strings. `getCiphers()` and `getCertificateCompressionAlgorithms()`
+report the active rustls capabilities. `DEFAULT_CIPHERS` shares the Node
+compatibility string in `crypto.constants.defaultCoreCipherList`.
+`DEFAULT_ECDH_CURVE`, `CLIENT_RENEG_LIMIT` and `CLIENT_RENEG_WINDOW` expose the
+Node defaults. They do not enable renegotiation or configure rustls.
+
+TCP acceptance is
 kept separate from the TLS handshake: a client that connects and sends nothing
 does not block later connections, and up to 64 handshakes run concurrently. A
 failed server-side handshake emits `tlsClientError` and the listener keeps
@@ -732,6 +796,16 @@ cargo check --no-default-features --features node
 ESBUILD=esbuild NANOJS=./target/debug/nanojs bash tests/esbuild_acceptance.sh
 cargo tree | grep -i tokio
 ```
+
+For a public API comparison on Linux with Node 24, run
+`node tests/node_builtin_parity.mjs ./target/release/nanojs` after building
+the default release. The probe checks the active modules' spellings, object
+identity, namespace shape, enumerable keys and export types. It permits
+additional nanojs exports such as `FileHandle`, HTTP/2 classes and
+`vm.SourceTextModule`. On Linux, `fs.lchmod` and `fs.lchmodSync` are functions
+in nanojs where Node exposes `undefined`. The nanojs functions reject symlinks
+when the platform cannot change their mode. The probe does not test every
+method or require support for every module in Node.
 
 Or, using the repository devShell from a checkout named `nanojs`:
 

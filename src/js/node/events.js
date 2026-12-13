@@ -1,9 +1,4 @@
-(function bootstrapNodeEvents() {
-"use strict";
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:events requires the built-in registry");
-}
+import { getBuiltin } from "../registry.js";
 
 const errorMonitor = Symbol("events.errorMonitor");
 const captureRejectionSymbol = Symbol.for("nodejs.rejection");
@@ -390,10 +385,7 @@ const EventEmitterAsyncResource = class EventEmitterAsyncResource extends EventE
 };
 
 function resolveAsyncResource() {
-    const hooks =
-        typeof globalThis.__njs_get_builtin === "function"
-            ? globalThis.__njs_get_builtin("node:async_hooks")
-            : undefined;
+    const hooks = getBuiltin("node:async_hooks");
     if (!hooks || typeof hooks.AsyncResource !== "function") {
         const error = new Error(
             "EventEmitterAsyncResource requires the node:async_hooks built-in",
@@ -653,5 +645,4 @@ EventEmitter.getMaxListeners = getMaxListeners;
 EventEmitter.setMaxListeners = setMaxListeners;
 EventEmitter.addAbortListener = addAbortListener;
 
-globalThis.__njs_register_builtin("node:events", EventEmitter);
-})();
+export default EventEmitter;

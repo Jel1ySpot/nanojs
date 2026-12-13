@@ -1,3 +1,5 @@
+import EventEmitter from "./events.js";
+
 // Node-compatible `node:async_hooks` subset.
 //
 // Promise ids and INIT/BEFORE/AFTER/RESOLVE events come from QuickJS's
@@ -15,12 +17,6 @@
 // The supported subset is deliberately narrower than Node's implementation,
 // but INIT/RESOLVE and ALS propagation through real async/await, timers and
 // promise jobs are functional.
-(function bootstrapNodeAsyncHooks() {
-"use strict";
-
-if (typeof globalThis.__njs_register_builtin !== "function") {
-    throw new Error("nanojs:node:async_hooks requires the built-in registry");
-}
 const njs = globalThis.njs;
 if (!njs || !njs.asyncHooks || typeof njs.asyncHooks.setPromiseTracking !== "function") {
     throw new Error("nanojs:node:async_hooks requires the native async-hooks bridge");
@@ -350,13 +346,6 @@ function installQueueMicrotaskWrapper() {
 function installEmitterPatch() {
     if (emitterPatched) return;
     emitterPatched = true;
-    let EventEmitter;
-    try {
-        EventEmitter = globalThis.__njs_get_builtin("node:events");
-    } catch (_) {
-        return;
-    }
-    if (typeof EventEmitter !== "function" || !EventEmitter.prototype) return;
     const prototype = EventEmitter.prototype;
 
     const originalOn = prototype.on;
@@ -816,5 +805,4 @@ const asyncHooks = {
     AsyncResource,
 };
 
-globalThis.__njs_register_builtin("node:async_hooks", asyncHooks);
-})();
+export default asyncHooks;

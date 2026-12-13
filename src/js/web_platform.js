@@ -1,7 +1,5 @@
+import codec from "./codec.js";
 // Shared constructors captured during Node and WinterTC bootstrap.
-(function bootstrapWebPlatform() {
-"use strict";
-
 // ---------------------------------------------------------------------------
 // TextEncoder / TextDecoder
 // ---------------------------------------------------------------------------
@@ -17,7 +15,7 @@ class TextEncoder {
 
     encodeInto(source, destination) {
         source = String(source);
-        const view = __njs_codec.asUint8Array(destination);
+        const view = codec.asUint8Array(destination);
         if (!view) throw new TypeError("encodeInto expects a Uint8Array destination");
         const encoded = __njs_utf8_encode(source);
         if (encoded.length <= view.length) {
@@ -91,7 +89,7 @@ class TextDecoder {
         const stream = Boolean(options && options.stream);
         let incoming = new Uint8Array(0);
         if (input !== undefined && input !== null) {
-            const view = __njs_codec.asUint8Array(input);
+            const view = codec.asUint8Array(input);
             if (!view) throw new TypeError("TextDecoder.decode expects an ArrayBuffer or view");
             incoming = view;
         }
@@ -446,7 +444,6 @@ class AbortController {
     }
 }
 
-globalThis.__njs_web_platform = Object.freeze({
+export default Object.freeze({
     Event, EventTarget, AbortController, AbortSignal, DOMException, TextEncoder, TextDecoder,
 });
-})();

@@ -5,11 +5,10 @@
 // time zone and pattern work is delegated to the native "date" backend.
 //
 // The file intentionally follows the same shape as the other Intl wrappers in
-// this directory: one IIFE, a WeakMap for realm-local slots, and a small set of
+// this directory: one module, a WeakMap for realm-local slots, and a small set of
 // helpers shared by the constructor and Date.prototype.toLocale* hooks.
 
-(function (C) {
-"use strict";
+import C from "./core.js";
 
 if (!C || typeof C.call !== "function" || typeof C.options !== "function" ||
     typeof C.resolve !== "function" || typeof C.supported !== "function" ||
@@ -705,5 +704,3 @@ Object.defineProperty(DateTimeFormat, "supportedLocalesOf", {
 });
 
 C.define("DateTimeFormat", DateTimeFormat);
-
-})(globalThis.__njs_intl);

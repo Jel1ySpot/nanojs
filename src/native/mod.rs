@@ -77,10 +77,8 @@ use rquickjs::{Ctx, Exception, Result, TypedArray};
 
 use crate::engine::Shared;
 
-#[cfg(feature = "async-io")]
 pub(crate) struct SharedData(pub Rc<Shared>);
 
-#[cfg(feature = "async-io")]
 // SAFETY: SharedData contains only Rust-owned values and rquickjs Persistent
 // handles, which have no borrowed `'js` lifetime. The handles belong to the
 // runtime that owns this userdata. Engine::run clears the queues containing
@@ -89,7 +87,6 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for SharedData {
     type Changed<'to> = SharedData;
 }
 
-#[cfg(feature = "async-io")]
 pub(crate) fn shared(ctx: &Ctx) -> Result<Rc<Shared>> {
     ctx.userdata::<SharedData>()
         .map(|data| data.0.clone())
@@ -97,7 +94,6 @@ pub(crate) fn shared(ctx: &Ctx) -> Result<Rc<Shared>> {
 }
 
 pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
-    #[cfg(feature = "async-io")]
     ctx.store_userdata(SharedData(shared.clone()))
         .map_err(|_| Exception::throw_internal(ctx, "native shared state already installed"))?;
 

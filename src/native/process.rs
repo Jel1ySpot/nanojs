@@ -6,9 +6,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Instant;
 
-#[cfg(feature = "async-io")]
 use rquickjs::function::Rest;
-#[cfg(feature = "async-io")]
 use rquickjs::Persistent;
 use rquickjs::{Array, Ctx, Exception, Function, Object, Result, TypedArray, Value};
 use rquickjs_sys as qjs;
@@ -110,17 +108,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, shared: &Rc<Shared
         "stderrWrite",
         Function::new(ctx.clone(), |value: Value| write_stderr(value))?,
     )?;
-    #[cfg(feature = "async-io")]
     process.set("nextTick", js_next_tick)?;
-    #[cfg(not(feature = "async-io"))]
-    process.set(
-        "nextTick",
-        Function::new(ctx.clone(), |callback: Function| -> Result<()> {
-            callback.defer(())?;
-            Ok(())
-        })?,
-    )?;
-
     njs.set("process", process)?;
 
     let os = Object::new(ctx.clone())?;
@@ -152,7 +140,6 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, shared: &Rc<Shared
     Ok(())
 }
 
-#[cfg(feature = "async-io")]
 #[rquickjs::function]
 pub fn next_tick<'js>(
     ctx: Ctx<'js>,

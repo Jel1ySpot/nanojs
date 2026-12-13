@@ -83,7 +83,8 @@ async function main() {
         if (entry.family === 6) sawV6 = true;
         else assert(!sawV6, "ipv4first ordering");
     }
-    assertEqual(await errorCode(callbackCall(dns.lookup, "definitely-not-a-real-host.invalid")), "ENOTFOUND", "lookup ENOTFOUND");
+    // An overlong DNS label fails locally even with wildcard DNS.
+    assertEqual(await errorCode(callbackCall(dns.lookup, "a".repeat(64) + ".invalid")), "ENOTFOUND", "lookup ENOTFOUND");
 
     const service = await callbackCall(dns.lookupService, "127.0.0.1", 80);
     assert(Array.isArray(service) && typeof service[0] === "string" && service[0].length > 0, "lookupService hostname");

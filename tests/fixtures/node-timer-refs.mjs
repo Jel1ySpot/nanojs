@@ -1,6 +1,7 @@
 // Timer reference semantics for node:timers and node:timers/promises.
 // Exits only after every referenced check has run; the final long unref timer
 // must not keep the process alive.
+import { transferableAbortController } from "node:util";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -168,7 +169,7 @@ check(intervalPromiseSettled === false, "unref interval promise settled early");
 await iterator.return();
 
 // An already aborted interval rejects its first next() call, then completes.
-const abortedIntervalController = new AbortController();
+const abortedIntervalController = transferableAbortController();
 abortedIntervalController.abort();
 const abortedInterval = promises.setInterval(10, "tick", {
     signal: abortedIntervalController.signal,
@@ -228,13 +229,26 @@ timers.clearTimeout(Number(numeric));
 await delay(60);
 check(numericCleared === false, "clearTimeout(number) did not cancel");
 
+let immediateRan = false;
+timers.setImmediate(() => { immediateRan = true; });
+await promises.scheduler.yield();
+check(immediateRan, "scheduler.yield did not wait for the check phase");
+
+// Bound the test even if an overflow is accidentally clamped to 24 days.
+let overflowThis;
+const short = timers.setTimeout(function () { overflowThis = this; }, 2 ** 31);
+const overflowPromise = promises.setTimeout(2 ** 31, true, { ref: false });
+check(await Promise.race([overflowPromise, delay(150).then(() => false)]), "overflow delay");
+timers.clearTimeout(short);
+check(overflowThis === short, "callback overflow delay");
+
 // Scheduler wait is a regular promise timer.
 check(typeof promises.scheduler.wait === "function", "scheduler.wait missing");
 const yielded = await promises.scheduler.wait(10, { ref: true });
 check(yielded === undefined, "scheduler.wait resolved a value");
 
-if (typeof AbortController === "function") {
-    const running = new AbortController();
+{
+    const running = transferableAbortController();
     const abortedTimer = promises.setTimeout(5000, "never", { signal: running.signal })
         .then(() => null, (error) => error);
     running.abort();
@@ -243,13 +257,13 @@ if (typeof AbortController === "function") {
     check(timerError.name === "AbortError", "timer abort name: " + timerError.name);
     check(timerError.code === "ABORT_ERR", "timer abort code: " + timerError.code);
 
-    const already = new AbortController();
+    const already = transferableAbortController();
     already.abort();
     const preAborted = await promises.setTimeout(5000, null, { signal: already.signal })
         .then(() => null, (error) => error);
     check(preAborted !== null && preAborted.name === "AbortError", "pre-aborted timer did not reject");
 
-    const intervalController = new AbortController();
+    const intervalController = transferableAbortController();
     const abortedIterator = promises.setInterval(5000, null, { signal: intervalController.signal });
     const pendingNext = abortedIterator.next().then(() => null, (error) => error);
     intervalController.abort();

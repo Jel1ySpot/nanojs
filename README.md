@@ -78,13 +78,15 @@ are enabled, and do not require `winter-tc`.
   `node:dns`, `node:dns/promises`, `node:tty`, `node:worker_threads`, and
   `node:child_process` additionally require `async-io` and
   are not mounted without it. `node:fs` keeps its synchronous and
-  file-descriptor API without `async-io`; callbacks, `fs.promises`, `watch`,
-  and file streams need it.
+  file-descriptor API without `async-io`. File streams, `fs.promises`, `cp`,
+  `openAsBlob`, `watchFile`, and `unwatchFile` require `async-io`.
+  `fs.watch` additionally requires Linux. The same conditions apply to
+  the corresponding ESM named exports.
 
 A WinterTC-only build has the nanojs Web globals but no Node globals or
 modules. A Node-only build has synchronous Node built-ins, `process`,
 `Buffer`, `global`, and (through the shared WebCrypto facade)
-`crypto`/`CryptoKey`, but no nanojs-added Web globals (`console`, `fetch`,
+`crypto`, `CryptoKey`, and `DOMException`, but no WinterTC globals (`console`, `fetch`,
 `URL`, `TextEncoder`, `AbortController`, Web Streams) and no timers. QuickJS
 itself always provides `queueMicrotask`, `atob`, `btoa`, and `performance`;
 those are engine globals, not feature-specific additions. With both enabled,
@@ -106,8 +108,9 @@ Web globals remain Web-shaped and Node built-ins are available through
   `nanojs:runtime-info` facades do not.
 - **CommonJS.** The entry or `.cjs` file runs in a wrapper with
   `exports`, `require`, `module`, `__filename`, and `__dirname`. Relative
-  requires resolve on disk with a cache, circular dependencies return the
-  partially populated exports object, JSON is parsed, and built-ins are
+  requires use the real path as the cache key, so a symlink to a `.cjs` file
+  shares its exports with ESM imports of that file. Circular dependencies
+  return the partially populated exports object, JSON is parsed, and built-ins are
   synchronously available. Unknown modules fail explicitly. ESM importing a
   `.cjs` file receives its `module.exports` as the default export; there are no
   statically declared named CJS exports.
@@ -119,12 +122,19 @@ Web globals remain Web-shaped and Node built-ins are available through
   with `#[module]` and `#[function]`.
 - **Error propagation.** Jobs are executed through the raw QuickJS job entry
   point so a throwing Promise reaction is reported instead of silently
-  clearing the exception. Unhandled Promise rejections are collected with the
-  host rejection tracker and fail the process unless already handled.
+  clearing the exception. The host tracks rejected promises by identity.
+  After next ticks and microtasks drain, each remaining rejection triggers
+  `unhandledRejection` or fails the process immediately if no listener exists.
+  Active timers and I/O cannot postpone this check.
 
 ### Event loop phases
 
-Each iteration follows this order, fixed by tests and documentation:
+ESM entry evaluation finishes its initial microtasks before the first
+`process.nextTick` drain. A CJS entry starts synchronously and runs next
+ticks first. Both drivers share job processing and natural `beforeExit` and
+`exit` delivery, including builds without `async-io`.
+
+Each iteration with `async-io` follows this order.
 
 1. Drain pending Node next ticks, then the QuickJS FIFO microtask queue. Repeat if microtasks scheduled more next ticks.
 2. Settle any immediately ready I/O/completion notifications.
@@ -166,7 +176,7 @@ Synchronous:
 | `readdirSync(path)` | `[{ name, kind }]`; kind is `file`, `dir`, `symlink`, or `other` |
 | `mkdirSync(path, recursive)` | `undefined` |
 | `removeSync(path, recursive, force)` | `undefined` |
-| `renameSync(from, to)` / `copyFileSync(from, to)` | `undefined` |
+| `renameSync(from, to)` / `copyFileSync(from, to[, mode])` | `undefined` |
 | `statSync(path, follow)` | metadata object; `follow=false` is `lstat` |
 | `realpathSync(path)` | absolute path |
 | `accessSync(path)` | `undefined` (existence only; mode is ignored) |
@@ -180,6 +190,18 @@ With `async-io`, Promise-returning versions are also present:
 `readFile`, `readTextFile`, `writeFile`, `appendFile`, `readdir`, `mkdir`,
 `remove`, `rename`, `copyFile`, `stat`, `lstat`, `realpath`, `access`.
 Rejections carry the same error fields.
+
+`copyFile` and `copyFileSync` use the Node copy flags. On POSIX, copying a
+file onto itself or another link to the same inode preserves the contents.
+`COPYFILE_EXCL` uses exclusive creation and reports `EEXIST` for an existing
+destination. `COPYFILE_FICLONE` can fall back to a byte copy. Linux builds
+with `node` or `async-io` attempt a reflink, and `COPYFILE_FICLONE_FORCE`
+reports an error when cloning is unavailable.
+
+The file descriptor registry records which engine opened each file. A Worker
+releases its remaining descriptors on normal exit, failure or termination.
+Async opens publish their descriptors when the engine receives the result.
+The Worker option `trackUnmanagedFds: false` is unsupported.
 
 ### `njs.process`
 
@@ -251,7 +273,7 @@ Implemented:
 - `queueMicrotask`, `setTimeout`, `clearTimeout`, `setInterval`,
   `clearInterval`.
 - `TextEncoder`, `TextDecoder` (UTF-8 labels only; fatal and BOM options;
-  streaming decode is rejected).
+  streaming decode retains partial UTF-8 sequences).
 - `atob`, `btoa` (Latin-1 binary-string semantics).
 - `URL`, `URLSearchParams` including bidirectional `url.searchParams`
   synchronization, setters, `parse`, `canParse`, and process-local Blob object
@@ -297,9 +319,13 @@ Implemented:
   - Redirect modes `follow`, `manual`, and `error`; at most 10 redirects;
     method/body rewriting for 303 and POST 301/302; credential headers removed
     on cross-origin redirects.
-  - `AbortSignal` cancellation rejects the request or the pending body read
-    with the signal's reason. An abort without an explicit reason uses a
-    `DOMException` named `AbortError`.
+  - Constructing a `Request` from another request applies method overrides
+    and transfers the inherited body. Use `clone()` to keep both bodies readable.
+    Invalid fetch inputs reject the returned Promise.
+  - Upload streams are buffered before dispatch. Aborting during upload
+    cancels the reader and prevents dispatch. `AbortSignal` cancellation
+    rejects the request or the pending body read with the signal's reason.
+    An abort without an explicit reason uses a `DOMException` named `AbortError`.
   - TLS trust can be replaced with `ca`, and client certificates are accepted
     through `cert`/`key`; the same fields are read from an Agent-like
     `dispatcher.options` or `dispatcher.connect`. Arbitrary Dispatcher
@@ -430,7 +456,7 @@ Supported built-ins and bare aliases:
 | `node:fs`, `fs` | Sync file/dir/metadata API with encoding and `Dirent`/`Stats`/`Dir`/`StatFs` results, `constants`, and `FileHandle`. Sync additions: `openSync`/`closeSync`/`readSync`/`writeSync`/`fstatSync`/`fsyncSync`/`fdatasyncSync`/`ftruncateSync`/`fchmodSync`/`fchownSync`, plus `chmod`/`lchmod`/`chown`/`lchown`/`truncate`/`symlink`/`readlink`/`link`/`mkdtemp`/`mkdtempDisposableSync`, `utimes`/`lutimes`/`futimes`, `statfs`, vectored `readv`/`writev`, `cp`, `glob`, `opendir`, `readdir` with `Dir`, deprecated `exists`, `watchFile`/`unwatchFile` polling, and `openAsBlob`. `ReadStream`/`WriteStream`/`FileReadStream`/`FileWriteStream` and `Utf8Stream` are exported; `realpath`/`realpathSync` expose `.native`. With `async-io`: `promises`, callback forms of those operations, `createReadStream`/`createWriteStream`, and bounded blocking-pool execution. `glob` supports braces, `*`, `**`, `?`, and character classes with Node's dotfile rules and `exclude` filters; `cp` supports `recursive`, `force`, `errorOnExist`, `dereference`, `preserveTimestamps`, and `filter`. `lchmod` operates on the link path on Linux, where changing a symbolic link's own mode is unsupported and returns `ENOTSUP`; `statfs` is Linux-only. File-descriptor calls use a process-local registry with deterministic close/EBADF behavior and never close stdio descriptors. With `async-io` on Linux, `watch` uses a real inotify watcher (file/directory, recursive subdirectories, `rename`/`change`, `utf8`/`buffer` filenames, `AbortSignal`, `close`/`ref`/`unref`); there is no polling fallback and no watcher on non-Linux hosts |
 | `node:fs/promises`, `fs/promises` | Requires `async-io`; `readFile`, `writeFile`, `appendFile`, `mkdir`, `rm`, `rmdir`, `unlink`, `rename`, `copyFile`, `cp`, `readdir`, `stat`, `lstat`, `statfs`, `realpath`, `access`, `open`, `opendir`, `chmod`, `lchmod`, `chown`, `lchown`, `truncate`, `utimes`, `lutimes`, `symlink`, `readlink`, `link`, `mkdtemp`, `mkdtempDisposable`, `glob`, `constants`, `FileHandle`, and `watch` (the same Linux inotify watcher, exposed as an async iterator). `glob` returns an async iterator and `opendir` a `Dir` |
 | `node:path`, `path`, `node:path/posix`, `path/posix`, `node:path/win32`, `path/win32` | POSIX implementation (`join`, `resolve`, `normalize`, `isAbsolute`, `relative`, `dirname`, `basename`, `extname`, `parse`, `format`, `matchesGlob`, `sep`, `delimiter`, `toNamespacedPath`) with `path === path.posix`; `path.win32` is a distinct Windows-semantics object available on every host and identical to the default export of `node:path/win32`. `_makeLong` aliases `toNamespacedPath` on all three objects. `matchesGlob` supports `*`, `?`, `**`, braces, character/POSIX classes, and extglobs with Node's dotfile rules; Windows path separators are normalized. Windows drive-specific cwd variables are not implemented |
-| `node:process`, `process` | `argv`, `argv0`, `execArgv`, `execPath`, `env`, `cwd`, `chdir`, `platform`, `arch`, `pid`, `ppid`, `version`, `versions`, `release`, `title`, `exitCode`, `exit`, `reallyExit`, `abort`, `nextTick`, `stdout`, `stderr`, `stdin` (TTY streams with `async-io`), `openStdin`, `hrtime`/`hrtime.bigint`, `uptime`, `memoryUsage`, `cpuUsage`, `threadCpuUsage`, `resourceUsage`, `availableMemory`, `constrainedMemory`, `kill`, uid/euid/gid/egid plus `setuid`/`seteuid`/`setgid`/`setegid`/`getgroups`/`setgroups`/`initgroups`/`umask`, EventEmitter methods with `_events`/`_eventsCount`/`_maxListeners`, natural `beforeExit`/`exit` events plus `exit` on explicit exits, Unix `SIG*` events with default-disposition restoration after the last listener, `unhandledRejection` delivery (a listener prevents the default fatal exit), `emitWarning`, `loadEnvFile`, `getBuiltinModule`, `report`, `finalization`, `sourceMapsEnabled`/`setSourceMapsEnabled`, uncaught-exception capture state, `ref`/`unref`, and the Node `_`-prefixed diagnostics helpers; `nextTick` has priority over Promise reactions, `version` is `v18.0.0`, `versions.nanojs` identifies the runtime, and `execve`/native bindings are Unix-only or intentionally unsupported |
+| `node:process`, `process` | `argv`, `argv0`, `execArgv`, `execPath`, `env`, `cwd`, `chdir`, `platform`, `arch`, `pid`, `ppid`, `version`, `versions`, `release`, `title`, `exitCode`, `exit`, `reallyExit`, `abort`, `nextTick`, `stdout`, `stderr`, `stdin` (TTY streams with `async-io`), `openStdin`, `hrtime`/`hrtime.bigint`, `uptime`, `memoryUsage`, `cpuUsage`, `threadCpuUsage`, `resourceUsage`, `availableMemory`, `constrainedMemory`, `kill`, uid/euid/gid/egid plus `setuid`/`seteuid`/`setgid`/`setegid`/`getgroups`/`setgroups`/`initgroups`/`umask`, EventEmitter methods with `_events`/`_eventsCount`/`_maxListeners`, natural `beforeExit`/`exit` events plus `exit` on explicit exits, Unix `SIG*` events with default-disposition restoration after the last listener, `unhandledRejection` delivery (a listener prevents the default fatal exit), `emitWarning`, `loadEnvFile`, `getBuiltinModule`, `report`, `finalization`, `sourceMapsEnabled`/`setSourceMapsEnabled`, uncaught-exception capture state, `ref`/`unref`, and the Node `_`-prefixed diagnostics helpers; `nextTick` has priority after callbacks and at CJS entry, `version` is `v18.0.0`, `versions.nanojs` identifies the runtime, and `execve`/native bindings are Unix-only or intentionally unsupported |
 | `node:os`, `os` | `EOL`, `devNull`, `platform`, `arch`, `type`, `release`, `machine`, `version`, `hostname`, `homedir`, `tmpdir`, `endianness`, `cpus`, `networkInterfaces`, `userInfo`, `availableParallelism`, `uptime`, `loadavg`, `totalmem`, `freemem`, `getPriority`/`setPriority`, and `constants` (including `UV_UDP_REUSEADDR`, `dlopen`, `errno`, `signals` with `SIGIOT`/`SIGPOLL`, and priority); Linux-oriented process/CPU accounting. `networkInterfaces` enumerates real interfaces on Linux and returns an empty object on other hosts |
 | `node:buffer`, `buffer` | `Buffer` (Uint8Array subclass), `SlowBuffer` (zero-filled), `Blob`, `File`, `constants`, `kMaxLength`, `kStringMaxLength`, `INSPECT_MAX_BYTES`, `atob`, `btoa`, `isAscii`, `isUtf8`, `resolveObjectURL`, `transcode`. Constructor/`from`/`of`/`alloc*`/`byteLength`/`concat`/`copyBytesFrom`/`isBuffer`/`isEncoding`/`compare`/`poolSize`, `offset`/`parent` and typed-array views (`slice`/`subarray`), encoding conversions and legacy `*Slice`/`*Write` helpers, `inspect`, integer/float/BigInt reads and writes, `readUIntLE/BE`, `swap16/32/64`, `indexOf`/`lastIndexOf`/`includes`; `allocUnsafe*` is zero-filled. `Blob` is the same class as the WinterTC `Blob` global when `winter-tc` is enabled; `File` extends it with `name` and `lastModified`, is exposed through the module, and is also the WinterTC `File` global when `winter-tc` is enabled. Object URLs are backed by a process-local registry shared with `URL.createObjectURL`/`revokeObjectURL` |
 | `node:assert`, `assert`, `node:assert/strict`, `assert/strict` | `AssertionError` (with prototype `toString`), `Assert`, `CallTracker`, `ok`, `equal`/`notEqual`, `strictEqual`/`notStrictEqual`, `deepEqual`/`notDeepEqual`, `deepStrictEqual`/`notDeepStrictEqual`, `partialDeepStrictEqual`, `throws`/`doesNotThrow`, `rejects`/`doesNotReject`, `ifError`, `match`/`doesNotMatch`, `fail`, and a callable `strict` that also serves as the `assert/strict` default export; built on `node:util` inspect/deep equality |
@@ -438,7 +464,7 @@ Supported built-ins and bare aliases:
 | `node:events`, `events` | `EventEmitter` subset (`on`/`once`/`off`/`emit`/`remove*`/`listeners`/`rawListeners`/`eventNames`/max-listener accessors), `EventEmitterAsyncResource` over `node:async_hooks`, `init`, `usingDomains`, and static `once`, `on`, `getEventListeners`, `listenerCount`, `getMaxListeners`, `setMaxListeners`, `addAbortListener`, `errorMonitor`, `captureRejections`/`captureRejectionSymbol`, CJS-only `kMaxEventTargetListeners`/`kMaxEventTargetListenersWarned`, and `events.on` with `signal`/`close` options. No diagnostic channel |
 | `node:stream`, `stream`, `node:stream/promises`, `stream/promises` | `Stream`, `Readable`, `Writable`, `Duplex`, `Transform`, `PassThrough`, `pipeline`, `finished`, `isReadable`, `isWritable`, `isDestroyed`, `isDisturbed`, `isErrored`, `compose`, `addAbortSignal`, `destroy`, `duplexPair`, `getDefaultHighWaterMark`/`setDefaultHighWaterMark` (Node 24 defaults: 64 KiB bytes, 16 objects), `promises`, and the `_isArrayBufferView`/`_isUint8Array`/`_uint8ArrayToBuffer` helpers; object mode, backpressure, async iteration plus `drop`/`take`/`flatMap`/`every`/`some`/`find`, `Readable.wrap`/`ReadableState`/`WritableState`, `Duplex.from`, buffer/abort/error state getters, and `_undestroy`. `stream/promises` exports Promise `pipeline`/`finished`. `node:stream/web` exposes the same Web Streams classes installed as WinterTC globals (node-only builds do not add the globals) plus `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`/`DecompressionStream` (deflate, deflate-raw, gzip, and brotli over `node:zlib`), and `ReadableStreamTee`; `TextDecoderStream` reports `fatal`/`ignoreBOM` but decodes through the shared non-fatal `StringDecoder`. `node:stream/consumers` provides `arrayBuffer`/`blob`/`buffer`/`bytes`/`json`/`text` over Node and Web readable streams |
 | `node:url`, `url` | Shared WHATWG `URL`/`URLSearchParams` classes (same identity as WinterTC globals when both features are on), `pathToFileURL`, `fileURLToPath`, `domainToASCII`, `domainToUnicode`, `urlToHttpOptions`, legacy `parse`/`format`/`resolve`; no Web `URL` global is added in node-only builds |
-| `node:util`, `util` | `format`, `formatWithOptions`, `inspect` (custom-inspect symbol; depth/array/string/`customInspect` options), `isDeepStrictEqual`, `promisify`, `callbackify`, `deprecate`, `debuglog` (`NODE_DEBUG`), `getSystemErrorName`/`getSystemErrorMap` (Linux errno set), `inherits`, `types`, `parseArgs`, `stripVTControlCharacters`, `TextEncoder`/`TextDecoder` when available; `util.types` provides the brand/prototype predicate taxonomy and is the same object as `node:util/types`; no color/compact inspect formatting |
+| `node:util`, `util` | `format`, `formatWithOptions`, `inspect` (custom-inspect symbol; depth/array/string/`customInspect` options), `isDeepStrictEqual`, `promisify`, `callbackify`, `deprecate`, `debuglog` (`NODE_DEBUG`), `getSystemErrorName`/`getSystemErrorMap` (Linux errno set), `inherits`, `types`, `parseArgs`, `stripVTControlCharacters`, `TextEncoder`/`TextDecoder`, `transferableAbortController`, `transferableAbortSignal`, `aborted`, and (with `async-io`) `debounce`/`throttle`; `util.types` provides the brand/prototype predicate taxonomy and is the same object as `node:util/types`; no color/compact inspect formatting |
 | `node:net`, `net` | Requires `async-io`; TCP and Unix-domain `Socket`/`Server`, `createConnection`/`connect`, `createServer`, `isIP`/`isIPv4`/`isIPv6`, `family`/`localAddress`/`localPort`, inactivity `timeout`, `setKeepAlive`, and `setNoDelay`; `ref`/`unref`/`hasRef` map to real event-loop liveness. `BlockList`/`SocketAddress`, `BoundSocket`/`_TransferredBoundSocket`, `_createServerHandle`/`_normalizeArgs`, `Server.getConnections`, and `get/setDefaultAutoSelectFamily*` are exposed with Node's presence and basic validation. No `maxConnections`, abstract-name Unix sockets, on-read strings, or `autoSelectFamily` happy-eyeballs execution; TLS is provided by `node:tls` |
 | `node:dgram`, `dgram` | Requires `async-io`; UDP `Socket`/`createSocket`/`_createSocketHandle` for `udp4`/`udp6` with real bind/connect (including `bindSync`/`connectSync`), `send`/`sendto`/close, multicast membership and interface selection, TTL/loopback options, broadcast, `address()`/`remoteAddress()`, buffer/string messages, `ref`/`unref`, deprecated `_handle`/`_bindState`/`_queue`/`_receiving`/`_reuseAddr` accessors, and Node-shaped `message`/`listening`/`close`/`error` events. Source-specific multicast requires Linux; binding to an existing fd, cross-process handle transfer, and Windows-specific behavior are not implemented |
 | `node:http`, `http` | Requires `async-io`; HTTP/1.1 client and server (`request`, `get`, `createServer`, `IncomingMessage`, `ServerResponse`, `OutgoingMessage`, `STATUS_CODES`, `METHODS`, header validators), URL userinfo Basic auth, repeated headers, 2 MiB-class buffered bodies, `AbortSignal`, request `setTimeout`/`options.timeout`, `destroy()`/`abort()`, and server `requestTimeout`. Request `Transfer-Encoding` bodies are rejected and chunked responses decoded. Real `Agent`/`globalAgent` connection pooling with `keepAlive`, `maxSockets` queuing, and `agent.destroy()`, including HTTP/1.1 server keep-alive and `Connection: upgrade` transfer to real `net.Socket` instances with buffered head bytes. Also exposes `maxHeaderSize`, `setMaxIdleHTTPParsers`, `setGlobalProxyFromEnv`, `_connectionListener`, `CloseEvent`/`MessageEvent`, and Node-shaped `headersDistinct`/`trailersDistinct`, server connection-close methods, and Agent prototype hooks. `WebSocket` aliases `globalThis.WebSocket` when the runtime installs one; current nanojs builds do not add a global WebSocket, so the node-only fallback throws `ERR_NANOJS_UNSUPPORTED` for a new transport. HTTPS uses `node:https`; streaming request bodies, CONNECT/WebSocket framing, and TLS-stream upgrades are not implemented |
@@ -515,7 +541,7 @@ cache entries are created through the `Module` constructor; `Module._cache` is
   internal contract (0 file, 1 directory, negative errno on failure);
   `_extensions` covers `.js`, `.json`, and an explicit failure for `.node`.
 - `createRequire(filename)` accepts an absolute POSIX path, a `file:` URL
-  string, or a `URL` object when the Web `URL` global is available. A base
+  string, or a `node:url` URL object in every Node build. A base
   ending in `/` uses that directory itself (a dummy filename is appended);
   otherwise the final component is treated as a file and its parent is the
   resolution directory. The base file need not exist.
@@ -580,18 +606,25 @@ hex, base64, and base64url. `node:buffer` also provides `isAscii`/`isUtf8`,
 `kStringMaxLength`, and `resolveObjectURL`. Unsupported encodings and APIs
 throw rather than silently succeeding.
 
-Node globals are feature-gated: `process`, `Buffer`, and `global` exist only
-with `node`; nanojs-added Web globals exist only with `winter-tc`. When
+Node modules capture shared constructors during bootstrap. For example,
+`node:stream/web` uses the same encoder as `node:util`, and `node:fs`,
+`node:module`, Workers and SQLite backup accept `node:url` file URLs even
+when the global `URL` is absent. In a build with `winter-tc`, the corresponding
+Web globals refer to those same constructors.
+
+`process`, `Buffer`, and `global` exist only with `node`. When
 `node` is combined with `async-io`, Node-style timers replace all six timer
 globals (`setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`,
 `setImmediate`, `clearImmediate`) so they return the same handles and expose
 the same `ref()`/`unref()` behavior as `node:timers`. A WinterTC-only build
-keeps numeric global timer ids. A Node-only build has no
+keeps numeric global timer ids. Node timer delays outside the range from 1
+through 2147483647 ms default to 1 ms. `scheduler.yield()` uses the same
+check-phase queue as `timers/promises.setImmediate()`. A Node-only build has no
 `console`, `fetch`, `URL`, `TextEncoder`, `AbortController`, or Web Streams
-globals; `crypto`/`CryptoKey` are nevertheless published because
-`node:crypto.webcrypto` is the same object as `globalThis.crypto`, and
-`Blob`/`File` are available on `node:buffer`; their WinterTC globals are added
-only when `winter-tc` is enabled. The QuickJS-provided `queueMicrotask`,
+globals. WebCrypto exposes `crypto`, `CryptoKey` and `DOMException`.
+`node:crypto.webcrypto` is the same object as `globalThis.crypto`.
+`Blob` and `File` are available on `node:buffer` and become globals only
+when `winter-tc` is enabled. The QuickJS-provided `queueMicrotask`,
 `atob`, `btoa`, and `performance` remain.
 
 Not implemented: `node:cluster`, `node:wasi`, `node:sea`, `node:inspector`,
@@ -716,18 +749,13 @@ tree contains `async-io` (2.6 plus the async-h1-private 1.13 for compatibility),
 `libsqlite3-sys` with the bundled SQLite amalgamation; it contains no Tokio
 and no libuv.
 
-Observed results in this environment:
+Verification coverage includes the following checks.
 
-- `cargo test` and `cargo test --all-features`: 73 CLI integration tests,
-  6 library tests, and the platform integration test passed.
-- `cargo test --no-default-features`: 7 core CLI tests passed with
-  feature-gated tests skipped. `cargo test --no-default-features --features
-  node`: 37 tests passed, including the module-introspection check that filters
-  disabled built-ins and the `node:https` feature-error checks.
-  `node,async-io`: 70 tests passed; `winter-tc`: 12; `std-api`: 9;
-  `async-io`: 7.
-- All 16 powerset feature combinations: `cargo check` passes with the devShell
-  Rust 1.95 toolchain.
+- All 16 feature combinations compile with the devShell Rust 1.95 toolchain.
+- Integration tests cover the default build, no features, each individual
+  feature and `node,async-io`. They exercise disabled exports, private Web
+  constructors, file aliases and exclusive copies, rejection identity,
+  Worker descriptor cleanup, and cancellation while reading an upload.
 - Per-feature smoke runs: core-only, async-io-only, std-api-only,
   winter-tc-only (no `njs`/Node globals), node-only (sync APIs, no
   nanojs-added Web globals or timers; QuickJS base globals remain), and

@@ -407,4 +407,5 @@ if (typeof Intl.DateTimeFormat === "function") {
     equals(new Date(NaN).toLocaleString("en-US"), "Invalid Date", "invalid date");
 }
 
-console.log("intl-core-ok");
+if (typeof console === "object") console.log("intl-core-ok");
+else process.stdout.write("intl-core-ok\n");

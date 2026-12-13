@@ -162,8 +162,10 @@ process.nextTick(() => {
     order.push("tick2");
     Promise.resolve().then(() => order.push("promise2"));
 });
-setImmediate(() => order.push("immediate"));
-setTimeout(() => order.push("timer"), 0);
+if (typeof setImmediate === "function") {
+    setImmediate(() => order.push("immediate"));
+    setTimeout(() => order.push("timer"), 0);
+}
 let rejection = null;
 process.on("unhandledRejection", (reason, promise) => {
     rejection = { reason, promise };
@@ -174,7 +176,8 @@ process.on("beforeExit", (code) => {
     process.exitCode = 3;
 });
 process.on("exit", (code) => {
-    const expected = "tick,tick2,promise,promise2,immediate,timer";
+    const expected = "promise,tick,tick2,promise2" +
+        (typeof setImmediate === "function" ? ",immediate,timer" : "");
     if (order.join(",") !== expected) throw new Error("order: " + order.join(","));
     if (!rejection || rejection.reason.message !== "lifecycle rejection") {
         throw new Error("unhandledRejection listener did not run");
@@ -190,7 +193,7 @@ process.on("exit", (code) => {
     assert_eq!(stdout(&output).trim(), "lifecycle-ok");
 }
 
-#[cfg(all(feature = "node", unix))]
+#[cfg(all(feature = "node", feature = "async-io", unix))]
 #[test]
 fn process_sigusr2_listener_receives_the_signal() {
     use std::io::{BufRead, BufReader};
@@ -485,10 +488,12 @@ Promise.resolve().then(() => {
     }
     process.stdout.write("after\n");
 });
-setTimeout(() => process.stdout.write("later\n"), 0);
+if (typeof setTimeout === "function") setTimeout(() => process.stdout.write("later\n"), 0);
+else queueMicrotask(() => process.stdout.write("later\n"));
 "#,
             9,
         ),
+        #[cfg(feature = "async-io")]
         (
             "timer.mjs",
             r#"
@@ -517,7 +522,8 @@ async function run() {
     }
 }
 run().catch(() => process.stdout.write("rejected\n"));
-setTimeout(() => process.stdout.write("later\n"), 0);
+if (typeof setTimeout === "function") setTimeout(() => process.stdout.write("later\n"), 0);
+else queueMicrotask(() => process.stdout.write("later\n"));
 "#,
             15,
         ),
@@ -1215,7 +1221,13 @@ fn node_module_introspection_omits_disabled_builtins() {
         "entry.mjs",
         r#"
 import { builtinModules, isBuiltin } from "node:module";
-
+import fs, * as esmFs from "node:fs";
+for (const name of Object.keys(esmFs)) {
+    if (esmFs[name] === undefined) throw new Error("undefined fs export " + name);
+}
+for (const key of ["cp", "readv", "writev", "watchFile", "ReadStream", "openAsBlob"]) {
+    if (key in esmFs || key in fs) throw new Error("disabled fs API " + key);
+}
 for (const name of ["fs/promises", "timers", "timers/promises"]) {
     if (builtinModules.includes(name)) throw new Error("listed disabled builtin: " + name);
     if (isBuiltin(name)) throw new Error("reported disabled builtin: " + name);
@@ -2059,9 +2071,9 @@ fn node_checkpoint_and_unref_immediate() {
         r#"
 if (njs.process.platform() !== process.platform || njs.process.pid() !== process.pid)
     throw new Error("njs.process primitive changed");
-Promise.resolve().then(() => process.nextTick(() => console.log("tick")));
-Promise.resolve().then(() => console.log("promise"));
-setImmediate(() => console.log("unreferenced")).unref();
+Promise.resolve().then(() => process.nextTick(() => process.stdout.write("tick\n")));
+Promise.resolve().then(() => process.stdout.write("promise\n"));
+setImmediate(() => process.stdout.write("unreferenced\n")).unref();
 "#,
     );
     let output = run(&entry);
@@ -2086,7 +2098,7 @@ fn unconsumed_timer_promise_interval_does_not_keep_process_alive() {
         "entry.mjs",
         "import { setInterval } from 'node:timers/promises';\n\
          setInterval(1);\n\
-         console.log('done');\n",
+         process.stdout.write('done');\n",
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_nanojs"))
         .arg(entry)
@@ -2691,6 +2703,7 @@ fn node_tty_stdin_dev_null_reads_eof() {
         "entry.mjs",
         r#"
 import tty from "node:tty";
+import console from "node:console";
 
 const stream = new tty.ReadStream(0);
 const chunks = [];
@@ -3292,3 +3305,163 @@ drain()
 sys.stdout.buffer.write(output)
 sys.exit(0 if process.returncode == 0 and sent and b"GOT:ref-input" in output else 2)
 "#;
+
+#[cfg(feature = "node")]
+#[test]
+fn node_uses_shared_constructors_with_or_without_wintertc() {
+    let dir = TempDir::new("node-private-web");
+    let entry = dir.write("entry.mjs", include_str!("fixtures/node-private-web.mjs"));
+    let mode = if cfg!(feature = "winter-tc") {
+        "global"
+    } else {
+        "private"
+    };
+    let output = run_with(&entry, &[mode]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "node-private-web ok");
+}
+
+#[test]
+fn identical_rejections_are_distinct_and_fatal_before_later_callbacks() {
+    let dir = TempDir::new("rejection-identity");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+const handled = Promise.reject("same");
+Promise.reject("same");
+queueMicrotask(() => handled.catch(() => {}));
+if (typeof setTimeout === "function") {
+    setTimeout(() => { throw new Error("unexpected later callback"); }, 10);
+}
+"#,
+    );
+    let output = run(&entry);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("Unhandled promise rejection: same"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn cjs_ticks_precede_promises_and_rejection_listeners_receive_each_promise() {
+    let dir = TempDir::new("cjs-jobs");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const reason = new Error("shared");
+const pending = [Promise.reject(reason), Promise.reject(reason)];
+const order = [];
+Promise.resolve().then(() => order.push("promise"));
+process.nextTick(() => order.push("tick"));
+process.on("unhandledRejection", (err, promise) => {
+    if (err !== reason || promise !== pending.shift()) throw new Error("wrong rejection");
+    process.nextTick(() => order.push("handled"));
+});
+process.on("beforeExit", () => order.push("before"));
+process.on("exit", () => process.stdout.write(order.join(",")));
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "tick,promise,handled,handled,before");
+}
+
+#[cfg(all(feature = "node", unix))]
+#[test]
+fn cjs_symlink_and_import_share_one_module() {
+    let dir = TempDir::new("symlink-cache");
+    dir.write("target.cjs", "module.exports = {};");
+    std::os::unix::fs::symlink("target.cjs", dir.path().join("alias.cjs")).unwrap();
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import value from "./alias.cjs";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+if (value !== require("./alias.cjs") || value !== require("./target.cjs")) throw new Error("cache");
+if (require.resolve("./alias.cjs") !== require.resolve("./target.cjs")) throw new Error("resolve");
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(all(feature = "node", unix))]
+#[test]
+fn copy_file_preserves_aliases_and_honors_exclusive_creation() {
+    let dir = TempDir::new("copy-alias");
+    let src = dir.write("src", "original");
+    let dest = dir.write("dest", "preserve");
+    fs::hard_link(&src, dir.path().join("hard")).unwrap();
+    std::os::unix::fs::symlink("src", dir.path().join("sym")).unwrap();
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import fs from "node:fs";
+import { URL } from "node:url";
+const file = name => new URL(name, import.meta.url);
+const copies = [fs.copyFileSync];
+if (fs.promises) {
+    copies.push(fs.promises.copyFile, (src, dst, mode) => new Promise((ok, fail) =>
+        fs.copyFile(src, dst, mode, e => e ? fail(e) : ok())));
+}
+for (const copy of copies) {
+    for (const alias of ["src", "hard", "sym"]) {
+        await copy(file("src"), file(alias), 0);
+        if (fs.readFileSync(file("src"), "utf8") !== "original") throw new Error(alias);
+    }
+    const excl = fs.constants.COPYFILE_EXCL;
+    for (const name of ["dest", "sym"]) {
+        let code;
+        try { await copy(file("src"), file(name), excl); } catch (e) { code = e.code; }
+        if (code !== "EEXIST") throw new Error("exclusive " + name + ": " + code);
+    }
+    await copy(file("src"), file("fresh"), excl);
+    if (fs.readFileSync(file("fresh"), "utf8") !== "original") throw new Error("new file");
+    fs.unlinkSync(file("fresh"));
+}
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(fs::read_to_string(src).unwrap(), "original");
+    assert_eq!(fs::read_to_string(dest).unwrap(), "preserve");
+}
+
+#[cfg(feature = "winter-tc")]
+#[test]
+fn request_transfer_and_abort_during_upload() {
+    run_node_fixture(
+        "request-transfer",
+        r#"
+const url = "http://127.0.0.1/";
+const original = new Request(url, {method: "POST", body: "data"});
+const clone = original.clone();
+const reader = original.body.getReader();
+let locked = false;
+try { new Request(original); } catch (e) { locked = e instanceof TypeError; }
+if (!locked || original.bodyUsed) throw new Error("locked input");
+reader.releaseLock();
+const request = new Request(original, {method: "put"});
+if (request.method !== "PUT" || !original.bodyUsed || await request.text() !== "data" ||
+    await clone.text() !== "data") throw new Error("request transfer");
+if (!await fetch("://").then(() => false, e => e instanceof TypeError)) throw new Error("invalid URL");
+const ac = new AbortController();
+const reason = new Error("stop");
+let canceled;
+const body = new ReadableStream({
+    pull() { return new Promise(() => {}); },
+    cancel(value) { canceled = value; return new Promise(() => {}); },
+});
+const uploading = fetch(url, {method: "POST", body, signal: ac.signal, duplex: "half"});
+queueMicrotask(() => ac.abort(reason));
+const error = await uploading.catch(e => e);
+if (error !== reason || canceled !== reason || body.locked || ac.signal.__listeners.has("abort")) {
+    throw new Error("upload cancellation");
+}
+"#,
+    );
+}

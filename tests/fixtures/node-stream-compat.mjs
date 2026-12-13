@@ -215,4 +215,4 @@ await assertIteratorHelpers();
 await assertComposition();
 await assertWebClasses();
 await assertConsumersBytes();
-console.log("node-stream-compat: ok");
+process.stdout.write("node-stream-compat: ok\n");

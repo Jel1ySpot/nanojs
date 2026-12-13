@@ -1891,10 +1891,10 @@ function abortError(reason) {
     return error;
 }
 
+const { AbortSignal, AbortController } = globalThis.__njs_web_platform;
+
 function isAbortSignal(value) {
-    if (typeof globalThis.AbortSignal === "function") return value instanceof globalThis.AbortSignal;
-    return isObjectLike(value) && typeof value.addEventListener === "function" &&
-        typeof value.aborted === "boolean";
+    return value instanceof AbortSignal;
 }
 
 function transferableAbortSignal(signal) {
@@ -1907,10 +1907,7 @@ function transferableAbortSignal(signal) {
 }
 
 function transferableAbortController() {
-    if (typeof globalThis.AbortController !== "function") {
-        throw new Error("AbortController is not available");
-    }
-    return new globalThis.AbortController();
+    return new AbortController();
 }
 
 async function aborted(signal, resource) {
@@ -2418,8 +2415,7 @@ const util = {
     stripVTControlCharacters,
     styleText,
     diff,
-    debounce,
-    throttle,
+    ...(typeof __njs_timer_start === "function" ? { debounce, throttle } : {}),
     getCallSites,
     markPromiseAsHandled,
     toUSVString,
@@ -2443,77 +2439,8 @@ inspect.styles = INSPECT_STYLES;
 util.inspect.custom = inspectCustom;
 util.promisify.custom = promisifyCustom;
 
-if (typeof globalThis.TextEncoder === "function") {
-    util.TextEncoder = globalThis.TextEncoder;
-} else if (typeof __njs_utf8_encode === "function") {
-    util.TextEncoder = class TextEncoder {
-        constructor() {
-            this.encoding = "utf-8";
-        }
-        encode(input = "") {
-            return __njs_utf8_encode(String(input));
-        }
-        encodeInto(source, destination) {
-            if (!(destination instanceof Uint8Array)) {
-                throw new TypeError("The \"destination\" argument must be a Uint8Array");
-            }
-            const text = String(source);
-            const encoded = __njs_utf8_encode(text);
-            if (encoded.length <= destination.length) {
-                destination.set(encoded);
-                return { read: text.length, written: encoded.length };
-            }
-            let read = 0;
-            let written = 0;
-            for (const character of text) {
-                const bytes = __njs_utf8_encode(character);
-                if (written + bytes.length > destination.length) break;
-                destination.set(bytes, written);
-                written += bytes.length;
-                read += character.length;
-            }
-            return { read, written };
-        }
-    };
-}
-
-if (typeof globalThis.TextDecoder === "function") {
-    util.TextDecoder = globalThis.TextDecoder;
-} else if (typeof __njs_utf8_decode === "function") {
-    util.TextDecoder = class TextDecoder {
-        constructor(encoding = "utf-8", options = {}) {
-            const label = String(encoding).trim().toLowerCase();
-            if (
-                label !== "utf-8" &&
-                label !== "utf8" &&
-                label !== "unicode-1-1-utf-8"
-            ) {
-                const error = new RangeError(
-                    "The encoding label provided ('" + encoding + "') is invalid.",
-                );
-                error.code = "ERR_ENCODING_NOT_SUPPORTED";
-                throw error;
-            }
-            this.encoding = "utf-8";
-            this.fatal = Boolean(options && options.fatal);
-            this.ignoreBOM = Boolean(options && options.ignoreBOM);
-        }
-        decode(input) {
-            if (input === undefined || input === null) return "";
-            let bytes;
-            if (input instanceof ArrayBuffer) {
-                bytes = new Uint8Array(input);
-            } else if (ArrayBuffer.isView(input)) {
-                bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-            } else {
-                throw new TypeError(
-                    "The \"input\" argument must be an ArrayBuffer or an ArrayBufferView",
-                );
-            }
-            return __njs_utf8_decode(bytes, this.fatal, this.ignoreBOM);
-        }
-    };
-}
+util.TextEncoder = globalThis.__njs_web_platform.TextEncoder;
+util.TextDecoder = globalThis.__njs_web_platform.TextDecoder;
 
 Object.defineProperty(globalThis, "__njs_util_internal", {
     value: Object.freeze({

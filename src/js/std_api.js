@@ -195,8 +195,8 @@ if (nativeFs && typeof nativeFs._readFile === "function") {
         promiseFromNative("_remove", String(path), Boolean(recursive), Boolean(force));
     njs.fs.rename = (from, to) =>
         promiseFromNative("_rename", String(from), String(to));
-    njs.fs.copyFile = (from, to) =>
-        promiseFromNative("_copyFile", String(from), String(to));
+    njs.fs.copyFile = (from, to, mode = 0) =>
+        promiseFromNative("_copyFile", String(from), String(to), mode);
     njs.fs.stat = (path, follow = true) =>
         promiseFromNative("_stat", String(path), Boolean(follow));
     njs.fs.lstat = (path) => promiseFromNative("_stat", String(path), false);

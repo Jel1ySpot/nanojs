@@ -347,4 +347,4 @@ assertEqual(issuer.checkPrivateKey(privateKey), false, "checkPrivateKey CA misma
 assertEqual(new crypto.Certificate().verifySpkac(Buffer.alloc(0)), false, "empty SPKAC");
 assertEqual(new crypto.Certificate().exportChallenge(Buffer.alloc(0)), "", "empty SPKAC challenge");
 
-if (typeof console === "object") console.log("node-crypto-surface ok");
+process.stdout.write("node-crypto-surface ok\n");

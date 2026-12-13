@@ -1,6 +1,8 @@
 (function bootstrapNodeStreamWeb() {
 "use strict";
 
+const { TextEncoder } = globalThis.__njs_web_platform;
+
 // node:stream/web shares the exact classes installed by the Web Streams
 // bootstrap. In node-only builds those classes deliberately do not become
 // Web globals; this module is the only public surface.

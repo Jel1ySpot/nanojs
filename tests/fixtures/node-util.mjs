@@ -20,8 +20,6 @@ import {
     getSystemErrorMessage,
     getCallSites,
     markPromiseAsHandled,
-    debounce,
-    throttle,
     transferableAbortController,
     transferableAbortSignal,
     aborted,
@@ -187,7 +185,7 @@ if (hostPort.address !== "127.0.0.1" || hostPort.port !== 80) {
 markPromiseAsHandled(Promise.reject(new Error("handled")));
 
 const controller = transferableAbortController();
-if (!(controller instanceof AbortController) ||
+if ((typeof AbortController === "function" && !(controller instanceof AbortController)) ||
     transferableAbortSignal(controller.signal) !== controller.signal) {
     throw new Error("transferable abort");
 }
@@ -195,10 +193,16 @@ const abortedPromise = aborted(controller.signal, {});
 controller.abort();
 await abortedPromise;
 
-const debounced = debounce((value) => value * 2, 5);
-if (await debounced(4) !== 8) throw new Error("debounce");
-const throttled = throttle((value) => value + 1, 1, 10);
-if (await throttled(1) !== 2 || await throttled(2) !== 3) throw new Error("throttle");
+const { debounce, throttle } = await import("node:util");
+if (debounce !== util.debounce || throttle !== util.throttle) throw new Error("timer exports");
+if (typeof setTimeout === "function") {
+    const debounced = debounce((value) => value * 2, 5);
+    if (await debounced(4) !== 8) throw new Error("debounce");
+    const throttled = throttle((value) => value + 1, 1, 10);
+    if (await throttled(1) !== 2 || await throttled(2) !== 3) throw new Error("throttle");
+} else if (debounce || throttle) {
+    throw new Error("timer helpers require async-io");
+}
 
 const proxy = new Proxy({}, {});
 if (!types.isProxy(proxy) || types.isProxy({})) throw new Error("types.isProxy");

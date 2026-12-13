@@ -18,16 +18,9 @@ if (!bridge || !codec) {
     throw new Error("nanojs:webcrypto requires the native WebCrypto bridge and codec");
 }
 
-if (typeof globalThis.DOMException !== "function") {
-    class DOMException extends Error {
-        constructor(message = "", name = "Error") {
-            super(String(message));
-            this.name = String(name);
-        }
-    }
-    globalThis.DOMException = DOMException;
-}
-const DOMExceptionClass = globalThis.DOMException;
+const DOMExceptionClass = globalThis.__njs_web_platform.DOMException;
+// WebCrypto also exposes DOMException in node-only builds.
+globalThis.DOMException = DOMExceptionClass;
 
 function webError(name, message) {
     return new DOMExceptionClass(message, name);

@@ -644,7 +644,7 @@ function cjsResolveDefault(specifier, fromDirectory) {
         joinPath(base, "index.json"),
     ];
     for (const candidate of candidates) {
-        if (cjsIsFile(candidate)) return candidate;
+        if (cjsIsFile(candidate)) return globalThis.njs.fs.realpathSync(candidate);
     }
     throw cjsError(
         "Cannot find module '" + specifier + "' from '" + fromDirectory + "'",

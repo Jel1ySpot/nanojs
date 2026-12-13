@@ -1,30 +1,15 @@
-// `node:timers` / `node:timers/promises` reference flags.
-//
-// The native loop owns timer liveness. This bootstrap replaces the shared
-// module functions (and the Node-installed globals, when present) with handles
-// whose ref()/unref()/hasRef()/refresh() call the native timer registry, and
-// applies the `options.ref` contract to timers/promises.
-(function bootstrapNodeTimerRefs() {
+// One implementation for globals, node:timers and node:timers/promises.
+// The native registry owns scheduling, cancellation and loop liveness.
+(function bootstrapNodeTimers() {
 "use strict";
 
-if (
-    typeof globalThis.__njs_timer_start !== "function" ||
-    typeof globalThis.__njs_timer_set_ref !== "function" ||
-    typeof globalThis.__njs_timer_has_ref !== "function" ||
-    typeof globalThis.__njs_timer_refresh !== "function" ||
-    typeof globalThis.__njs_get_builtin !== "function"
-) {
-    return;
-}
-
-const timers = globalThis.__njs_get_builtin("node:timers");
-const timerPromises = globalThis.__njs_get_builtin("node:timers/promises");
-
 function timerDelay(delay) {
-    let value = Number(delay);
-    if (!Number.isFinite(value) || value < 0) value = 0;
-    if (value > 2147483647) value = 2147483647;
-    return value;
+    const value = Number(delay);
+    if (value > 2147483647) {
+        process.emitWarning(value + " does not fit into a 32-bit signed integer.\n" +
+            "Timeout duration was set to 1.", "TimeoutOverflowWarning");
+    }
+    return value >= 1 && value <= 2147483647 ? Math.trunc(value) : 1;
 }
 
 const dispose = typeof Symbol.dispose === "symbol" ? Symbol.dispose : Symbol.for("nodejs.dispose");
@@ -176,25 +161,6 @@ function clearTimer(handle) {
     globalThis.__njs_timer_clear(Number(handle));
 }
 
-timers.setTimeout = nodeSetTimeout;
-timers.clearTimeout = clearTimer;
-timers.setInterval = nodeSetInterval;
-timers.clearInterval = clearTimer;
-timers.setImmediate = nodeSetImmediate;
-timers.clearImmediate = clearTimer;
-
-// `node` and `winter-tc` can both be enabled, in which case the WinterTC
-// bootstrap has already installed numeric-id globals. The Node timer contract
-// is handle identity plus ref()/unref(), so this bootstrap (node + async-io)
-// always installs the Node functions as the six globals. A WinterTC-only build
-// never loads this file and keeps its numeric timers.
-globalThis.setTimeout = nodeSetTimeout;
-globalThis.clearTimeout = clearTimer;
-globalThis.setInterval = nodeSetInterval;
-globalThis.clearInterval = clearTimer;
-globalThis.setImmediate = nodeSetImmediate;
-globalThis.clearImmediate = clearTimer;
-
 function abortError() {
     const error = new Error("The operation was aborted");
     error.name = "AbortError";
@@ -320,11 +286,25 @@ function intervalPromise(ms, value, options) {
     };
 }
 
-timerPromises.setTimeout = (ms, value, options) =>
-    timerPromise(Math.max(0, Number(ms) || 0), value, options);
-timerPromises.setImmediate = immediatePromise;
-timerPromises.setInterval = (ms, value, options) =>
-    intervalPromise(Math.max(0, Number(ms) || 0), value, options);
-timerPromises.scheduler.wait = (ms, options) =>
-    timerPromise(Math.max(0, Number(ms) || 0), undefined, options);
+const timers = {
+    setTimeout: nodeSetTimeout,
+    clearTimeout: clearTimer,
+    setInterval: nodeSetInterval,
+    clearInterval: clearTimer,
+    setImmediate: nodeSetImmediate,
+    clearImmediate: clearTimer,
+};
+Object.assign(globalThis, timers);
+
+timers.promises = {
+    setTimeout: (ms, value, options) => timerPromise(timerDelay(ms), value, options),
+    setImmediate: immediatePromise,
+    setInterval: (ms, value, options) => intervalPromise(timerDelay(ms), value, options),
+    scheduler: {
+        wait: (ms, options) => timerPromise(timerDelay(ms), undefined, options),
+        yield: () => immediatePromise(),
+    },
+};
+globalThis.__njs_register_builtin("node:timers", timers);
+globalThis.__njs_register_builtin("node:timers/promises", timers.promises);
 })();

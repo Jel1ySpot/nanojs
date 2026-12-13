@@ -1,6 +1,8 @@
 (function bootstrapWebStreams() {
 "use strict";
 
+const { AbortController } = globalThis.__njs_web_platform;
+
 // Web Streams bootstrap. The implementation below is the vendored
 // web-streams-polyfill v4.5.1 UMD ponyfill (MIT); see
 // vendor/web-streams-polyfill/README.md for provenance. The UMD wrapper is

@@ -1,6 +1,8 @@
 (function bootstrapNodeSqlite() {
 "use strict";
 
+const { URL } = globalThis.__njs_url;
+
 const sqlite = globalThis.njs && globalThis.njs.sqlite;
 if (
     !sqlite ||
@@ -346,20 +348,10 @@ if (typeof Symbol.dispose === "symbol") {
 function normalizeBackupPath(path) {
     if (typeof path === "string") return path;
     if (path !== null && typeof path === "object") {
-        if (typeof URL !== "undefined" && path instanceof URL) {
-            if (path.protocol !== "file:") {
-                throw nodeError(
-                    "ERR_INVALID_URL_SCHEME",
-                    "The URL must use the file: protocol.",
-                    TypeError,
-                );
-            }
-            return decodeURIComponent(path.pathname);
-        }
+        if (path instanceof URL) return globalThis.__njs_get_builtin("node:url").fileURLToPath(path);
         if (ArrayBuffer.isView(path)) {
             const bytes = new Uint8Array(path.buffer, path.byteOffset, path.byteLength);
-            if (globalThis.Buffer) return globalThis.Buffer.from(bytes).toString();
-            return new TextDecoder().decode(bytes);
+            return globalThis.__njs_codec.decodeBytes(bytes, "utf8");
         }
     }
     throw nodeError(

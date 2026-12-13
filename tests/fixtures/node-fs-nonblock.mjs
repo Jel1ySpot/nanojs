@@ -38,4 +38,4 @@ try {
     await handle.close();
 }
 
-console.log("eagain-ok");
+process.stdout.write("eagain-ok\n");

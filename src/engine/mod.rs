@@ -6,6 +6,7 @@ pub(crate) mod event_loop;
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[path = "../native/intl/mod.rs"]
 pub(crate) mod intl;
+mod jobs;
 pub mod loader;
 
 use std::cell::{Cell, RefCell};
@@ -71,22 +72,21 @@ impl std::error::Error for EngineError {}
 
 /// A `process.nextTick` callback. Node drains this FIFO completely before
 /// Promise microtasks, so it cannot share QuickJS's job queue.
-#[cfg_attr(not(feature = "async-io"), allow(dead_code))]
 pub(crate) struct NextTick {
     pub callback: Persistent<Function<'static>>,
     pub args: Vec<Persistent<Value<'static>>>,
 }
 
 /// One rejected promise that has not been handled yet.
-#[cfg_attr(not(feature = "async-io"), allow(dead_code))]
 pub(crate) struct UnhandledRejection {
-    pub message: String,
     pub reason: Persistent<Value<'static>>,
     pub promise: Persistent<Value<'static>>,
 }
 
 /// State shared by the engine, native bridges, and the event loop.
 pub(crate) struct Shared {
+    #[cfg(feature = "std-api")]
+    pub files: crate::native::fs::handles::FileOwner,
     pub entry_display: String,
     pub argv: Vec<String>,
     pub exit_code: Cell<i32>,
@@ -108,6 +108,8 @@ impl Shared {
         argv.push(entry_display.clone());
         argv.extend(options.args.iter().cloned());
         Self {
+            #[cfg(feature = "std-api")]
+            files: Default::default(),
             entry_display,
             argv,
             exit_code: Cell::new(0),
@@ -163,18 +165,13 @@ impl Engine {
         let tracker = unhandled.clone();
         runtime.set_host_promise_rejection_tracker(Some(Box::new(
             move |ctx, promise, reason, handled| {
-                let message = format_thrown(&ctx, reason.clone());
+                let promise = Persistent::save(&ctx, promise);
                 let mut list = tracker.borrow_mut();
                 if handled {
-                    if let Some(index) = list.iter().position(|item| item.message == message) {
-                        list.remove(index);
-                    }
-                } else if !list.iter().any(|item| item.message == message) {
-                    let reason = Persistent::save(&ctx, reason);
-                    let promise = Persistent::save(&ctx, promise);
+                    list.retain(|item| item.promise != promise);
+                } else if !list.iter().any(|item| item.promise == promise) {
                     list.push(UnhandledRejection {
-                        message,
-                        reason,
+                        reason: Persistent::save(&ctx, reason),
                         promise,
                     });
                 }
@@ -204,19 +201,7 @@ impl Engine {
             .take()
             .ok_or_else(|| EngineError::new("engine has no context"))?;
 
-        let mut result = context.with(|ctx| self.run_in_context(&ctx, &shared));
-
-        if result.is_ok() && !shared.exiting.get() {
-            let messages = shared
-                .unhandled
-                .borrow()
-                .iter()
-                .map(|item| format!("Unhandled promise rejection: {}", item.message))
-                .collect::<Vec<_>>();
-            if !messages.is_empty() {
-                result = Err(EngineError::new(messages.join("\n")));
-            }
-        }
+        let result = context.with(|ctx| self.run_in_context(&ctx, &shared));
 
         shared.next_ticks.borrow_mut().clear();
         shared.unhandled.borrow_mut().clear();
@@ -276,6 +261,11 @@ impl Engine {
             "nanojs:web-form-data",
         )?;
 
+        // The platform bootstrap is a temporary handoff. Modules have captured
+        // the constructors they need, including those not exposed as globals.
+        #[cfg(any(feature = "node", feature = "winter-tc"))]
+        globals.remove("__njs_web_platform").map_err(js_error)?;
+
         match self.options.format {
             Format::Esm => self.run_esm(ctx, shared),
             Format::Cjs => self.run_cjs(ctx, shared),
@@ -313,6 +303,9 @@ impl Engine {
             }
         };
 
+        // ESM evaluation is already part of a microtask checkpoint. Finish
+        // that queue before the first nextTick drain. CJS starts synchronously.
+        jobs::drain_microtasks(ctx, shared)?;
         self.drive_entry(ctx, shared, &promise)
     }
 
@@ -376,6 +369,13 @@ fn install_core_bootstraps(ctx: &Ctx) -> Result<(), EngineError> {
 
     #[cfg(any(feature = "std-api", feature = "winter-tc"))]
     eval_bootstrap(ctx, include_str!("../js/codec.js"), "nanojs:codec")?;
+
+    #[cfg(any(feature = "node", feature = "winter-tc"))]
+    eval_bootstrap(
+        ctx,
+        include_str!("../js/web_platform.js"),
+        "nanojs:web-platform",
+    )?;
 
     #[cfg(any(feature = "node", feature = "winter-tc"))]
     eval_bootstrap(ctx, include_str!("../js/webcrypto.js"), "nanojs:webcrypto")?;
@@ -575,54 +575,16 @@ fn run_without_event_loop(
     shared: &Rc<Shared>,
     promise: &Promise,
 ) -> Result<i32, EngineError> {
-    loop {
-        if shared.exiting.get() {
-            return Ok(shared.exit_code.get());
-        }
-        match promise.state() {
-            rquickjs::promise::PromiseState::Resolved => {
-                let _ = promise.result::<Value>();
-                break;
-            }
-            rquickjs::promise::PromiseState::Rejected => {
-                if shared.exiting.get() {
-                    return Ok(shared.exit_code.get());
-                }
-                return Err(rejection_error(ctx, promise));
-            }
-            rquickjs::promise::PromiseState::Pending => {}
-        }
-        match execute_pending_job(ctx) {
-            Ok(true) => {}
-            Ok(false) => {
-                if shared.exiting.get() {
-                    return Ok(shared.exit_code.get());
-                }
-                return Err(EngineError::new(
-                    "top-level await is still pending and this build has no async event loop",
-                ));
-            }
-            Err(error) => {
-                if shared.exiting.get() {
-                    return Ok(shared.exit_code.get());
-                }
-                return Err(error);
-            }
+    match jobs::checkpoint(ctx, shared, promise)? {
+        jobs::EntryCheckpoint::Exited => Ok(shared.exit_code.get()),
+        jobs::EntryCheckpoint::Pending => Err(EngineError::new(
+            "top-level await is still pending and this build has no async event loop",
+        )),
+        jobs::EntryCheckpoint::Resolved => {
+            jobs::emit_natural_exit(ctx, shared, promise)?;
+            Ok(shared.exit_code.get())
         }
     }
-    loop {
-        match execute_pending_job(ctx) {
-            Ok(true) => {}
-            Ok(false) => break,
-            Err(error) => {
-                if shared.exiting.get() {
-                    return Ok(shared.exit_code.get());
-                }
-                return Err(error);
-            }
-        }
-    }
-    Ok(shared.exit_code.get())
 }
 
 fn eval_bootstrap(ctx: &Ctx, source: &str, filename: &str) -> Result<(), EngineError> {
@@ -722,14 +684,4 @@ pub(crate) fn format_thrown(ctx: &Ctx, value: Value) -> String {
     }
     let _ = ctx;
     format!("{value:?}")
-}
-
-#[cfg(not(feature = "async-io"))]
-fn rejection_error(ctx: &Ctx, promise: &Promise) -> EngineError {
-    let _ = promise.result::<Value>();
-    let value = ctx.catch();
-    EngineError::new(format!(
-        "Uncaught exception while evaluating entry module:\n{}",
-        format_thrown(ctx, value)
-    ))
 }

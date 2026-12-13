@@ -174,4 +174,4 @@ check(typeof response.writeEarlyHints === "function", "ServerResponse writeEarly
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 });
 check(agent.getName({ host: "example.com", port: 80 }) === "http://example.com:80", "Agent.getName");
 
-console.log("node-surface-gaps: ok");
+process.stdout.write("node-surface-gaps: ok\n");

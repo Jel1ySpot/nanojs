@@ -231,12 +231,13 @@ pub fn copy_file_async<'js>(
     ctx: Ctx<'js>,
     from: String,
     to: String,
+    mode: u32,
     resolve: Function<'js>,
     reject: Function<'js>,
 ) -> Result<()> {
     let shared = super::shared(&ctx)?;
     let future = async move {
-        match blocking::unblock(move || fs::copy_file(&from, &to)).await {
+        match blocking::unblock(move || fs::copy_file(&from, &to, mode)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
@@ -568,8 +569,14 @@ pub fn open_async<'js>(
     let shared = super::shared(&ctx)?;
     let future = async move {
         let mode = Some(mode as u32 & 0o7777);
-        match blocking::unblock(move || fs::handles::open(&path, &flags, mode)).await {
-            Ok(fd) => TaskDelivery::resolve(move |ctx| (fd as f64).into_js(ctx)),
+        match blocking::unblock(move || {
+            fs::handles::open(&path, &flags, mode).map(|file| (path, file))
+        })
+        .await
+        {
+            Ok((path, file)) => TaskDelivery::resolve(move |ctx| {
+                fs::handles::register(ctx, &path, file)?.into_js(ctx)
+            }),
             Err(error) => reject_delivery(error),
         }
     };
@@ -588,9 +595,14 @@ pub fn open_numeric_async<'js>(
     let shared = super::shared(&ctx)?;
     let future = async move {
         let mode = Some(mode as u32 & 0o7777);
-        match blocking::unblock(move || fs::handles::open_numeric(&path, flags as i32, mode)).await
+        match blocking::unblock(move || {
+            fs::handles::open_numeric(&path, flags as i32, mode).map(|file| (path, file))
+        })
+        .await
         {
-            Ok(fd) => TaskDelivery::resolve(move |ctx| (fd as f64).into_js(ctx)),
+            Ok((path, file)) => TaskDelivery::resolve(move |ctx| {
+                fs::handles::register(ctx, &path, file)?.into_js(ctx)
+            }),
             Err(error) => reject_delivery(error),
         }
     };

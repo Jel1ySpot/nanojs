@@ -1,6 +1,8 @@
 (function bootstrapNodeStream() {
 "use strict";
 
+const { AbortController } = globalThis.__njs_web_platform;
+
 // Node-compatible subset of node:stream built on the shared node:events
 // EventEmitter and node:buffer Buffer. Everything is single-threaded: the
 // callbacks deferred through process.nextTick/microtasks are run by nanojs's
@@ -1749,8 +1751,7 @@ Readable.prototype.iterator = function iterator(options) {
 
 function helperSignal(options) {
     if (options && options.signal) return options.signal;
-    if (typeof AbortController === "function") return new AbortController().signal;
-    return undefined;
+    return new AbortController().signal;
 }
 
 function abortableNext(iterator, signal) {

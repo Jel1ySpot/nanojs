@@ -599,107 +599,11 @@ function markResourceTiming(
 }
 
 // ---------------------------------------------------------------------------
-// Event targets (WinterTC may not be enabled in node-only builds)
+// Shared event constructors
 // ---------------------------------------------------------------------------
 
-const fallbackListeners = new WeakMap();
-
-class FallbackEvent {
-    constructor(type) {
-        this.type = String(type);
-        this.target = null;
-        this.currentTarget = null;
-        this.defaultPrevented = false;
-        this._stop = false;
-        this._stopImmediate = false;
-    }
-
-    get isTrusted() {
-        return false;
-    }
-
-    preventDefault() {
-        this.defaultPrevented = true;
-    }
-
-    stopPropagation() {
-        this._stop = true;
-    }
-
-    stopImmediatePropagation() {
-        this._stop = true;
-        this._stopImmediate = true;
-    }
-
-    composedPath() {
-        return this.target ? [this.target] : [];
-    }
-}
-
-class FallbackEventTarget {
-    constructor() {
-        fallbackListeners.set(this, new Map());
-    }
-
-    addEventListener(type, callback, options) {
-        if (callback === null || callback === undefined) return;
-        const name = String(type);
-        const capture = typeof options === "boolean"
-            ? options
-            : Boolean(options && options.capture);
-        const once = Boolean(options && typeof options === "object" && options.once);
-        const list = fallbackListeners.get(this);
-        if (!list) throw invalidThis("EventTarget");
-        const records = list.get(name) || [];
-        if (records.some((record) => record.callback === callback && record.capture === capture)) {
-            return;
-        }
-        records.push({ callback, capture, once });
-        list.set(name, records);
-    }
-
-    removeEventListener(type, callback, options) {
-        const name = String(type);
-        const capture = typeof options === "boolean"
-            ? options
-            : Boolean(options && options.capture);
-        const list = fallbackListeners.get(this);
-        if (!list) return;
-        const records = list.get(name);
-        if (!records) return;
-        const index = records.findIndex(
-            (record) => record.callback === callback && record.capture === capture,
-        );
-        if (index >= 0) records.splice(index, 1);
-        if (records.length === 0) list.delete(name);
-    }
-
-    dispatchEvent(event) {
-        const list = fallbackListeners.get(this);
-        if (!list) throw invalidThis("EventTarget");
-        event.target = this;
-        event.currentTarget = this;
-        const records = (list.get(event.type) || []).slice();
-        for (const record of records) {
-            if (record.once) this.removeEventListener(event.type, record.callback, record.capture);
-            if (typeof record.callback === "function") {
-                record.callback.call(this, event);
-            } else if (record.callback && typeof record.callback.handleEvent === "function") {
-                record.callback.handleEvent(event);
-            }
-            if (event._stopImmediate) break;
-        }
-        event.currentTarget = null;
-        return !event.defaultPrevented;
-    }
-}
-
-const EventTargetBase = typeof globalThis.EventTarget === "function"
-    ? globalThis.EventTarget
-    : FallbackEventTarget;
-const EventBase = typeof globalThis.Event === "function"
-    ? globalThis.Event
-    : FallbackEvent;
+const { EventTarget: EventTargetBase, Event: EventBase, TextDecoder } =
+    globalThis.__njs_web_platform;
 
 // ---------------------------------------------------------------------------
 // Performance

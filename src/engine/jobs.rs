@@ -1,0 +1,155 @@
+//! Job checkpoints and process lifecycle shared by both engine drivers.
+use rquickjs::{promise::PromiseState, Ctx, Function, Promise, Value};
+
+use super::{caught, format_thrown, js_error, EngineError, Shared};
+
+#[derive(Clone, Copy)]
+pub(super) enum EntryCheckpoint {
+    Pending,
+    Resolved,
+    Exited,
+}
+
+/// Drain jobs, honor `process.exit`, and recheck the entry promise.
+///
+/// This runs after the initial job drain and after every I/O or timer
+/// callback. A rejected entry promise is a fatal module error immediately;
+/// it must never fall through to the quiescence check and look like a
+/// successfully completed process.
+pub(super) fn checkpoint(
+    ctx: &Ctx,
+    shared: &Shared,
+    entry: &Promise,
+) -> Result<EntryCheckpoint, EngineError> {
+    while !shared.exiting.get() {
+        drain_jobs(ctx, shared)?;
+        if shared.exiting.get() || shared.unhandled.borrow().is_empty() {
+            break;
+        }
+        if entry.state() == PromiseState::Rejected {
+            return Err(entry_rejection(ctx, entry));
+        }
+        dispatch_unhandled_rejections(ctx, shared)?;
+    }
+    if shared.exiting.get() {
+        return Ok(EntryCheckpoint::Exited);
+    }
+    match entry.state() {
+        PromiseState::Rejected => Err(entry_rejection(ctx, entry)),
+        PromiseState::Resolved => {
+            let _ = entry.result::<Value>();
+            Ok(EntryCheckpoint::Resolved)
+        }
+        PromiseState::Pending => Ok(EntryCheckpoint::Pending),
+    }
+}
+
+/// Emit Node's natural-shutdown events. Returns `Some(code)` when the process
+/// may exit, or `None` when a `beforeExit` listener scheduled new work.
+pub(super) fn emit_natural_exit(
+    ctx: &Ctx,
+    shared: &Shared,
+    entry: &Promise,
+) -> Result<Option<i32>, EngineError> {
+    let emit: Function = match ctx.globals().get("__njs_process_emit_event") {
+        Ok(function) => function,
+        Err(_) => {
+            // A build without the Node process facade has no lifecycle events.
+            return Ok(Some(shared.exit_code.get()));
+        }
+    };
+    emit.call::<_, ()>(("beforeExit", shared.exit_code.get()))
+        .map_err(|error| caught(ctx, error))?;
+    if shared.exiting.get() {
+        return Ok(Some(shared.exit_code.get()));
+    }
+    if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+        return Ok(Some(shared.exit_code.get()));
+    }
+    #[cfg(feature = "async-io")]
+    if shared.event_loop.borrow_mut().has_work() {
+        return Ok(None);
+    }
+    emit.call::<_, ()>(("exit", shared.exit_code.get()))
+        .map_err(|error| caught(ctx, error))?;
+    Ok(Some(shared.exit_code.get()))
+}
+
+fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
+    loop {
+        // Node's nextTick queue has priority over Promise reactions, and a
+        // nextTick scheduled by a nextTick still runs before microtasks.
+        loop {
+            let tick = shared.next_ticks.borrow_mut().pop_front();
+            let Some(tick) = tick else {
+                break;
+            };
+            let callback = tick.callback.restore(ctx).map_err(js_error)?;
+            let args = tick
+                .args
+                .into_iter()
+                .map(|arg| arg.restore(ctx).map_err(js_error))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut call_args = rquickjs::function::Args::new(ctx.clone(), args.len());
+            call_args.push_args(args).map_err(js_error)?;
+            if let Err(error) = callback.call_arg::<()>(call_args) {
+                if shared.exiting.get() {
+                    return Ok(());
+                }
+                return Err(caught(ctx, error));
+            }
+        }
+        drain_microtasks(ctx, shared)?;
+        if shared.exiting.get() || shared.next_ticks.borrow().is_empty() {
+            return Ok(());
+        }
+    }
+}
+
+fn dispatch_unhandled_rejections(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
+    let emit = ctx
+        .globals()
+        .get::<_, Function>("__njs_emit_unhandled_rejection")
+        .ok();
+    // No RefCell borrow across JS calls, including error formatting. A listener
+    // can attach a handler to another pending rejection or enqueue more jobs.
+    let pending = std::mem::take(&mut *shared.unhandled.borrow_mut());
+    for item in pending {
+        let reason = item.reason.restore(ctx).map_err(js_error)?;
+        let promise = item.promise.restore(ctx).map_err(js_error)?;
+        if let Some(emit) = &emit {
+            match emit.call::<_, bool>((reason.clone(), promise)) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(_) if shared.exiting.get() => return Ok(()),
+                Err(error) => return Err(caught(ctx, error)),
+            }
+        }
+        return Err(EngineError::new(format!(
+            "Unhandled promise rejection: {}",
+            format_thrown(ctx, reason)
+        )));
+    }
+    Ok(())
+}
+
+fn entry_rejection(ctx: &Ctx, entry: &Promise) -> EngineError {
+    let _ = entry.result::<Value>();
+    let value = ctx.catch();
+    EngineError::new(format!(
+        "Uncaught exception while evaluating entry module:\n{}",
+        format_thrown(ctx, value)
+    ))
+}
+
+pub(super) fn drain_microtasks(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
+    while !shared.exiting.get() {
+        match super::execute_pending_job(ctx) {
+            Ok(true) => continue,
+            Ok(false) => break,
+            Err(_) if shared.exiting.get() => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}

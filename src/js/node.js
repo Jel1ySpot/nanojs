@@ -1,6 +1,8 @@
 (function bootstrapNode() {
 "use strict";
 
+const { URL } = globalThis.__njs_url;
+
 const njs = globalThis.njs;
 const codec = globalThis.__njs_codec;
 if (!njs || !codec) {
@@ -10,7 +12,6 @@ if (!njs || !codec) {
 const path = globalThis.__njs_path;
 const nfs = njs.fs;
 const hasAsyncFs = typeof nfs.readFile === "function";
-const hasTimers = typeof __njs_timer_start === "function";
 
 const nodeBridge = globalThis.__njs_node_bridge;
 delete globalThis.__njs_node_bridge;
@@ -296,10 +297,7 @@ function optionEncoding(options, fallback) {
 }
 
 function toPath(value) {
-    if (typeof URL !== "undefined" && value instanceof URL) {
-        if (value.protocol !== "file:") throw new TypeError("Only file: URLs are supported");
-        return decodeURIComponent(value.pathname);
-    }
+    if (value instanceof URL) return fileUrlToPath(value.href);
     if (value instanceof Uint8Array) return codec.decodeBytes(value, "utf8");
     return String(value);
 }
@@ -386,6 +384,18 @@ function readFileSync(file, options) {
     const bytes = nfs.readFileSync(toPath(file));
     if (!encoding || encoding === "buffer") return Buffer.from(bytes);
     return codec.decodeBytes(bytes, encoding);
+}
+
+function copyMode(mode) {
+    if (mode == null) return 0;
+    if (typeof mode !== "number") {
+        throw Object.assign(new TypeError("mode must be a number"), { code: "ERR_INVALID_ARG_TYPE" });
+    }
+    mode = Math.trunc(mode);
+    if (!(mode >= 0 && mode <= 7)) {
+        throw Object.assign(new RangeError("mode must be between 0 and 7"), { code: "ERR_OUT_OF_RANGE" });
+    }
+    return mode;
 }
 
 function writeFileSync(file, data, options) {
@@ -481,8 +491,8 @@ const fs = {
     renameSync(from, to) {
         nfs.renameSync(toPath(from), toPath(to));
     },
-    copyFileSync(from, to) {
-        nfs.copyFileSync(toPath(from), toPath(to));
+    copyFileSync(from, to, mode) {
+        nfs.copyFileSync(toPath(from), toPath(to), copyMode(mode));
     },
     readdirSync,
     statSync,
@@ -541,7 +551,9 @@ if (hasAsyncFs) {
         mkdir,
         rm,
         rename: (from, to) => nfs.rename(toPath(from), toPath(to)),
-        copyFile: (from, to) => nfs.copyFile(toPath(from), toPath(to)),
+        async copyFile(from, to, mode) {
+            await nfs.copyFile(toPath(from), toPath(to), copyMode(mode));
+        },
         readdir,
         stat: async (file) => new Stats(await nfs.stat(toPath(file), true)),
         lstat: async (file) => new Stats(await nfs.stat(toPath(file), false)),
@@ -574,159 +586,6 @@ const bufferModule = {
     atob: globalThis.__njs_atob,
     btoa: globalThis.__njs_btoa,
 };
-
-// ---------------------------------------------------------------------------
-// node:timers and node:timers/promises
-// ---------------------------------------------------------------------------
-
-let timersModule = null;
-let timerPromises = null;
-if (hasTimers) {
-    class Timeout {
-        constructor(id) {
-            this._id = id;
-        }
-        ref() {
-            return this;
-        }
-        unref() {
-            return this;
-        }
-        hasRef() {
-            return true;
-        }
-        refresh() {
-            return this;
-        }
-        [Symbol.toPrimitive]() {
-            return this._id;
-        }
-    }
-
-    function nodeSetTimeout(callback, delay = 0, ...args) {
-        if (typeof callback !== "function") {
-            throw new TypeError("setTimeout expects a function");
-        }
-        let ms = Number(delay);
-        if (!Number.isFinite(ms) || ms < 0) ms = 0;
-        if (ms > 2147483647) ms = 2147483647;
-        return new Timeout(__njs_timer_start(0, ms, () => callback(...args)));
-    }
-
-    function nodeSetInterval(callback, delay = 0, ...args) {
-        if (typeof callback !== "function") {
-            throw new TypeError("setInterval expects a function");
-        }
-        let ms = Number(delay);
-        if (!Number.isFinite(ms) || ms < 0) ms = 0;
-        if (ms > 2147483647) ms = 2147483647;
-        return new Timeout(__njs_timer_start(1, ms, () => callback(...args)));
-    }
-
-    function nodeClearTimer(handle) {
-        if (handle === undefined || handle === null) return;
-        const id = typeof handle === "object" ? handle._id : Number(handle);
-        __njs_timer_clear(id);
-    }
-
-    function nodeSetImmediate(callback, ...args) {
-        return nodeSetTimeout(callback, 0, ...args);
-    }
-
-    timersModule = {
-        setTimeout: nodeSetTimeout,
-        clearTimeout: nodeClearTimer,
-        setInterval: nodeSetInterval,
-        clearInterval: nodeClearTimer,
-        setImmediate: nodeSetImmediate,
-        clearImmediate: nodeClearTimer,
-    };
-
-    function timerPromise(ms, value, options = {}) {
-        return new Promise((resolve, reject) => {
-            const signal = options && options.signal;
-            if (signal && signal.aborted) {
-                reject(signal.reason);
-                return;
-            }
-            let id = 0;
-            const onAbort = () => {
-                __njs_timer_clear(id);
-                reject(signal.reason);
-            };
-            id = __njs_timer_start(0, ms, () => {
-                if (signal) signal.removeEventListener("abort", onAbort);
-                resolve(value);
-            });
-            if (signal) signal.addEventListener("abort", onAbort, { once: true });
-        });
-    }
-
-    function intervalPromise(ms, value, options = {}) {
-        const signal = options && options.signal;
-        let done = false;
-        let queue = [];
-        let waiters = [];
-        const finish = (reason) => {
-            if (done) return;
-            done = true;
-            __njs_timer_clear(id);
-            for (const waiter of waiters) {
-                if (reason === undefined) waiter.resolve({ value: undefined, done: true });
-                else waiter.reject(reason);
-            }
-            waiters = [];
-        };
-        const id = __njs_timer_start(1, ms, () => {
-            if (waiters.length) waiters.shift().resolve({ value, done: false });
-            else queue.push(value);
-        });
-        const onAbort = () => finish(signal.reason);
-        if (signal) {
-            if (signal.aborted) finish(signal.reason);
-            else signal.addEventListener("abort", onAbort, { once: true });
-        }
-        return {
-            next() {
-                if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
-                if (done) return Promise.resolve({ value: undefined, done: true });
-                return new Promise((resolve, reject) => waiters.push({ resolve, reject }));
-            },
-            return() {
-                finish(undefined);
-                return Promise.resolve({ value: undefined, done: true });
-            },
-            throw(error) {
-                finish(error);
-                return Promise.reject(error);
-            },
-            [Symbol.asyncIterator]() {
-                return this;
-            },
-        };
-    }
-
-    timerPromises = {
-        setTimeout: (ms, value, options) => timerPromise(Math.max(0, Number(ms) || 0), value, options),
-        setImmediate: (value, options) => timerPromise(0, value, options),
-        setInterval: (ms, value, options) => intervalPromise(Math.max(0, Number(ms) || 0), value, options),
-        scheduler: {
-            wait: (ms, options) => timerPromise(Math.max(0, Number(ms) || 0), undefined, options),
-            yield: () => new Promise((resolve) => njs.process.nextTick(resolve)),
-        },
-    };
-
-    if (typeof globalThis.setTimeout !== "function") {
-        globalThis.setTimeout = nodeSetTimeout;
-        globalThis.clearTimeout = nodeClearTimer;
-        globalThis.setInterval = nodeSetInterval;
-        globalThis.clearInterval = nodeClearTimer;
-    }
-    if (typeof globalThis.setImmediate !== "function") {
-        globalThis.setImmediate = nodeSetImmediate;
-        globalThis.clearImmediate = nodeClearTimer;
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Built-in registry shared by CJS require and ESM facades.
@@ -774,13 +633,6 @@ registry.set("node:path", path);
 registry.set("node:process", process);
 registry.set("node:os", os);
 registry.set("node:buffer", bufferModule);
-if (timersModule) {
-    // Node exposes the same promises object from node:timers and
-    // node:timers/promises.
-    timersModule.promises = timerPromises;
-    registry.set("node:timers", timersModule);
-    registry.set("node:timers/promises", timerPromises);
-}
 
 function canonicalBuiltin(specifier) {
     if (typeof specifier !== "string") return null;
@@ -833,7 +685,7 @@ function createRequire(filename) {
                 "The argument 'filename' must be an absolute path or a file URL",
             );
         }
-    } else if (typeof URL !== "undefined" && filename instanceof URL) {
+    } else if (filename instanceof URL) {
         target = fileUrlToPath(filename.href);
     } else {
         throw createRequireError(

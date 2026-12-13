@@ -20,7 +20,7 @@ import {
     threadId,
     workerData,
 } from "node:worker_threads";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, openSync, closeSync, fsyncSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -311,6 +311,41 @@ parentPort.close();
     // ------------------------------------------------------------------
     // Worker error and process.exit
     // ------------------------------------------------------------------
+    const descriptorChild = child("fd.mjs", `
+import { parentPort, workerData } from "node:worker_threads";
+import { openSync, promises } from "node:fs";
+const fd = openSync(workerData.path, "r");
+const file = await promises.open(workerData.path, "r");
+parentPort.postMessage([fd, file.fd]);
+if (workerData.action === "fail") throw new Error("fd worker failed");
+if (workerData.action === "terminate") setInterval(() => {}, 1000);
+`);
+    const parentFd = openSync(descriptorChild, "r");
+    try {
+        for (const action of ["finish", "fail", "terminate"]) {
+            const worker = new Worker(pathToFileURL(descriptorChild), {
+                workerData: { action, path: descriptorChild },
+            });
+            const exited = once(worker, "exit");
+            const message = once(worker, "message");
+            let failure;
+            worker.on("error", error => { failure = error; });
+            const [fds] = await message;
+            if (action === "terminate") await worker.terminate();
+            const [status] = await exited;
+            equal(status, action === "finish" ? 0 : 1, "fd worker status");
+            equal(Boolean(failure), action === "fail", "fd worker error");
+            for (const fd of fds) {
+                let code;
+                try { fsyncSync(fd); } catch (e) { code = e.code; }
+                equal(code, "EBADF", "worker descriptor survived " + action);
+            }
+            fsyncSync(parentFd);
+        }
+    } finally {
+        closeSync(parentFd);
+    }
+
     const throwing = new Worker(throwChild);
     const throwEvents = [];
     throwing.on("message", (value) => throwEvents.push("message:" + value.kind));

@@ -18,6 +18,8 @@
 (function bootstrapWorkerThreads() {
 "use strict";
 
+const { URL } = globalThis.__njs_url;
+
 const register = globalThis.__njs_register_builtin;
 const getBuiltin = globalThis.__njs_get_builtin;
 const njs = globalThis.njs;
@@ -507,15 +509,8 @@ function validateWorkerOptions(options) {
 class Worker extends EventEmitter {
     constructor(filename, options) {
         super();
-        const isUrl = typeof URL === "function" && filename instanceof URL;
-        // A node-only build does not publish a global URL constructor even
-        // though `node:url` returns its own URL instances. Accept those by
-        // shape so `pathToFileURL()` works without a WinterTC global.
-        const isUrlLike = !isUrl && filename !== null &&
-            typeof filename === "object" &&
-            typeof filename.href === "string" &&
-            typeof filename.protocol === "string";
-        if (typeof filename !== "string" && !isUrl && !isUrlLike) {
+        const isUrl = filename instanceof URL;
+        if (typeof filename !== "string" && !isUrl) {
             throw typeError(
                 "ERR_INVALID_ARG_TYPE",
                 "The \"filename\" argument must be a string or URL",
@@ -525,7 +520,7 @@ class Worker extends EventEmitter {
         const data = config.workerData === undefined
             ? null
             : serializeValue(config.workerData, null);
-        const target = isUrl || isUrlLike ? filename.href : filename;
+        const target = isUrl ? filename.href : filename;
         this._id = native.createWorker(
             target,
             data,

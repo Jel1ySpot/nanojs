@@ -1,6 +1,8 @@
 (function bootstrapNodePlatformExtra() {
 "use strict";
 
+const { URL } = globalThis.__njs_url;
+
 const njs = globalThis.njs;
 const nativeFs = globalThis.__njs_fs;
 delete globalThis.__njs_fs;
@@ -35,12 +37,7 @@ function installExtras() {
     // -----------------------------------------------------------------------
 
     function toPath(value) {
-        if (typeof URL !== "undefined" && value instanceof URL) {
-            if (value.protocol !== "file:") {
-                throw new TypeError("Only file: URLs are supported");
-            }
-            return decodeURIComponent(value.pathname);
-        }
+        if (value instanceof URL) return getBuiltin("node:url").fileURLToPath(value);
         if (value instanceof Uint8Array) return codec.decodeBytes(value, "utf8");
         return String(value);
     }
@@ -680,8 +677,7 @@ function installExtras() {
     if (typeof nfs.readFile === "function") {
         fs.openAsBlob = async function openAsBlob(file, options) {
             const bytes = await nfs.readFile(toPath(file));
-            const BlobCtor = (typeof globalThis.Blob === "function" && globalThis.Blob) ||
-                (getBuiltin("node:buffer") || {}).Blob;
+            const BlobCtor = getBuiltin("node:buffer").Blob;
             if (typeof BlobCtor !== "function") {
                 throw new platformError("ENOSYS", "Blob is not available", "openAsBlob", toPath(file));
             }
@@ -1212,7 +1208,7 @@ function installExtras() {
         }
     }
 
-    fs.watchFile = function watchFile(file, options, listener) {
+    if (hasAsync) fs.watchFile = function watchFile(file, options, listener) {
         if (typeof options === "function") {
             listener = options;
             options = {};
@@ -1234,7 +1230,7 @@ function installExtras() {
         return watcher.start();
     };
 
-    fs.unwatchFile = function unwatchFile(file, listener) {
+    if (hasAsync) fs.unwatchFile = function unwatchFile(file, listener) {
         const path = toPath(file);
         const list = fileWatchers.get(path);
         if (!list) return;
@@ -2786,9 +2782,6 @@ function installExtras() {
         return process.emit(name, arg);
     };
     globalThis.__njs_emit_unhandled_rejection = function emitUnhandledRejection(reason, promise) {
-        if (arguments.length === 0) {
-            return process.listenerCount("unhandledRejection") > 0;
-        }
         return process.emit("unhandledRejection", reason, promise);
     };
     globalThis.__njs_on_signal = function onSignal(name) {

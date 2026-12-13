@@ -26,8 +26,20 @@ struct HandleState {
 
 #[derive(Debug)]
 struct Handle {
+    owner: Arc<()>,
     path: String,
     state: Mutex<HandleState>,
+}
+
+/// Only the owning engine holds this guard. Other engines may still use a
+/// shared descriptor while its owner is alive.
+#[derive(Default)]
+pub(crate) struct FileOwner(Arc<()>);
+
+impl Drop for FileOwner {
+    fn drop(&mut self) {
+        lock_registry().retain(|_, handle| !Arc::ptr_eq(&handle.owner, &self.0));
+    }
 }
 
 static REGISTRY: LazyLock<Mutex<HashMap<u32, Arc<Handle>>>> =
@@ -80,15 +92,17 @@ fn allocate_fd(map: &HashMap<u32, Arc<Handle>>) -> u32 {
     }
 }
 
-fn register(path: &str, file: File) -> u32 {
+pub(crate) fn register(ctx: &Ctx, path: &str, file: File) -> Result<f64> {
+    let owner = crate::native::shared(ctx)?.files.0.clone();
     let handle = Arc::new(Handle {
+        owner,
         path: path.to_string(),
         state: Mutex::new(HandleState { file: Some(file) }),
     });
     let mut map = lock_registry();
     let fd = allocate_fd(&map);
     map.insert(fd, handle);
-    fd
+    Ok(fd as f64)
 }
 
 fn lookup(fd: u32, syscall: &'static str) -> std::result::Result<Arc<Handle>, SysError> {
@@ -217,12 +231,10 @@ pub(crate) fn open(
     path: &str,
     flags: &str,
     mode: Option<u32>,
-) -> std::result::Result<u32, SysError> {
-    let options = open_options(flags, mode)?;
-    let file = options
+) -> std::result::Result<File, SysError> {
+    open_options(flags, mode)?
         .open(path)
-        .map_err(|error| syscall_error("open", path, error))?;
-    Ok(register(path, file))
+        .map_err(|error| syscall_error("open", path, error))
 }
 
 /// Open with the caller's raw `O_*` mask.
@@ -260,19 +272,16 @@ pub(crate) fn open_numeric(
     path: &str,
     flags: i32,
     mode: Option<u32>,
-) -> std::result::Result<u32, SysError> {
+) -> std::result::Result<File, SysError> {
     #[cfg(all(unix, any(feature = "async-io", feature = "node")))]
     {
-        let file = open_numeric_file(path, flags, mode)?;
-        Ok(register(path, file))
+        open_numeric_file(path, flags, mode)
     }
     #[cfg(not(all(unix, any(feature = "async-io", feature = "node"))))]
     {
-        let options = open_options_numeric(flags, mode)?;
-        let file = options
+        open_options_numeric(flags, mode)?
             .open(path)
-            .map_err(|error| syscall_error("open", path, error))?;
-        Ok(register(path, file))
+            .map_err(|error| syscall_error("open", path, error))
     }
 }
 
@@ -582,7 +591,7 @@ pub fn open_sync(ctx: Ctx<'_>, path: String, flags: Value<'_>, mode: Option<f64>
         OpenFlags::Numeric(flags) => open_numeric(&path, flags, mode_of(mode)),
     };
     match result {
-        Ok(fd) => Ok(fd as f64),
+        Ok(file) => register(&ctx, &path, file),
         Err(error) => Err(throw(&ctx, error)),
     }
 }
@@ -590,7 +599,7 @@ pub fn open_sync(ctx: Ctx<'_>, path: String, flags: Value<'_>, mode: Option<f64>
 #[rquickjs::function]
 pub fn open_numeric_sync(ctx: Ctx<'_>, path: String, flags: f64, mode: Option<f64>) -> Result<f64> {
     match open_numeric(&path, flags as i32, mode_of(mode)) {
-        Ok(fd) => Ok(fd as f64),
+        Ok(file) => register(&ctx, &path, file),
         Err(error) => Err(throw(&ctx, error)),
     }
 }

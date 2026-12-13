@@ -524,7 +524,8 @@ async function errorTest() {
     await bind(sender, 0, "127.0.0.1");
     let sendError = null;
     await new Promise((resolve) => {
-        sender.send("x", 9, "definitely-not-a-real-host.invalid", (value) => {
+        // An overlong DNS label fails locally even with wildcard DNS.
+        sender.send("x", 9, "a".repeat(64) + ".invalid", (value) => {
             sendError = value;
             resolve();
         });

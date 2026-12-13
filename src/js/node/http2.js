@@ -21,10 +21,7 @@ const streamModule = getBuiltin("node:stream");
 const Duplex = streamModule.Duplex;
 const Readable = streamModule.Readable;
 const BufferCtor = getBuiltin("node:buffer").Buffer;
-const URLClass = globalThis.__njs_url && globalThis.__njs_url.URL
-    ? globalThis.__njs_url.URL
-    : globalThis.URL;
-
+const URLClass = globalThis.__njs_url.URL;
 const nextTick = (function () {
     if (typeof process !== "undefined" && process && typeof process.nextTick === "function") {
         return function schedule(callback, ...args) {

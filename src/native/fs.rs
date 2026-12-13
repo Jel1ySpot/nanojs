@@ -432,10 +432,82 @@ pub(crate) fn rename(from: &str, to: &str) -> std::result::Result<(), SysError> 
     fs::rename(from, to).map_err(|error| SysError::io("rename", from, error))
 }
 
-pub(crate) fn copy_file(from: &str, to: &str) -> std::result::Result<(), SysError> {
-    fs::copy(from, to)
-        .map(|_| ())
-        .map_err(|error| SysError::io("copyfile", from, error))
+pub(crate) fn copy_file(from: &str, to: &str, mode: u32) -> std::result::Result<(), SysError> {
+    const EXCL: u32 = 1;
+    const CLONE: u32 = 2;
+    const FORCE_CLONE: u32 = 4;
+    let source_error = |e| SysError::io("copyfile", from, e);
+    let dest_error = |e| SysError::io("copyfile", to, e);
+    let mut source = fs::File::open(from).map_err(source_error)?;
+    let metadata = source.metadata().map_err(source_error)?;
+    if metadata.is_dir() {
+        return Err(SysError::new(
+            "EISDIR",
+            "source is a directory",
+            from,
+            "copyfile",
+        ));
+    }
+    // Never truncate by path. Compare the actual open files, including hard
+    // links and symlinks, so a rename between lookup and open is harmless.
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .create(true)
+        .create_new(mode & EXCL != 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        options.mode(metadata.mode() & 0o777);
+    }
+    let mut dest = options.open(to).map_err(dest_error)?;
+    let target = dest.metadata().map_err(dest_error)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (metadata.dev(), metadata.ino()) == (target.dev(), target.ino()) {
+            return Ok(());
+        }
+    }
+    #[cfg(not(unix))]
+    if fs::canonicalize(from).map_err(source_error)? == fs::canonicalize(to).map_err(dest_error)? {
+        return Ok(());
+    }
+
+    if mode & (CLONE | FORCE_CLONE) != 0 {
+        #[cfg(all(target_os = "linux", any(feature = "node", feature = "async-io")))]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: both descriptors remain open for the entire ioctl.
+            if unsafe { libc::ioctl(dest.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) } == 0 {
+                dest.set_len(metadata.len()).map_err(dest_error)?;
+                return dest
+                    .set_permissions(metadata.permissions())
+                    .map_err(dest_error);
+            }
+            if mode & FORCE_CLONE != 0 {
+                return Err(dest_error(io::Error::last_os_error()));
+            }
+        }
+        #[cfg(not(all(target_os = "linux", any(feature = "node", feature = "async-io"))))]
+        if mode & FORCE_CLONE != 0 {
+            return Err(SysError::new(
+                "ENOTSUP",
+                "reflinks unavailable",
+                to,
+                "copyfile",
+            ));
+        }
+    }
+    if target.is_file() {
+        dest.set_len(0).map_err(dest_error)?;
+    }
+    io::copy(&mut source, &mut dest).map_err(dest_error)?;
+    if target.is_file() {
+        dest.set_permissions(metadata.permissions())
+            .map_err(dest_error)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn stat(path: &str, follow: bool) -> std::result::Result<StatData, SysError> {
@@ -821,8 +893,13 @@ pub fn rename_sync(ctx: Ctx<'_>, from: String, to: String) -> Result<()> {
 }
 
 #[rquickjs::function]
-pub fn copy_file_sync(ctx: Ctx<'_>, from: String, to: String) -> Result<()> {
-    copy_file(&from, &to).map_err(|error| throw(&ctx, error))
+pub fn copy_file_sync(
+    ctx: Ctx<'_>,
+    from: String,
+    to: String,
+    mode: rquickjs::function::Opt<u32>,
+) -> Result<()> {
+    copy_file(&from, &to, mode.0.unwrap_or(0)).map_err(|error| throw(&ctx, error))
 }
 
 #[rquickjs::function]

@@ -113,7 +113,7 @@ behavioral failures. The result measures files under this harness, so a
 module's percentage depends on its upstream tests and feature checks.
 
 GitHub Actions runs the suite on pull requests, pushes to main and manual
-dispatches. The test job uses the Ubuntu 24.04 runner's Rust toolchain and
+dispatches. The test job uses the Ubuntu 26.04 runner's Rust toolchain and
 installs native dependencies with apt. To reproduce that build on Ubuntu
 with Rust installed, run these commands in place of the Nix build above.
 
@@ -121,6 +121,7 @@ with Rust installed, run these commands in place of the Nix build above.
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
+pkg-config --print-errors --exists "icu-i18n >= 75"
 cargo build --release --locked
 ```
 
@@ -168,7 +169,7 @@ and bundle tests.
 | pkg-config cannot find ICU | Install ICU development headers and expose icu-i18n and icu-uc to pkg-config. |
 | A copied binary fails to load ICU | Ship matching libicui18n, libicuuc and libicudata libraries and configure the loader path. |
 
-The `node` and `winter-tc` features enable Intl. Both need ICU at build
+The `node` and `winter-tc` features enable Intl. Both need ICU 75 or newer at build
 time and runtime. The shell pins ICU 78.3. Changing its data version can
 affect locale lists and formatting. Builds with only `std-api` or no features
 skip ICU. The TLS stack uses Rust libraries and needs no OpenSSL installation.

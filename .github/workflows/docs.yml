@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   node-suite:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -21,6 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
+          pkg-config --print-errors --exists "icu-i18n >= 75"
       - run: cargo build --release --locked
       - run: python3 -m unittest discover -s tests/node-suite
       - run: python3 tests/node-suite/run.py

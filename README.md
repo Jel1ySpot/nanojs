@@ -126,7 +126,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 659 | 2113 | 672 | 1302 | 23.8% |
+| **Total** | 659 | 2116 | 671 | 1300 | 23.7% |
 | `assert` | 5 | 10 | 3 | 1 | 33.3% |
 | `async_hooks` | 11 | 30 | 13 | 2 | 26.8% |
 | `buffer` | 12 | 35 | 23 | 0 | 25.5% |
@@ -135,18 +135,18 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `console` | 7 | 13 | 2 | 0 | 35.0% |
 | `constants` | 0 | 0 | 1 | 0 | — |
 | `crypto` | 0 | 0 | 38 | 180 | — |
-| `dgram` | 21 | 44 | 18 | 1 | 32.3% |
+| `dgram` | 21 | 45 | 18 | 0 | 31.8% |
 | `diagnostics_channel` | 19 | 16 | 5 | 20 | 54.3% |
 | `dns` | 5 | 15 | 12 | 0 | 25.0% |
 | `domain` | 0 | 46 | 3 | 1 | 0.0% |
 | `events` | 15 | 24 | 8 | 0 | 38.5% |
 | `fs` | 120 | 216 | 49 | 9 | 35.7% |
-| `http` | 63 | 318 | 25 | 7 | 16.5% |
+| `http` | 63 | 319 | 25 | 6 | 16.5% |
 | `http2` | 0 | 0 | 40 | 255 | — |
 | `https` | 0 | 0 | 2 | 69 | — |
 | `inspector` | 0 | 2 | 18 | 140 | 0.0% |
 | `module` | 14 | 49 | 12 | 11 | 22.2% |
-| `net` | 60 | 99 | 12 | 2 | 37.7% |
+| `net` | 60 | 100 | 11 | 2 | 37.5% |
 | `os` | 0 | 6 | 2 | 0 | 0.0% |
 | `other` | 48 | 228 | 152 | 58 | 17.4% |
 | `path` | 10 | 6 | 0 | 1 | 62.5% |
@@ -173,7 +173,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `worker_threads` | 18 | 103 | 21 | 7 | 14.9% |
 | `zlib` | 21 | 38 | 7 | 1 | 35.6% |
 
-Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (87), node-gyp (3), private API (439).
+Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (86), node-gyp (3), private API (439).
 Skipped files reported a skip from the upstream harness. Module names
 follow filename prefixes. `other` covers the remaining tests.
 

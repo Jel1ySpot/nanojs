@@ -1,3 +1,5 @@
+import Chart from '../../src/Chart.astro';
+
 # Memory benchmarks
 
 How much memory does a small background task use shortly after startup? These measurements compare the same JavaScript files on one Linux x86_64 host.
@@ -19,3 +21,5 @@ python3 docs/bench/rss.py
 ```
 
 The [recorded results](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/results.json) are a snapshot. Runtime versions, build flags and system libraries can change the outcome.
+
+<Chart lang={props.lang} />

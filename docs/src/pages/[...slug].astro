@@ -1,46 +1,52 @@
 ---
 import Layout from '../Layout.astro';
-import Chart from '../Chart.astro';
-import { base, pages, sections, repo } from '../nav';
+import { locales, pages, sections, repo, slug, url } from '../nav';
+
 export function getStaticPaths() {
-  return pages.map(page => ({ params: { slug: page.path }, props: page }));
+  const files = import.meta.glob(['../../*.md', '../../content/**/*.mdx']);
+  return locales.flatMap(lang => pages.map(page => {
+    const name = (page.path || 'index') + '.mdx';
+    const translated = `content/${lang}/${name}`;
+    const file = files['../../'+translated] ? translated : page.source ?? 'content/en/'+name;
+    const load = files['../../'+file];
+    if (!load) throw new Error('Missing documentation page: ' + file);
+    return {
+      params: { slug: slug(lang, page.path) || undefined },
+      props: { lang, page, file, load, fallback: lang !== 'en' && file !== translated },
+    };
+  }));
 }
-const { file, title, section, path } = Astro.props;
-const files = import.meta.glob(['../../*.md', '../../content/*.md']);
-const { Content, getHeadings } = await files['../../'+file+'.md']();
-const headings = getHeadings().filter(h => h.depth === 2);
-const modules = path === 'api/modules' ? getHeadings().filter(h => h.depth === 3) : [];
-const next = pages[pages.findIndex(page => page.path === path)+1];
+const { lang, page, file, load, fallback } = Astro.props;
+const { path, section } = page;
+const { Content, getHeadings } = await load();
+const headings = getHeadings();
+const toc = headings.filter(h => h.depth === 2);
+const next = pages[pages.findIndex(p => p.path === path)+1];
 ---
-<Layout title={title} section={section}>
+<Layout lang={lang} page={page}>
+  {!section ? <Content lang={lang}/> :
   <div class="reader">
     <aside>
-      {Object.keys(sections).map(group => <div>
-        <strong>{group}</strong>
+      {Object.entries(sections).map(([group, label]) => <div>
+        <strong>{label[lang]}</strong>
         {pages.filter(p => p.section === group).map(p =>
-          <a href={base+p.path+'/'} aria-current={p.path===path?'page':undefined}>{p.title}</a>)}
+          <a href={url(lang,p.path)} aria-current={p.path===path?'page':undefined}>{p[lang]}</a>)}
       </div>)}
     </aside>
-    <article>
-      <span class="eyebrow">{section} / nanojs</span>
-      <Content/>
-      {modules.length > 0 && <template id="modules">
-        <div class="module-list">{modules.map(h => <a href={'#'+h.slug}>{h.text.split(',')[0].replace('node:', '')}</a>)}</div>
-      </template>}
-      {path==='benchmarks' && <Chart/>}
-      <div class="article-end">
-        <a href={repo+'/edit/main/docs/'+file+'.md'}>Edit on GitHub ↗</a>
-        {next && <a href={base+next.path+'/'}>{next.title} →</a>}
+    <article lang={fallback ? 'en' : lang}>
+      <span class="eyebrow" lang={lang}>{sections[section][lang]} / nanojs{fallback && ' · 英文原文'}</span>
+      <Content lang={lang} headings={headings}/>
+      <div class="article-end" lang={lang}>
+        <a href={repo+'/edit/main/docs/'+file}>{lang==='zh' ? '在 GitHub 上编辑' : 'Edit on GitHub'} ↗</a>
+        {next && <a href={url(lang,next.path)}>{next[lang]} →</a>}
       </div>
     </article>
-    <div class="toc">{headings.length>0 && <strong>On this page</strong>}
-      {headings.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
+    <div class="toc">{toc.length>0 && <strong>{lang==='zh' ? '本页目录' : 'On this page'}</strong>}
+      {toc.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
     </div>
-  </div>
+  </div>}
 </Layout>
 <script>
-  const modules = document.querySelector<HTMLTemplateElement>('#modules');
-  if (modules) document.querySelector('#built-in-modules')?.after(modules.content);
   const sidebar = document.querySelector('aside');
   const active = sidebar?.querySelector<HTMLElement>('[aria-current]');
   if (sidebar && active) sidebar.scrollLeft = active.offsetLeft - sidebar.clientWidth / 2;

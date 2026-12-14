@@ -144,8 +144,16 @@ npm ci
 npm run dev
 ```
 
-Edit Markdown in docs/content or the existing topic files in docs. Register
-new pages in docs/src/nav.ts. Run `npm run build` to generate docs/dist.
+Edit MDX in `docs/content/<locale>/`. English uses `/nanojs/` and Chinese
+uses `/nanojs/zh/`. Each locale's `index.mdx` composes the homepage from
+Astro components. For a page such as `docs/runtime`, register the path and
+navigation labels in `docs/src/nav.ts` and create `content/en/docs/runtime.mdx`
+inside the website directory. Add `content/zh/docs/runtime.mdx` to translate it.
+Keep links relative to the page URL so they stay within the selected locale.
+
+Missing translations use the English body with localized navigation. Entries
+with a `source` field reuse the repository's Markdown guides as their English
+source. Run `npm run build` to generate `docs/dist`.
 GitHub Actions builds documentation changes on pull requests and deploys
 main to GitHub Pages. Select GitHub Actions as the Pages source in the
 repository settings.

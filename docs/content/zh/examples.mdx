@@ -1,0 +1,66 @@
+# 示例
+
+使用默认特性的 Release 构建运行示例。按说明保存文件后，运行 `nanojs 文件名.mjs`，按 **Ctrl+C** 停止。
+
+## 系统运行时间监控
+
+在 Linux 上将代码保存为 `monitor.mjs`。[内存对比测试](../benchmarks/)也使用这个脚本。
+
+```js
+import { readFileSync } from "node:fs";
+
+function sample() {
+  const uptime = readFileSync("/proc/uptime", "utf8");
+  console.log(Math.floor(Number(uptime.split(" ")[0])));
+}
+
+sample();
+setInterval(sample, 1000);
+```
+
+<span id="local-agent" />
+
+## 本地智能体
+
+在 Linux 上先创建 `task.txt`，再运行 `agent.mjs`。在另一个终端执行 `echo status > task.txt` 来更新文件。这个智能体只处理固定指令，其他输入会被忽略。
+
+```js
+import { watch, readFileSync } from "node:fs";
+
+watch("task.txt", () => {
+  const task = readFileSync("task.txt", "utf8").trim();
+  if (task === "status") console.log(njs.os.hostname(), "ready");
+});
+```
+
+文件通知可能重复触发，请确保处理函数具有幂等性。
+
+<span id="status-panel" />
+
+## 状态面板
+
+保存为 `panel.mjs`，运行后在本机打开 http://127.0.0.1:8080/ 。刷新页面即可查看 QuickJS 当前分配的内存字节数。
+
+```js
+import { createServer } from "node:http";
+
+createServer((req, res) => {
+  const bytes = njs.heap.statistics().memoryUsedSize;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.end(`<h1>Online</h1><p>QuickJS memory: ${bytes} bytes</p>`);
+}).listen(8080, "127.0.0.1");
+```
+
+<span id="command-bot" />
+
+## 指令机器人
+
+保存为 `bot.mjs`。本地聊天适配器可以向此端点发送指令，再将响应转发到频道。运行 `curl http://127.0.0.1:8081/ping` 测试。
+
+```js
+import { createServer } from "node:http";
+
+createServer((req, res) => {
+  res.end(req.url === "/ping" ? "pong\n" : "Try /ping\n");
+}).listen(8081, "127.0.0.1");
+```

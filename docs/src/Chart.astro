@@ -1,16 +1,16 @@
 ---
 import { runs, system } from '../bench/results.json';
-import { base } from './nav';
-const { more = false } = Astro.props;
+import { url } from './nav';
+const { lang, more = false } = Astro.props;
 const tests = ['monitor', 'timer'] as const;
 const max = Math.max(...runs.flatMap(row => tests.map(test => row[test])));
 ---
 <section class="chart">
   <div class="chart-head">
-    <h2>Memory usage</h2>
+    <h2>{lang === 'zh' ? '内存占用' : 'Memory usage'}</h2>
     <div class="toggle">{tests.map((test,i) => <button aria-pressed={i===0} data-test={test}>{test}</button>)}</div>
   </div>
-  <p>Median RSS · {system} · 5 runs</p>
+  <p>{lang === 'zh' ? 'RSS 中位数' : 'Median RSS'} · {system} · {lang === 'zh' ? '运行 5 次' : '5 runs'}</p>
   {tests.map((test,i) => <div id={test} hidden={i!==0}>
     {runs.map(row => <div class="row">
       <b>{row.name}</b><div class="track"><div style={{width: row[test]/max*100+'%'}}></div></div>
@@ -18,7 +18,7 @@ const max = Math.max(...runs.flatMap(row => tests.map(test => row[test])));
     </div>)}
   </div>)}
   {!more && <small>{runs.map(row => row.name + ' ' + row.version).join(' · ')}</small>}
-  {more && <a class="more" href={base+'benchmarks/'}>How we measured <span>→</span></a>}
+  {more && <a class="more" href={url(lang,'benchmarks')}>{lang === 'zh' ? '测量方法' : 'How we measured'} <span>→</span></a>}
 </section>
 <script>
   const buttons = document.querySelectorAll<HTMLButtonElement>('.toggle button');

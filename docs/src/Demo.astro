@@ -1,0 +1,15 @@
+---
+import Chart from './Chart.astro';
+import { Code } from 'astro:components';
+import monitor from '../bench/monitor.mjs?raw';
+import timer from '../bench/timer.mjs?raw';
+const { lang } = Astro.props;
+---
+<div class="demo">
+  {Object.entries({ monitor, timer }).map(([name, code]) => <div class="editor" data-example={name} hidden={name !== "monitor"}>
+    <div class="filename"><span>JS</span>{name}.mjs</div>
+    <Code code={code.trim()} lang="js" theme="github-dark"/>
+    <div class="command"><span>$</span> nanojs {name}.mjs</div>
+  </div>)}
+  <Chart more lang={lang}/>
+</div>

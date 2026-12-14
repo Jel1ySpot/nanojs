@@ -1,0 +1,27 @@
+---
+title: 你想让什么服务常驻运行？
+projects:
+  - title: 本地智能体
+    path: local-agent
+    description: 监听任务文件，在内容变化时立即处理新任务。
+  - title: 状态面板
+    path: status-panel
+    description: 通过本机 HTTP 服务查看实时状态。
+  - title: 指令机器人
+    path: command-bot
+    description: 用本地 Webhook 接收并响应指令。
+---
+
+import Hero from '../../src/Hero.astro';
+import Demo from '../../src/Demo.astro';
+import Projects from '../../src/Projects.astro';
+
+<Hero lang={props.lang} headline="轻量运行时" accent="持续在线" primary="快速上手" secondary="查看示例" alt="挥手的橙色 nanojs 终端机器人">
+
+基于 Rust 和 QuickJS 的轻量级 JavaScript 运行时，适合常驻智能体、机器人和监控服务。
+
+</Hero>
+
+<Demo lang={props.lang} />
+
+<Projects lang={props.lang} title={frontmatter.title} projects={frontmatter.projects} />

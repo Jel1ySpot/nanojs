@@ -1,0 +1,40 @@
+# 快速上手
+
+nanojs 可以从命令行运行 JavaScript。构建一次运行时，就能在未安装 Node.js 和 npm 的目标机器上运行打包好的服务。
+
+## 从源码构建
+
+在 Linux 或 macOS 上安装 Git 和 Nix，启用 flakes，然后执行以下命令。开发环境包含 Rust、ICU 和原生构建工具。其他环境的配置方法以及跨主机部署所需的 ICU 共享库见[开发指南](./development/)。
+
+```sh
+git clone https://github.com/Jel1ySpot/nanojs.git
+cd nanojs
+nix develop path:./nix
+cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"
+```
+
+## 运行心跳脚本
+
+将以下代码保存为 `heartbeat.mjs`。定时器让进程保持运行，每五秒打印一次主机名。
+
+```js
+const host = njs.os.hostname();
+setInterval(() => console.log(host, "alive"), 5000);
+```
+
+```sh
+nanojs heartbeat.mjs
+```
+
+按 **Ctrl+C** 停止运行。接下来可以试试[状态面板](../examples/#status-panel)。
+
+## 选择模块格式
+
+| 入口文件 | 默认格式 |
+| --- | --- |
+| `.js`、`.mjs` | ES 模块 |
+| `.cjs` | CommonJS |
+| `.njc` | 可信字节码，入口格式记录在文件头中 |
+
+`nanojs run heartbeat.mjs` 与 `nanojs heartbeat.mjs` 等效。使用 `nanojs --format cjs app.js` 可以覆盖默认格式。文件名后的参数可通过 `process.argv.slice(2)` 读取。遇到未捕获的异常时，进程会打印堆栈并以非零状态码退出。

@@ -1,0 +1,18 @@
+---
+import { base, url } from './nav';
+import manifest from '../../Cargo.toml?raw';
+const version = manifest.match(/^version = "([^"]+)"/m)?.[1];
+const { lang, headline, accent, primary, secondary, alt } = Astro.props;
+---
+<section class="hero">
+  <div>
+    <a class="version" href={url(lang,'docs/runtime')}><i/>nanojs v{version}</a>
+    <h1>{headline}<br/><span>{accent}</span></h1>
+    <slot/>
+    <div class="actions">
+      <a href={url(lang,'docs')}>{primary} <span>→</span></a>
+      <a href={url(lang,'examples')}>{secondary}</a>
+    </div>
+  </div>
+  <div class="art"><img width="528" height="368" src={base+'nano.svg'} alt={alt}/></div>
+</section>

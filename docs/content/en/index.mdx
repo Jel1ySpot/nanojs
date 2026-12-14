@@ -1,0 +1,27 @@
+---
+title: What will you keep running?
+projects:
+  - title: Local agent
+    path: local-agent
+    description: Watch a task file and pick up changes as they happen.
+  - title: Status panel
+    path: status-panel
+    description: Serve a dashboard from a loopback HTTP server.
+  - title: Command bot
+    path: command-bot
+    description: Respond to commands with a small local webhook.
+---
+
+import Hero from '../../src/Hero.astro';
+import Demo from '../../src/Demo.astro';
+import Projects from '../../src/Projects.astro';
+
+<Hero lang={props.lang} headline="Tiny runtime." accent="Always on." primary="Get started" secondary="View examples" alt="Orange nanojs terminal robot waving">
+
+A lightweight JavaScript runtime for agents, bots, and monitoring services. Built with Rust and QuickJS.
+
+</Hero>
+
+<Demo lang={props.lang} />
+
+<Projects lang={props.lang} title={frontmatter.title} projects={frontmatter.projects} />

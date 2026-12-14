@@ -1,0 +1,93 @@
+name: Pack a nanojs source release
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish a GitHub Release on the calling tag
+      njx-ref:
+        type: string
+        required: true
+        description: Commit of Jel1ySpot/nanojs to build njx from
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: package
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Jel1ySpot/nanojs
+          ref: ${{ inputs.njx-ref }}
+          path: tools
+          persist-credentials: false
+      - name: Build njx and install esbuild
+        working-directory: tools
+        run: |
+          cargo build --locked --release -p njx
+          npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/build-tools" esbuild@0.27.2
+      - name: Package the tagged source
+        working-directory: package
+        run: |
+          set -euo pipefail
+          export ESBUILD="$RUNNER_TEMP/build-tools/node_modules/.bin/esbuild"
+          export NJX_PUBLISHED_AT
+          NJX_PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ../tools/target/release/njx pack
+          jq '.attestation = "provenance.intoto.jsonl"' nano-release.json > signed.json
+          mv signed.json nano-release.json
+          test "$GITHUB_REF" = "refs/tags/$(jq -er .tag nano-release.json)"
+          test "$(jq -er .name nano-release.json)" = "git:github.com/${GITHUB_REPOSITORY}.git"
+          mkdir ../release
+          cp nano-release.json "$(jq -er .archive.file nano-release.json)" ../release/
+      - name: Sign the package and its metadata
+        id: provenance
+        uses: actions/attest@v4
+        with:
+          create-storage-record: false
+          subject-path: |
+            release/*.njp
+            release/nano-release.json
+      - name: Include the offline verification bundle
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" release/provenance.intoto.jsonl
+          for file in release/*.njp release/nano-release.json; do
+            tools/target/release/njx verify "$file" "$BUNDLE" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
+              Jel1ySpot/nanojs/.github/workflows/njx-pack.yml
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nano-release
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: pack
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nano-release
+          path: release
+      - name: Publish signed package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes release/*

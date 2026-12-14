@@ -11,6 +11,8 @@ pub(crate) mod internal;
 pub(crate) mod intl;
 mod jobs;
 pub mod loader;
+mod packages;
+pub use packages::ArchiveBytes;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -213,6 +215,23 @@ impl Engine {
         })
     }
 
+    /// Install a local project index or a self-contained application.
+    /// # Safety
+    /// Every archive must be trusted output of the matching QuickJS compiler.
+    /// Files must remain immutable until the engine is dropped.
+    pub unsafe fn with_packages(
+        self,
+        dir: &std::path::Path,
+        index: &[u8],
+        blobs: Option<std::collections::HashMap<String, ArchiveBytes>>,
+    ) -> Result<Self, String> {
+        let data = packages::Packages::read(dir, index, blobs)?;
+        self.context.as_ref().unwrap().with(|ctx| {
+            ctx.store_userdata(data)
+                .map_err(|_| "cannot install packages")
+        })?;
+        Ok(self)
+    }
     pub fn run(self) -> Result<RunOutcome, EngineError> {
         self.run_entry(None)
     }
@@ -395,6 +414,24 @@ impl Engine {
 fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
     use internal::import;
     let hooks: rquickjs::Object = import(ctx, "core.js")?.get("cjsHooks")?;
+    if ctx.userdata::<packages::Packages>().is_some() {
+        hooks.set(
+            "packageResolve",
+            Function::new(ctx.clone(), |ctx: Ctx, base: String, name: String| {
+                if !matches!(
+                    crate::builtins::resolve(&name),
+                    crate::builtins::Resolution::NotBuiltin
+                ) {
+                    return Ok(None);
+                }
+                packages::resolve(&ctx, &base, &name, true)
+            })?,
+        )?;
+        hooks.set(
+            "packageRead",
+            Function::new(ctx.clone(), packages::cjs_read)?,
+        )?;
+    }
     hooks.set("compile", Function::new(ctx.clone(), commonjs::compile)?)?;
     #[cfg(any(feature = "node", feature = "winter-tc"))]
     {

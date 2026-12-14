@@ -27,8 +27,29 @@ fn run() -> Result<i32, String> {
         .to_string_lossy()
         .into_owned();
     let runtime = std::env::current_exe().map_err(|e| e.to_string())?;
+    if let Some(app) = executable::application(&runtime).map_err(|e| e.to_string())? {
+        let mut argv = vec![runtime.to_string_lossy().into_owned()];
+        argv.extend(args.map(|v| v.to_string_lossy().into_owned()));
+        let engine = Engine::from_source(
+            EngineOptions {
+                program,
+                entry: runtime,
+                format: Format::Esm,
+                args: argv,
+            },
+            "import 'njx-root'".into(),
+        )
+        .map_err(|e| e.to_string())?;
+        // SAFETY: embedded archives belong to the trusted executable.
+        return unsafe {
+            engine.with_packages(std::path::Path::new("."), &app.index, Some(app.blobs))?
+        }
+        .run()
+        .map(|v| v.exit_code)
+        .map_err(|e| e.to_string());
+    }
     if let Some(bytes) = executable::embedded(&runtime).map_err(|e| e.to_string())? {
-        return execute(program, runtime, args, None, Some(&bytes));
+        return execute(program, runtime, args, None, Some(&bytes), None);
     }
     let command = match args.peek().and_then(|a| a.to_str()) {
         Some("compile") => Command::Compile,
@@ -46,6 +67,7 @@ fn parse(
     runtime: PathBuf,
     mut args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<i32, String> {
+    let mut deps = None;
     let mut output = None;
     #[allow(unused_mut)]
     let mut test_mode = false;
@@ -56,6 +78,19 @@ fn parse(
         let argument = arg.to_string_lossy();
         if parsing_options {
             match argument.as_ref() {
+                "--compiler-info" => {
+                    println!(
+                        "{}",
+                        serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"features":enabled_features(),"fingerprint":include_bytes!(concat!(env!("OUT_DIR"), "/engine.id"))})
+                    );
+                    return Ok(0);
+                }
+                "--deps-dir" if command == Command::Run => {
+                    deps = Some(PathBuf::from(
+                        args.next().ok_or("missing dependency directory")?,
+                    ));
+                    continue;
+                }
                 "--" => {
                     parsing_options = false;
                     continue;
@@ -154,7 +189,7 @@ fn parse(
     let read = || std::fs::read(&entry).map_err(|e| format!("{}: {e}", entry.display()));
     if command == Command::Run {
         let bytes = compiled.then(read).transpose()?;
-        return execute(program, entry, args, format, bytes.as_deref());
+        return execute(program, entry, args, format, bytes.as_deref(), deps);
     }
     let bytes = if compiled {
         if command == Command::Compile {
@@ -189,6 +224,7 @@ fn execute(
     args: impl Iterator<Item = std::ffi::OsString>,
     format: Option<Format>,
     bytes: Option<&[u8]>,
+    deps: Option<PathBuf>,
 ) -> Result<i32, String> {
     let compiled = bytes.map(njc::parse).transpose()?;
     let format = match &compiled {
@@ -196,6 +232,15 @@ fn execute(
         None => format.map_or_else(|| infer_format(&entry), Ok)?,
     };
     let args = args.map(|a| a.to_string_lossy().into_owned()).collect();
+    let deps = deps.or_else(|| {
+        entry
+            .canonicalize()
+            .ok()?
+            .parent()?
+            .ancestors()
+            .map(|p| p.join("deps/locked"))
+            .find(|p| p.join("index.njl").is_file())
+    });
     let engine = Engine::new(EngineOptions {
         entry,
         args,
@@ -203,6 +248,13 @@ fn execute(
         program,
     })
     .map_err(|e| e.to_string())?;
+    let engine = if let Some(dir) = deps {
+        let index = std::fs::read(dir.join("index.njl")).map_err(|e| e.to_string())?;
+        // SAFETY: CLI project dependencies have the same trust requirement as the entry.
+        unsafe { engine.with_packages(&dir, &index, None)? }
+    } else {
+        engine
+    };
     match compiled {
         // SAFETY: the CLI requires trusted NJC programs, like native executables.
         // The header checks compatibility, not authenticity.
@@ -239,9 +291,9 @@ fn print_help() {
     println!(
         "nanojs {} - a compact QuickJS runtime\n\
          \n\
-         Usage: nanojs [run] [--format esm|cjs|auto] [--test-update-snapshots] <entry> [args...]\n\
+         Usage: nanojs [run] [--deps-dir <dir>] [--format esm|cjs|auto] [--test-update-snapshots] <entry> [args...]\n\
          nanojs compile [--format esm|cjs|auto] <source> [-o app.njc]\n\
-         nanojs build [--format esm|cjs|auto] <source|app.njc> [-o app]\n\
+         nanojs build [--format esm|cjs|auto] <source|app.njc> [-o app] (legacy)\n\
          \n\
          Formats:\n\
            .mjs, .js     ES module (default for .js)\n\
@@ -258,7 +310,7 @@ fn print_help() {
                           Update node:test snapshot files\n\
          \n\
          Features: {}\n\
-         No npm resolution and no Node subprocess fallback are provided.",
+         Use njx sync for locked packages. Trust the entry and its dependency archives.",
         env!("CARGO_PKG_VERSION"),
         enabled_features().join(", ")
     );

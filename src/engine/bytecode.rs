@@ -4,7 +4,7 @@ use rquickjs::{qjs, Context, Ctx, Exception, Function, Promise, Runtime, Value};
 use std::ffi::{c_char, CString};
 
 extern "C" {
-    fn njs_read_entry(
+    pub(super) fn njs_read_entry(
         ctx: *mut qjs::JSContext,
         buf: *const u8,
         len: qjs::size_t,

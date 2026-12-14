@@ -1,0 +1,323 @@
+//! Only trusted toolchain code runs at install time. The native npm binaries
+//! are pinned by this build of njx and never use npm lifecycle scripts.
+use super::*;
+use semver::Version;
+use std::sync::OnceLock;
+pub const ESBUILD: &str = "0.27.2";
+pub const TSGO: &str = "7.0.0-dev.20260707.2";
+
+fn base() -> Result<PathBuf> {
+    let p = cache_dir()?.join("toolchains");
+    fs::create_dir_all(&p)?;
+    Ok(p)
+}
+fn local(name: &str) -> Option<PathBuf> {
+    if let Some(p) = env::var_os(name.to_uppercase()) {
+        return Some(p.into());
+    }
+    if name == "nanojs" {
+        let p = env::current_exe().ok()?.with_file_name(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|p| p.join(name))
+        .find(|p| p.is_file())
+}
+fn executable(path: &Path) -> Result<()> {
+    ensure!(path.is_file(), "missing tool {}", path.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?
+    }
+    Ok(())
+}
+fn install(dir: &Path, create: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    if !dir.exists() {
+        let tmp = tempfile::tempdir_in(dir.parent().unwrap())?;
+        create(tmp.path())?;
+        // Publish a complete tree. Another process may have populated it first.
+        if let Err(e) = fs::rename(tmp.path(), dir) {
+            if !dir.is_dir() {
+                return Err(e.into());
+            }
+        }
+    }
+    Ok(())
+}
+fn platform() -> Result<String> {
+    let os = match env::consts::OS {
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => bail!("unsupported managed tool platform"),
+    };
+    let cpu = match env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => bail!("unsupported managed tool CPU"),
+    };
+    Ok(format!("{os}-{cpu}"))
+}
+fn npm(name: &str) -> Result<PathBuf> {
+    let target = platform()?;
+    let (pkg, version, path) = match name {
+        "esbuild" => (format!("@esbuild/{target}"), ESBUILD, "bin/esbuild"),
+        "tsgo" => (
+            format!("@typescript/native-preview-{target}"),
+            TSGO,
+            "lib/tsgo",
+        ),
+        _ => bail!("unknown tool {name}"),
+    };
+    let pins: Map = serde_json::from_str(include_str!("../toolchains.json"))?;
+    let sri = pins
+        .get(&format!("{name}-{target}"))
+        .context("no integrity pin for tool")?;
+    let dest = base()?.join(format!("{name}-{version}-{target}"));
+    install(&dest, |tmp| {
+        let file = format!("{}-{version}.tgz", pkg.split_once('/').unwrap().1);
+        let rel = format!("{pkg}/-/{file}");
+        let bytes = registry::get(
+            &format!("npm/{rel}"),
+            &format!("https://registry.npmjs.org/{rel}"),
+        )?;
+        ensure!(
+            &format!("sha512-{}", STANDARD.encode(sha2::Sha512::digest(&bytes))) == sri,
+            "{name} archive integrity mismatch"
+        );
+        registry::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
+        executable(&tmp.join(path))?;
+        atomic(
+            &tmp.join(".sha256"),
+            hash(fs::read(tmp.join(path))?).as_bytes(),
+        )?;
+        Ok(())
+    })?;
+    let bin = dest.join(path);
+    ensure!(
+        hash(fs::read(&bin)?) == fs::read_to_string(dest.join(".sha256"))?,
+        "corrupt cached {name}"
+    );
+    Ok(bin)
+}
+pub fn tool(name: &str) -> Result<PathBuf> {
+    static JS: OnceLock<PathBuf> = OnceLock::new();
+    if name == "esbuild" {
+        if let Some(p) = JS.get() {
+            return Ok(p.clone());
+        }
+        let path = if let Some(p) = local("esbuild").filter(|p| {
+            env::var_os("ESBUILD").is_some()
+                || output(Command::new(p).arg("--version"))
+                    .is_ok_and(|v| v.trim_ascii() == ESBUILD.as_bytes())
+        }) {
+            p
+        } else {
+            npm("esbuild")?
+        };
+        let _ = JS.set(path.clone());
+        return Ok(path);
+    }
+    if name == "tsc" {
+        if let Some(path) = env::var_os("TSC") {
+            return Ok(path.into());
+        }
+        return npm("tsgo");
+    }
+    bail!("unknown tool {name}")
+}
+
+fn parse_tag(tag: &str) -> Result<(Version, &str)> {
+    let (v, sha) = tag
+        .strip_prefix("alpha-")
+        .and_then(|s| s.rsplit_once('-'))
+        .context("expected alpha-VERSION-SHA")?;
+    ensure!(
+        (7..=40).contains(&sha.len()) && sha.bytes().all(|c| c.is_ascii_hexdigit()),
+        "invalid runtime tag"
+    );
+    Ok((Version::parse(v)?, sha))
+}
+fn select(range: &str) -> Result<String> {
+    let suffix = format!("-linux-{}", env::consts::ARCH);
+    let mut existing = vec![];
+    for entry in fs::read_dir(base()?)? {
+        let entry = entry?;
+        let filename = entry.file_name();
+        if let Some(tag) = filename
+            .to_str()
+            .and_then(|s| s.strip_prefix("nanojs-"))
+            .and_then(|s| s.strip_suffix(&suffix))
+        {
+            if let Ok((version, _)) = parse_tag(tag) {
+                if registry::matches(range, &version)? {
+                    existing.push((version, tag.to_owned()))
+                }
+            }
+        }
+    }
+    if let Some((_, tag)) = existing.into_iter().max() {
+        return Ok(tag);
+    }
+
+    let data = registry::get(
+        "toolchains/nanojs/releases.json",
+        &format!(
+            "https://api.github.com/repos/{}/releases?per_page=100",
+            provenance::REPO
+        ),
+    )?;
+    let list: Vec<V> = serde_json::from_slice(&data)?;
+    for release in list {
+        let Some(tag) = release["tag_name"].as_str() else {
+            continue;
+        };
+        if release["draft"] == true
+            || !release["assets"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v["name"] == "provenance.intoto.jsonl"))
+        {
+            continue;
+        }
+        if let Ok((v, _)) = parse_tag(tag) {
+            if registry::matches(range, &v)? {
+                return Ok(tag.into());
+            }
+        }
+    }
+    bail!("no signed nanojs release matches {range}")
+}
+fn runtime(tag: &str) -> Result<PathBuf> {
+    let (version, prefix) = parse_tag(tag)?;
+    ensure!(
+        env::consts::OS == "linux" && cfg!(target_env = "gnu"),
+        "managed nanojs requires Linux GNU release assets"
+    );
+    let target = format!("linux-{}", env::consts::ARCH);
+    let dest = base()?.join(format!("nanojs-{tag}-{target}"));
+    install(&dest, |tmp| {
+        let get = |file: &str| {
+            registry::get(
+                &format!("toolchains/nanojs/{tag}/{file}"),
+                &format!(
+                    "https://github.com/{}/releases/download/{tag}/{file}",
+                    provenance::REPO
+                ),
+            )
+        };
+        let commit = String::from_utf8(get("SOURCE_COMMIT")?)?;
+        let commit = commit.trim();
+        ensure!(
+            commit.starts_with(prefix),
+            "runtime source commit differs from tag"
+        );
+        let policy = provenance::Policy {
+            repo: provenance::REPO,
+            commit,
+            workflow: provenance::RELEASE,
+            reference: None,
+        };
+        let bundle = tmp.join("provenance.intoto.jsonl");
+        atomic(&bundle, &get("provenance.intoto.jsonl")?)?;
+        let name = format!("nanojs-{tag}-{target}.tar.gz");
+        let bytes = get(&name)?;
+        let archive = tmp.join(&name);
+        atomic(&archive, &bytes)?;
+        policy.verify(&cache_dir()?, &archive, &bundle)?;
+        registry::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
+        fs::remove_file(archive)?;
+        let bin = tmp.join("nanojs");
+        executable(&bin)?;
+        executable(&tmp.join("njx"))?;
+        ensure!(
+            compiler_version(&bin)? == version,
+            "downloaded runtime version mismatch"
+        );
+        atomic(&tmp.join(".commit"), commit.as_bytes())?;
+        let digest = hex(&archive::digest(&archive::files(tmp)?));
+        atomic(&tmp.join(".sha256"), digest.as_bytes())?;
+        Ok(())
+    })?;
+    let bin = dest.join("nanojs");
+    let mut files = archive::files(&dest)?;
+    let expected = files
+        .remove(".sha256")
+        .context("missing runtime integrity record")?;
+    ensure!(
+        hex(&archive::digest(&files)).as_bytes() == expected,
+        "corrupt cached nanojs"
+    );
+    Ok(bin)
+}
+fn compiler_version(p: &Path) -> Result<Version> {
+    let v: V = serde_json::from_slice(&output(Command::new(p).arg("--compiler-info"))?)?;
+    Ok(Version::parse(
+        v["version"].as_str().context("invalid runtime version")?,
+    )?)
+}
+pub fn compiler(root: &V, previous: &V, frozen: bool) -> Result<(PathBuf, Option<String>)> {
+    let range = root["runtime"]["nanojs"].as_str().unwrap_or("*");
+    let pinned = previous["toolchain"]["nanojs"]
+        .as_str()
+        .map(Version::parse)
+        .transpose()?;
+    let range = match pinned {
+        Some(v) if registry::matches(range, &v)? => v.to_string(),
+        Some(_) if frozen => bail!("locked runtime violates manifest"),
+        _ => range.to_owned(),
+    };
+    let tag = root["toolchain"]["release"].as_str().or_else(|| {
+        previous["toolchain"]["release"].as_str().filter(|t| {
+            parse_tag(t).is_ok_and(|(v, _)| registry::matches(&range, &v).unwrap_or(false))
+        })
+    });
+    if let Some(tag) = tag {
+        ensure!(
+            !frozen || previous["toolchain"]["release"] == tag,
+            "release differs from lock"
+        );
+        ensure!(
+            registry::matches(&range, &parse_tag(tag)?.0)?,
+            "toolchain release violates nanojs version"
+        );
+        return Ok((runtime(tag)?, Some(tag.into())));
+    }
+    if let Some(p) = local("nanojs") {
+        if compiler_version(&p).is_ok_and(|v| registry::matches(&range, &v).unwrap_or(false)) {
+            return Ok((p, None));
+        }
+        ensure!(
+            env::var_os("NANOJS").is_none(),
+            "NANOJS incompatible with {range}"
+        );
+    }
+    let tag = select(&range)?;
+    Ok((runtime(&tag)?, Some(tag)))
+}
+pub fn cli(args: &[String]) -> Result<()> {
+    match args {
+        [cmd] if cmd == "list" => {
+            for p in fs::read_dir(base()?)? {
+                println!("{}", p?.path().display())
+            }
+        }
+        [cmd, names @ ..] if cmd == "install" && !names.is_empty() => {
+            for item in names {
+                let path = match item.as_str() {
+                    "tsgo" | "tsc" => npm("tsgo")?,
+                    "esbuild" => npm("esbuild")?,
+                    "nanojs" => runtime(&select("*")?)?,
+                    _ => runtime(
+                        item.strip_prefix("nanojs@")
+                            .context("expected nanojs@alpha-VERSION-SHA, esbuild or tsgo")?,
+                    )?,
+                };
+                println!("{}", path.display())
+            }
+        }
+        _ => bail!("usage: njx toolchain list | install nanojs[@TAG] esbuild tsgo"),
+    }
+    Ok(())
+}

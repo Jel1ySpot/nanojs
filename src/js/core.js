@@ -674,6 +674,8 @@ function cjsResolveDefault(specifier, fromDirectory) {
 }
 
 function cjsResolve(specifier, fromDirectory, parentFilename) {
+    const archived = cjsHooks.packageResolve?.(parentFilename ?? "", specifier);
+    if (archived) return archived;
     // `node:module.registerHooks()` installs synchronous resolve hooks for the
     // CommonJS loader. The hook bridge falls back to `cjsResolveDefault`, so a
     // passing hook never re-enters this wrapper.
@@ -691,6 +693,8 @@ function cjsBuiltin(specifier) {
 }
 
 function cjsRead(filename) {
+    const archived = cjsHooks.packageRead?.(filename);
+    if (archived != null) return archived;
     const fs = globalThis.njs && globalThis.njs.fs;
     if (!fs || typeof fs.readTextFileSync !== "function") {
         throw cjsError(

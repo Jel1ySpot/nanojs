@@ -85,7 +85,9 @@ With the `node` feature enabled, you can also evaluate CommonJS inline (`nanojs 
 
 ### Bundling dependencies
 
-nanojs loads local files and built-in modules directly. To use npm packages, bundle them on your build machine with esbuild:
+The workspace also builds [njx (nanojs box)](docs/njx.md), an experimental package manager and application builder with workspace support, managed tools and [Sigstore verification](docs/njx.md#slsa-provenance). Run `njx sync` to compile locked dependencies locally, then run `nanojs app.mjs` or create a standalone executable with `njx build app.mjs -o app`. Treat the project, its `deps/locked` directory and compiler cache as trusted executable code.
+
+For a single JavaScript bundle, run esbuild on your build machine:
 
 ```sh
 esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm --outfile=service.mjs

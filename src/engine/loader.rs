@@ -63,6 +63,9 @@ impl Resolver for NanoResolver {
         if name == "nanojs:runtime-info" {
             return Ok(name.to_string());
         }
+        if let Some(path) = super::packages::resolve(ctx, base, name, false)? {
+            return Ok(path);
+        }
         if name.starts_with("file://") {
             return Err(Error::new_resolving_message(
                 base,
@@ -144,6 +147,9 @@ impl Loader for NanoLoader {
             );
         }
 
+        if let Some(module) = super::packages::load(ctx, name)? {
+            return Ok(module);
+        }
         let path = Path::new(name);
         let bytes = std::fs::read(path).map_err(|error| {
             Error::new_loading_message(name, format!("{}: {error}", path.display()))
@@ -246,7 +252,7 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn normalize_lexical(path: &Path) -> PathBuf {
+pub(super) fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -262,7 +268,7 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-fn js_string(value: &str) -> String {
+pub(super) fn js_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for ch in value.chars() {

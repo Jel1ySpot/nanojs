@@ -110,7 +110,8 @@ jobs:
           mkdir -p "${stage}/lib" dist
 
           cp target/release/nanojs "${stage}/nanojs"
-          chmod 0755 "${stage}/nanojs"
+          cp target/release/njx "${stage}/njx"
+          chmod 0755 "${stage}/nanojs" "${stage}/njx"
           cp LICENSE README.md "${stage}/"
 
           while read -r soname realpath; do
@@ -155,6 +156,13 @@ jobs:
 
           bin="${smoke}/${archive}/nanojs"
           "${bin}" --version
+          "${smoke}/${archive}/njx" --help
+          (
+            cd "${smoke}"
+            "./${archive}/njx" init
+            "./${archive}/njx" sync
+            "./${archive}/njx" sync --frozen
+          )
           "${bin}" -e '
             const assert = require("node:assert");
             const { DatabaseSync } = require("node:sqlite");
@@ -176,6 +184,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -186,6 +196,29 @@ jobs:
           pattern: nanojs-*
           path: dist
           merge-multiple: true
+      - name: Write release checksums
+        working-directory: dist
+        run: sha256sum nanojs-*.tar.gz > SHA256SUMS.txt
+      - name: Sign release archives and checksums
+        id: provenance
+        uses: actions/attest@v4
+        with:
+          create-storage-record: false
+          subject-path: |
+            dist/nanojs-*.tar.gz
+            dist/SHA256SUMS.txt
+      - name: Check provenance before publishing
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          gh attestation trusted-root > "$RUNNER_TEMP/trusted-root.jsonl"
+          for file in dist/nanojs-*.tar.gz dist/SHA256SUMS.txt; do
+            gh attestation verify "$file" --bundle "$BUNDLE" \
+              --custom-trusted-root "$RUNNER_TEMP/trusted-root.jsonl" \
+              --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
       - name: Publish alpha release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -193,16 +226,18 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           COMMIT: ${{ needs.prepare.outputs.commit }}
           DRAFT: ${{ inputs.draft }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum nanojs-*.tar.gz > SHA256SUMS.txt
+          cp "$BUNDLE" provenance.intoto.jsonl
+          printf '%s\n' "$COMMIT" > SOURCE_COMMIT
           cat SHA256SUMS.txt
 
           notes=$(cat <<EOF
           Alpha pre-release built from \`${COMMIT}\` (Cargo package version \`${VERSION}\`).
 
-          Each archive bundles the \`nanojs\` executable alongside matching ICU shared libraries under \`lib/\`. Verify downloads with \`SHA256SUMS.txt\`.
+          Each archive bundles the \`nanojs\` and \`njx\` executables alongside matching ICU shared libraries under \`lib/\`. Verify downloads with \`SHA256SUMS.txt\`.
           EOF
           )
 
@@ -218,4 +253,4 @@ jobs:
             args+=(--draft)
           fi
 
-          gh "${args[@]}" nanojs-*.tar.gz SHA256SUMS.txt
+          gh "${args[@]}" nanojs-*.tar.gz SHA256SUMS.txt provenance.intoto.jsonl SOURCE_COMMIT

@@ -1,46 +1,61 @@
-use std::ffi::OsString;
-use std::path::PathBuf;
+mod executable;
+mod njc;
 
 use nanojs::{Engine, EngineOptions, Format};
+use std::path::PathBuf;
 
 fn main() {
-    let code = match run() {
-        Ok(code) => code,
-        Err(message) => {
-            eprintln!("nanojs: {message}");
-            1
-        }
-    };
+    let code = run().unwrap_or_else(|message| {
+        eprintln!("nanojs: {message}");
+        1
+    });
     std::process::exit(code);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Command {
+    Run,
+    Compile,
+    Build,
+}
+
 fn run() -> Result<i32, String> {
-    let mut raw = std::env::args_os();
-    let program = raw
+    let mut args = std::env::args_os().peekable();
+    let program = args
         .next()
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "nanojs".to_string());
-    let args: Vec<OsString> = raw.collect();
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let runtime = std::env::current_exe().map_err(|e| e.to_string())?;
+    if let Some(bytes) = executable::embedded(&runtime).map_err(|e| e.to_string())? {
+        return execute(program, runtime, args, None, Some(&bytes));
+    }
+    let command = match args.peek().and_then(|a| a.to_str()) {
+        Some("compile") => Command::Compile,
+        Some("build") => Command::Build,
+        Some("run") => Command::Run,
+        _ => return parse(Command::Run, program, runtime, args),
+    };
+    args.next();
+    parse(command, program, runtime, args)
+}
 
-    let mut format: Option<Format> = None;
-    let mut entry: Option<PathBuf> = None;
-    let mut script_args: Vec<String> = Vec::new();
+fn parse(
+    command: Command,
+    program: String,
+    runtime: PathBuf,
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<i32, String> {
+    let mut output = None;
+    let mut format = None;
+    let mut entry = None;
     let mut parsing_options = true;
-    let mut update_snapshots = false;
-    let mut index = 0;
-
-    while index < args.len() {
-        let argument = args[index].to_string_lossy().into_owned();
-        if entry.is_some() {
-            script_args.push(argument);
-            index += 1;
-            continue;
-        }
+    while let Some(arg) = args.next() {
+        let argument = arg.to_string_lossy();
         if parsing_options {
-            match argument.as_str() {
+            match argument.as_ref() {
                 "--" => {
                     parsing_options = false;
-                    index += 1;
                     continue;
                 }
                 "-h" | "--help" => {
@@ -51,56 +66,109 @@ fn run() -> Result<i32, String> {
                     println!("nanojs {}", env!("CARGO_PKG_VERSION"));
                     return Ok(0);
                 }
-                "--test-update-snapshots" => {
-                    update_snapshots = true;
-                    index += 1;
+                "-o" | "--output" if command != Command::Run => {
+                    if output.is_some() {
+                        return Err("duplicate output path".into());
+                    }
+                    output = Some(PathBuf::from(args.next().ok_or("missing output path")?));
+                    continue;
+                }
+                "--test-update-snapshots" if command == Command::Run => {
+                    std::env::set_var("NANOJS_TEST_UPDATE_SNAPSHOTS", "1");
+                    continue;
+                }
+                "--format" => {
+                    format = parse_format(
+                        &args
+                            .next()
+                            .ok_or("--format requires esm, cjs, or auto")?
+                            .to_string_lossy(),
+                    )?;
                     continue;
                 }
                 _ => {}
             }
             if let Some(value) = argument.strip_prefix("--format=") {
                 format = parse_format(value)?;
-                index += 1;
-                continue;
-            }
-            if argument == "--format" {
-                let value = args
-                    .get(index + 1)
-                    .ok_or_else(|| "--format requires esm, cjs, or auto".to_string())?;
-                format = parse_format(&value.to_string_lossy())?;
-                index += 2;
                 continue;
             }
             if argument.starts_with('-') && argument != "-" {
                 return Err(format!("unknown option '{argument}' (try --help)"));
             }
         }
-        entry = Some(PathBuf::from(&args[index]));
-        index += 1;
+        if entry.is_some() {
+            return Err("expected a single entry file".into());
+        }
+        entry = Some(PathBuf::from(arg));
+        if command == Command::Run {
+            break;
+        }
     }
-
-    let entry = entry.ok_or_else(|| "missing entry file (try --help)".to_string())?;
-    if update_snapshots {
-        // node:test reads this through process.env to update snapshot files
-        // instead of failing on missing entries.
-        std::env::set_var("NANOJS_TEST_UPDATE_SNAPSHOTS", "1");
+    let entry = entry.ok_or("missing entry file (try --help)")?;
+    let compiled = entry.extension().is_some_and(|ext| ext == "njc");
+    if compiled && format.is_some() {
+        return Err("NJC format is stored in its header".into());
     }
-    let format = match format {
-        Some(format) => format,
-        None => infer_format(&entry)?,
+    let read = || std::fs::read(&entry).map_err(|e| format!("{}: {e}", entry.display()));
+    if command == Command::Run {
+        let bytes = compiled.then(read).transpose()?;
+        return execute(program, entry, args, format, bytes.as_deref());
+    }
+    let bytes = if compiled {
+        if command == Command::Compile {
+            return Err("compile expects JavaScript source".into());
+        }
+        let bytes = read()?;
+        njc::parse(&bytes)?;
+        bytes
+    } else {
+        let format = format.map_or_else(|| infer_format(&entry), Ok)?;
+        let source = String::from_utf8(read()?).map_err(|e| e.to_string())?;
+        let payload =
+            nanojs::engine::bytecode::compile(&source, format).map_err(|e| e.to_string())?;
+        njc::encode(format, &payload)
     };
+    let build = command == Command::Build;
+    let output = output.unwrap_or_else(|| {
+        entry.with_extension(if build {
+            std::env::consts::EXE_EXTENSION
+        } else {
+            "njc"
+        })
+    });
+    executable::write(&output, build.then_some(runtime.as_path()), &bytes)
+        .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
+    Ok(0)
+}
 
+fn execute(
+    program: String,
+    entry: PathBuf,
+    args: impl Iterator<Item = std::ffi::OsString>,
+    format: Option<Format>,
+    bytes: Option<&[u8]>,
+) -> Result<i32, String> {
+    let compiled = bytes.map(njc::parse).transpose()?;
+    let format = match &compiled {
+        Some(record) => record.format,
+        None => format.map_or_else(|| infer_format(&entry), Ok)?,
+    };
+    let args = args.map(|a| a.to_string_lossy().into_owned()).collect();
     let engine = Engine::new(EngineOptions {
         entry,
-        args: script_args,
+        args,
         format,
         program,
     })
-    .map_err(|error| error.to_string())?;
-    engine
-        .run()
-        .map(|outcome| outcome.exit_code)
-        .map_err(|error| error.message().to_string())
+    .map_err(|e| e.to_string())?;
+    match compiled {
+        // SAFETY: the CLI requires trusted NJC programs, like native executables.
+        // The header checks compatibility, not authenticity.
+        Some(record) => unsafe { engine.run_compiled(record.payload) },
+        None => engine.run(),
+    }
+    .map(|outcome| outcome.exit_code)
+    .map_err(|e| e.to_string())
 }
 
 fn parse_format(value: &str) -> Result<Option<Format>, String> {
@@ -129,12 +197,15 @@ fn print_help() {
     println!(
         "nanojs {} - a compact QuickJS runtime\n\
          \n\
-         Usage: nanojs [--format esm|cjs|auto] [--test-update-snapshots] <entry> [args...]\n\
+         Usage: nanojs [run] [--format esm|cjs|auto] [--test-update-snapshots] <entry> [args...]\n\
+         nanojs compile [--format esm|cjs|auto] <source> [-o app.njc]\n\
+         nanojs build [--format esm|cjs|auto] <source|app.njc> [-o app]\n\
          \n\
          Formats:\n\
            .mjs, .js     ES module (default for .js)\n\
            .cjs          CommonJS bundle\n\
-           --format      Override entry format\n\
+           .njc          Trusted QuickJS bytecode (signatures unverified)\n\
+           --format      Override source format\n\
          \n\
          Options:\n\
            -h, --help     Print this help\n\

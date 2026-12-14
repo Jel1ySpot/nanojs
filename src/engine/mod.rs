@@ -1,5 +1,6 @@
 //! Engine construction, bootstrap, and entry execution.
 
+pub mod bytecode;
 #[cfg(feature = "async-io")]
 #[path = "loop.rs"]
 pub(crate) mod event_loop;
@@ -192,7 +193,20 @@ impl Engine {
         })
     }
 
-    pub fn run(mut self) -> Result<RunOutcome, EngineError> {
+    pub fn run(self) -> Result<RunOutcome, EngineError> {
+        self.run_entry(None)
+    }
+
+    /// Execute a precompiled entry using the configured path and format.
+    ///
+    /// # Safety
+    /// Supply trusted bytes produced by bytecode::compile with this engine.
+    /// A checksum or a version match alone cannot establish trust.
+    pub unsafe fn run_compiled(self, bytes: &[u8]) -> Result<RunOutcome, EngineError> {
+        self.run_entry(Some(bytes))
+    }
+
+    fn run_entry(mut self, bytes: Option<&[u8]>) -> Result<RunOutcome, EngineError> {
         let shared = self
             .shared
             .clone()
@@ -202,7 +216,7 @@ impl Engine {
             .take()
             .ok_or_else(|| EngineError::new("engine has no context"))?;
 
-        let result = context.with(|ctx| self.run_in_context(&ctx, &shared));
+        let result = context.with(|ctx| self.run_in_context(&ctx, &shared, bytes));
 
         shared.next_ticks.borrow_mut().clear();
         shared.unhandled.borrow_mut().clear();
@@ -224,7 +238,12 @@ impl Engine {
         result.map(|exit_code| RunOutcome { exit_code })
     }
 
-    fn run_in_context(&self, ctx: &Ctx, shared: &Rc<Shared>) -> Result<i32, EngineError> {
+    fn run_in_context(
+        &self,
+        ctx: &Ctx,
+        shared: &Rc<Shared>,
+        bytes: Option<&[u8]>,
+    ) -> Result<i32, EngineError> {
         let globals = ctx.globals();
         globals
             .set("__njs_argv", shared.argv.clone())
@@ -241,6 +260,13 @@ impl Engine {
 
         bootstrap(ctx).map_err(|error| caught(ctx, error))?;
 
+        if let Some(bytes) = bytes {
+            // SAFETY: only run_compiled supplies bytecode.
+            let evaluated = unsafe {
+                bytecode::evaluate(ctx, &shared.entry_display, self.options.format, bytes)
+            };
+            return self.finish_entry(ctx, shared, evaluated);
+        }
         match self.options.format {
             Format::Esm => self.run_esm(ctx, shared),
             Format::Cjs => self.run_cjs(ctx, shared),
@@ -268,6 +294,15 @@ impl Engine {
         #[cfg(not(feature = "node"))]
         let evaluated = rquickjs::Module::evaluate(ctx.clone(), name.clone(), source.to_string());
 
+        self.finish_entry(ctx, shared, evaluated)
+    }
+
+    fn finish_entry(
+        &self,
+        ctx: &Ctx,
+        shared: &Rc<Shared>,
+        evaluated: rquickjs::Result<Promise>,
+    ) -> Result<i32, EngineError> {
         let promise = match evaluated {
             Ok(promise) => promise,
             Err(error) => {
@@ -280,7 +315,9 @@ impl Engine {
 
         // ESM evaluation is already part of a microtask checkpoint. Finish
         // that queue before the first nextTick drain. CJS starts synchronously.
-        jobs::drain_microtasks(ctx, shared)?;
+        if self.options.format == Format::Esm {
+            jobs::drain_microtasks(ctx, shared)?;
+        }
         self.drive_entry(ctx, shared, &promise)
     }
 

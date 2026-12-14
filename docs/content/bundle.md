@@ -16,6 +16,34 @@ nanojs service.mjs
 
 For CommonJS, use `--format=cjs --outfile=service.cjs`. For a self-contained script, use `--format=iife --outfile=service.js`. Check for dynamic package imports, native addons and unsupported Node APIs before shipping.
 
+## Compile or package an entry
+
+`compile` writes an unsigned QuickJS bytecode file. `build` packages either
+source or an existing NJC file with the running nanojs executable. Both
+commands compile only the entry and leave execution to the deployed program.
+
+```sh
+nanojs compile service.mjs                 # writes service.njc
+nanojs run service.njc --port 8000          # shorthand: nanojs service.njc --port 8000
+nanojs build service.njc -o service
+./service --port 8000
+```
+
+For a one-step build, use `nanojs build service.mjs -o service`. The default
+executable name is the entry stem with the platform executable suffix.
+Both commands create new files. Choose a fresh output path with `-o` or
+`--output` for another build. Use `--format cjs` for CommonJS source in a
+`.js` file. NJC stores the format selected during compilation.
+
+Use esbuild first for a single-file app. Relative imports and requires resolve
+from the deployed NJC or executable path. The executable uses the build host's
+runtime target and still requires its shared libraries. Arguments after the
+entry, including CLI options such as `--help`, reach the app unchanged.
+
+Run only bytecode from a trusted producer. QuickJS assumes valid bytecode.
+The version and digest checks detect incompatible builds and accidental
+corruption. Signature records are parsed without authenticating a signer.
+
 ## Keep it running
 
 Copy the release executable and the bundle to a compatible host with the required shared libraries. Start the process in the foreground under a service manager. For example, place this unit in the user systemd directory as `monitor.service` and adjust the paths.

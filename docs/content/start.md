@@ -35,5 +35,6 @@ Press **Ctrl+C** to stop it. Try a [status panel](../examples/#status-panel) nex
 | --- | --- |
 | `.js`, `.mjs` | ES module |
 | `.cjs` | CommonJS |
+| `.njc` | Trusted bytecode with its entry format in the header |
 
-Use `nanojs --format cjs app.js` to override the default. Arguments following the filename appear in `process.argv.slice(2)`. Uncaught exceptions print a stack trace and exit with a nonzero status.
+`nanojs run heartbeat.mjs` and `nanojs heartbeat.mjs` are equivalent. Use `nanojs --format cjs app.js` to override the default. Arguments following the filename appear in `process.argv.slice(2)`. Uncaught exceptions print a stack trace and exit with a nonzero status.

@@ -11,7 +11,11 @@ script accepts `ESBUILD` (binary name/path) and `NANOJS` (binary path):
 ESBUILD=esbuild NANOJS=./target/debug/nanojs bash tests/esbuild_acceptance.sh
 ```
 
-Equivalent commands used by the script:
+For each fixture, the script compares the source bundle's output with
+`nanojs run` on its compiled `.njc` and with the executable produced by
+`nanojs build` from that file.
+
+The script uses these esbuild commands with a temporary output directory.
 
 ```sh
 esbuild fixtures/esbuild/esm/entry.mjs --bundle --platform=node \

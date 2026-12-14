@@ -44,4 +44,27 @@ test "$IIFE_OUT" = "iife 2 example.com" || {
   exit 1
 }
 
+check_compiled_entry() {
+  local source="$1" expected="$2"
+  shift 2
+  local stem="${source%.*}"
+  "$NANOJS" compile "$source"
+  "$NANOJS" build "$stem.njc" -o "$stem"
+  local actual
+  actual="$("$NANOJS" run "$stem.njc" "$@")"
+  test "$actual" = "$expected" || {
+    echo "unexpected $stem.njc output: $actual" >&2
+    exit 1
+  }
+  actual="$("$stem" "$@")"
+  test "$actual" = "$expected" || {
+    echo "unexpected $stem executable output: $actual" >&2
+    exit 1
+  }
+}
+
+check_compiled_entry "$WORK/esm.mjs" "$ESM_OUT" "$WORK/esm.txt"
+check_compiled_entry "$WORK/cjs.cjs" "$CJS_OUT" "$WORK/cjs.txt"
+check_compiled_entry "$WORK/iife.js" "$IIFE_OUT"
+
 echo "esbuild acceptance ok"

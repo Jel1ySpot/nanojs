@@ -15,9 +15,9 @@ NANOJS_BYTECODE=1 cargo test       # exercise the bytecode path in debug builds
 NANOJS_BYTECODE=0 cargo build --release  # keep source in an optimized build
 ```
 
-Precompilation covers only the private module index. User files still go
-through the normal source loader. Bytecode is engine-specific and trusted
-only as part of this build. Source text is stripped from compiled functions,
+Cargo precompiles the private module index. JavaScript source entries use
+the source loader. The CLI also accepts trusted NJC entries compiled with
+a matching engine. Source text is stripped from compiled functions,
 so `Function.prototype.toString()` can show `[native code]` for those functions.
 Debug line information and virtual filenames remain available.
 
@@ -30,6 +30,38 @@ a `node:`-only id. List additional private helper files in
 Keep internal modules synchronous so CommonJS can load them without draining
 the microtask queue. Startup side effects such as installing globals or
 patching the shared filesystem object belong in the bootstrap sequence.
+
+## NJC v1
+
+`nanojs compile` writes a 64-byte header followed by one QuickJS bytecode
+payload. All integers are little-endian.
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 8 | Magic `NJSQBC\0\0` |
+| 8 | 2 | Container version 1 |
+| 10 | 2 | Entry format, 0 for ESM or 1 for CommonJS |
+| 12 | 4 | Header size 64 |
+| 16 | 8 | Bytecode length |
+| 24 | 8 | First eight bytes of the engine fingerprint (SHA-256) |
+| 32 | 32 | SHA-256 of the bytecode |
+
+The fingerprint covers the build target, endianness, pointer width, heap
+visitor setting, vendored QuickJS build script and engine sources. Recompile
+after a fingerprint mismatch. During loading, the entry name and function
+filenames are rebound to the canonical deployment path before import resolution.
+
+An optional signature block of up to 64 KiB follows the payload. Each record
+has an algorithm ID (u16), flags (u16), signature byte length (u32), a 32-byte
+key ID and the signature bytes. The block ends immediately before a 16-byte
+footer containing `NJSSIG\0\0`, version 1 (u16), record count (u16) and block
+length excluding the footer (u32). The parser checks record boundaries and
+preserves opaque algorithm IDs. Authenticity remains the deployer's
+responsibility. Only load trusted artifacts.
+
+`nanojs build` appends the complete NJC, including any signature records, to
+a copy of the runtime. A separate trailer holds the NJC length (u64) followed
+by `NJSAPP\0\0`. A packaged runtime forwards all arguments to its entry.
 
 ## Architecture
 

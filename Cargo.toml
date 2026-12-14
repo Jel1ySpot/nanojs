@@ -69,11 +69,13 @@ node = [
 ]
 
 [build-dependencies]
+sha2 = "0.10.9"
 rquickjs = { version = "=0.14.0", features = ["loader"] }
 cc = "1.11.2"
 pkg-config = "0.3.34"
 
 [dependencies]
+sha2 = "0.10.9"
 rquickjs = { version = "0.14.0", features = ["loader", "macro", "array-buffer"] }
 rquickjs-sys = "0.14.0"
 

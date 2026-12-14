@@ -88,7 +88,8 @@ or [reproduce the measurements](docs/bench/rss.py) on your own machine.
 ## Deploy a service
 
 nanojs treats `.js` and `.mjs` as ES modules and `.cjs` as CommonJS.
-Use `nanojs --format cjs app.js` to override the default.
+Use `nanojs --format cjs app.js` to override the default. Both
+`nanojs run service.mjs` and `nanojs service.mjs` run the same entry.
 
 For an app with npm dependencies, run esbuild on your **build machine**.
 nanojs loads local files and built-ins, so package dependencies need to be
@@ -98,6 +99,20 @@ included in the bundle.
 esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm --outfile=service.mjs
 nanojs service.mjs
 ```
+
+You can precompile the entry to QuickJS bytecode or package it with the
+current runtime as an executable. Choose one of the following ways to run it.
+
+```sh
+nanojs compile service.mjs -o service.njc
+nanojs run service.njc                  # also: nanojs service.njc
+nanojs build service.njc -o service     # also accepts service.mjs directly
+./service
+```
+
+Use trusted `.njc` files only. nanojs checks the format version, engine
+fingerprint and payload checksum. Signature records receive structural
+checks only. Ship any external files alongside the program.
 
 Copy the release binary and bundle to a compatible host with matching
 [ICU shared libraries](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix).

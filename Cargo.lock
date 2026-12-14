@@ -1240,6 +1240,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "scrypt",
+ "sha2",
  "subtle",
  "url",
  "webpki-root-certs",

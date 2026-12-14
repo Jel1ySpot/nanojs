@@ -747,8 +747,8 @@ function cjsEvaluate(module, source, parent) {
     module.parent = parent || null;
     try {
         // Function bodies reject hashbangs. Preserve line and column offsets.
-        if (source.startsWith("#!")) source = "//" + source.slice(2);
-        const wrapper = new Function(
+        if (typeof source === "string" && source.startsWith("#!")) source = "//" + source.slice(2);
+        const wrapper = typeof source === "function" ? source : new Function(
             "exports",
             "require",
             "module",

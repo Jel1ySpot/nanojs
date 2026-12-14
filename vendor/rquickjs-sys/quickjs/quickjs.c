@@ -39805,6 +39805,7 @@ uint8_t *JS_WriteObject(JSContext *ctx, size_t *psize, JSValueConst obj,
 }
 
 typedef struct BCReaderState {
+    const char *entry_filename; /* nanojs relocatable entry, NULL for normal reads */
     JSContext *ctx;
     const uint8_t *buf_start, *ptr, *buf_end;
     uint32_t first_atom;
@@ -40363,6 +40364,12 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     bc_read_trace(s, "debug {\n");
     if (bc_get_atom(s, &b->filename))
         goto fail;
+    if (s->entry_filename) {
+        JS_FreeAtom(ctx, b->filename);
+        b->filename = JS_NewAtom(ctx, s->entry_filename);
+        if (b->filename == JS_ATOM_NULL)
+            goto fail;
+    }
     if (bc_get_leb128_int(s, &b->line_num))
         goto fail;
     if (bc_get_leb128_int(s, &b->col_num))
@@ -40420,6 +40427,12 @@ static JSValue JS_ReadModule(BCReaderState *s)
 
     if (bc_get_atom(s, &module_name))
         goto fail;
+    if (s->entry_filename) {
+        JS_FreeAtom(ctx, module_name);
+        module_name = JS_NewAtom(ctx, s->entry_filename);
+        if (module_name == JS_ATOM_NULL)
+            goto fail;
+    }
 #ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
     if (check_dump_flag(s->ctx->rt, JS_DUMP_READ_OBJECT)) {
         bc_read_trace(s, "name: ");
@@ -41045,8 +41058,8 @@ static void bc_reader_free(BCReaderState *s)
     js_free(s->ctx, s->objects);
 }
 
-JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
-                       int flags, JSSABTab *psab_tab)
+static JSValue js_read_object_at(JSContext *ctx, const uint8_t *buf, size_t buf_len,
+                                 int flags, JSSABTab *psab_tab, const char *filename)
 {
     BCReaderState ss, *s = &ss;
     JSValue obj;
@@ -41056,6 +41069,7 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
 
     memset(s, 0, sizeof(*s));
     s->ctx = ctx;
+    s->entry_filename = filename;
     s->buf_start = buf;
     s->buf_end = buf + buf_len;
     s->ptr = buf;
@@ -41079,6 +41093,18 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
     }
     bc_reader_free(s);
     return obj;
+}
+
+JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
+                       int flags, JSSABTab *psab_tab)
+{
+    return js_read_object_at(ctx, buf, buf_len, flags, psab_tab, NULL);
+}
+
+/* Rebase before resolving static imports. Nested loader calls use their own reader. */
+JSValue njs_read_entry(JSContext *ctx, const uint8_t *buf, size_t len, const char *filename)
+{
+    return js_read_object_at(ctx, buf, len, JS_READ_OBJ_BYTECODE, NULL, filename);
 }
 
 JSValue JS_ReadObject(JSContext *ctx, const uint8_t *buf, size_t buf_len,

@@ -7,7 +7,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 534 | 2333 | 668 | 1211 | 18.6% |
+| **Total** | 534 | 2335 | 668 | 1209 | 18.6% |
 | `assert` | 5 | 10 | 3 | 1 | 33.3% |
 | `async_hooks` | 9 | 32 | 13 | 2 | 22.0% |
 | `buffer` | 12 | 35 | 23 | 0 | 25.5% |
@@ -16,13 +16,13 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `console` | 7 | 13 | 2 | 0 | 35.0% |
 | `constants` | 0 | 0 | 1 | 0 | — |
 | `crypto` | 0 | 1 | 38 | 179 | 0.0% |
-| `dgram` | 21 | 44 | 18 | 1 | 32.3% |
+| `dgram` | 21 | 45 | 18 | 0 | 31.8% |
 | `diagnostics_channel` | 19 | 16 | 5 | 20 | 54.3% |
 | `dns` | 5 | 15 | 12 | 0 | 25.0% |
 | `domain` | 0 | 46 | 3 | 1 | 0.0% |
 | `events` | 15 | 24 | 8 | 0 | 38.5% |
 | `fs` | 64 | 273 | 48 | 9 | 19.0% |
-| `http` | 56 | 326 | 24 | 7 | 14.7% |
+| `http` | 56 | 327 | 24 | 6 | 14.6% |
 | `http2` | 0 | 1 | 40 | 254 | 0.0% |
 | `https` | 0 | 0 | 2 | 69 | — |
 | `inspector` | 0 | 13 | 18 | 129 | 0.0% |

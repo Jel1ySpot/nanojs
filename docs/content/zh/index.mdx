@@ -25,3 +25,15 @@ import Projects from '../../src/Projects.astro';
 <Demo lang={props.lang} />
 
 <Projects lang={props.lang} title={frontmatter.title} projects={frontmatter.projects} />
+
+<section id="roadmap">
+  <h2>路线图</h2>
+
+- **Node.js 兼容性** — 扩大内置 API 的覆盖范围，让更多 npm 包在 nanojs 和 Node.js 中的行为保持一致。
+- **WebAssembly (Wasm)** — 在 JavaScript 中加载和运行 Wasm 模块。
+- **包管理器** — 从 npm 仓库安装和更新项目依赖。
+- **package.json 兼容性** — 根据包配置解析入口、确定模块格式并运行脚本。
+- **npm 命令行工具** — 直接运行 npm 上发布的 CLI 工具，省去单独打包的步骤。
+- **node-gyp 支持** — 使用 node-gyp 构建原生扩展，并在 nanojs 中加载。
+
+</section>

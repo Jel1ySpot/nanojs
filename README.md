@@ -16,6 +16,7 @@
   <a href="https://jel1yspot.github.io/nanojs/api/">API reference</a> ·
   <a href="https://jel1yspot.github.io/nanojs/examples/">Examples</a> ·
   <a href="https://jel1yspot.github.io/nanojs/benchmarks/">Benchmarks</a> ·
+  <a href="#roadmap">Roadmap</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
 
@@ -131,6 +132,15 @@ includes a systemd unit for restarting a service after a failure.
 > permissions, so run only code you trust.
 
 <!-- node-suite:start -->
+## Roadmap
+
+- **Node.js compatibility** — Expand built-in API coverage and match Node.js behavior in more npm packages.
+- **WebAssembly (Wasm)** — Load and run Wasm modules from JavaScript.
+- **Package manager** — Install and update project dependencies from the npm registry.
+- **package.json compatibility** — Use package metadata to resolve entry points, select module formats, and run scripts.
+- **npm CLI tools** — Run command-line tools directly from npm without a separate bundling step.
+- **node-gyp support** — Build native addons with node-gyp and load them in nanojs.
+
 ## Node.js test results
 
 Linux x64 · nanojs release with default features · 4,746 files from

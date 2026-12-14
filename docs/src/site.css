@@ -68,9 +68,12 @@ code { font-family: var(--mono) }
 .more { font-size: 14px; font-weight: 550; display: inline-block; margin-top: 9px }
 .more span { margin-left: 4px }
 .projects { padding: 72px 0 }
-.projects h2 { font-size: 32px; letter-spacing: -.045em; margin-bottom: 22px }
-.projects div { display: grid; grid-template-columns: repeat(3,1fr); gap: 24px }
-.projects a { border-top: 1px solid var(--line); padding: 20px 0 }
+.projects h2, #roadmap h2 { font-size: 32px; letter-spacing: -.045em; margin-bottom: 22px }
+.projects div, #roadmap ul { display: grid; grid-template-columns: repeat(3,1fr); gap: 24px }
+#roadmap { padding-bottom: 72px }
+#roadmap ul { list-style: none; margin: 0; padding: 0; color: var(--muted) }
+#roadmap strong { color: var(--ink) }
+.projects a, #roadmap li { border-top: 1px solid var(--line); padding: 20px 0 }
 .projects strong { font-size: 19px }
 .projects span { color: var(--orange); float: right }
 .projects p { color: var(--muted); margin-top: 6px }
@@ -109,7 +112,7 @@ th { background: #f3f1e9 }
   .top { gap: 0; flex-wrap: wrap; height: auto; justify-content: space-between; padding: 15px 0 12px }
   nav { order: 3; width: 100%; gap: 6px; justify-content: space-between; font-size: 14px; padding-top: 14px }
   .github { border: none; padding: 0 }
-  .demo, .projects div, .reader { grid-template-columns: minmax(0,1fr) }
+  .demo, .projects div, #roadmap ul, .reader { grid-template-columns: minmax(0,1fr) }
   .hero { display: flex; flex-direction: column; text-align: center; padding: 38px 0 22px }
   .version { margin: auto }
   .hero h1 { font-size: clamp(40px,12vw,68px); margin: 18px 0 }
@@ -117,7 +120,8 @@ th { background: #f3f1e9 }
   .actions a { padding: 0 14px; font-size: 14px; gap: 7px; height: 46px }
   .art { width: min(86%,360px) }
   .projects { padding: 40px 0 }
-  .projects div { gap: 0 }
+  #roadmap { padding-bottom: 40px }
+  .projects div, #roadmap ul { gap: 0 }
   .reader { gap: 18px; padding: 25px 0 }
   aside { display: flex; position: static; gap: 18px; white-space: nowrap; border-bottom: 1px solid var(--line) }
   aside div { display: contents }

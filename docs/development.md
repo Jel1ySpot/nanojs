@@ -67,6 +67,57 @@ NANOJS_BYTECODE=0 cargo test
 NANOJS_BYTECODE=1 cargo test
 ```
 
+## Node.js test suite
+
+The [module report](../node-suite/) covers every JavaScript test file in
+Node.js v24.22.3's `test/parallel` and `test/sequential`. The
+[vendored archive](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node)
+includes the complete test tree. Specialized suites such as native addons,
+internet, WPT and stress tests are outside the report.
+
+Use a disposable Linux x64 environment with Python 3.12+, util-linux and the
+release binary. Tests launch processes, open sockets and write files. From
+the repository root, run the following commands.
+
+```sh
+nix develop path:./nix --command cargo build --release --locked
+python3 -m unittest discover -s tests/node-suite
+python3 tests/node-suite/run.py
+python3 tests/node-suite/report.py
+```
+
+On Linux hosts with Bubblewrap and user namespaces, `bash tests/node-suite/local.sh`
+runs the same suite with a read-only checkout, temporary storage and loopback
+networking. The results directory stays writable. To investigate a module or
+one file, use `python3 tests/node-suite/run.py path` or
+`python3 tests/node-suite/run.py test-path-posix-exists.js`. Filtered runs print
+JSON and exit nonzero on failures. Only full runs replace
+`target/node-suite/results.json`.
+
+The Python runner starts a fresh nanojs process per file, runs up to eight
+parallel tests, then runs sequential tests one at a time. Each process has
+five seconds, 1 GiB of address space and a 16 MiB limit per output file.
+Timeouts, signals and unsupported required CLI flags count as failures.
+The launcher uses Node's `NODE_TEST_KNOWN_GLOBALS=0` option for nanojs-specific
+globals. While loading the common helper's global allowlist, it supplies a
+temporary clone function backed by nanojs serialization if needed. It removes
+that function before loading the test. Upstream feature probes can skip whole
+files, for example when `process.versions.openssl` is absent.
+
+The runner checks source for private Node APIs, V8 memory flags, native
+addon builds and deprecation expectations. It also recognizes missing internal
+imports and failed message comparisons from assertion diagnostics. Additional
+file-specific exclusions live in `tests/node-suite/ignore.json`. Each ignored
+file has one recorded reason. Error codes and missing exceptions count as
+behavioral failures. The result measures files under this harness, so a
+module's percentage depends on its upstream tests and feature checks.
+
+GitHub Actions runs the suite on pull requests, pushes to main and manual
+dispatches. The `node-suite` artifact contains the per-file JSON and summary.
+Compatibility failures appear in the report. Infrastructure failures and
+incomplete runs fail the workflow. Main branch runs publish the same table
+to Pages and commit changed reports to main using the workflow token.
+
 ## HTTP framework tests
 
 From the repository root, use Node.js 24, npm and esbuild on the build machine.

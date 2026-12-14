@@ -1,0 +1,64 @@
+import unittest
+from pathlib import Path
+
+from report import render
+from run import classify, exclusion, group
+
+
+class SuiteTests(unittest.TestCase):
+    def test_modules(self):
+        for filename, module in [
+            ("test-http2-server.js", "http2"),
+            ("test-child-process-fork.js", "child_process"),
+            ("test-event-emitter-once.js", "events"),
+            ("test-stream-iter-map.mjs", "stream/iter"),
+            ("test-pathological.js", "other"),
+        ]:
+            self.assertEqual(group(Path(filename)), module)
+
+    def test_exclusions(self):
+        for source, reason in [
+            ("require('internal/test/binding')", "private API"),
+            ("import x from 'node:internal/fs/utils'", "private API"),
+            ("process.binding('fs')", "private API"),
+            ("// Flags: --max-old-space-size=64", "V8 memory flag"),
+            ("// Flags: --expose_gc", "V8 memory flag"),
+            ("require('../addons/sample/build/Release/binding')", "node-gyp"),
+            ("common.expectWarning('DeprecationWarning', 'x')", "deprecation"),
+            ("// process.binding('fs')\nrequire('fs')", None),
+            ("require('node:v8')", None),
+            ("assert.throws(fn, { message: /bad/ })", None),
+            ("process.emitWarning('bad')", None),
+        ]:
+            self.assertEqual(exclusion(source), reason, source)
+
+    def test_result(self):
+        frame = "\n    at validateExpected (njs:internal/node/assert.js:29:1)"
+        source = "assert.strictEqual(err.message, 'bad')"
+        for code, log, expected in [
+            (0, "", "passed"),
+            (0, "1..0 # Skipped: missing crypto", "skipped"),
+            (0, "not ok 1 - failed", "failed"),
+            (1, "1..0 # Skipped: missing crypto", "failed"),
+            (1, 'The error property "message" does not match' + frame, "ignored"),
+            (1, 'The error property "code" does not match' + frame, "failed"),
+            (1, "at strictEqual (njs:internal/node/assert.js:1)\nat /case.js:1:1", "ignored"),
+            (1, "Missing expected exception." + frame, "failed"),
+            (None, "1..0 # Skipped", "failed"),
+            (-9, "Cannot find module 'internal/test/binding'", "failed"),
+        ]:
+            self.assertEqual(classify(code, log, Path("/case.js"), source)[0], expected, log)
+
+    def test_report(self):
+        rows = [dict(file=str(i), module="fs", status="skipped") for i in range(4746)]
+        rows[0].update(status="passed")
+        rows[1].update(status="failed")
+        rows[2].update(status="ignored", reason="private API")
+        rows[3].update(module="tls")
+        report = render(rows)
+        self.assertIn("| **Total** | 1 | 1 | 1 | 4743 | 50.0% |", report)
+        self.assertIn("| `tls` | 0 | 0 | 0 | 1 | — |", report)
+        with self.assertRaises(ValueError):
+            render(rows[:-1])
+        with self.assertRaises(ValueError):
+            render(rows + rows[:1])

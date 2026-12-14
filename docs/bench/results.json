@@ -1,0 +1,23 @@
+{
+  "system": "Linux x86_64",
+  "runs": [
+    {
+      "name": "nanojs",
+      "version": "0.1.0",
+      "timer": 15.0,
+      "monitor": 15.2
+    },
+    {
+      "name": "Bun",
+      "version": "1.4.5",
+      "timer": 22.7,
+      "monitor": 26.9
+    },
+    {
+      "name": "Node.js",
+      "version": "26.13.0",
+      "timer": 52.0,
+      "monitor": 55.8
+    }
+  ]
+}

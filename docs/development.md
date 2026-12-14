@@ -1,58 +1,36 @@
-# Development environment
+# Development
 
-The repository uses a Nix flake for the toolchain and direnv for shell
-activation. Both are optional if the same tools are installed some other way;
-the flake is the reproducible path.
+Build nanojs from the repository root. The quickest way to get the compiler,
+native libraries and test tools together is the pinned Nix shell.
 
-## Requirements
+## Build and run
 
-- Nix with flakes enabled (`experimental-features = nix-command flakes`).
-- direnv, with its shell hook enabled in the shell you use.
-- Linux (x86_64 or aarch64) or macOS (x86_64 or aarch64).
-
-The flake lives in `nix/` and pins nixpkgs in `nix/flake.lock`. Do not replace
-the input with a machine-local path.
-
-## First-time setup
-
-From the repository root:
-
-```sh
-cp .env.example .env
-direnv allow
-```
-
-`direnv allow` has to be run once after checkout and again whenever `.envrc`
-changes. After that, entering the directory loads the flake's devShell and
-sources the optional `.env`; leaving it restores the previous environment.
-
-`.env` is ignored by Git and must never be committed. `.env.example` contains
-only non-secret developer settings. The `.env` file is read by direnv, not by
-the runtime.
-
-## Flake layout
-
-`nix/` contains only `flake.nix` and `flake.lock`. The `.envrc` points at
-`path:./nix`, so Nix copies just that directory into the store instead of the
-whole repository. This keeps `.env`, `target/`, and other local files out of
-the Nix store even when the checkout is not a Git worktree.
-
-## Without direnv
-
-The devShell can be entered directly. Every command below uses `path:./nix`:
+On Linux or macOS (x86_64 or aarch64), enable the Nix features
+`nix-command` and `flakes`, then run these commands.
 
 ```sh
 nix develop path:./nix
+cargo build
+printf 'console.log(process.versions.nanojs)\n' > /tmp/nanojs-version.mjs
+./target/debug/nanojs /tmp/nanojs-version.mjs
 ```
 
-Run one command without entering an interactive shell:
+The last command prints the runtime version. Use `cargo build --release`
+for an optimized binary at `target/release/nanojs`.
 
-```sh
-nix develop path:./nix --command bash -c 'cargo --version && esbuild --version'
-```
+To run one command without entering the shell, use
+`nix develop path:./nix --command cargo test`. The flake lives under
+`nix/` so Nix only copies that directory to its store.
 
-`nix develop` does not source `.env`. If you need the example settings, load
-them explicitly in that shell:
+## Activate the shell automatically
+
+If you use direnv, install its shell hook and run `direnv allow` from the
+checkout. Repeat after editing `.envrc`. You can copy `.env.example` to
+`.env` for local settings. Keep the file out of Git.
+
+Entering the directory now loads the shell and optional environment file.
+Leaving restores your previous environment. A plain `nix develop` session
+does not load `.env`. To load it manually, run the following in that shell.
 
 ```sh
 set -a
@@ -60,64 +38,78 @@ set -a
 set +a
 ```
 
-## Toolchain
+## Run the tests
 
-`devShells.default` contains:
+Start with the affected fixture. For example, after changing HTTP/2, run
+`cargo test --test cli node_fixture_http2`. Then run the full suite.
 
-- `cargo`, `rustc`, `rustfmt`, and `clippy`;
-- the platform C toolchain from `stdenv.cc`, plus `pkg-config`, `cmake`,
-  `perl`, and `gnumake` for native build scripts;
-- `icu78` (ICU4C 78.3) with its development headers and `icu-i18n.pc`. The
-  `Intl` bridge is compiled by `build.rs`, which probes `icu-i18n` and
-  `icu-uc` with pkg-config and links the static bridge archive before the ICU
-  shared libraries. The probe only runs when `node` or `winter-tc` is
-  enabled; `std-api`-only and featureless builds do not require ICU;
-- `esbuild` and `nodejs` for bundle fixtures and tests;
-- `direnv`;
-- `libiconv` on Darwin.
+```sh
+cargo fmt --all -- --check
+cargo test
+cargo build --release
+NANOJS=./target/release/nanojs bash tests/esbuild_acceptance.sh
+```
 
-Rust TLS crates build against the C toolchain; the environment intentionally
-does not provide OpenSSL, matching a pure-Rust TLS dependency set. ICU is the
-one exception for the `Intl` data tables: the flake pins `icu78` so the
-build-time data matches Node 24's ICU major version. If a dependency later
-requires another native tool, add it to `nix/flake.nix` and refresh the lock.
+Debug builds embed internal JavaScript as source. Release builds normally
+embed QuickJS bytecode. When changing module loading, exercise both paths.
 
-## Intl sources
+```sh
+NANOJS_BYTECODE=0 cargo test
+NANOJS_BYTECODE=1 cargo test
+```
 
-`src/native/intl/bridge.hpp` is the contract shared by the Rust bridge and the
-C++ group backends. `build.rs` unconditionally compiles `bridge.cc`,
-`locale.cc`, `number.cc`, `date.cc`, `text.cc`, and `names.cc` whenever
-`node` or `winter-tc` enables Intl. The Rust installer evaluates the fixed
-JavaScript order `core.js`, `number.js`, `date.js`, `text.js`, `names.js`,
-`duration.js`, and finally `locale_hooks.js`, so the hook methods capture the
-real internal constructors after all backends exist. No backend is discovered
-from the filesystem at build time.
+## Build without Nix
 
-The core locale group (`bridge.cc`, `locale.cc`) and the shared JS core
-(`core.js`, `locale_hooks.js`) live in the same directories. `Intl` is
-installed only for `node` or `winter-tc`, including `node:vm` realms and
-Worker engines; featureless and `std-api`-only builds skip the ICU probe and
-the C++ archive. The six `tests/fixtures/intl-*.mjs` files are registered in
-the shared CLI suite and run for either feature.
+Use Rust 1.87 or newer, Cargo, a C/C++ toolchain, pkg-config, CMake, Perl
+and GNU Make. On macOS, include libiconv. Install rustfmt and Clippy for
+checks, plus Node.js and esbuild for compatibility and bundle tests.
 
-ICU is also a **runtime** dependency: the binary loads `libicui18n`,
-`libicuuc`, and `libicudata` (78.3 from the flake). The devShell supplies the
-loader path; packaging the binary outside Nix must include those shared
-libraries or set `LD_LIBRARY_PATH` accordingly. CLDR data comes from
-`libicudata`, so changing the ICU data version changes `Intl.Locale` info,
-`Intl.supportedValuesOf`, and resolved formatting data even though the bridge
-ABI is stable.
+| Symptom | What to check |
+| --- | --- |
+| SQLite binding generation fails | Install libclang and set LIBCLANG_PATH to the directory containing the shared library. |
+| pkg-config cannot find ICU | Install ICU development headers and expose icu-i18n and icu-uc to pkg-config. |
+| A copied binary fails to load ICU | Ship matching libicui18n, libicuuc and libicudata libraries and configure the loader path. |
 
-## Checks
+The `node` and `winter-tc` features enable Intl. Both need ICU at build
+time and runtime. The shell pins ICU 78.3. Changing its data version can
+affect locale lists and formatting. Builds with only `std-api` or no features
+skip ICU. The TLS stack uses Rust libraries and needs no OpenSSL installation.
 
-Validate and update the environment from the repository root:
+## Work on Intl
+
+Start with `src/native/intl/bridge.hpp`. The build script compiles the
+bridge, locale, number, date, text and names backends explicitly. The JS
+installer loads core, number, date, text, names and duration in order.
+Keep locale_hooks.js last so it can capture initialized constructors.
+Check the Intl fixtures in the main realm, VM contexts and workers when
+changing installation.
+
+## Update the toolchain
+
+Edit `nix/flake.nix` when adding native tools. Update the lock file only
+when you intend to change dependencies.
 
 ```sh
 nix flake update path:./nix
 nix flake check path:./nix --all-systems
 ```
 
-Without `--all-systems`, Nix checks only the host system. The locked nixpkgs
-is the last release line that supports x86_64-darwin; if the
-input is moved to a newer nixpkgs, drop that system from `nix/flake.nix` or pin
-the Darwin-only systems to a branch that still supports them.
+Check x86_64 Darwin support before moving to a newer nixpkgs release.
+Without `--all-systems`, Nix checks only your host.
+
+## Preview the website
+
+Use a recent Node.js 24 release for Astro. From the repository root run
+the following commands, then open the local URL with the /nanojs/ prefix.
+
+```sh
+cd docs
+npm ci
+npm run dev
+```
+
+Edit Markdown in docs/content or the existing topic files in docs. Register
+new pages in docs/src/nav.ts. Run `npm run build` to generate docs/dist.
+GitHub Actions builds documentation changes on pull requests and deploys
+main to GitHub Pages. Select GitHub Actions as the Pages source in the
+repository settings.

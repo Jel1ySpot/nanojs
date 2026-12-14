@@ -1,0 +1,52 @@
+---
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
+import './site.css';
+import { base, repo, sections } from './nav';
+const {title, section} = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>{title ? title + ' · nanojs' : 'nanojs — JavaScript for always-on apps'}</title>
+  <meta name="description" content="A compact JavaScript runtime built on Rust and QuickJS for long-running agents, monitors, dashboards and bots."/>
+  <link rel="icon" href={base+'icon.svg'}/>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <a class="brand" href={base}><img src={base+'icon.svg'} width="34" height="34" alt=""/>nanojs</a>
+    <nav>{Object.entries(sections).map(([label, items]) =>
+      <a href={base+Object.keys(items)[0]+'/'} aria-current={section===label ? 'true' : undefined}>{label}</a>)}</nav>
+    <a class="github" href={repo}>
+      <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.49-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.88.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.3c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+      GitHub ↗
+    </a>
+  </div>
+</header>
+<main class="wrap"><slot/></main>
+<footer class="wrap"><span>nanojs · MIT License</span><a href={repo+'/issues'}>Report an issue ↗</a></footer>
+<script>
+  document.querySelectorAll('pre').forEach(pre => {
+    const box = document.createElement('div');
+    box.className = 'snippet';
+    pre.before(box);
+    const button = document.createElement('button');
+    button.title = 'Copy code';
+    button.setAttribute('aria-label', 'Copy code');
+    const icon = '<svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="2"/><path d="M4 13H3V3h10v1"/></svg>';
+    button.innerHTML = icon;
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(pre.textContent.trimEnd());
+        button.textContent = '✓';
+      } catch { button.textContent = 'Copy failed'; }
+      setTimeout(() => button.innerHTML = icon, 1600);
+    };
+    box.append(pre, button);
+  });
+</script>
+</body>
+</html>

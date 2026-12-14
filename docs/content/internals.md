@@ -1,0 +1,104 @@
+# Runtime internals
+
+Follow a script from its embedded dependencies to the event loop.
+
+## Building the embedded JavaScript
+
+`cargo build` embeds the selected internal ES modules as source. Editing a JS
+file and running Cargo again picks up the change. `cargo build --release`
+compiles those modules with the vendored QuickJS on the build host. Cargo
+embeds the resulting bytecode from `OUT_DIR`. No separate `qjsc`, Node, or npm
+installation is needed for this step.
+
+```sh
+NANOJS_BYTECODE=1 cargo test       # exercise the bytecode path in debug builds
+NANOJS_BYTECODE=0 cargo build --release  # keep source in an optimized build
+```
+
+Precompilation covers only the private module index. User files still go
+through the normal source loader. Bytecode is engine-specific and trusted
+only as part of this build. Source text is stripped from compiled functions,
+so `Function.prototype.toString()` can show `[native code]` for those functions.
+Debug line information and virtual filenames remain available.
+
+To add a Node built-in, export its public object or function from an internal
+module in `src/js/node/` and add a record to `src/builtins/catalog.rs`. The
+default binding is `default`. Use `.binding(...)` to share an implementation
+between entries, `.io()` for asynchronous I/O requirements and `prefixed` for
+a `node:`-only id. List additional private helper files in
+`build/javascript.rs`. Use relative imports for implementation dependencies.
+Keep internal modules synchronous so CommonJS can load them without draining
+the microtask queue. Startup side effects such as installing globals or
+patching the shared filesystem object belong in the bootstrap sequence.
+
+## Architecture
+
+- **One thread owns all JS values.** Rust futures produce owned payloads
+  (bytes, strings, metadata, response records); the event loop converts them
+  to JS only on the JS thread. `Persistent` values never cross threads.
+- **Module loader.** Relative and absolute ESM specifiers resolve to stable
+  canonical absolute paths. Exact files are tried first; extensionless paths
+  try `.mjs`, `.js`, `.cjs`; directories try `index.mjs`, `index.js`,
+  `index.cjs`. Dynamic imports use the same resolver and QuickJS module cache.
+  Built-ins use stable `njs:builtin:<canonical>` identifiers. In `node`
+  builds, each declared file module receives `import.meta.url` as a
+  percent-encoded `file:` URL for its own canonical path; built-in and
+  `nanojs:runtime-info` facades do not.
+- **CommonJS.** The entry or `.cjs` file runs in a wrapper with
+  `exports`, `require`, `module`, `__filename`, and `__dirname`. Relative
+  requires use the real path as the cache key, so a symlink to a `.cjs` file
+  shares its exports with ESM imports of that file. Circular dependencies
+  return the partially populated exports object, JSON is parsed, and built-ins are
+  synchronously available. Unknown modules fail explicitly. ESM importing a
+  `.cjs` file receives its `module.exports` as the default export; there are no
+  statically declared named CJS exports.
+- **One built-in implementation.** The private `src/js/registry.js` keeps
+  records per realm. `require()`, `process.getBuiltinModule()` and native
+  QuickJS ESM facades share each public value. QuickJS evaluates dependencies
+  once per context. Modules such as SQLite, crypto and HTTP load on demand.
+  Bootstrap installs the globals, process streams and hooks needed before
+  the application runs. Each VM context installs its own Intl graph.
+  Application imports cannot select `njs:internal/` modules. VM labels
+  beginning with `njs:internal/` or `njs:builtin:` get a `vm:` prefix.
+- **Native bridge macros.** The bridge uses `rquickjs`'s actual `#[function]`
+  and `#[module]` macros; `nanojs:runtime-info` is a real native module built
+  with `#[module]` and `#[function]`.
+- **Error propagation.** Jobs are executed through the raw QuickJS job entry
+  point so a throwing Promise reaction is reported instead of silently
+  clearing the exception. The host tracks rejected promises by identity.
+  After next ticks and microtasks drain, each remaining rejection triggers
+  `unhandledRejection` or fails the process immediately if no listener exists.
+  Active timers and I/O cannot postpone this check.
+
+### Event loop phases
+
+ESM entry evaluation finishes its initial microtasks before the first
+`process.nextTick` drain. A CJS entry starts synchronously and runs next
+ticks first. Both drivers share job processing and natural `beforeExit` and
+`exit` delivery, including builds without `async-io`.
+
+Each iteration with `async-io` follows this order.
+
+1. Drain pending Node next ticks, then the QuickJS FIFO microtask queue. Repeat if microtasks scheduled more next ticks.
+2. Settle any immediately ready I/O/completion notifications.
+3. Dispatch the immediates queued at the start of the check phase.
+4. Fire due timers in stable `(deadline, timer-id)` order.
+5. Drain jobs again after every JS callback.
+6. Wait with `async_io::block_on` for one I/O completion or the nearest
+   `async_io::Timer` deadline.
+
+Timers scheduled during a timer callback run in the next iteration. Due timers
+are dispatched one at a time from a fixed per-round cutoff, so a timer cleared
+by an earlier callback (including from a microtask) is skipped before its
+callback can run. Clearing either a timeout or an interval uses the same
+handle registry, so `clearTimeout(intervalId)` and
+`clearInterval(timeoutId)` interoperate. Intervals reschedule from completion
+time (no catch-up burst) and only while their handle still exists. Exit happens automatically when no referenced handles, I/O tasks, or
+runnable jobs remain. A bare pending Promise does not keep the process alive.
+A rejected entry module is reported immediately after the callback that
+rejected it; a pending entry with no remaining work is an error, while only a
+resolved entry may exit normally when work is exhausted.
+
+Asynchronous filesystem primitives run blocking system calls on
+`blocking`'s bounded worker pool. Network I/O runs on the `async-io` reactor
+(`async-net` sockets, `async-h1` framing, rustls TLS).

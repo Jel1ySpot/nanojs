@@ -1,0 +1,33 @@
+---
+import { runs, system } from '../bench/results.json';
+import { base } from './nav';
+const { more = false } = Astro.props;
+const tests = ['monitor', 'timer'] as const;
+const max = Math.max(...runs.flatMap(row => tests.map(test => row[test])));
+---
+<section class="chart">
+  <div class="chart-head">
+    <h2>Memory usage</h2>
+    <div class="toggle">{tests.map((test,i) => <button aria-pressed={i===0} data-test={test}>{test}</button>)}</div>
+  </div>
+  <p>Median RSS · {system} · 5 runs</p>
+  {tests.map((test,i) => <div id={test} hidden={i!==0}>
+    {runs.map(row => <div class="row">
+      <b>{row.name}</b><div class="track"><div style={{width: row[test]/max*100+'%'}}></div></div>
+      <span>{row[test].toFixed(1)} MiB</span>
+    </div>)}
+  </div>)}
+  {!more && <small>{runs.map(row => row.name + ' ' + row.version).join(' · ')}</small>}
+  {more && <a class="more" href={base+'benchmarks/'}>How we measured <span>→</span></a>}
+</section>
+<script>
+  const buttons = document.querySelectorAll<HTMLButtonElement>('.toggle button');
+  buttons.forEach(button => button.onclick = () => {
+    buttons.forEach(item => {
+      const editor = document.querySelector<HTMLElement>(`[data-example="${item.dataset.test}"]`);
+      if (editor) editor.hidden = button !== item;
+      item.setAttribute('aria-pressed', String(button === item));
+      document.getElementById(item.dataset.test!)!.hidden = button !== item;
+    });
+  });
+</script>

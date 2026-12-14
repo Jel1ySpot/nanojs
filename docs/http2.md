@@ -1,166 +1,147 @@
 # node:http2
 
-`node:http2` is a real HTTP/2 implementation over the vendored nghttp2 C
-library. It does not synthesize HTTP/2 from HTTP/1.1 and never starts a Node,
-Tokio, or libuv runtime.
+Use HTTP/2 to send multiple requests over a single connection. The default
+build includes the client and server. For a custom build, enable both
+`node` and `async-io`.
 
-## Transport
+## Start a local server
 
-- h2c with prior knowledge (`http://` authorities and plain TCP servers).
-- TLS with ALPN `h2` (`https://` authorities and
-  `http2.createSecureServer({ key, cert })`) through rustls.
-- One connection per `Http2Session`.
-- `async-net` owns the socket; nanojs' own event loop owns task scheduling.
-- nghttp2 owns framing, HPACK, SETTINGS, flow control, CONTINUATION assembly,
-  RST_STREAM, GOAWAY, and protocol validation.
+Save this as `server.mjs` and run `nanojs server.mjs`. Each request opens
+a stream. Send the response headers with `respond()` and finish the body
+with `end()`.
 
-Client TLS uses the Mozilla root store from `webpki-roots`. `ca` replaces those
-roots with the supplied PEM string, Buffer/view, or array; `servername` sets
-SNI and the name checked against the peer certificate. Verification cannot be
-disabled: `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`. Client
-certificate/key, PFX, passphrase, custom secure contexts, protocol-version
-pins, and custom cipher/curve/DH options are rejected instead of silently
-ignored.
+```js
+import { createServer } from "node:http2";
 
-Server TLS requires both `key` and `cert` PEM values (string, Buffer/view, or
-array) and selects ALPN `h2`. `allowHTTP1`, PFX credentials, encrypted keys
-(`passphrase`), and mutual-TLS client-certificate requests are rejected with
-`ERR_NANOJS_UNSUPPORTED`.
-
-## JavaScript surface
-
-Client:
-
-- `connect(authority[, options][, listener])` returns a
-  `ClientHttp2Session` synchronously. Requests may be created before the TCP
-  connect finishes; nghttp2 queues their HEADERS.
-- `session.request(headers[, options])` returns a `ClientHttp2Stream`.
-  `:method`, `:path`, `:scheme`, and `:authority` receive HTTP/1-style defaults
-  when omitted.
-- `stream.write()`, `stream.end()`, `stream.setEncoding()`, `stream.pause()`,
-  `stream.resume()`, `stream.close([code])`, `stream.destroy()`, and the
-  `response`, `data`, `end`, `trailers`, `error`, and `close` events are
-  backed by the shared `node:stream` `Duplex`.
-- `session.close()`, `session.destroy()`, `session.goaway()`, `ref()`,
-  `unref()`, and `setTimeout()` are available. `goaway()` is a graceful close
-  and cannot choose the error code.
-- `session.ping()` reports `ERR_NANOJS_UNSUPPORTED` through its callback.
-- `session.remoteSettings` and `session.localSettings` report the values
-  requested by this module; they are not live peer settings.
-
-Server:
-
-- `createServer([options][, onRequest])` returns an `Http2Server`.
-- `server.on("stream", (stream, headers) => …)` emits the raw
-  `ServerHttp2Stream`. `server.on("request")` is emitted with
-  `Http2ServerRequest`/`Http2ServerResponse` wrappers over the same stream,
-  matching Node's compatibility API.
-- `stream.respond(headers[, options])`, `stream.write()`, and `stream.end()`
-  send the response. A server stream that writes or ends before `respond()`
-  automatically answers `:status: 200`. Response bodies are suppressed for
-  `HEAD` requests and for `1xx`/`204`/`304` status codes.
-- `server.listen(port[, host][, callback])`, `server.address()`,
-  `server.close([callback])`, `closeAllConnections()`, and
-  `closeIdleConnections()` are implemented. `server.close()` stops accepting
-  but does not destroy live sessions, matching Node's ownership model.
-
-Shared:
-
-- `Http2Session`, `Http2Stream`, `Http2Server`, and the client/server
-  subclasses are exported.
-- `constants`, `getDefaultSettings()`, and the `node:http2` CJS/ESM identities
-  are implemented. `getPackedSettings()` and `getUnpackedSettings()` throw
-  `ERR_NANOJS_UNSUPPORTED`.
-
-## Deliberate gaps
-
-- No HTTP/1.1 fallback (`allowHTTP1`), mutual TLS/client certificates, or HTTP/2
-  CONNECT, server push, padding, priority, or WebSocket extended CONNECT.
-- `performServerHandshake()` over an existing socket is not available; use
-  `createServer()`/`createSecureServer()`.
-- No trailers API: `stream.sendTrailers()` throws.
-- No `stream.pushStream()`, `session.settings()`, live peer settings, or
-  PING/ACK callbacks.
-- Backpressure is partial. nghttp2 still enforces connection and stream flow
-  control, but this module always drains received DATA into the JS readable
-  buffer and acknowledges it without waiting for the consumer. The Rust-side
-  outgoing byte queue is also unbounded. Header blocks are capped at 64 KiB
-  and 256 pairs, and `_readEvents` returns at most 64 events per call, but the
-  pending event queue itself has no byte cap. A writer that never reads, or a
-  consumer that never drains, can grow memory.
-- `options.settings`, `options.createConnection`, custom weights, and most
-  per-request socket options are ignored.
-
-## Native bridge
-
-`src/native/node_http2.rs` exposes integer session, stream, and server handles
-to `src/js/node/http2.js`:
-
-- `_createClient`, `_connect`, `_startSession`, `_readEvents`,
-  `_request`, `_respond`, `_write`, `_closeStream`, `_closeSession`,
-  `_destroySession`, `_disposeSession`.
-- `_createServer`, `_createSecureServer`, `_listen`, `_accept`,
-  `_closeServer`, `_disposeServer`.
-
-All JS-facing native calls run on the QuickJS thread. Each operation takes
-owned `String`/byte/header data; no `Ctx`, `Persistent`, or other JS value is
-stored in nghttp2 user data. The driver future and connect/accept futures hold
-only the session handles, channels, and `async-net` sockets.
-
-nghttp2 callbacks only touch the `Sink` allocation passed as `user_data`. They
-copy header and DATA bytes into owned `Vec`s, enqueue `Event` records, and
-never call back into QuickJS. `Sink` is a separate allocation reached through
-a raw pointer, so the session mutex/`RefCell` is never re-entered from a
-callback. `Core::drop` calls `nghttp2_session_del` before freeing the sink.
-
-`nghttp2_session_mem_recv2` and `nghttp2_session_mem_send2` drive the state
-machine. Incoming data is copied before the callback returns. `mem_send2`
-output is copied into a Rust `Vec` before the socket write, so no nghttp2
-internal buffer crosses an `await`. A data-provider callback copies from the
-per-stream outgoing queue and returns `NGHTTP2_ERR_DEFERRED` when the producer
-has not ended and no bytes are available; JS `write()`/`end()` resume it.
-
-## Dependency and build
-
-`Cargo.toml` uses:
-
-```toml
-async-io = [..., "dep:libnghttp2-sys", ...]
-libnghttp2-sys = { version = "0.1.13", optional = true }
+const server = createServer();
+server.on("stream", (stream, headers) => {
+  stream.respond({ ":status": 200, "content-type": "text/plain" });
+  stream.end("Ready on " + headers[":path"]);
+});
+server.listen(8082, "127.0.0.1");
 ```
 
-The resolved version is `libnghttp2-sys v0.1.13+1.68.1`. It vendors nghttp2
-1.68.1 and builds it through `cc`; no system nghttp2 package is required and
-the Nix dev shell only needs its existing C compiler toolchain. `Cargo.lock`
-already contains the `libnghttp2-sys` entry. On Linux x86-64 the crate and
-the fixture were verified with the repository's `nix develop --offline
-path:./nix` shell.
+This server speaks cleartext HTTP/2 (h2c) immediately. Use a client that
+supports prior knowledge. An HTTP/1.1 upgrade request will fail.
 
-## Verification
+## Make a request
 
-- `tests/fixtures/node-http2.mjs` passes: CJS/ESM identity, h2c server and
-  client, two concurrent streams, multi-write request bodies, streamed
-  responses, `additionalHeaders`, automatic `:status: 200` when a server
-  stream writes without `respond()`, local RST, session close, and a refused
-  connection.
-- `tests/fixtures/node-http2-tls.mjs` passes with the checked-in
-  `tests/fixtures/tls/{ca.pem,localhost.pem,localhost.key}`: TLS server and
-  client, ALPN `h2` negotiation, response headers/body, request and session
-  `close` ordering, explicit `ca` trust, and default trust-store rejection.
-  The fixture has a 10-second watchdog so a stalled handshake or stream fails
-  instead of hanging the suite.
-- Both HTTP/2 fixtures passed 10 consecutive runs each under a 60-second
-  external watchdog.
-- Heterogeneous checks against Node 24: a Node `http2.connect` client received
-  `hello-from-nanojs` from a nanojs `createServer` instance, and a nanojs
-  client received `hello-from-node` (data, end, then close) from a Node
-  `http2.createServer`.
-- Heterogeneous TLS checks against Node 24: a Node `http2.connect` client
-  (asserting `session.alpnProtocol === "h2"`) received `hello-from-nanojs`
-  from a nanojs `createSecureServer` instance, and a nanojs client received
-  `hello-from-node` from a Node `http2.createSecureServer`.
+Save this as `client.mjs` and run `nanojs client.mjs` in another terminal.
+You should see `200` and `Ready on /health`.
 
-The fixtures are registered as `node_fixture_http2` and
-`node_fixture_http2_tls` in `tests/cli.rs`. `"node:http2"` is also listed in
-the bootstrap's `ASYNC_ONLY_BUILTINS`, so a build without `async-io` reports
-the correct missing feature.
+```js
+import { connect } from "node:http2";
+
+const session = connect("http://127.0.0.1:8082");
+session.on("error", console.error);
+const request = session.request({ ":path": "/health" });
+request.setEncoding("utf8");
+request.on("response", headers => console.log(headers[":status"]));
+request.on("data", chunk => console.log(chunk));
+request.on("end", () => session.close());
+request.on("error", () => session.destroy());
+request.end();
+```
+
+`connect(authority[, options][, listener])` returns a ClientHttp2Session
+immediately. You can call `session.request(headers[, options])` while the
+connection opens. The session queues headers and supplies defaults for
+missing `:method`, `:path`, `:scheme` and `:authority` fields.
+
+To reuse the connection, issue additional requests on the same session
+and close it after the last response. Each ClientHttp2Stream is a Duplex.
+Use `write()` for a request body and `end()` to finish sending. Listen for
+`response`, `data`, `end`, `trailers`, `error` and `close` as needed.
+
+## Handle requests
+
+Choose one interface for each response.
+
+- For direct access to HTTP/2 headers, use the stream event as above.
+  Calling `write()` or `end()` before `respond()` sends status 200.
+- For familiar request and response objects, pass a callback to
+  `createServer(options, onRequest)` or listen for the request event.
+  Http2ServerRequest and Http2ServerResponse wrap the same stream.
+
+The server suppresses response bodies for HEAD and statuses 1xx, 204 and 304.
+
+## Use TLS
+
+Replace the server constructor with the following. Provide your own PEM
+key and certificate files. Connect to an https URL matching the certificate.
+
+```js
+import { createSecureServer } from "node:http2";
+import { readFileSync } from "node:fs";
+
+const server = createSecureServer({
+  key: readFileSync("server.key"),
+  cert: readFileSync("server.pem"),
+});
+```
+
+Both sides negotiate `h2` through ALPN. Clients trust Mozilla roots by
+default. Pass `ca` to replace them with your own PEM certificates and use
+`servername` for SNI and certificate name verification. PEM inputs accept
+strings, Buffers, views or arrays.
+
+Setting `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`. Clients
+reject custom contexts, client credentials, PFX, passphrases, version pins
+and custom cipher, curve or DH settings. Servers reject `allowHTTP1`,
+encrypted keys, PFX and client certificate requests with
+`ERR_NANOJS_UNSUPPORTED`.
+
+## Shut down
+
+| Goal | Method |
+| --- | --- |
+| Cancel a stream | stream.close(code) or stream.destroy() |
+| Finish a session gracefully | session.close() or session.goaway() |
+| Stop a session immediately | session.destroy() |
+| Stop accepting connections | server.close(callback) |
+| Release idle or all connections | server.closeIdleConnections() or server.closeAllConnections() |
+
+`server.close()` leaves live sessions open. For a background client,
+`session.unref()` lets the process exit when no other work remains.
+Use `ref()` to reverse it and `setTimeout()` to monitor inactivity.
+The graceful GOAWAY method does not accept a custom error code.
+
+## Bound memory usage
+
+Drain every response, even if you discard the body. Calling `pause()`
+stops JavaScript delivery, but the transport continues to acknowledge
+incoming data. Call `resume()` to drain it. Limit concurrent writes and
+payload sizes in your application. The outgoing byte queue and pending
+event queue can grow without a byte limit.
+
+Header blocks are limited to 64 KiB and 256 pairs. Native reads deliver
+up to 64 events per call. These limits do not bound total buffered data.
+
+## Compatibility
+
+The module exports session, stream and server classes, their subclasses,
+`constants` and `getDefaultSettings()`. Local and remote settings reflect
+requested values. Live peer settings and `session.settings()` are unavailable.
+
+- `session.ping()` reports `ERR_NANOJS_UNSUPPORTED` via callback.
+  Packing and unpacking settings throw the same error.
+- Sending trailers, server push, CONNECT, WebSockets over CONNECT,
+  priority, padding and handshakes on existing sockets are unavailable.
+- The implementation ignores `options.settings`, `options.createConnection`,
+  weights and most per-request socket options.
+
+## Implementation notes
+
+The C compiler builds the vendored nghttp2 library through libnghttp2-sys.
+It handles framing, HPACK, stream flow control and protocol validation.
+Rustls handles TLS and async-net owns the sockets.
+
+The JavaScript adapter in `src/js/node/http2.js` passes integer handles to
+`src/native/node_http2.rs`. The driver copies bytes from nghttp2 before
+awaiting a socket write. Native callbacks queue owned events in a separate
+sink. Only the QuickJS thread creates JavaScript values. The session frees
+nghttp2 state before releasing its sink. An empty, unfinished stream
+defers its data provider until the next write or end.
+
+Run `cargo test --test cli node_fixture_http2` to exercise both cleartext
+and TLS fixtures, including concurrent requests and certificate handling.

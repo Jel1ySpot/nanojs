@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 92" shape-rendering="crispEdges">
+<defs>
+  <path id="star" d="M0-4h1v3h1v1h2v1H2v1H1v3H0V2h-1V1h-3V0h3v-1h1z"/>
+  <path id="foot" d="M0 0h12v6h2v6H-6V7h2V5h4z"/>
+</defs>
+<g fill="#272620">
+<path d="M26 81h78v1h10v1h-6v1H25v-1h-7v-1h8z" opacity=".16"/>
+<!-- power cord -->
+<path d="M85 65h10v3h4v4h3v3h9v-3h3V60h-2v-5h-6v-3h-5v-9h3v6h5v3h5v2h2v5h1v14h-2v3h-3v2h-11v-1h-3v-3h-2v-3H85z"/>
+<path d="M98 42h10v6H98zm-3-6h3v6h-3zm6-2h3v8h-3z"/>
+<path d="M94 39h12v5H94z"/>
+<!-- antenna -->
+<path d="M70 24v-8h2v-5h2V6h2v6h-2v5h-2v7z"/>
+<path d="M73 3h6v2h2v6h-2v2h-6v-2h-2V5h2z"/>
+<path fill="#ff6429" d="M73 5h6v6h-6z"/><path fill="#ffce81" d="M74 6h2v2h-2z"/>
+<!-- boots -->
+<use href="#foot" x="43" y="70"/><use href="#foot" x="73" y="70"/>
+<path fill="#f55a20" d="M45 73h7v6H40v-2h5zm30 0h7v6H70v-2h5z"/>
+<!-- case -->
+<path d="M37 19h48v2h5v2h3v4h2v39h-2v4h-4v2H37v-2h-4v-3h-2V24h2v-3h4z"/>
+<path fill="#ff692d" d="M38 22h45v2h6v3h3v38h-3v3H36v-3h-2V26h2v-2h2z"/>
+<path fill="#ffad65" d="M38 22h45v2h5v2H38v2h-2v36h-2V26h2v-2h2z"/>
+<path fill="#cf401b" d="M80 26h9v2h3v37h-3v3H78V28h2zM36 65h42v3H36z"/>
+<path fill="#8c321d" d="M77 28h2v37h-2zM75 26h2v2h-2z"/>
+<path d="M83 33h2v11h-2zm4 0h2v11h-2zm-4 27h5v3h-5z"/>
+<!-- CRT -->
+<path d="M41 29h29v2h3v3h1v19h-2v3h-3v1H41v-1h-3v-3h-1V33h2v-2h2z"/>
+<path fill="#393a36" d="M42 32h26v2h3v18h-2v2H42v-1h-2V35h2z"/>
+<path fill="#51524c" d="M42 34h24v1H43v2h-1z"/>
+<path fill="#fff7db" d="M46 38h4v2h3v2h2v3h-2v2h-3v2h-4v-3h3v-2h2v-1h-2v-2h-3zm11 8h9v3h-9z"/>
+<path d="M40 60h14v3H40zm25-1h7v5h-7z"/>
+<path fill="#adf080" d="M67 60h3v3h-3z"/>
+<!-- waving hand -->
+<path d="M33 60h-7v-3h-3v-4h-3v-3h-3V40h4v4h2v-7h5v8h3v7h-3v2h5z"/>
+<path fill="#ff7028" d="M19 43h1v3h5v-7h1v8h3v4h-3v2h-2v-3h-3v-2h-2z"/>
+<path d="M82 49h10v2h4v5h2v8h-3v4H85v-3h-3v-6h2v-3h-2z"/>
+<path fill="#ff732e" d="M85 52h6v2h2v4h2v5h-3v2h-6v-2h-1v-3h3v-5h-3z"/>
+<path fill="#ffb561" d="M89 54h2v5h-2zm-2 6h3v2h-3z"/>
+<path d="M9 39h5v2H9zm3-7h3v2h2v2h-3v-2h-2zm7-3h2v5h-2z"/>
+<use href="#star" x="34" y="11"/><use href="#star" x="119" y="42"/>
+<path d="M8 81h6v1H8zm107 1h8v1h-8zm-99-7h2v2h-2zm81 9h3v1h-3z"/>
+</g>
+<g fill="#fa6020"><use href="#star" x="104" y="16"/><use href="#star" x="19" y="67"/><path d="M53 6h2v2h-2zm71 54h2v2h-2z"/></g>
+</svg>

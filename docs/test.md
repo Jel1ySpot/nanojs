@@ -1,53 +1,111 @@
-# `node:test` subset
+# node:test
 
-`nanojs` implements a synchronous-tree test runner that mirrors Node's
-observable TAP behavior for the features listed here. The module is a normal
-built-in: `require("node:test")`, `import * as test from "node:test"`, and
-`import test from "node:test"` all resolve to the same registry object, with
-the ESM default export set to the `test` function (matching Node).
+Use `node:test` to check a function, group related cases, or simulate time.
+It ships with the `node` feature. Save this example as `monitor.test.mjs`.
 
-## Supported
+```js
+import test from "node:test";
 
-- `test`, `describe`, `it`, `suite`, `skip`, `todo`, `only`, and
-  `expectFailure`, including the `describe`/`test` modifier forms.
-- Top-level tests, nested suites, and nested subtests created with
-  `t.test()`.
-- `before`, `after`, `beforeEach`, and `afterEach` hooks. Suite hooks wrap the
-  suite's tests; per-test hooks run for nested subtests (parent and child) and
-  for `todo` tests. Skipped tests do not run hooks.
-- Test contexts expose `name`, `assert`, `diagnostic()`, `test()`,
-  `skip()`, and `todo()`.
-- `getTestContext()` returns the active context while a test body or hook is
-  running, and `undefined` everywhere else.
-- TAP version 13 output with failure diagnostics, `1..N`, and pass/fail/
-  skipped/todo counts. A failing test sets `process.exitCode` to 1.
-- `test.assert` is a `node:assert` facade that adds `register(name, fn)`,
-  `snapshot(value)`, and `fileSnapshot(value, file)` without mutating the
-  `node:assert` module.
-- `mock` provides `fn`, `method`, `getter`, `setter`, `property`, `reset`, and
-  `restoreAll`, plus a virtual `mock.timers` with `enable`, `disable`, `reset`,
-  `tick`, and `runAll`. Mocks and fake timers are restored after each test.
-- `snapshot` provides `setDefaultSnapshotSerializers` and
-  `setResolveSnapshotPath`. Snapshot files use Node's `exports[...]`
-  JavaScript format next to the entry file. `t.assert.fileSnapshot(value, file)`
-  writes the serialized value directly to the given `file` path without
-  appending `.snapshot`, matching Node. Run with
-  `--test-update-snapshots` to create or update missing entries.
-- `run()` returns a Readable reporter stream. It emits `test:pass`,
-  `test:fail`, `test:skip`, `test:todo`, and `test:summary` objects for the
-  tests registered in the entry module.
-- The runner starts on the first test/suite/hook registration; merely
-  importing `node:test` does not print a TAP report.
+function isHealthy(status) {
+  return status >= 200 && status < 300;
+}
 
-## Not implemented
+test("a successful response is healthy", (t) => {
+  t.assert.equal(isHealthy(204), true);
+});
 
-- `concurrency`, `timeout`, `plan`, and `signal` options are accepted but
-  ignored.
-- File discovery, coverage, watch mode, sharding, reporters selected by name,
-  and isolated test processes. `run()` only reports the tests already
-  registered in the current process.
-- `mock.timers` advances a single-threaded virtual queue; it does not emulate
-  nested event-loop phases, `queueMicrotask`, or `process.nextTick` ordering.
-- Snapshot serializers must return a string; custom file-level snapshot
-  path resolution replaces the default `<entry>.snapshot` naming.
-- Event-loop reset between tests.
+test("an unavailable service is unhealthy", (t) => {
+  t.assert.equal(isHealthy(503), false);
+});
+```
+
+Run the file like any other script.
+
+```sh
+nanojs monitor.test.mjs
+```
+
+You should see two passes in the TAP 13 report. Change the second assertion
+to expect `true` and run it again. The report identifies the failing case
+and the process exits with status 1.
+
+## Group related cases
+
+Use `describe` (or `suite`) to group tests. Use `it` inside a suite or
+`t.test()` inside a test to register a subtest.
+
+```js
+import { describe, it } from "node:test";
+
+describe("retry policy", () => {
+  it("waits longer after each failure", (t) => {
+    const delay = attempt => 100 * 2 ** attempt;
+    t.assert.equal(delay(2), 400);
+  });
+  it.todo("stop retrying after the last attempt");
+});
+```
+
+Use `before` and `after` for suite setup and cleanup. Use `beforeEach` and
+`afterEach` for each case, including nested subtests and todo cases.
+Skipped tests bypass hooks. The runner supports `skip`, `todo`, `only` and
+`expectFailure`, including modifiers on test and describe.
+
+Call `t.diagnostic(message)` to include a note in the report. You can read
+`t.name`, call `t.skip()` or `t.todo()`, and access assertions through
+`t.assert`. A helper can call `getTestContext()` during a test or hook.
+It returns `undefined` outside those callbacks.
+
+## Simulate time
+
+Use a virtual clock to test a delay without waiting for it.
+
+```js
+import test, { mock } from "node:test";
+
+test("schedule a retry", (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let retries = 0;
+  setTimeout(() => retries++, 1000);
+  mock.timers.tick(1000);
+  t.assert.equal(retries, 1);
+});
+```
+
+Use `tick(ms)` to advance time or `runAll()` to drain the virtual queue.
+You can also call `disable()` or `reset()`. The clock does not reproduce
+nested event loop phases or the ordering of microtasks and next ticks.
+
+Mock functions with `mock.fn()`, or replace an object's `method`, `getter`,
+`setter` or `property`. The runner restores mocks and timers after each
+test. For earlier cleanup, use `mock.restoreAll()` or `mock.reset()`.
+
+## Save snapshots
+
+Call `t.assert.snapshot(value)` inside a test. Run the command below once
+to create the expected output, then run normally to compare against it.
+
+```sh
+nanojs --test-update-snapshots monitor.test.mjs
+nanojs monitor.test.mjs
+```
+
+The default file is `<entry>.snapshot` and uses Node's `exports[...]`
+format. To choose an exact filename use `t.assert.fileSnapshot(value, file)`.
+The runner writes the serialized value directly to that path.
+
+Customize paths with `snapshot.setResolveSnapshotPath()` and register
+string-returning serializers with `snapshot.setDefaultSnapshotSerializers()`.
+Use `test.assert.register(name, fn)` for custom assertions. These additions
+leave `node:assert` unchanged.
+
+## Collect results
+
+Importing the module is silent. Registering a test, suite or hook starts the
+runner. For a custom reporter, call `run()` to get a Readable stream of
+`test:pass`, `test:fail`, `test:skip`, `test:todo` and `test:summary` records.
+
+The runner builds its test tree synchronously in the current process.
+Run each entry explicitly. File discovery, watch mode, coverage, sharding,
+named reporters, process isolation and event loop resets are unavailable.
+The options `concurrency`, `timeout`, `plan` and `signal` have no effect.

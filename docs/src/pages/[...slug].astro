@@ -1,0 +1,47 @@
+---
+import Layout from '../Layout.astro';
+import Chart from '../Chart.astro';
+import { base, pages, sections, repo } from '../nav';
+export function getStaticPaths() {
+  return pages.map(page => ({ params: { slug: page.path }, props: page }));
+}
+const { file, title, section, path } = Astro.props;
+const files = import.meta.glob(['../../*.md', '../../content/*.md']);
+const { Content, getHeadings } = await files['../../'+file+'.md']();
+const headings = getHeadings().filter(h => h.depth === 2);
+const modules = path === 'api/modules' ? getHeadings().filter(h => h.depth === 3) : [];
+const next = pages[pages.findIndex(page => page.path === path)+1];
+---
+<Layout title={title} section={section}>
+  <div class="reader">
+    <aside>
+      {Object.keys(sections).map(group => <div>
+        <strong>{group}</strong>
+        {pages.filter(p => p.section === group).map(p =>
+          <a href={base+p.path+'/'} aria-current={p.path===path?'page':undefined}>{p.title}</a>)}
+      </div>)}
+    </aside>
+    <article>
+      <span class="eyebrow">{section} / nanojs</span>
+      <Content/>
+      {modules.length > 0 && <template id="modules">
+        <div class="module-list">{modules.map(h => <a href={'#'+h.slug}>{h.text.split(',')[0].replace('node:', '')}</a>)}</div>
+      </template>}
+      {path==='benchmarks' && <Chart/>}
+      <div class="article-end">
+        <a href={repo+'/edit/main/docs/'+file+'.md'}>Edit on GitHub ↗</a>
+        {next && <a href={base+next.path+'/'}>{next.title} →</a>}
+      </div>
+    </article>
+    <div class="toc">{headings.length>0 && <strong>On this page</strong>}
+      {headings.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
+    </div>
+  </div>
+</Layout>
+<script>
+  const modules = document.querySelector<HTMLTemplateElement>('#modules');
+  if (modules) document.querySelector('#built-in-modules')?.after(modules.content);
+  const sidebar = document.querySelector('aside');
+  const active = sidebar?.querySelector<HTMLElement>('[aria-current]');
+  if (sidebar && active) sidebar.scrollLeft = active.offsetLeft - sidebar.clientWidth / 2;
+</script>

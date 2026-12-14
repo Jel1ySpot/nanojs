@@ -1,3 +1,4 @@
+import path from "node:path";
 import url from "node:url";
 import {
     URL,
@@ -24,6 +25,14 @@ if (url.URLPattern !== URLPattern || url.Url !== Url) {
 }
 if (typeof URL.createObjectURL !== "function" || typeof URL.revokeObjectURL !== "function") {
     throw new Error("URL object URL statics");
+}
+
+for (const input of ["/a%20b/%E4%B8%AD.txt", "%2F/index.html", "/a%2520b"]) {
+    if (parse(input + "?v=1").pathname !== input) throw new Error("escaped path " + input);
+}
+if (path.normalize("/files//") !== "/files/" || path.join("/root", "/") !== "/root/" ||
+    path.normalize("a/../") !== "./" || path.resolve("/files/") !== "/files") {
+    throw new Error("POSIX trailing slash");
 }
 
 const target = new URL("https://user:pa%20ss@example.com:8443/a b?x=1#h");

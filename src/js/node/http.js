@@ -401,7 +401,8 @@ function normalizeIncomingHeaders(pairs) {
             headers[lower] += ", " + value;
         }
     }
-    return { headers: headers, rawHeaders: rawHeaders };
+    // Collect on a null prototype so header names cannot shadow inherited keys.
+    return { headers: Object.setPrototypeOf(headers, Object.prototype), rawHeaders };
 }
 
 class IncomingMessage extends Readable {
@@ -1308,6 +1309,10 @@ class ServerResponse extends EventEmitter {
         this._destroying = false;
     }
 
+    get writable() {
+        return !this.writableEnded && !this._destroying && !this._closed;
+    }
+
     _finish() {
         if (!this.writableEnded) this.end();
     }
@@ -1759,8 +1764,17 @@ class Server extends EventEmitter {
             this._dispatchUpgrade(info);
             return;
         }
+        // The native HTTP loop owns the transport until an upgrade. Expose
+        // its addresses without opening a second reader on the connection.
+        const { Socket } = getBuiltin("node:net");
+        const socket = new Socket();
+        socket._njsAttachAddresses(info);
+        if (this._tls) socket.encrypted = true;
         const request = new IncomingMessage(info);
+        request.socket = socket;
         const response = new ServerResponse(info.id);
+        response.req = request;
+        response.assignSocket(socket);
         this.emit("request", request, response);
     }
 
@@ -1769,6 +1783,7 @@ class Server extends EventEmitter {
         let socket;
         try {
             socket = createUpgradeSocket(info);
+            request.socket = socket;
         } catch (error) {
             this.emit("clientError", normalizeError(error), null);
             return;

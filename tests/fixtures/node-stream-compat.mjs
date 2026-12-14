@@ -34,6 +34,30 @@ function assertEqual(actual, expected, message) {
     }
 }
 
+// The legacy streams used by union inherit Stream and emit data directly.
+{
+    const source = new Stream();
+    const dest = new Stream();
+    source.readable = dest.writable = true;
+    const calls = [];
+    source.pause = () => calls.push("pause");
+    source.resume = () => calls.push("resume");
+    dest.on("pipe", (input) => assertEqual(input, source, "pipe source"));
+    dest.write = (data) => { calls.push(data); return false; };
+    dest.end = () => calls.push("end");
+    assertEqual(source.pipe(dest), dest, "legacy pipe return value");
+    source.emit("data", "hello");
+    dest.emit("drain");
+    source.emit("end");
+    source.emit("close");
+    source.emit("data", "late");
+    assertEqual(calls.join(), "hello,pause,resume,end", "legacy pipe lifecycle");
+    assertEqual(dest.listenerCount("drain"), 0, "pipe cleanup");
+    source.pipe(dest, { end: false });
+    source.emit("end");
+    assertEqual(calls.length, 4, "keep destination open");
+}
+
 async function readAll(readable) {
     const parts = [];
     for (;;) {

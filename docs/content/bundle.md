@@ -16,6 +16,20 @@ nanojs service.mjs
 
 For CommonJS, use `--format=cjs --outfile=service.cjs`. For a self-contained script, use `--format=iife --outfile=service.js`. Check for dynamic package imports, native addons and unsupported Node APIs before shipping.
 
+## Bundle http-server
+
+With `http-server@14.1.1` installed on the build machine, bundle its CLI as
+CommonJS so dependencies can require Node built-ins. The optional `spdy`
+dependency belongs to a separate transport. This example serves HTTP/1.1
+from an existing `public` directory.
+
+```sh
+esbuild node_modules/http-server/bin/http-server --bundle --platform=node \
+  --target=es2022 --format=cjs --external:spdy --outfile=server.cjs
+nanojs build server.cjs -o standalone
+./standalone public -a 127.0.0.1 -p 8080 --cors --log-ip
+```
+
 ## Compile or package an entry
 
 `compile` writes an unsigned QuickJS bytecode file. `build` packages either

@@ -78,6 +78,19 @@ function get(url) {
 const server = http.createServer(async (request, response) => {
     try {
         const body = await readAll(request);
+        if (request.url === "/file") {
+            check(request.headers.hasOwnProperty("origin"), "CORS origin");
+            equal(request.connection, request.socket, "connection alias");
+            equal(request.socket.remoteAddress, "127.0.0.1", "log IP");
+            equal(request.socket.localPort, server.address().port, "local port");
+            check(request.socket.remotePort > 0, "remote port");
+            equal(response.socket, request.socket, "response socket");
+            equal(response.req, request, "response request");
+            equal(response.writable, true, "response writable");
+            response.setHeader("Content-Length", 12);
+            response.end();
+            return;
+        }
         if (request.url === "/echo") {
             response.setHeader("content-type", "text/plain");
             response.setHeader("x-method", request.method);
@@ -121,6 +134,13 @@ check(address.family === "IPv4", "server should report an IPv4 family");
 check(address.address === "127.0.0.1", "server should bind the requested host");
 equal(server.listening, true, "server.listening should be true");
 const origin = "http://127.0.0.1:" + address.port;
+const head = await requestOnce(
+    http.request(origin + "/file", { method: "HEAD", headers: { Origin: origin } }),
+    (req) => req.end()
+);
+equal(head.response.statusCode, 200, "HEAD metadata");
+equal(head.response.headers["content-length"], "12", "HEAD representation length");
+equal(head.body.length, 0, "HEAD body");
 
 {
     const { response, body } = await requestOnce(

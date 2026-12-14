@@ -188,10 +188,10 @@ function installExtras() {
             this.mtimeMs = data.mtimeMs;
             this.ctimeMs = data.ctimeMs;
             this.birthtimeMs = data.birthtimeMs;
-            this.atime = new Date(data.atimeMs);
-            this.mtime = new Date(data.mtimeMs);
-            this.ctime = new Date(data.ctimeMs);
-            this.birthtime = new Date(data.birthtimeMs);
+            this.atime = new Date(Math.round(data.atimeMs));
+            this.mtime = new Date(Math.round(data.mtimeMs));
+            this.ctime = new Date(Math.round(data.ctimeMs));
+            this.birthtime = new Date(Math.round(data.birthtimeMs));
         }
         isFile() { return (this.mode & S_IFMT) === S_IFREG; }
         isDirectory() { return (this.mode & S_IFMT) === S_IFDIR; }

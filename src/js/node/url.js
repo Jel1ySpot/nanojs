@@ -319,7 +319,7 @@ function parseFields(input, parseQueryString, slashesDenoteHost) {
         ? (parseQueryString ? {} : null)
         : (parseQueryString ? parseQueryObject(search.slice(1)) : search.slice(1));
     const encodedPathname = pathname
-        ? encodeURI(pathname).replace(/#/g, "%23").replace(/\?/g, "%3F")
+        ? encodeURI(pathname).replace(/%25/g, "%")
         : "";
     return {
         protocol: null,

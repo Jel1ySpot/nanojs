@@ -338,22 +338,6 @@ Stream.prototype = Object.create(emitterPrototype);
 Stream.prototype.constructor = Stream;
 
 Object.defineProperties(Stream.prototype, {
-    readable: {
-        enumerable: true,
-        configurable: true,
-        get() {
-            const state = this._readableState;
-            return Boolean(state && !state.destroyed && !state.endEmitted);
-        },
-    },
-    writable: {
-        enumerable: true,
-        configurable: true,
-        get() {
-            const state = this._writableState;
-            return Boolean(state && !state.destroyed && !state.ending);
-        },
-    },
     destroyed: {
         enumerable: true,
         configurable: true,
@@ -2154,11 +2138,12 @@ for (const key of [
     "writableCorked",
     "writableEnded",
     "writableNeedDrain",
+    "writable",
 ]) {
     const descriptor = Object.getOwnPropertyDescriptor(Writable.prototype, key);
     if (descriptor) Object.defineProperty(Duplex.prototype, key, descriptor);
 }
-for (const key of ["destroy", "destroyed", "writable"]) {
+for (const key of ["destroy", "destroyed"]) {
     const descriptor = Object.getOwnPropertyDescriptor(Stream.prototype, key);
     if (descriptor) Object.defineProperty(Duplex.prototype, key, descriptor);
 }
@@ -3234,7 +3219,48 @@ Stream.promises = promisesModule;
 
 // Node's base Stream prototype owns `pipe` and `eventNames`. Readable overrides
 // `pipe`; other stream subclasses still see the shared EventEmitter helper.
-Object.defineProperty(Stream.prototype, "pipe", Object.getOwnPropertyDescriptor(Readable.prototype, "pipe"));
+// Legacy streams emit data and end directly and have no ReadableState.
+Stream.prototype.pipe = function pipe(destination, options) {
+    const source = this;
+    const end = !destination._isStdio && options?.end !== false;
+    function onData(chunk) {
+        if (destination.writable && destination.write(chunk) === false) source.pause?.();
+    }
+    function onDrain() {
+        if (source.readable) source.resume?.();
+    }
+    function onEnd() {
+        cleanup();
+        if (end) destination.end();
+    }
+    function onClose() {
+        cleanup();
+        if (end) destination.destroy?.();
+    }
+    function onError(error) {
+        cleanup();
+        if (this.listenerCount("error") === 0) throw error;
+    }
+    function cleanup() {
+        source.removeListener("data", onData);
+        source.removeListener("end", onEnd);
+        source.removeListener("close", onClose);
+        source.removeListener("error", onError);
+        destination.removeListener("drain", onDrain);
+        destination.removeListener("close", cleanup);
+        destination.removeListener("error", onError);
+    }
+    source.on("data", onData);
+    source.on("end", onEnd);
+    source.on("close", onClose);
+    source.on("error", onError);
+    destination.on("drain", onDrain);
+    destination.on("close", cleanup);
+    destination.on("error", onError);
+    destination.emit("pipe", source);
+    return destination;
+};
+
 Object.defineProperty(Stream.prototype, "eventNames", {
     enumerable: false,
     configurable: true,

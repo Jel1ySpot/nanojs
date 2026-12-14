@@ -1062,4 +1062,18 @@ Object.defineProperty(consoleObject, "context", {
     value: boundContext,
 });
 
+// Keep WinterTC's object and output sinks, sharing Node's placeholder formatter.
+if (globalThis.console) {
+    for (const name of ["log", "info", "debug", "warn", "error"]) {
+        const write = globalThis.console[name];
+        globalThis.console[name] = (...args) => {
+            if (args.length > 1 && typeof args[0] === "string" && args[0].includes("%")) {
+                write(util.format(...args));
+            } else {
+                write(...args);
+            }
+        };
+    }
+}
+
 export default consoleObject;

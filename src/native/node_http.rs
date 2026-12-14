@@ -1143,6 +1143,8 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
 }
 
 async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
+    let local = stream.local_addr().ok();
+    let peer = stream.peer_addr().ok();
     let tls = server.tls.clone();
     let io = match tls {
         Some(config) => match TlsAcceptor::from(config).accept(stream).await {
@@ -1155,10 +1157,6 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
             }
         },
         None => HttpIo::Plain(stream),
-    };
-    let peer = match &io {
-        HttpIo::Plain(stream) => stream.peer_addr().ok(),
-        _ => None,
     };
     let peer_text = peer.map(|address| address.to_string()).unwrap_or_default();
     let mut conn = HttpConn::new(io);
@@ -1215,7 +1213,7 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                         sender: command_sender,
                     },
                 );
-                let payload = request.into_payload(request_id, peer_text.clone());
+                let payload = request.into_payload(request_id, local, peer);
                 if server
                     .ready_sender
                     .send(ServerEvent::Request(payload))
@@ -1306,7 +1304,13 @@ async fn write_server_response(
         .map_err(io_error_to_http)?;
     }
     if !no_body_status {
-        write!(&mut head, "Content-Length: {}\r\n", job.body.len()).map_err(io_error_to_http)?;
+        // HEAD carries the representation length even when end() has no body.
+        let length = if send_body {
+            job.body.len()
+        } else {
+            content_length(&job.headers)?.unwrap_or(job.body.len())
+        };
+        write!(&mut head, "Content-Length: {length}\r\n").map_err(io_error_to_http)?;
     }
     write!(
         &mut head,
@@ -1344,13 +1348,19 @@ struct ServerRequest {
 }
 
 impl ServerRequest {
-    fn into_payload(self, id: u64, peer: String) -> ServerRequestPayload {
+    fn into_payload(
+        self,
+        id: u64,
+        local: Option<std::net::SocketAddr>,
+        peer: Option<std::net::SocketAddr>,
+    ) -> ServerRequestPayload {
         ServerRequestPayload {
             id,
             method: self.method,
             url: self.url,
             headers: self.headers,
             body: self.body,
+            local,
             peer,
         }
     }
@@ -1362,7 +1372,8 @@ struct ServerRequestPayload {
     url: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
-    peer: String,
+    local: Option<std::net::SocketAddr>,
+    peer: Option<std::net::SocketAddr>,
 }
 
 impl ServerRequestPayload {
@@ -1375,7 +1386,7 @@ impl ServerRequestPayload {
         object.set("httpVersion", "1.1")?;
         object.set("headers", headers_array(ctx, &self.headers)?)?;
         object.set("body", TypedArray::new(ctx.clone(), self.body)?)?;
-        object.set("peer", self.peer)?;
+        set_socket_addresses(ctx, &object, self.local, self.peer)?;
         Ok(object.into_value())
     }
 }

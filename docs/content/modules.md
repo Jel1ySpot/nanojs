@@ -16,6 +16,8 @@ and remain narrower than any Node release.
 
 ### `node:fs`, `fs`
 
+File timestamps such as `mtimeMs` retain fractional milliseconds. The corresponding `Stats` dates round to the nearest millisecond.
+
 Sync file/dir/metadata API with encoding and `Dirent`/`Stats`/`Dir`/`StatFs` results, `constants`, and `FileHandle`. Sync additions: `openSync`/`closeSync`/`readSync`/`writeSync`/`fstatSync`/`fsyncSync`/`fdatasyncSync`/`ftruncateSync`/`fchmodSync`/`fchownSync`, plus `chmod`/`lchmod`/`chown`/`lchown`/`truncate`/`symlink`/`readlink`/`link`/`mkdtemp`/`mkdtempDisposableSync`, `utimes`/`lutimes`/`futimes`, `statfs`, vectored `readv`/`writev`, `cp`, `glob`, `opendir`, `readdir` with `Dir`, deprecated `exists`, `watchFile`/`unwatchFile` polling, and `openAsBlob`. `ReadStream`/`WriteStream`/`FileReadStream`/`FileWriteStream` and `Utf8Stream` are exported; `realpath`/`realpathSync` expose `.native`. With `async-io`: `promises`, callback forms of those operations, `createReadStream`/`createWriteStream`, and bounded blocking-pool execution. `glob` supports braces, `*`, `**`, `?`, and character classes with Node's dotfile rules and `exclude` filters; `cp` supports `recursive`, `force`, `errorOnExist`, `dereference`, `preserveTimestamps`, and `filter`. `lchmod` operates on the link path on Linux, where changing a symbolic link's own mode is unsupported and returns `ENOTSUP`; `statfs` is Linux-only. File-descriptor calls use a process-local registry with deterministic close/EBADF behavior and never close stdio descriptors. With `async-io` on Linux, `watch` uses a real inotify watcher (file/directory, recursive subdirectories, `rename`/`change`, `utf8`/`buffer` filenames, `AbortSignal`, `close`/`ref`/`unref`); there is no polling fallback and no watcher on non-Linux hosts
 
 ### `node:fs/promises`, `fs/promises`
@@ -23,6 +25,8 @@ Sync file/dir/metadata API with encoding and `Dirent`/`Stats`/`Dir`/`StatFs` res
 Requires `async-io`; `readFile`, `writeFile`, `appendFile`, `mkdir`, `rm`, `rmdir`, `unlink`, `rename`, `copyFile`, `cp`, `readdir`, `stat`, `lstat`, `statfs`, `realpath`, `access`, `open`, `opendir`, `chmod`, `lchmod`, `chown`, `lchown`, `truncate`, `utimes`, `lutimes`, `symlink`, `readlink`, `link`, `mkdtemp`, `mkdtempDisposable`, `glob`, `constants`, `FileHandle`, and `watch` (the same Linux inotify watcher, exposed as an async iterator). `glob` returns an async iterator and `opendir` a `Dir`
 
 ### `node:path`, `path`, `node:path/posix`, `path/posix`, `node:path/win32`, `path/win32`
+
+POSIX `normalize()` and `join()` preserve a trailing slash on directory paths.
 
 POSIX implementation (`join`, `resolve`, `normalize`, `isAbsolute`, `relative`, `dirname`, `basename`, `extname`, `parse`, `format`, `matchesGlob`, `sep`, `delimiter`, `toNamespacedPath`) with `path === path.posix`; `path.win32` is a distinct Windows-semantics object available on every host and identical to the default export of `node:path/win32`. `_makeLong` aliases `toNamespacedPath` on all three objects. `matchesGlob` supports `*`, `?`, `**`, braces, character/POSIX classes, and extglobs with Node's dotfile rules; Windows path separators are normalized. Windows drive-specific cwd variables are not implemented
 
@@ -52,9 +56,13 @@ Digests/HMACs (`createHash`, `createHmac`, `hash`, and the deprecated `Hash`/`Hm
 
 ### `node:stream`, `stream`, `node:stream/promises`, `stream/promises`
 
+Legacy `Stream` subclasses can assign `readable` and `writable`. Their event-based `pipe()` forwards data and handles drain, end, close, errors and `{ end: false }`.
+
 `Stream`, `Readable`, `Writable`, `Duplex`, `Transform`, `PassThrough`, `pipeline`, `finished`, `isReadable`, `isWritable`, `isDestroyed`, `isDisturbed`, `isErrored`, `compose`, `addAbortSignal`, `destroy`, `duplexPair`, `getDefaultHighWaterMark`/`setDefaultHighWaterMark` (Node 24 defaults: 64 KiB bytes, 16 objects), `promises`, and the `_isArrayBufferView`/`_isUint8Array`/`_uint8ArrayToBuffer` helpers; object mode, backpressure, async iteration plus `drop`/`take`/`flatMap`/`every`/`some`/`find`, `Readable.wrap`/`ReadableState`/`WritableState`, `Duplex.from`, buffer/abort/error state getters, and `_undestroy`. `stream/promises` exports Promise `pipeline`/`finished`. `node:stream/web` exposes the same Web Streams classes installed as WinterTC globals (node-only builds do not add the globals) plus `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`/`DecompressionStream` (deflate, deflate-raw, gzip, and brotli over `node:zlib`), and `ReadableStreamTee`; `TextDecoderStream` reports `fatal`/`ignoreBOM` but decodes through the shared non-fatal `StringDecoder`. `node:stream/consumers` provides `arrayBuffer`/`blob`/`buffer`/`bytes`/`json`/`text` over Node and Web readable streams
 
 ### `node:url`, `url`
+
+Legacy `url.parse()` preserves percent escapes in request paths such as `/a%20b.txt`.
 
 Shared WHATWG `URL`/`URLSearchParams` classes (same identity as WinterTC globals when both features are on), `pathToFileURL`, `fileURLToPath`, `domainToASCII`, `domainToUnicode`, `urlToHttpOptions`, legacy `parse`/`format`/`resolve`; no Web `URL` global is added in node-only builds
 
@@ -71,6 +79,8 @@ Requires `async-io`; TCP and Unix-domain `Socket`/`Server`, `createConnection`/`
 Requires `async-io`; UDP `Socket`/`createSocket`/`_createSocketHandle` for `udp4`/`udp6` with real bind/connect (including `bindSync`/`connectSync`), `send`/`sendto`/close, multicast membership and interface selection, TTL/loopback options, broadcast, `address()`/`remoteAddress()`, buffer/string messages, `ref`/`unref`, deprecated `_handle`/`_bindState`/`_queue`/`_receiving`/`_reuseAddr` accessors, and Node-shaped `message`/`listening`/`close`/`error` events. Source-specific multicast requires Linux; binding to an existing fd, cross-process handle transfer, and Windows-specific behavior are not implemented
 
 ### `node:http`, `http`
+
+Server requests expose ordinary header objects and local and remote addresses through `req.socket`, `req.connection` and `res.socket`. These socket objects provide per-request metadata. The native HTTP loop owns transport I/O until a plain HTTP upgrade. Responses expose `res.req` and `res.writable`. HEAD responses preserve an explicit `Content-Length`.
 
 Requires `async-io`; HTTP/1.1 client and server (`request`, `get`, `createServer`, `IncomingMessage`, `ServerResponse`, `OutgoingMessage`, `STATUS_CODES`, `METHODS`, header validators), URL userinfo Basic auth, repeated headers, 2 MiB-class buffered bodies, `AbortSignal`, request `setTimeout`/`options.timeout`, `destroy()`/`abort()`, and server `requestTimeout`. Request `Transfer-Encoding` bodies are rejected and chunked responses decoded. Real `Agent`/`globalAgent` connection pooling with `keepAlive`, `maxSockets` queuing, and `agent.destroy()`, including HTTP/1.1 server keep-alive and `Connection: upgrade` transfer to real `net.Socket` instances with buffered head bytes. Also exposes `maxHeaderSize`, `setMaxIdleHTTPParsers`, `setGlobalProxyFromEnv`, `_connectionListener`, `CloseEvent`/`MessageEvent`, and Node-shaped `headersDistinct`/`trailersDistinct`, server connection-close methods, and Agent prototype hooks. `WebSocket` aliases `globalThis.WebSocket` when the runtime installs one; current nanojs builds do not add a global WebSocket, so the node-only fallback throws `ERR_NANOJS_UNSUPPORTED` for a new transport. HTTPS uses `node:https`; streaming request bodies, CONNECT/WebSocket framing, and TLS-stream upgrades are not implemented
 
@@ -123,6 +133,8 @@ Promise `Interface` extending the callback module (same underlying streams), `Re
 Real monotonic `performance.now()` with wall-clock `timeOrigin`; `mark`/`measure`/`clearMarks`/`clearMeasures`/`getEntries*`, `PerformanceEntry`/`PerformanceMark`/`PerformanceMeasure`, `PerformanceResourceTiming` with manual `markResourceTiming`, `clearResourceTimings`, `setResourceTimingBufferSize`, and `onresourcetimingbufferfull`, `PerformanceObserver` with microtask-batched sorted delivery and `buffered`, and `timerify`. `eventLoopUtilization`, `performance.nodeTiming`, and `monitorEventLoopDelay` read real event-loop timestamps/idle time and per-turn samples (delay values are nanoseconds); loop milestones are relative to nanojs's `timeOrigin`. `createHistogram`, `createSlidingWindowHistogram`, and `importHistogram` use HDR bucket storage over `Number.MAX_SAFE_INTEGER` and exchange Node's CBOR export layout; advanced analytical methods (`meanCI`, `percentileCI`, `welchTest`, `qrde`, bucket listings) are not implemented. Automatic GC/HTTP/DNS/net timing entries are not produced
 
 ### `node:console`, `console`
+
+With Node and WinterTC enabled, global `console.log`, `info`, `debug`, `warn` and `error` support `util.format` placeholders.
 
 Node-shaped `Console` class with custom stdout/stderr, `log`/`info`/`debug`/`warn`/`error`/`dir`/`dirxml`/`assert`/`trace`/`time*`/`count*`/`group*`/`groupCollapsed`/`table`, indentation and inspect options. The module object also has `context` (a separate Console sharing the parent streams/settings), `createTask` (captures `AsyncLocalStorage` context for `run(callback)`), and the inspector-only `profile`/`profileEnd`/`timeStamp`, which validate their optional labels and are inert because there is no inspector backend (matching Node with no inspector attached); custom `Console` instances keep Node's prototype shape without these five helpers. The module export is one Console bound to process stdio; node-only builds do not publish a global `console` (WinterTC keeps its global)
 

@@ -320,10 +320,10 @@ class Stats {
         this.mtimeMs = data.mtimeMs;
         this.ctimeMs = data.ctimeMs;
         this.birthtimeMs = data.birthtimeMs;
-        this.atime = new Date(data.atimeMs);
-        this.mtime = new Date(data.mtimeMs);
-        this.ctime = new Date(data.ctimeMs);
-        this.birthtime = new Date(data.birthtimeMs);
+        this.atime = new Date(Math.round(data.atimeMs));
+        this.mtime = new Date(Math.round(data.mtimeMs));
+        this.ctime = new Date(Math.round(data.ctimeMs));
+        this.birthtime = new Date(Math.round(data.birthtimeMs));
         this._isFile = data.isFile;
         this._isDirectory = data.isDirectory;
         this._isSymbolicLink = data.isSymbolicLink;

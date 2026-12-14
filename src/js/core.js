@@ -37,10 +37,15 @@ function isAbsolute(path) {
     return String(path).startsWith("/");
 }
 
+function normalizePath(path) {
+    const result = normalizeParts(path);
+    return result !== "/" && path.endsWith("/") ? result + "/" : result;
+}
+
 function joinPath(...parts) {
     const filtered = parts.map(String).filter((part) => part.length > 0);
     if (!filtered.length) return ".";
-    return normalizeParts(filtered.join("/"));
+    return normalizePath(filtered.join("/"));
 }
 
 function resolvePath(...parts) {
@@ -566,7 +571,7 @@ function matchesGlobPath(path, pattern, windows) {
 
 const posixPath = {
     resolve: resolvePath,
-    normalize: normalizeParts,
+    normalize: normalizePath,
     isAbsolute,
     join: joinPath,
     relative(from, to) {

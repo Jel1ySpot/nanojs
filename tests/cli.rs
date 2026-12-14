@@ -2020,6 +2020,22 @@ fn node_fixture_perf_hooks() {
     );
 }
 
+#[cfg(all(feature = "node", feature = "winter-tc"))]
+#[test]
+fn global_console_formats_request_logs() {
+    let dir = TempDir::new("console-format");
+    let entry = dir.write(
+        "log.mjs",
+        r#"const log = console.log; log("[%s] %s %s %d", new Date(0), "GET", "/", 200);"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output).trim(),
+        "[1970-01-01T00:00:00.000Z] GET / 200"
+    );
+}
+
 #[cfg(feature = "node")]
 #[test]
 fn node_fixture_console() {

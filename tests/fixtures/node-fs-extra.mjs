@@ -161,6 +161,11 @@ try {
     check(typeof fs.realpath.native === "function", "realpath.native");
 
     // Timestamps.
+    const precise = path.join(src, "a.txt");
+    utimesSync(precise, 1700000000.1239, 1700000000.1239);
+    for (const stats of [fs.statSync(precise), await fsp.stat(precise)]) {
+        check(stats.mtime.getTime() === Math.round(stats.mtimeMs), "mtime rounding");
+    }
     const stamp = new Date(1_600_000_000_000);
     utimesSync(path.join(src, "a.txt"), stamp, stamp);
     check(Math.abs(fs.statSync(path.join(src, "a.txt")).mtimeMs - stamp.getTime()) < 2000,

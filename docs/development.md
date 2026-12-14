@@ -149,7 +149,8 @@ uses `/nanojs/zh/`. Each locale's `index.mdx` composes the homepage from
 Astro components. For a page such as `docs/runtime`, register the path and
 navigation labels in `docs/src/nav.ts` and create `content/en/docs/runtime.mdx`
 inside the website directory. Add `content/zh/docs/runtime.mdx` to translate it.
-Keep links relative to the page URL so they stay within the selected locale.
+The header dropdown lists each locale in `languages` from `docs/src/nav.ts`
+and links to the same page in that language. Keep links relative to the page URL so they stay within the selected locale.
 
 Missing translations use the English body with localized navigation. Entries
 with a `source` field reuse the repository's Markdown guides as their English

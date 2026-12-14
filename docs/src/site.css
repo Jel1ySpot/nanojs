@@ -19,11 +19,10 @@ header { border-bottom: 1px solid var(--line) }
 .top, .brand, nav, .github, .actions, .version, .chart-head, .filename, footer, .article-end {
   display: flex; align-items: center;
 }
-.top { height: 80px; gap: 44px; font-weight: 550; font-size: 15px }
+.top { height: 80px; gap: 28px; font-weight: 550; font-size: 15px }
 .brand { gap: 10px; font: 800 27px var(--mono); letter-spacing: -1.8px }
 nav { gap: 32px; margin-left: auto }
 .github { gap: 9px; border-left: 1px solid var(--line); padding-left: 32px }
-.language { white-space: nowrap }
 .hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; padding: 68px 0 70px }
 .version { gap: 10px; width: fit-content; font: 500 13px var(--mono); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px }
 .version i { width: 8px; height: 8px; background: #33a568; box-shadow: 0 0 0 3px #38aa6318; border-radius: 50% }

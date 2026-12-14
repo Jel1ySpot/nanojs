@@ -149,7 +149,7 @@ gh workflow run release.yml --ref main
 gh workflow run release.yml --ref main -f draft=true
 ```
 
-The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It builds release binaries for `linux-x86_64`, `linux-aarch64`, `darwin-aarch64`, and `darwin-x86_64`, bundles matching ICU shared libraries under `lib/` with relocatable `rpath` entries, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt` once every target passes.
+The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It builds release binaries for `linux-x86_64` and `linux-aarch64`, bundles matching ICU shared libraries under `lib/` with relocatable `rpath` entries, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt` once every target passes.
 
 ## Documentation site
 

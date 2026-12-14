@@ -75,16 +75,8 @@ jobs:
         include:
           - target: linux-x86_64
             os: ubuntu-26.04
-            platform: linux
           - target: linux-aarch64
             os: ubuntu-26.04-arm
-            platform: linux
-          - target: darwin-aarch64
-            os: macos-15
-            platform: macos
-          - target: darwin-x86_64
-            os: macos-15-intel
-            platform: macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -93,24 +85,10 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux build dependencies
-        if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake libclang-dev libicu-dev patchelf perl pkg-config
-
-      - name: Install macOS build dependencies
-        if: matrix.platform == 'macos'
-        run: |
-          brew install icu4c pkg-config cmake
-          icu_prefix="$(brew --prefix icu4c)"
-          echo "PKG_CONFIG_PATH=${icu_prefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}" >> "$GITHUB_ENV"
-          if [ -z "${LIBCLANG_PATH:-}" ]; then
-            xcode_lib="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-            if [ -f "${xcode_lib}/libclang.dylib" ]; then
-              echo "LIBCLANG_PATH=${xcode_lib}" >> "$GITHUB_ENV"
-            fi
-          fi
 
       - name: Build release binary
         run: |
@@ -120,7 +98,6 @@ jobs:
           cargo build --release --locked
 
       - name: Package Linux archive
-        if: matrix.platform == 'linux'
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -161,67 +138,6 @@ jobs:
           done < <(ldd "${stage}/nanojs" | awk '/libicu(i18n|uc|data)\.so/ { print $1, $3 }')
 
           tar -C "${RUNNER_TEMP}" -czf "dist/${archive}.tar.gz" "${archive}"
-
-      - name: Package macOS archive
-        if: matrix.platform == 'macos'
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          archive="nanojs-${TAG}-${TARGET}"
-          stage="${RUNNER_TEMP}/${archive}"
-          rm -rf "${stage}"
-          mkdir -p "${stage}/lib" dist
-
-          cp target/release/nanojs "${stage}/nanojs"
-          chmod 0755 "${stage}/nanojs"
-          cp LICENSE README.md "${stage}/"
-
-          icu_lib="$(brew --prefix icu4c)/lib"
-          icu_ver="$(otool -L "${stage}/nanojs" | sed -nE 's|.*libicuuc\.([0-9]+)\.dylib.*|\1|p' | head -n1)"
-          if [ -z "${icu_ver}" ]; then
-            echo "::error::Failed to detect linked ICU major version"
-            otool -L "${stage}/nanojs"
-            exit 1
-          fi
-
-          for name in libicui18n libicuuc libicudata; do
-            dylib="${name}.${icu_ver}.dylib"
-            cp -L "${icu_lib}/${dylib}" "${stage}/lib/${dylib}"
-            chmod 0755 "${stage}/lib/${dylib}"
-          done
-
-          install_name_tool -add_rpath "@loader_path/lib" "${stage}/nanojs"
-          for bin in "${stage}/nanojs" "${stage}/lib/"*.dylib; do
-            if [[ "${bin}" == *.dylib ]]; then
-              base="$(basename "${bin}")"
-              install_name_tool -id "@rpath/${base}" "${bin}"
-              if ! otool -l "${bin}" | grep -q 'path @loader_path '; then
-                install_name_tool -add_rpath "@loader_path" "${bin}"
-              fi
-            fi
-            while read -r dep; do
-              [ -z "${dep}" ] && continue
-              dep_base="$(basename "${dep}")"
-              if [[ "${bin}" == *"/lib/${dep_base}" ]]; then
-                continue
-              fi
-              test -f "${stage}/lib/${dep_base}"
-              install_name_tool -change "${dep}" "@rpath/${dep_base}" "${bin}"
-            done < <(otool -L "${bin}" | tail -n +2 | awk '{print $1}' | grep -E 'libicu(i18n|uc|data)\.[^/]+\.dylib' || true)
-          done
-
-          codesign --force --sign - "${stage}/lib/"*.dylib "${stage}/nanojs"
-
-          otool -L "${stage}/nanojs" "${stage}/lib/"*.dylib
-          if otool -L "${stage}/nanojs" "${stage}/lib/"*.dylib | grep -E '/(opt/homebrew|usr/local)/'; then
-            echo "::error::Non-relocatable dylib reference remained"
-            exit 1
-          fi
-
-          COPYFILE_DISABLE=1 tar -C "${RUNNER_TEMP}" -czf "dist/${archive}.tar.gz" "${archive}"
 
       - name: Smoke test extracted archive
         shell: bash

@@ -125,7 +125,7 @@ function templateSQL(strings, values) {
         throw nodeError(
             "ERR_INVALID_ARG_TYPE",
             "First argument must be an array of strings (template literal).",
-            TypeError,
+            TypeError
         );
     }
     let sql = strings[0];
@@ -143,14 +143,14 @@ class SQLTagStore {
                 throw nodeError(
                     "ERR_INVALID_ARG_TYPE",
                     'The "maxSize" argument must be a positive integer.',
-                    TypeError,
+                    TypeError
                 );
             }
             if (!Number.isInteger(maxSize) || maxSize <= 0) {
                 throw nodeError(
                     "ERR_OUT_OF_RANGE",
                     'The "maxSize" argument must be a positive integer.',
-                    RangeError,
+                    RangeError
                 );
             }
             capacity = maxSize;
@@ -226,9 +226,8 @@ class Session {
 
 class DatabaseSync {
     constructor(path, options) {
-        this[databaseState] = options === undefined
-            ? new nativeDatabase(path)
-            : new nativeDatabase(path, options);
+        this[databaseState] =
+            options === undefined ? new nativeDatabase(path) : new nativeDatabase(path, options);
     }
 
     get isOpen() {
@@ -271,9 +270,10 @@ class DatabaseSync {
     }
 
     createSession(options) {
-        const native = options === undefined
-            ? this[databaseState].createSession()
-            : this[databaseState].createSession(options);
+        const native =
+            options === undefined
+                ? this[databaseState].createSession()
+                : this[databaseState].createSession(options);
         return new Session(native, sessionToken);
     }
 
@@ -355,7 +355,7 @@ function normalizeBackupPath(path) {
     throw nodeError(
         "ERR_INVALID_ARG_TYPE",
         'The "path" argument must be a string, Buffer, or URL.',
-        TypeError,
+        TypeError
     );
 }
 
@@ -367,13 +367,15 @@ function backup(sourceDb, path) {
             throw nodeError(
                 "ERR_INVALID_ARG_TYPE",
                 'The "sourceDb" argument must be a DatabaseSync instance.',
-                TypeError,
+                TypeError
             );
         }
         const target = normalizeBackupPath(path);
-        resolve(options === undefined
-            ? nativeBackup(database, target)
-            : nativeBackup(database, target, options));
+        resolve(
+            options === undefined
+                ? nativeBackup(database, target)
+                : nativeBackup(database, target, options)
+        );
     });
 }
 

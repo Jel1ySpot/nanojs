@@ -59,33 +59,51 @@ function installExtras() {
 
     function errnoFor(code) {
         switch (code) {
-            case "EPERM": return 1;
-            case "ENOENT": return 2;
-            case "ESRCH": return 3;
-            case "EBADF": return 9;
-            case "EACCES": return 13;
-            case "EEXIST": return 17;
-            case "EXDEV": return 18;
-            case "ENOTDIR": return 20;
-            case "EISDIR": return 21;
-            case "EINVAL": return 22;
-            case "EMFILE": return 24;
-            case "ENOSPC": return 28;
-            case "EROFS": return 30;
-            case "EPIPE": return 32;
-            case "ENAMETOOLONG": return 36;
-            case "ENOSYS": return 38;
-            case "ENOTEMPTY": return 39;
-            case "ELOOP": return 40;
-            case "ENOTSUP": return 95;
-            default: return 0;
+            case "EPERM":
+                return 1;
+            case "ENOENT":
+                return 2;
+            case "ESRCH":
+                return 3;
+            case "EBADF":
+                return 9;
+            case "EACCES":
+                return 13;
+            case "EEXIST":
+                return 17;
+            case "EXDEV":
+                return 18;
+            case "ENOTDIR":
+                return 20;
+            case "EISDIR":
+                return 21;
+            case "EINVAL":
+                return 22;
+            case "EMFILE":
+                return 24;
+            case "ENOSPC":
+                return 28;
+            case "EROFS":
+                return 30;
+            case "EPIPE":
+                return 32;
+            case "ENAMETOOLONG":
+                return 36;
+            case "ENOSYS":
+                return 38;
+            case "ENOTEMPTY":
+                return 39;
+            case "ELOOP":
+                return 40;
+            case "ENOTSUP":
+                return 95;
+            default:
+                return 0;
         }
     }
 
     function platformError(code, message, syscall, path) {
-        const suffix = path === undefined
-            ? ""
-            : ", " + syscall + " '" + path + "'";
+        const suffix = path === undefined ? "" : ", " + syscall + " '" + path + "'";
         const error = new Error(code + ": " + message + suffix);
         error.code = code;
         error.errno = -errnoFor(code);
@@ -112,9 +130,8 @@ function installExtras() {
         if (!Number.isFinite(start) || start < 0 || start > size) {
             throw new RangeError("offset is outside the bounds of the buffer");
         }
-        let count = length === undefined || length === null
-            ? size - start
-            : Math.trunc(Number(length));
+        let count =
+            length === undefined || length === null ? size - start : Math.trunc(Number(length));
         if (!Number.isFinite(count) || count < 0) {
             throw new RangeError("length must be a non-negative number");
         }
@@ -135,19 +152,15 @@ function installExtras() {
             if (!/^[0-7]+$/.test(mode)) {
                 const error = new TypeError(
                     "The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received '" +
-                        mode + "'",
+                        mode +
+                        "'"
                 );
                 error.code = "ERR_INVALID_ARG_VALUE";
                 throw error;
             }
             return Number.parseInt(mode, 8);
         }
-        if (
-            typeof mode !== "number" ||
-            !Number.isInteger(mode) ||
-            mode < 0 ||
-            mode > 0xFFFFFFFF
-        ) {
+        if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0xffffffff) {
             const error = new RangeError("The argument 'mode' must be a 32-bit unsigned integer");
             error.code = "ERR_OUT_OF_RANGE";
             throw error;
@@ -193,13 +206,27 @@ function installExtras() {
             this.ctime = new Date(Math.round(data.ctimeMs));
             this.birthtime = new Date(Math.round(data.birthtimeMs));
         }
-        isFile() { return (this.mode & S_IFMT) === S_IFREG; }
-        isDirectory() { return (this.mode & S_IFMT) === S_IFDIR; }
-        isSymbolicLink() { return (this.mode & S_IFMT) === S_IFLNK; }
-        isBlockDevice() { return (this.mode & S_IFMT) === S_IFBLK; }
-        isCharacterDevice() { return (this.mode & S_IFMT) === S_IFCHR; }
-        isFIFO() { return (this.mode & S_IFMT) === S_IFIFO; }
-        isSocket() { return (this.mode & S_IFMT) === S_IFSOCK; }
+        isFile() {
+            return (this.mode & S_IFMT) === S_IFREG;
+        }
+        isDirectory() {
+            return (this.mode & S_IFMT) === S_IFDIR;
+        }
+        isSymbolicLink() {
+            return (this.mode & S_IFMT) === S_IFLNK;
+        }
+        isBlockDevice() {
+            return (this.mode & S_IFMT) === S_IFBLK;
+        }
+        isCharacterDevice() {
+            return (this.mode & S_IFMT) === S_IFCHR;
+        }
+        isFIFO() {
+            return (this.mode & S_IFMT) === S_IFIFO;
+        }
+        isSocket() {
+            return (this.mode & S_IFMT) === S_IFSOCK;
+        }
     }
 
     function makeSyncStats(file, follow) {
@@ -244,7 +271,13 @@ function installExtras() {
             const view = asView(buffer, "buffer");
             const bounds = normalizeOffset(offset, length, view.length);
             const bytesRead = await new Promise((resolve, reject) => {
-                nativeFs._read(this.fd, bounds.length, normalizePosition(position), resolve, reject);
+                nativeFs._read(
+                    this.fd,
+                    bounds.length,
+                    normalizePosition(position),
+                    resolve,
+                    reject
+                );
             });
             if (bytesRead.length > 0) view.set(bytesRead, bounds.offset);
             return { bytesRead: bytesRead.length, buffer };
@@ -347,9 +380,10 @@ function installExtras() {
         async writeFile(data, options) {
             this._requireOpen();
             const encoding = optionEncoding(options, "utf8");
-            const bytes = typeof data === "string"
-                ? codec.encodeString(data, encoding)
-                : codec.bytesFrom(data);
+            const bytes =
+                typeof data === "string"
+                    ? codec.encodeString(data, encoding)
+                    : codec.bytesFrom(data);
             let written = 0;
             while (written < bytes.length) {
                 const slice = bytes.subarray(written);
@@ -378,17 +412,16 @@ function installExtras() {
     // Synchronous fs extension
     // -----------------------------------------------------------------------
 
-    const constants = fs.constants && typeof fs.constants === "object"
-        ? fs.constants
-        : {};
+    const constants = fs.constants && typeof fs.constants === "object" ? fs.constants : {};
     // `O_NONBLOCK` is the one open flag callers combine with a numeric mask to
     // keep a read from blocking; its value differs across Unix releases. The
     // native descriptor layer reports the host value so this table cannot drift
     // from the flags `openSync`/`open` accept. Every other entry stays a fixed
     // Linux ABI value until the table is generated from native constants.
-    const nativeOpenFlags = nativeFs._nativeOpenFlags && typeof nativeFs._nativeOpenFlags === "object"
-        ? nativeFs._nativeOpenFlags
-        : null;
+    const nativeOpenFlags =
+        nativeFs._nativeOpenFlags && typeof nativeFs._nativeOpenFlags === "object"
+            ? nativeFs._nativeOpenFlags
+            : null;
     if (nativeOpenFlags) delete nativeFs._nativeOpenFlags;
     Object.assign(constants, {
         F_OK: 0,
@@ -403,9 +436,10 @@ function installExtras() {
         O_NOCTTY: 0o400,
         O_TRUNC: 0o1000,
         O_APPEND: 0o2000,
-        O_NONBLOCK: nativeOpenFlags && typeof nativeOpenFlags.O_NONBLOCK === "number"
-            ? nativeOpenFlags.O_NONBLOCK
-            : 0o4000,
+        O_NONBLOCK:
+            nativeOpenFlags && typeof nativeOpenFlags.O_NONBLOCK === "number"
+                ? nativeOpenFlags.O_NONBLOCK
+                : 0o4000,
         O_DSYNC: 0o10000,
         O_DIRECT: 0o40000,
         O_LARGEFILE: 0o100000,
@@ -498,8 +532,9 @@ function installExtras() {
         return openFdSync(file, flags, mode);
     };
 
-    fs.rmdirSync = (file, options) => nativeFs._removeEntrySync(toPath(file), true, Boolean(options?.recursive));
-    fs.unlinkSync = file => nativeFs._removeEntrySync(toPath(file), false, false);
+    fs.rmdirSync = (file, options) =>
+        nativeFs._removeEntrySync(toPath(file), true, Boolean(options?.recursive));
+    fs.unlinkSync = (file) => nativeFs._removeEntrySync(toPath(file), false, false);
 
     fs.closeSync = function closeSync(fd) {
         nativeFs._closeSync(Number(fd));
@@ -572,7 +607,13 @@ function installExtras() {
     };
 
     fs.symlinkSync = function symlinkSync(target, path, type) {
-        if (type !== undefined && type !== null && type !== "file" && type !== "dir" && type !== "junction") {
+        if (
+            type !== undefined &&
+            type !== null &&
+            type !== "file" &&
+            type !== "dir" &&
+            type !== "junction"
+        ) {
             throw new TypeError("unsupported symlink type: " + type);
         }
         nativeFs.symlinkSync(String(target), toPath(path));
@@ -612,7 +653,7 @@ function installExtras() {
         if (time instanceof Date) return time.getTime() / 1000;
         if (typeof time === "number") return time;
         throw new TypeError(
-            'The "time" argument must be an instance of Date or a number of seconds',
+            'The "time" argument must be an instance of Date or a number of seconds'
         );
     }
 
@@ -623,15 +664,27 @@ function installExtras() {
     }
 
     fs.utimesSync = function utimesSync(file, atime, mtime) {
-        nativeFs.utimesSync(toPath(file), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
+        nativeFs.utimesSync(
+            toPath(file),
+            toUnixTimestamp(toDate(atime)),
+            toUnixTimestamp(toDate(mtime))
+        );
     };
 
     fs.lutimesSync = function lutimesSync(file, atime, mtime) {
-        nativeFs.lutimesSync(toPath(file), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
+        nativeFs.lutimesSync(
+            toPath(file),
+            toUnixTimestamp(toDate(atime)),
+            toUnixTimestamp(toDate(mtime))
+        );
     };
 
     fs.futimesSync = function futimesSync(fd, atime, mtime) {
-        nativeFs.futimesSync(Number(fd), toUnixTimestamp(toDate(atime)), toUnixTimestamp(toDate(mtime)));
+        nativeFs.futimesSync(
+            Number(fd),
+            toUnixTimestamp(toDate(atime)),
+            toUnixTimestamp(toDate(mtime))
+        );
     };
 
     fs.lchmodSync = function lchmodSync(file, mode) {
@@ -676,7 +729,12 @@ function installExtras() {
             const bytes = await nfs.readFile(toPath(file));
             const BlobCtor = getBuiltin("node:buffer").Blob;
             if (typeof BlobCtor !== "function") {
-                throw new platformError("ENOSYS", "Blob is not available", "openAsBlob", toPath(file));
+                throw new platformError(
+                    "ENOSYS",
+                    "Blob is not available",
+                    "openAsBlob",
+                    toPath(file)
+                );
             }
             return new BlobCtor([BufferCtor.from(bytes)], {
                 type: options && options.type !== undefined ? String(options.type) : "",
@@ -945,9 +1003,7 @@ function installExtras() {
         if (Array.isArray(settings.exclude)) {
             for (const value of settings.exclude) excludes.push(String(value));
         }
-        const excludeFunction = typeof settings.exclude === "function"
-            ? settings.exclude
-            : null;
+        const excludeFunction = typeof settings.exclude === "function" ? settings.exclude : null;
 
         function excluded(relativePath, dirent) {
             if (relativePath !== "" && relativePath !== ".") {
@@ -967,14 +1023,15 @@ function installExtras() {
                 const slash = absolutePath.lastIndexOf("/");
                 const parent = slash <= 0 ? "/" : absolutePath.slice(0, slash);
                 const name = slash < 0 ? absolutePath : absolutePath.slice(slash + 1);
-                const kind = dirent && typeof dirent.isDirectory === "function"
-                    ? direntKind(dirent)
-                    : direntKind(statAsDirent(parent, name, absolutePath));
+                const kind =
+                    dirent && typeof dirent.isDirectory === "function"
+                        ? direntKind(dirent)
+                        : direntKind(statAsDirent(parent, name, absolutePath));
                 results.push(makeGlobDirent(parent, name, kind));
             } else {
-                results.push(absoluteMode
-                    ? absolutePath
-                    : relativePath === "" ? "." : relativePath);
+                results.push(
+                    absoluteMode ? absolutePath : relativePath === "" ? "." : relativePath
+                );
             }
         }
 
@@ -1007,13 +1064,13 @@ function installExtras() {
             let normalized = expanded;
             while (normalized.startsWith("./")) normalized = normalized.slice(2);
             normalized = normalized.replace(/\/+/g, "/").replace(/\/+$/, "");
-            if (normalized === "" ) normalized = ".";
+            if (normalized === "") normalized = ".";
             if (normalized.startsWith("../")) {
                 throw platformError(
                     "ERR_INVALID_ARG_VALUE",
                     "glob patterns must not contain '..' segments",
                     "glob",
-                    pattern,
+                    pattern
                 );
             }
             const segments = normalized.split("/").filter((part) => part !== "" && part !== ".");
@@ -1023,7 +1080,12 @@ function installExtras() {
                 if (segmentIndex >= segments.length) {
                     const parent = absPathDirname(absolutePath);
                     const name = absolutePath.slice(absolutePath.lastIndexOf("/") + 1);
-                    emit(relativePath, absolutePath, statAsDirent(parent, name, absolutePath), absolute);
+                    emit(
+                        relativePath,
+                        absolutePath,
+                        statAsDirent(parent, name, absolutePath),
+                        absolute
+                    );
                     return;
                 }
                 const segment = segments[segmentIndex];
@@ -1098,8 +1160,9 @@ function installExtras() {
             options = {};
         }
         if (typeof callback !== "function") {
-            throw new TypeError("The \"cb\" argument must be of type function. Received " +
-                typeof callback);
+            throw new TypeError(
+                'The "cb" argument must be of type function. Received ' + typeof callback
+            );
         }
         let matches;
         try {
@@ -1138,11 +1201,12 @@ function installExtras() {
 
     function statSignature(stat) {
         if (!stat) return null;
-        return stat.dev + ":" + stat.ino + ":" + stat.size + ":" +
-            stat.mtimeMs + ":" + stat.ctimeMs;
+        return (
+            stat.dev + ":" + stat.ino + ":" + stat.size + ":" + stat.mtimeMs + ":" + stat.ctimeMs
+        );
     }
 
-    class StatWatcher extends (getBuiltin("node:events")) {
+    class StatWatcher extends getBuiltin("node:events") {
         constructor(path, interval, persistent) {
             super();
             this._path = path;
@@ -1204,49 +1268,51 @@ function installExtras() {
         }
     }
 
-    if (hasAsync) fs.watchFile = function watchFile(file, options, listener) {
-        if (typeof options === "function") {
-            listener = options;
-            options = {};
-        }
-        options = options && typeof options === "object" ? options : {};
-        if (typeof listener !== "function") {
-            throw new TypeError("The listener argument must be a function");
-        }
-        const path = toPath(file);
-        const interval = Number(options.interval) > 0 ? Number(options.interval) : 5007;
-        const watcher = new StatWatcher(path, interval, options.persistent !== false);
-        watcher.on("change", listener);
-        let list = fileWatchers.get(path);
-        if (!list) {
-            list = [];
-            fileWatchers.set(path, list);
-        }
-        list.push(watcher);
-        return watcher.start();
-    };
-
-    if (hasAsync) fs.unwatchFile = function unwatchFile(file, listener) {
-        const path = toPath(file);
-        const list = fileWatchers.get(path);
-        if (!list) return;
-        if (typeof listener === "function") {
-            const remaining = [];
-            for (const watcher of list) {
-                watcher.removeListener("change", listener);
-                if (watcher.listenerCount("change") === 0) {
-                    watcher.stop();
-                } else {
-                    remaining.push(watcher);
-                }
+    if (hasAsync)
+        fs.watchFile = function watchFile(file, options, listener) {
+            if (typeof options === "function") {
+                listener = options;
+                options = {};
             }
-            if (remaining.length === 0) fileWatchers.delete(path);
-            else fileWatchers.set(path, remaining);
-            return;
-        }
-        for (const watcher of list) watcher.stop();
-        fileWatchers.delete(path);
-    };
+            options = options && typeof options === "object" ? options : {};
+            if (typeof listener !== "function") {
+                throw new TypeError("The listener argument must be a function");
+            }
+            const path = toPath(file);
+            const interval = Number(options.interval) > 0 ? Number(options.interval) : 5007;
+            const watcher = new StatWatcher(path, interval, options.persistent !== false);
+            watcher.on("change", listener);
+            let list = fileWatchers.get(path);
+            if (!list) {
+                list = [];
+                fileWatchers.set(path, list);
+            }
+            list.push(watcher);
+            return watcher.start();
+        };
+
+    if (hasAsync)
+        fs.unwatchFile = function unwatchFile(file, listener) {
+            const path = toPath(file);
+            const list = fileWatchers.get(path);
+            if (!list) return;
+            if (typeof listener === "function") {
+                const remaining = [];
+                for (const watcher of list) {
+                    watcher.removeListener("change", listener);
+                    if (watcher.listenerCount("change") === 0) {
+                        watcher.stop();
+                    } else {
+                        remaining.push(watcher);
+                    }
+                }
+                if (remaining.length === 0) fileWatchers.delete(path);
+                else fileWatchers.set(path, remaining);
+                return;
+            }
+            for (const watcher of list) watcher.stop();
+            fileWatchers.delete(path);
+        };
 
     // -----------------------------------------------------------------------
     // Utf8Stream
@@ -1278,9 +1344,12 @@ function installExtras() {
             super();
             options = options && typeof options === "object" ? options : {};
             const fdOption = options.fd;
-            this.file = options.file !== undefined
-                ? toPath(options.file)
-                : typeof fdOption === "string" ? toPath(fdOption) : null;
+            this.file =
+                options.file !== undefined
+                    ? toPath(options.file)
+                    : typeof fdOption === "string"
+                      ? toPath(fdOption)
+                      : null;
             this.fd = typeof fdOption === "number" ? fdOption : -1;
             this.mode = options.mode === undefined ? 0o666 : Number(options.mode);
             this.minLength = options.minLength === undefined ? 0 : Number(options.minLength);
@@ -1289,8 +1358,10 @@ function installExtras() {
             this.sync = Boolean(options.sync);
             this.fsync = Boolean(options.fsync);
             this.append = options.append !== false;
-            this.periodicFlush = options.periodicFlush === undefined ? 0 : Number(options.periodicFlush);
-            this.contentMode = options.contentMode === undefined ? 0o666 : Number(options.contentMode);
+            this.periodicFlush =
+                options.periodicFlush === undefined ? 0 : Number(options.periodicFlush);
+            this.contentMode =
+                options.contentMode === undefined ? 0o666 : Number(options.contentMode);
             this.mkdir = Boolean(options.mkdir);
             this._pending = BufferCtor.alloc(0);
             this._queue = [];
@@ -1328,13 +1399,7 @@ function installExtras() {
             if (this.fd < 0) return;
             let written = 0;
             while (written < bytes.length) {
-                written += fs.writeSync(
-                    this.fd,
-                    bytes,
-                    written,
-                    bytes.length - written,
-                    null,
-                );
+                written += fs.writeSync(this.fd, bytes, written, bytes.length - written, null);
             }
         }
 
@@ -1357,9 +1422,8 @@ function installExtras() {
 
         write(data) {
             if (this._closed) throw new Error("Utf8Stream is closed");
-            const bytes = typeof data === "string"
-                ? codec.encodeString(data, "utf8")
-                : codec.bytesFrom(data);
+            const bytes =
+                typeof data === "string" ? codec.encodeString(data, "utf8") : codec.bytesFrom(data);
             const combined = BufferCtor.concat([this._pending, BufferCtor.from(bytes)]);
             const completeLength = utf8CompleteLength(combined);
             this._pending = BufferCtor.from(combined.subarray(completeLength));
@@ -1403,7 +1467,9 @@ function installExtras() {
         reopen() {
             if (!this._ownFd || this.file === null) return;
             if (this.fd >= 0) {
-                try { fs.closeSync(this.fd); } catch (_) {}
+                try {
+                    fs.closeSync(this.fd);
+                } catch (_) {}
             }
             this._open();
         }
@@ -1418,7 +1484,9 @@ function installExtras() {
             if (this._timer !== null) clearInterval(this._timer);
             const finish = () => {
                 if (this._ownFd && this.fd >= 0) {
-                    try { fs.closeSync(this.fd); } catch (_) {}
+                    try {
+                        fs.closeSync(this.fd);
+                    } catch (_) {}
                     this.fd = -1;
                 }
                 this.emit("finish");
@@ -1434,7 +1502,9 @@ function installExtras() {
             if (this._timer !== null) clearInterval(this._timer);
             this._closed = true;
             if (this._ownFd && this.fd >= 0) {
-                try { fs.closeSync(this.fd); } catch (_) {}
+                try {
+                    fs.closeSync(this.fd);
+                } catch (_) {}
                 this.fd = -1;
             }
         }
@@ -1466,15 +1536,13 @@ function installExtras() {
 
     function callbackify(promiseFactory) {
         return function callbackWrapper(...args) {
-            const callback = typeof args[args.length - 1] === "function"
-                ? args.pop()
-                : null;
+            const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
             if (callback === null) {
                 throw new TypeError("The callback argument must be a function");
             }
             promiseFactory.apply(this, args).then(
                 (value) => callbackResult(callback, null, value),
-                (error) => callbackResult(callback, error),
+                (error) => callbackResult(callback, error)
             );
         };
     }
@@ -1488,8 +1556,9 @@ function installExtras() {
         }
 
         promises.open = openPromise;
-        promises.rmdir = (file, options) => nativePromise("_removeEntry", toPath(file), true, Boolean(options?.recursive));
-        promises.unlink = file => nativePromise("_removeEntry", toPath(file), false, false);
+        promises.rmdir = (file, options) =>
+            nativePromise("_removeEntry", toPath(file), true, Boolean(options?.recursive));
+        promises.unlink = (file) => nativePromise("_removeEntry", toPath(file), false, false);
 
         promises.chmod = (file, mode) => nativePromise("_chmod", toPath(file), Number(mode) || 0);
         promises.chown = (file, uid, gid) =>
@@ -1499,14 +1568,19 @@ function installExtras() {
         promises.truncate = (file, length = 0) =>
             nativePromise("_truncate", toPath(file), Number(length) || 0);
         promises.symlink = (target, path, type) => {
-            if (type !== undefined && type !== null && type !== "file" && type !== "dir" && type !== "junction") {
+            if (
+                type !== undefined &&
+                type !== null &&
+                type !== "file" &&
+                type !== "dir" &&
+                type !== "junction"
+            ) {
                 return Promise.reject(new TypeError("unsupported symlink type: " + type));
             }
             return nativePromise("_symlink", String(target), toPath(path));
         };
         promises.readlink = (file) => nativePromise("_readlink", toPath(file));
-        promises.link = (existing, path) =>
-            nativePromise("_link", toPath(existing), toPath(path));
+        promises.link = (existing, path) => nativePromise("_link", toPath(existing), toPath(path));
         promises.mkdtemp = (prefix) => nativePromise("_mkdtemp", toPath(prefix));
         promises.access = (file, mode = 0) =>
             nativePromise("_accessMode", toPath(file), Number(mode) || 0);
@@ -1519,13 +1593,20 @@ function installExtras() {
             return new PlatformStats(data);
         };
         promises.utimes = (file, atime, mtime) =>
-            nativePromise("_utimes", toPath(file), toUnixTimestamp(toDate(atime)),
-                toUnixTimestamp(toDate(mtime)));
+            nativePromise(
+                "_utimes",
+                toPath(file),
+                toUnixTimestamp(toDate(atime)),
+                toUnixTimestamp(toDate(mtime))
+            );
         promises.lutimes = (file, atime, mtime) =>
-            nativePromise("_lutimes", toPath(file), toUnixTimestamp(toDate(atime)),
-                toUnixTimestamp(toDate(mtime)));
-        promises.lchmod = (file, mode) =>
-            nativePromise("_lchmod", toPath(file), Number(mode) || 0);
+            nativePromise(
+                "_lutimes",
+                toPath(file),
+                toUnixTimestamp(toDate(atime)),
+                toUnixTimestamp(toDate(mtime))
+            );
+        promises.lchmod = (file, mode) => nativePromise("_lchmod", toPath(file), Number(mode) || 0);
         promises.statfs = async (file, options) =>
             new StatFs(await nativePromise("_statfs", toPath(file)), options);
         promises.glob = async function* glob(pattern, options) {
@@ -1605,11 +1686,15 @@ function installExtras() {
             if (typeof callback !== "function") {
                 throw new TypeError("The callback argument must be a function");
             }
-            nativePromise("_futimes", Number(fd), toUnixTimestamp(toDate(atime)),
-                toUnixTimestamp(toDate(mtime))).then(
-                    () => callbackResult(callback, null),
-                    (error) => callbackResult(callback, error),
-                );
+            nativePromise(
+                "_futimes",
+                Number(fd),
+                toUnixTimestamp(toDate(atime)),
+                toUnixTimestamp(toDate(mtime))
+            ).then(
+                () => callbackResult(callback, null),
+                (error) => callbackResult(callback, error)
+            );
         };
         fs.readv = function readv(fd, buffers, position, callback) {
             if (typeof position === "function") {
@@ -1634,7 +1719,12 @@ function installExtras() {
                         index += 1;
                         continue;
                     }
-                    nativePromise("_read", Number(fd), view.length, offset === null ? -1 : offset).then(
+                    nativePromise(
+                        "_read",
+                        Number(fd),
+                        view.length,
+                        offset === null ? -1 : offset
+                    ).then(
                         (bytes) => {
                             if (bytes.length > 0) view.set(bytes, 0);
                             total += bytes.length;
@@ -1643,7 +1733,7 @@ function installExtras() {
                             if (bytes.length < view.length) finish();
                             else next();
                         },
-                        (error) => finish(error),
+                        (error) => finish(error)
                     );
                     return;
                 }
@@ -1682,7 +1772,7 @@ function installExtras() {
                             if (count < view.length) finish();
                             else next();
                         },
-                        (error) => finish(error),
+                        (error) => finish(error)
                     );
                     return;
                 }
@@ -1705,7 +1795,7 @@ function installExtras() {
             }
             openPromise(file, flags, mode).then(
                 (handle) => callbackResult(callback, null, handle.fd),
-                (error) => callbackResult(callback, error),
+                (error) => callbackResult(callback, error)
             );
         };
 
@@ -1715,7 +1805,7 @@ function installExtras() {
             }
             nativePromise("_close", Number(fd)).then(
                 () => callbackResult(callback, null),
-                (error) => callbackResult(callback, error),
+                (error) => callbackResult(callback, error)
             );
         };
 
@@ -1743,7 +1833,7 @@ function installExtras() {
                     if (bytes.length > 0) view.set(bytes, bounds.offset);
                     callbackResult(callback, null, bytes.length, buffer);
                 },
-                (error) => callbackResult(callback, error),
+                (error) => callbackResult(callback, error)
             );
         };
 
@@ -1770,7 +1860,7 @@ function installExtras() {
                 const bytes = codec.encodeString(data, length || "utf8");
                 nativePromise("_write", Number(fd), bytes, normalizePosition(offset)).then(
                     (count) => callbackResult(callback, null, count, data),
-                    (error) => callbackResult(callback, error),
+                    (error) => callbackResult(callback, error)
                 );
                 return;
             }
@@ -1795,7 +1885,7 @@ function installExtras() {
             const slice = view.subarray(bounds.offset, bounds.offset + bounds.length);
             nativePromise("_write", Number(fd), slice, normalizePosition(position)).then(
                 (count) => callbackResult(callback, null, count, data),
-                (error) => callbackResult(callback, error),
+                (error) => callbackResult(callback, error)
             );
         };
 
@@ -1806,18 +1896,21 @@ function installExtras() {
             }
             nativePromise("_fstat", Number(fd)).then(
                 (data) => callbackResult(callback, null, new PlatformStats(data)),
-                (error) => callbackResult(callback, error),
+                (error) => callbackResult(callback, error)
             );
         };
 
         fs.fsync = callbackify((fd) => nativePromise("_fsync", Number(fd)));
         fs.fdatasync = callbackify((fd) => nativePromise("_fdatasync", Number(fd)));
         fs.ftruncate = callbackify((fd, length) =>
-            nativePromise("_ftruncate", Number(fd), Number(length) || 0));
+            nativePromise("_ftruncate", Number(fd), Number(length) || 0)
+        );
         fs.fchmod = callbackify((fd, mode) =>
-            nativePromise("_fchmod", Number(fd), Number(mode) || 0));
+            nativePromise("_fchmod", Number(fd), Number(mode) || 0)
+        );
         fs.fchown = callbackify((fd, uid, gid) =>
-            nativePromise("_fchown", Number(fd), Number(uid) || 0, Number(gid) || 0));
+            nativePromise("_fchown", Number(fd), Number(uid) || 0, Number(gid) || 0)
+        );
 
         // -------------------------------------------------------------------
         // File streams
@@ -1830,8 +1923,11 @@ function installExtras() {
             StreamModule = null;
         }
 
-        if (StreamModule && typeof StreamModule.Readable === "function" &&
-            typeof StreamModule.Writable === "function") {
+        if (
+            StreamModule &&
+            typeof StreamModule.Readable === "function" &&
+            typeof StreamModule.Writable === "function"
+        ) {
             const Readable = StreamModule.Readable;
             const Writable = StreamModule.Writable;
 
@@ -1857,9 +1953,8 @@ function installExtras() {
             fs.createReadStream = function createReadStream(file, options = {}) {
                 options = options || {};
                 const path = toPath(file);
-                const highWaterMark = Number(options.highWaterMark) > 0
-                    ? Number(options.highWaterMark)
-                    : 64 * 1024;
+                const highWaterMark =
+                    Number(options.highWaterMark) > 0 ? Number(options.highWaterMark) : 64 * 1024;
                 const autoClose = options.autoClose !== false;
                 const start = options.start === undefined ? null : Number(options.start);
                 const end = options.end === undefined ? null : Number(options.end);
@@ -1898,7 +1993,7 @@ function installExtras() {
                     (error) => {
                         stream.pending = false;
                         stream.destroy(error);
-                    },
+                    }
                 );
 
                 async function pump() {
@@ -1964,18 +2059,19 @@ function installExtras() {
                 const stream = new WriteStream({
                     decodeStrings: options.decodeStrings !== false,
                     write(chunk, encoding, callback) {
-                        const writePromise = handle === null
-                            ? openPromise.then((opened) => {
-                                handle = opened;
-                                return handle.write(chunk);
-                            })
-                            : handle.write(chunk);
+                        const writePromise =
+                            handle === null
+                                ? openPromise.then((opened) => {
+                                      handle = opened;
+                                      return handle.write(chunk);
+                                  })
+                                : handle.write(chunk);
                         writePromise.then(
                             (result) => {
                                 stream.bytesWritten += result.bytesWritten;
                                 callback();
                             },
-                            (error) => callback(error),
+                            (error) => callback(error)
                         );
                     },
                     final(callback) {
@@ -1988,7 +2084,10 @@ function installExtras() {
                     destroy(error, callback) {
                         destroyed = true;
                         if (handle && autoClose) {
-                            handle.close().then(() => callback(error), () => callback(error));
+                            handle.close().then(
+                                () => callback(error),
+                                () => callback(error)
+                            );
                         } else {
                             callback(error);
                         }
@@ -2015,7 +2114,7 @@ function installExtras() {
                     (error) => {
                         stream.pending = false;
                         stream.destroy(error);
-                    },
+                    }
                 );
 
                 return stream;
@@ -2110,13 +2209,13 @@ function installExtras() {
         // Process configuration, diagnostics, and identity.
         // -------------------------------------------------------------------
 
-        process.argv0 = Array.isArray(process.argv) && process.argv.length > 0
-            ? String(process.argv[0])
-            : "";
+        process.argv0 =
+            Array.isArray(process.argv) && process.argv.length > 0 ? String(process.argv[0]) : "";
         if (typeof process.execPath !== "string" || process.execPath.length === 0) {
-            process.execPath = typeof nativeProcess._execPath === "function"
-                ? nativeProcess._execPath()
-                : process.argv0;
+            process.execPath =
+                typeof nativeProcess._execPath === "function"
+                    ? nativeProcess._execPath()
+                    : process.argv0;
         }
         process.debugPort = 9229;
         process.domain = null;
@@ -2131,7 +2230,8 @@ function installExtras() {
         process.resourceUsage = () => nativeProcess._resourceUsage();
         process.threadCpuUsage = () => nativeProcess._threadCpuUsage();
         process.getgroups = () => {
-            const groups = typeof nativeProcess._getgroups === "function" ? nativeProcess._getgroups() : [];
+            const groups =
+                typeof nativeProcess._getgroups === "function" ? nativeProcess._getgroups() : [];
             return Array.from(groups, (group) => Number(group));
         };
         process.setgroups = (groups) => {
@@ -2144,13 +2244,14 @@ function installExtras() {
         process.seteuid = (euid) => nativeProcess._seteuid(euid);
         process.setgid = (gid) => nativeProcess._setgid(gid);
         process.setegid = (egid) => nativeProcess._setegid(egid);
-        process.initgroups = (user, extraGroup) => nativeProcess._initgroups(String(user), extraGroup);
+        process.initgroups = (user, extraGroup) =>
+            nativeProcess._initgroups(String(user), extraGroup);
         process.umask = (mask) => {
             if (mask === undefined) return nativeProcess._umask();
             const value = typeof mask === "string" ? parseInt(mask, 8) : Number(mask);
             if (!Number.isFinite(value) || value < 0 || value > 0o777) {
                 const error = new RangeError(
-                    "The argument 'mask' must be an integer between 0 and 0o777",
+                    "The argument 'mask' must be an integer between 0 and 0o777"
                 );
                 error.code = "ERR_OUT_OF_RANGE";
                 throw error;
@@ -2195,7 +2296,7 @@ function installExtras() {
         };
         process._getActiveHandles = function _getActiveHandles() {
             return [process.stdin, process.stdout, process.stderr].filter(
-                (stream) => stream !== undefined && stream !== null && !stream.destroyed,
+                (stream) => stream !== undefined && stream !== null && !stream.destroyed
             );
         };
         process._getActiveRequests = function _getActiveRequests() {
@@ -2229,11 +2330,12 @@ function installExtras() {
         };
 
         let uncaughtCapture = null;
-        process.hasUncaughtExceptionCaptureCallback = function hasUncaughtExceptionCaptureCallback() {
-            return uncaughtCapture !== null;
-        };
+        process.hasUncaughtExceptionCaptureCallback =
+            function hasUncaughtExceptionCaptureCallback() {
+                return uncaughtCapture !== null;
+            };
         process.setUncaughtExceptionCaptureCallback = function setUncaughtExceptionCaptureCallback(
-            callback,
+            callback
         ) {
             if (callback !== null && typeof callback !== "function") {
                 const error = new TypeError("The 'fn' argument must be a function or null");
@@ -2242,7 +2344,7 @@ function installExtras() {
             }
             if (callback !== null && uncaughtCapture !== null) {
                 const error = new Error(
-                    "`setUncaughtExceptionCaptureCallback()` called more than once",
+                    "`setUncaughtExceptionCaptureCallback()` called more than once"
                 );
                 error.code = "ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET";
                 throw error;
@@ -2378,22 +2480,26 @@ function installExtras() {
             "--zero-fill-buffers",
         ]);
 
-        const finalizationRegistry = typeof FinalizationRegistry === "function"
-            ? new FinalizationRegistry(({ ref, callback }) => {
-                try {
-                    callback(ref);
-                } catch (error) {
-                    process.nextTick(() => {
-                        throw error;
-                    });
-                }
-            })
-            : null;
+        const finalizationRegistry =
+            typeof FinalizationRegistry === "function"
+                ? new FinalizationRegistry(({ ref, callback }) => {
+                      try {
+                          callback(ref);
+                      } catch (error) {
+                          process.nextTick(() => {
+                              throw error;
+                          });
+                      }
+                  })
+                : null;
         const finalizationTargets = new WeakMap();
         const beforeExitFinalizers = new Set();
         process.finalization = {
             register(target, ref, callback) {
-                if ((typeof target !== "object" && typeof target !== "function") || target === null) {
+                if (
+                    (typeof target !== "object" && typeof target !== "function") ||
+                    target === null
+                ) {
                     throw new TypeError("The 'target' argument must be an object");
                 }
                 if (typeof callback !== "function") {
@@ -2404,7 +2510,10 @@ function installExtras() {
                 finalizationRegistry.register(target, { ref, callback }, target);
             },
             registerBeforeExit(target, ref, callback) {
-                if ((typeof target !== "object" && typeof target !== "function") || target === null) {
+                if (
+                    (typeof target !== "object" && typeof target !== "function") ||
+                    target === null
+                ) {
                     throw new TypeError("The 'target' argument must be an object");
                 }
                 if (typeof callback !== "function") {
@@ -2413,7 +2522,10 @@ function installExtras() {
                 beforeExitFinalizers.add({ target, ref, callback });
             },
             unregister(target) {
-                if ((typeof target !== "object" && typeof target !== "function") || target === null) {
+                if (
+                    (typeof target !== "object" && typeof target !== "function") ||
+                    target === null
+                ) {
                     throw new TypeError("The 'target' argument must be an object");
                 }
                 const existed = finalizationTargets.has(target);
@@ -2455,10 +2567,15 @@ function installExtras() {
                 return;
             }
             process.stderr.write(
-                "(node:" + process.pid + ") " +
-                (error.code ? "[" + error.code + "] " : "") +
-                error.name + ": " + error.message + "\n" +
-                (error.detail ? error.detail + "\n" : ""),
+                "(node:" +
+                    process.pid +
+                    ") " +
+                    (error.code ? "[" + error.code + "] " : "") +
+                    error.name +
+                    ": " +
+                    error.message +
+                    "\n" +
+                    (error.detail ? error.detail + "\n" : "")
             );
         }
         process.emitWarning = emitWarning;
@@ -2514,7 +2631,7 @@ function installExtras() {
                 text = fs.readFileSync(filename, "utf8");
             } catch (cause) {
                 const error = new Error(
-                    "Failed to load environment file: " + filename + " (" + cause.message + ")",
+                    "Failed to load environment file: " + filename + " (" + cause.message + ")"
                 );
                 error.code = cause.code || "ENOENT";
                 error.path = filename;
@@ -2577,8 +2694,12 @@ function installExtras() {
 
         process.report = {
             directory: process.cwd(),
-            filename: "report." + new Date().toISOString().replace(/[:.]/g, "-") +
-                "." + process.pid + ".json",
+            filename:
+                "report." +
+                new Date().toISOString().replace(/[:.]/g, "-") +
+                "." +
+                process.pid +
+                ".json",
             compact: false,
             excludeNetwork: false,
             excludeEnv: false,
@@ -2590,10 +2711,7 @@ function installExtras() {
                 return buildReport(error);
             },
             writeReport(filename, error) {
-                if (
-                    filename !== null &&
-                    typeof filename === "object"
-                ) {
+                if (filename !== null && typeof filename === "object") {
                     error = filename;
                     filename = undefined;
                 }
@@ -2606,7 +2724,9 @@ function installExtras() {
                     const absolute = name.startsWith("/") || /^[A-Za-z]:[\\/]/.test(name);
                     target = absolute
                         ? name
-                        : (directory.endsWith("/") ? directory + name : directory + "/" + name);
+                        : directory.endsWith("/")
+                          ? directory + name
+                          : directory + "/" + name;
                 }
                 const report = buildReport(error);
                 if (report.header) report.header.filename = target;
@@ -2645,7 +2765,7 @@ function installExtras() {
                     process.emit("exit", process.exitCode || 0);
                 } catch (error) {
                     try {
-                        process.stderr.write(String(error && error.stack || error) + "\n");
+                        process.stderr.write(String((error && error.stack) || error) + "\n");
                     } catch (_) {
                         // stderr may already be gone; exit still proceeds.
                     }
@@ -2667,7 +2787,6 @@ function installExtras() {
             // Raw native exit: no exit event and no exitCode assignment.
             return nativeExit(code | 0);
         };
-
     }
 
     installProcessExtensions();
@@ -2746,8 +2865,7 @@ function installExtras() {
             os.networkInterfaces = () => {
                 const interfaces = {};
                 for (const entry of nativeOs.networkInterfaces()) {
-                    const list = interfaces[entry.name] ||
-                        (interfaces[entry.name] = []);
+                    const list = interfaces[entry.name] || (interfaces[entry.name] = []);
                     const item = {
                         address: entry.address,
                         netmask: entry.netmask,

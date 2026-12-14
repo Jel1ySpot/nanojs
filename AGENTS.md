@@ -65,12 +65,18 @@ Rust 负责系统操作，通过 `rquickjs` 的 loader 和宏接入 QuickJS。�
 - 保持 `nextTick`、QuickJS jobs、就绪 I/O、immediate 和定时器的既有顺序，保留 ESM 入口及每次 JS 回调后的微任务检查点。单独的 pending Promise 或已 `unref()` 的句柄不能阻止进程退出。
 - 改动文件句柄、Socket、定时器或子进程时，覆盖成功、失败、取消、关闭、`ref()`、`unref()` 和退出路径。优先使用临时文件、回环网络与本地子进程。
 
+## 代码格式化
+
+- 修改运行时代码后，从仓库根目录运行 `./scripts/format.sh` 写入格式，提交前运行 `./scripts/format.sh --check` 只读检查。工具由 `nix develop path:./nix` 提供。
+- Rust 使用 rustfmt（`rustfmt.toml`），`src/js/**/*.js` 和 `tests/*.mjs` 使用 Prettier（`.prettierrc.json`），`src/native/intl/` 中的 C++ 使用 clang-format（`.clang-format`）。
+- 保留内嵌第三方代码的 `src/js/web_streams.js` 以及 `vendor/`、`fixtures/` 和 `tests/fixtures/` 的原始格式。调整格式规则时同步更新对应配置和开发文档。
+
 ## 验证
 
 从仓库根目录执行。可用 `nix develop path:./nix` 进入开发环境，工具链和原生依赖见 `docs/development.md`。按改动范围选择检查，先跑相关用例，再扩大范围。
 
 ```sh
-cargo fmt --all -- --check
+./scripts/format.sh --check
 cargo test --test cli native_builtin_facades_and_lazy_loading
 cargo test
 git diff --check

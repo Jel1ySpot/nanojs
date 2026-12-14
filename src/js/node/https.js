@@ -31,16 +31,8 @@ const httpsModule = createHttpModule({
         );
     },
     serverListen(id, port, host, tls, resolve, reject) {
-        return native.httpsServerListen(
-            id,
-            port,
-            host,
-            tls.cert,
-            tls.key,
-            resolve,
-            reject
-        );
-    }
+        return native.httpsServerListen(id, port, host, tls.cert, tls.key, resolve, reject);
+    },
 });
 
 const httpsAgentPrototype = httpsModule.Agent.prototype;

@@ -88,8 +88,19 @@ function* copyTree(io, src, dest, options) {
 }
 
 const sync = {};
-for (const name of ["stat", "lstat", "mkdir", "readdir", "unlink", "symlink",
-    "readlink", "copyFile", "chmod", "utimes", "realpath"]) {
+for (const name of [
+    "stat",
+    "lstat",
+    "mkdir",
+    "readdir",
+    "unlink",
+    "symlink",
+    "readlink",
+    "copyFile",
+    "chmod",
+    "utimes",
+    "realpath",
+]) {
     sync[name] = fs[name + "Sync"];
 }
 fs.cpSync = function cpSync(src, dest, options) {

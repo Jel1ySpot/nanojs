@@ -172,7 +172,10 @@ function encodeString(text, encoding) {
 
 function decodeBytes(bytes, encoding, start, end) {
     const normalized = normalizeEncoding(encoding);
-    const view = bytes.subarray(start === undefined ? 0 : start, end === undefined ? bytes.length : end);
+    const view = bytes.subarray(
+        start === undefined ? 0 : start,
+        end === undefined ? bytes.length : end
+    );
     switch (normalized) {
         case "utf8":
             return globalThis.__njs_utf8_decode(view, false, true);
@@ -236,7 +239,8 @@ function atob(value) {
 }
 
 export default {
-    atob, btoa,
+    atob,
+    btoa,
     asUint8Array,
     bytesFrom,
     encodeString,

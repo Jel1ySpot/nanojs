@@ -28,6 +28,8 @@
               rustc
               rustfmt
               clippy
+              clang-tools
+              prettier
 
               # Nix/JS tooling used by tests and bundling
               esbuild

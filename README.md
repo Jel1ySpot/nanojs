@@ -132,7 +132,7 @@ welcome. For a compatibility issue, [open an issue](https://github.com/Jel1ySpot
 with a minimal script, your OS, the nanojs version and the output you expected.
 
 Start with the [development guide](docs/development.md). For runtime changes,
-run `cargo fmt --all -- --check` and `cargo test` from the repository root.
+run `./scripts/format.sh --check` and `cargo test` from the repository root.
 For documentation changes, run `npm ci` and `npm run dev` inside `docs/`.
 
 ## License

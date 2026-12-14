@@ -264,11 +264,12 @@ class EventTarget {
 
     removeEventListener(type, callback, options) {
         type = String(type);
-        const capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
+        const capture =
+            typeof options === "boolean" ? options : Boolean(options && options.capture);
         const list = this.__listeners.get(type);
         if (!list) return;
         const index = list.findIndex(
-            (record) => record.callback === callback && record.capture === capture,
+            (record) => record.callback === callback && record.capture === capture
         );
         if (index < 0) return;
         const record = list[index];
@@ -421,11 +422,7 @@ class AbortSignal extends EventTarget {
                 controller.abort(signal.reason);
                 break;
             }
-            signal.addEventListener(
-                "abort",
-                () => controller.abort(signal.reason),
-                { once: true },
-            );
+            signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
         }
         return controller.signal;
     }
@@ -445,5 +442,11 @@ class AbortController {
 }
 
 export default Object.freeze({
-    Event, EventTarget, AbortController, AbortSignal, DOMException, TextEncoder, TextDecoder,
+    Event,
+    EventTarget,
+    AbortController,
+    AbortSignal,
+    DOMException,
+    TextEncoder,
+    TextDecoder,
 });

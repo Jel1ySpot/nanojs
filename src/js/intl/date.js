@@ -10,18 +10,22 @@
 
 import C from "./core.js";
 
-if (!C || typeof C.call !== "function" || typeof C.options !== "function" ||
-    typeof C.resolve !== "function" || typeof C.supported !== "function" ||
-    typeof C.define !== "function" || C.Intl === undefined) {
+if (
+    !C ||
+    typeof C.call !== "function" ||
+    typeof C.options !== "function" ||
+    typeof C.resolve !== "function" ||
+    typeof C.supported !== "function" ||
+    typeof C.define !== "function" ||
+    C.Intl === undefined
+) {
     throw new Error("nanojs:intl:date requires the Intl bootstrap");
 }
 
 const Intl = C.Intl;
 const dateTimeFormatSlots = new WeakMap();
 const fallbackSymbol =
-    typeof C.fallbackSymbol === "symbol"
-        ? C.fallbackSymbol
-        : Symbol("IntlLegacyConstructedSymbol");
+    typeof C.fallbackSymbol === "symbol" ? C.fallbackSymbol : Symbol("IntlLegacyConstructedSymbol");
 if (typeof C.fallbackSymbol !== "symbol") {
     try {
         C.fallbackSymbol = fallbackSymbol;
@@ -41,7 +45,11 @@ const HOUR_VALUES = ["2-digit", "numeric"];
 const MINUTE_VALUES = ["2-digit", "numeric"];
 const SECOND_VALUES = ["2-digit", "numeric"];
 const TIME_ZONE_NAME_VALUES = [
-    "short", "long", "shortOffset", "longOffset", "shortGeneric",
+    "short",
+    "long",
+    "shortOffset",
+    "longOffset",
+    "shortGeneric",
     "longGeneric",
 ];
 const DATE_STYLE_VALUES = ["full", "long", "medium", "short"];
@@ -80,10 +88,7 @@ function ordinaryHasInstance(constructor, value) {
 }
 
 function incompatibleReceiver(name) {
-    return new TypeError(
-        "Method Intl.DateTimeFormat." + name +
-            " called on incompatible receiver",
-    );
+    return new TypeError("Method Intl.DateTimeFormat." + name + " called on incompatible receiver");
 }
 
 function requireSlot(receiver, name) {
@@ -134,8 +139,10 @@ function getOption(options, property, type, values, fallback) {
         }
         if (!allowed) {
             throw new RangeError(
-                "Value " + value + " out of range for Intl.DateTimeFormat options property " +
-                    property,
+                "Value " +
+                    value +
+                    " out of range for Intl.DateTimeFormat options property " +
+                    property
             );
         }
     }
@@ -248,18 +255,15 @@ function buildRequest(slot) {
         slot.hour || "",
         slot.minute || "",
         slot.second || "",
-        slot.fractionalSecondDigits === undefined
-            ? ""
-            : String(slot.fractionalSecondDigits),
+        slot.fractionalSecondDigits === undefined ? "" : String(slot.fractionalSecondDigits),
         slot.timeZoneName || "",
         slot.hourCycleOption || "",
-        slot.hour12Option === undefined ? "" : (slot.hour12Option ? "true" : "false"),
+        slot.hour12Option === undefined ? "" : slot.hour12Option ? "true" : "false",
         slot.hourCycleExtension || "",
     ];
 }
 
-function reportedLocale(base, keepCa, keepNu, keepHc, calendarExtension,
-                        numbering, hourCycle) {
+function reportedLocale(base, keepCa, keepNu, keepHc, calendarExtension, numbering, hourCycle) {
     let extension = "";
     if (keepCa) {
         extension = "ca-" + calendarExtension;
@@ -277,8 +281,7 @@ function reportedLocale(base, keepCa, keepNu, keepHc, calendarExtension,
 // Initialization.
 // ---------------------------------------------------------------------------
 
-function initializeDateTimeFormat(target, locales, optionsValue, required,
-                                  defaults) {
+function initializeDateTimeFormat(target, locales, optionsValue, required, defaults) {
     const options = C.options(optionsValue);
     const resolved = C.resolve(locales, options, "DateTimeFormat");
     const dataLocale = stripExtensions(resolved.dataLocale || resolved.locale);
@@ -286,12 +289,8 @@ function initializeDateTimeFormat(target, locales, optionsValue, required,
 
     const calendarValue = calendarOption(options);
     const numberingValue = numberingSystemOption(options);
-    const hour12Value = getOption(
-        options, "hour12", "boolean", undefined, undefined,
-    );
-    const hourCycleValue = getOption(
-        options, "hourCycle", "string", HOUR_CYCLE_VALUES, undefined,
-    );
+    const hour12Value = getOption(options, "hour12", "boolean", undefined, undefined);
+    const hourCycleValue = getOption(options, "hourCycle", "string", HOUR_CYCLE_VALUES, undefined);
 
     const timeZoneValue = options.timeZone;
     let timeZone;
@@ -308,57 +307,60 @@ function initializeDateTimeFormat(target, locales, optionsValue, required,
     // Canonicalize both the Unicode extension value and the explicit option
     // through ICU.  An unsupported option is ignored; it only shadows the
     // extension when it resolves to a different supported value.
-    const extensionCalendarResult = extensionCalendar !== undefined
-        ? validate("calendar", dataLocale, extensionCalendar.toLowerCase())
-        : null;
-    const optionCalendarResult = calendarValue !== undefined
-        ? validate("calendar", dataLocale, calendarValue)
-        : null;
+    const extensionCalendarResult =
+        extensionCalendar !== undefined
+            ? validate("calendar", dataLocale, extensionCalendar.toLowerCase())
+            : null;
+    const optionCalendarResult =
+        calendarValue !== undefined ? validate("calendar", dataLocale, calendarValue) : null;
 
     let calendar = "";
     let keepCa = false;
     if (optionCalendarResult !== null && optionCalendarResult.valid) {
-        if (extensionCalendarResult !== null && extensionCalendarResult.valid &&
-            extensionCalendarResult.value === optionCalendarResult.value) {
+        if (
+            extensionCalendarResult !== null &&
+            extensionCalendarResult.valid &&
+            extensionCalendarResult.value === optionCalendarResult.value
+        ) {
             calendar = extensionCalendarResult.value;
             keepCa = true;
         } else {
             calendar = optionCalendarResult.value;
         }
-    } else if (extensionCalendarResult !== null &&
-               extensionCalendarResult.valid) {
+    } else if (extensionCalendarResult !== null && extensionCalendarResult.valid) {
         calendar = extensionCalendarResult.value;
         keepCa = true;
     }
 
-    const extensionNumberingResult = extensionNumbering !== undefined
-        ? validate("numberingSystem", dataLocale,
-                   extensionNumbering.toLowerCase())
-        : null;
-    const optionNumberingResult = numberingValue !== undefined
-        ? validate("numberingSystem", dataLocale, numberingValue)
-        : null;
+    const extensionNumberingResult =
+        extensionNumbering !== undefined
+            ? validate("numberingSystem", dataLocale, extensionNumbering.toLowerCase())
+            : null;
+    const optionNumberingResult =
+        numberingValue !== undefined
+            ? validate("numberingSystem", dataLocale, numberingValue)
+            : null;
 
     let numberingSystem = "";
     let keepNu = false;
     if (optionNumberingResult !== null && optionNumberingResult.valid) {
-        if (extensionNumberingResult !== null &&
+        if (
+            extensionNumberingResult !== null &&
             extensionNumberingResult.valid &&
-            extensionNumberingResult.value === optionNumberingResult.value) {
+            extensionNumberingResult.value === optionNumberingResult.value
+        ) {
             numberingSystem = extensionNumberingResult.value;
             keepNu = true;
         } else {
             numberingSystem = optionNumberingResult.value;
         }
-    } else if (extensionNumberingResult !== null &&
-               extensionNumberingResult.valid) {
+    } else if (extensionNumberingResult !== null && extensionNumberingResult.valid) {
         numberingSystem = extensionNumberingResult.value;
         keepNu = true;
     }
 
     let hourCycleExtension = "";
-    if (extensionHourCycle !== undefined &&
-        HOUR_CYCLE_PATTERN.test(extensionHourCycle)) {
+    if (extensionHourCycle !== undefined && HOUR_CYCLE_PATTERN.test(extensionHourCycle)) {
         hourCycleExtension = extensionHourCycle;
     }
 
@@ -369,36 +371,40 @@ function initializeDateTimeFormat(target, locales, optionsValue, required,
     const year = getOption(options, "year", "string", YEAR_VALUES, undefined);
     const month = getOption(options, "month", "string", MONTH_VALUES, undefined);
     const day = getOption(options, "day", "string", DAY_VALUES, undefined);
-    const dayPeriod = getOption(
-        options, "dayPeriod", "string", DAY_PERIOD_VALUES, undefined,
-    );
+    const dayPeriod = getOption(options, "dayPeriod", "string", DAY_PERIOD_VALUES, undefined);
     const hour = getOption(options, "hour", "string", HOUR_VALUES, undefined);
-    const minute = getOption(
-        options, "minute", "string", MINUTE_VALUES, undefined,
-    );
-    const second = getOption(
-        options, "second", "string", SECOND_VALUES, undefined,
-    );
+    const minute = getOption(options, "minute", "string", MINUTE_VALUES, undefined);
+    const second = getOption(options, "second", "string", SECOND_VALUES, undefined);
     let fractionalSecondDigits = getNumberOption(
-        options, "fractionalSecondDigits", 1, 3, undefined,
+        options,
+        "fractionalSecondDigits",
+        1,
+        3,
+        undefined
     );
     const timeZoneName = getOption(
-        options, "timeZoneName", "string", TIME_ZONE_NAME_VALUES, undefined,
+        options,
+        "timeZoneName",
+        "string",
+        TIME_ZONE_NAME_VALUES,
+        undefined
     );
-    getOption(options, "formatMatcher", "string", ["basic", "best fit"],
-              "best fit");
-    const dateStyle = getOption(
-        options, "dateStyle", "string", DATE_STYLE_VALUES, undefined,
-    );
-    const timeStyle = getOption(
-        options, "timeStyle", "string", DATE_STYLE_VALUES, undefined,
-    );
+    getOption(options, "formatMatcher", "string", ["basic", "best fit"], "best fit");
+    const dateStyle = getOption(options, "dateStyle", "string", DATE_STYLE_VALUES, undefined);
+    const timeStyle = getOption(options, "timeStyle", "string", DATE_STYLE_VALUES, undefined);
 
     const hasExplicitComponents =
-        weekday !== undefined || era !== undefined || year !== undefined ||
-        month !== undefined || day !== undefined || dayPeriod !== undefined ||
-        hour !== undefined || minute !== undefined || second !== undefined ||
-        fractionalSecondDigits !== undefined || timeZoneName !== undefined;
+        weekday !== undefined ||
+        era !== undefined ||
+        year !== undefined ||
+        month !== undefined ||
+        day !== undefined ||
+        dayPeriod !== undefined ||
+        hour !== undefined ||
+        minute !== undefined ||
+        second !== undefined ||
+        fractionalSecondDigits !== undefined ||
+        timeZoneName !== undefined;
 
     let resolvedWeekday = weekday;
     let resolvedEra = era;
@@ -413,9 +419,7 @@ function initializeDateTimeFormat(target, locales, optionsValue, required,
 
     if (dateStyle !== undefined || timeStyle !== undefined) {
         if (hasExplicitComponents) {
-            throw new TypeError(
-                "Invalid option : option",
-            );
+            throw new TypeError("Invalid option : option");
         }
         if (required === "date" && timeStyle !== undefined) {
             throw new TypeError("Invalid option : timeStyle");
@@ -426,15 +430,23 @@ function initializeDateTimeFormat(target, locales, optionsValue, required,
     } else {
         let needDefaults = true;
         if (required === "date" || required === "any") {
-            if (resolvedWeekday !== undefined || resolvedYear !== undefined ||
-                resolvedMonth !== undefined || resolvedDay !== undefined) {
+            if (
+                resolvedWeekday !== undefined ||
+                resolvedYear !== undefined ||
+                resolvedMonth !== undefined ||
+                resolvedDay !== undefined
+            ) {
                 needDefaults = false;
             }
         }
         if (required === "time" || required === "any") {
-            if (resolvedDayPeriod !== undefined || resolvedHour !== undefined ||
-                resolvedMinute !== undefined || resolvedSecond !== undefined ||
-                resolvedFractionalSecondDigits !== undefined) {
+            if (
+                resolvedDayPeriod !== undefined ||
+                resolvedHour !== undefined ||
+                resolvedMinute !== undefined ||
+                resolvedSecond !== undefined ||
+                resolvedFractionalSecondDigits !== undefined
+            ) {
                 needDefaults = false;
             }
         }
@@ -485,8 +497,7 @@ function initializeDateTimeFormat(target, locales, optionsValue, required,
     // that the resolution actually used.  Explicit options that differ from an
     // input extension remove that extension.
     let keepHc = hourCycleExtension !== "";
-    if ((hour12Value !== undefined || hourCycleValue !== undefined) &&
-        hourCycleExtension !== "") {
+    if ((hour12Value !== undefined || hourCycleValue !== undefined) && hourCycleExtension !== "") {
         keepHc = metadata.hourCycle === hourCycleExtension;
     }
 
@@ -497,13 +508,16 @@ function initializeDateTimeFormat(target, locales, optionsValue, required,
     if (keepCa && extensionCalendar !== undefined) {
         const lower = extensionCalendar.toLowerCase();
         reportedCalendarExtension =
-            (lower === "islamic" || lower === "islamic-rgsa")
-                ? lower
-                : extensionCalendarResult.value;
+            lower === "islamic" || lower === "islamic-rgsa" ? lower : extensionCalendarResult.value;
     }
     slot.locale = reportedLocale(
-        baseLocale, keepCa, keepNu, keepHc, reportedCalendarExtension,
-        numberingSystem || metadata.numberingSystem, hourCycleExtension,
+        baseLocale,
+        keepCa,
+        keepNu,
+        keepHc,
+        reportedCalendarExtension,
+        numberingSystem || metadata.numberingSystem,
+        hourCycleExtension
     );
 
     dateTimeFormatSlots.set(target, slot);
@@ -547,9 +561,7 @@ Object.defineProperty(DateTimeFormat, "length", {
 function formatToPartsDateTime(date) {
     const slot = requireSlot(this, "formatToParts");
     const value = date === undefined ? Date.now() : toNumber(date);
-    return C.call(
-        "date", "parts", [timeString(value)].concat(slot.request),
-    );
+    return C.call("date", "parts", [timeString(value)].concat(slot.request));
 }
 
 function formatRangeDateTime(startDate, endDate) {
@@ -559,10 +571,7 @@ function formatRangeDateTime(startDate, endDate) {
     }
     const start = toNumber(startDate);
     const end = toNumber(endDate);
-    return C.call(
-        "date", "range",
-        [timeString(start), timeString(end)].concat(slot.request),
-    );
+    return C.call("date", "range", [timeString(start), timeString(end)].concat(slot.request));
 }
 
 function formatRangeToPartsDateTime(startDate, endDate) {
@@ -573,8 +582,9 @@ function formatRangeToPartsDateTime(startDate, endDate) {
     const start = toNumber(startDate);
     const end = toNumber(endDate);
     return C.call(
-        "date", "rangeToParts",
-        [timeString(start), timeString(end)].concat(slot.request),
+        "date",
+        "rangeToParts",
+        [timeString(start), timeString(end)].concat(slot.request)
     );
 }
 
@@ -602,8 +612,15 @@ function resolvedOptionsDateTime() {
         createDataProperty(options, "hour12", metadata.hour12);
     }
     const componentKeys = [
-        "weekday", "era", "year", "month", "day", "dayPeriod", "hour",
-        "minute", "second",
+        "weekday",
+        "era",
+        "year",
+        "month",
+        "day",
+        "dayPeriod",
+        "hour",
+        "minute",
+        "second",
     ];
     for (const key of componentKeys) {
         if (Object.prototype.hasOwnProperty.call(metadata, key)) {
@@ -611,8 +628,7 @@ function resolvedOptionsDateTime() {
         }
     }
     if (Object.prototype.hasOwnProperty.call(metadata, "fractionalSecondDigits")) {
-        createDataProperty(options, "fractionalSecondDigits",
-                            metadata.fractionalSecondDigits);
+        createDataProperty(options, "fractionalSecondDigits", metadata.fractionalSecondDigits);
     }
     if (Object.prototype.hasOwnProperty.call(metadata, "timeZoneName")) {
         createDataProperty(options, "timeZoneName", metadata.timeZoneName);
@@ -632,9 +648,7 @@ function getFormatDateTime() {
         const bound = {
             format(date) {
                 const value = date === undefined ? Date.now() : toNumber(date);
-                return C.call(
-                    "date", "format", [timeString(value)].concat(slot.request),
-                );
+                return C.call("date", "format", [timeString(value)].concat(slot.request));
             },
         }.format;
         Object.defineProperty(bound, "length", { value: 1, configurable: true });
@@ -647,9 +661,7 @@ function getFormatDateTime() {
 function supportedLocalesOfDateTime(locales) {
     const options = arguments[1];
     if (options === null) {
-        throw new TypeError(
-            "Intl.DateTimeFormat.supportedLocalesOf called on null or undefined",
-        );
+        throw new TypeError("Intl.DateTimeFormat.supportedLocalesOf called on null or undefined");
     }
     const resolved = options === undefined ? C.options(undefined) : C.options(options);
     return C.supported(locales, resolved, "DateTimeFormat");
@@ -676,7 +688,10 @@ const prototypeMethods = {
 };
 
 for (const name of [
-    "resolvedOptions", "formatToParts", "format", "formatRange",
+    "resolvedOptions",
+    "formatToParts",
+    "format",
+    "formatRange",
     "formatRangeToParts",
 ]) {
     const descriptor = Object.getOwnPropertyDescriptor(prototypeMethods, name);

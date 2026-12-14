@@ -21,17 +21,44 @@ const CHAR_COLON = 58;
 const CHAR_QUESTION_MARK = 63;
 
 const WINDOWS_RESERVED_NAMES = [
-    "CON", "PRN", "AUX", "NUL",
-    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    "COM\u00b9", "COM\u00b2", "COM\u00b3",
-    "LPT\u00b9", "LPT\u00b2", "LPT\u00b3",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "COM\u00b9",
+    "COM\u00b2",
+    "COM\u00b3",
+    "LPT\u00b9",
+    "LPT\u00b2",
+    "LPT\u00b3",
 ];
 
 function invalidArgType(name, expected, actual) {
     const error = new TypeError(
-        "The \"" + name + "\" argument must be " + expected +
-            ". Received type " + (actual === null ? "null" : typeof actual),
+        'The "' +
+            name +
+            '" argument must be ' +
+            expected +
+            ". Received type " +
+            (actual === null ? "null" : typeof actual)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -48,8 +75,10 @@ function isPathSeparator(code) {
 }
 
 function isWindowsDeviceRoot(code) {
-    return (code >= CHAR_UPPERCASE_A && code <= CHAR_UPPERCASE_Z) ||
-        (code >= CHAR_LOWERCASE_A && code <= CHAR_LOWERCASE_Z);
+    return (
+        (code >= CHAR_UPPERCASE_A && code <= CHAR_UPPERCASE_Z) ||
+        (code >= CHAR_LOWERCASE_A && code <= CHAR_LOWERCASE_Z)
+    );
 }
 
 function isWindowsReservedName(path, colonIndex) {
@@ -85,8 +114,7 @@ function normalizeString(path, allowAboveRoot, separator) {
                             lastSegmentLength = 0;
                         } else {
                             res = res.slice(0, lastSlashIndex);
-                            lastSegmentLength =
-                                res.length - 1 - res.lastIndexOf(separator);
+                            lastSegmentLength = res.length - 1 - res.lastIndexOf(separator);
                         }
                         lastSlash = index;
                         dots = 0;
@@ -131,8 +159,7 @@ function format(pathObject) {
         throw invalidArgType("pathObject", "an object", pathObject);
     }
     const dir = pathObject.dir || pathObject.root;
-    const base = pathObject.base ||
-        (pathObject.name || "") + formatExt(pathObject.ext);
+    const base = pathObject.base || (pathObject.name || "") + formatExt(pathObject.ext);
     if (!dir) return base;
     return dir === pathObject.root ? dir + base : dir + "\\" + base;
 }
@@ -234,7 +261,7 @@ function resolve(...args) {
     resolvedTail = normalizeString(resolvedTail, !resolvedAbsolute, "\\");
     return resolvedAbsolute
         ? resolvedDevice + "\\" + resolvedTail
-        : (resolvedDevice + resolvedTail) || ".";
+        : resolvedDevice + resolvedTail || ".";
 }
 
 function normalize(path) {
@@ -308,9 +335,7 @@ function normalize(path) {
         }
     }
 
-    let tail = rootEnd < len
-        ? normalizeString(path.slice(rootEnd), !isAbsolute, "\\")
-        : "";
+    let tail = rootEnd < len ? normalizeString(path.slice(rootEnd), !isAbsolute, "\\") : "";
     if (tail.length === 0 && !isAbsolute) tail = ".";
     if (tail.length > 0 && isPathSeparator(path.charCodeAt(len - 1))) tail += "\\";
     if (!isAbsolute && device === undefined && path.includes(":")) {
@@ -323,10 +348,7 @@ function normalize(path) {
         }
         let colonIndex = path.indexOf(":");
         do {
-            if (
-                colonIndex === len - 1 ||
-                isPathSeparator(path.charCodeAt(colonIndex + 1))
-            ) {
+            if (colonIndex === len - 1 || isPathSeparator(path.charCodeAt(colonIndex + 1))) {
                 return ".\\" + tail;
             }
         } while ((colonIndex = path.indexOf(":", colonIndex + 1)) !== -1);
@@ -346,11 +368,13 @@ function isAbsolute(path) {
     const len = path.length;
     if (len === 0) return false;
     const code = path.charCodeAt(0);
-    return isPathSeparator(code) ||
+    return (
+        isPathSeparator(code) ||
         (len > 2 &&
             isWindowsDeviceRoot(code) &&
             path.charCodeAt(1) === CHAR_COLON &&
-            isPathSeparator(path.charCodeAt(2)));
+            isPathSeparator(path.charCodeAt(2)))
+    );
 }
 
 function join(...args) {
@@ -379,10 +403,7 @@ function join(...args) {
         }
     }
     if (needsReplace) {
-        while (
-            slashCount < joined.length &&
-            isPathSeparator(joined.charCodeAt(slashCount))
-        ) {
+        while (slashCount < joined.length && isPathSeparator(joined.charCodeAt(slashCount))) {
             slashCount += 1;
         }
         if (slashCount >= 2) joined = "\\" + joined.slice(slashCount);
@@ -402,10 +423,12 @@ function join(...args) {
         }
     }
     if (part) partsForReservedCheck.push(part);
-    if (partsForReservedCheck.some((value) => {
-        const colonIndex = value.indexOf(":");
-        return colonIndex !== -1 && isWindowsReservedName(value, colonIndex);
-    })) {
+    if (
+        partsForReservedCheck.some((value) => {
+            const colonIndex = value.indexOf(":");
+            return colonIndex !== -1 && isWindowsReservedName(value, colonIndex);
+        })
+    ) {
         let result = "";
         for (const character of joined) {
             result += character === "/" ? "\\" : character;
@@ -500,10 +523,7 @@ function relative(from, to) {
 
     let out = "";
     for (index = fromStart + lastCommonSep + 1; index <= fromEnd; index += 1) {
-        if (
-            index === fromEnd ||
-            from.charCodeAt(index) === CHAR_BACKWARD_SLASH
-        ) {
+        if (index === fromEnd || from.charCodeAt(index) === CHAR_BACKWARD_SLASH) {
             out += out.length === 0 ? ".." : "\\..";
         }
     }

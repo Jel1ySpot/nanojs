@@ -350,16 +350,13 @@ function codedError(code, message, Base) {
 }
 
 function unsupported(what) {
-    return codedError(
-        "ERR_NANOJS_UNSUPPORTED",
-        "nanojs node:http2 does not implement " + what,
-    );
+    return codedError("ERR_NANOJS_UNSUPPORTED", "nanojs node:http2 does not implement " + what);
 }
 
 function wrapError(value) {
     if (value instanceof Error) return value;
     const error = new Error(
-        value && typeof value.message === "string" ? value.message : String(value),
+        value && typeof value.message === "string" ? value.message : String(value)
     );
     if (value && typeof value.code === "string") error.code = value.code;
     if (value && typeof value.errno === "number") error.errno = value.errno;
@@ -371,7 +368,7 @@ function validateHeaderName(name) {
         throw codedError(
             "ERR_INVALID_HTTP_TOKEN",
             "Header name must be a valid HTTP token: " + JSON.stringify(name),
-            TypeError,
+            TypeError
         );
     }
 }
@@ -380,15 +377,15 @@ function validateHeaderValue(name, value) {
     if (value === undefined) {
         throw codedError(
             "ERR_HTTP_INVALID_HEADER_VALUE",
-            "Invalid value \"undefined\" for header \"" + name + "\"",
-            TypeError,
+            'Invalid value "undefined" for header "' + name + '"',
+            TypeError
         );
     }
     if (INVALID_HEADER_CHARS.test(String(value))) {
         throw codedError(
             "ERR_INVALID_CHAR",
-            "Invalid character in header content [\"" + name + "\"]",
-            TypeError,
+            'Invalid character in header content ["' + name + '"]',
+            TypeError
         );
     }
 }
@@ -466,7 +463,7 @@ function pemText(value, label) {
     throw codedError(
         "ERR_INVALID_ARG_TYPE",
         label + " must be a PEM string, Buffer, or TypedArray",
-        TypeError,
+        TypeError
     );
 }
 
@@ -488,21 +485,30 @@ function normalizeCa(value) {
 // certificates, insecure verification, and custom secure contexts are
 // rejected instead of being silently ignored.
 const UNSUPPORTED_CLIENT_TLS_OPTIONS = [
-    "key", "cert", "pfx", "passphrase", "secureContext", "checkServerIdentity",
-    "minVersion", "maxVersion", "ciphers", "ecdhCurve", "dhparam",
+    "key",
+    "cert",
+    "pfx",
+    "passphrase",
+    "secureContext",
+    "checkServerIdentity",
+    "minVersion",
+    "maxVersion",
+    "ciphers",
+    "ecdhCurve",
+    "dhparam",
 ];
 
 function normalizeClientTls(options) {
     const opts = options || {};
     for (const name of UNSUPPORTED_CLIENT_TLS_OPTIONS) {
         if (opts[name] !== undefined) {
-            throw unsupported("http2.connect() TLS option \"" + name + "\"");
+            throw unsupported('http2.connect() TLS option "' + name + '"');
         }
     }
     if (opts.rejectUnauthorized === false) {
         throw codedError(
             "ERR_NOT_SUPPORTED",
-            "nanojs node:http2 cannot disable certificate verification",
+            "nanojs node:http2 cannot disable certificate verification"
         );
     }
     const tls = { rejectUnauthorized: true };
@@ -518,14 +524,14 @@ function normalizeServerTls(options) {
         throw codedError(
             "ERR_MISSING_ARGS",
             "http2.createSecureServer requires { key, cert } PEM options",
-            TypeError,
+            TypeError
         );
     }
     if (options.key === undefined || options.cert === undefined) {
         throw codedError(
             "ERR_MISSING_ARGS",
             "http2.createSecureServer requires both key and cert",
-            TypeError,
+            TypeError
         );
     }
     if (options.allowHTTP1 === true) {
@@ -557,7 +563,7 @@ function toBuffer(chunk, encoding) {
     throw codedError(
         "ERR_INVALID_ARG_TYPE",
         "The chunk must be a string, Buffer, TypedArray, or ArrayBuffer",
-        TypeError,
+        TypeError
     );
 }
 
@@ -637,9 +643,7 @@ class Http2Stream extends Duplex {
                 callback();
                 return;
             }
-            const bytes = encoding === "buffer"
-                ? toBuffer(chunk)
-                : toBuffer(chunk, encoding);
+            const bytes = encoding === "buffer" ? toBuffer(chunk) : toBuffer(chunk, encoding);
             if (!native._write(this.session[kId], this.id, bytes, false)) {
                 throw codedError("ERR_STREAM_DESTROYED", "Cannot write after the stream closed");
             }
@@ -654,12 +658,7 @@ class Http2Stream extends Duplex {
             if (this[kServer] && !this[kHeadersSent]) {
                 this.respond({ [HTTP2_HEADER_STATUS]: 200 });
             }
-            const accepted = native._write(
-                this.session[kId],
-                this.id,
-                new Uint8Array(0),
-                true,
-            );
+            const accepted = native._write(this.session[kId], this.id, new Uint8Array(0), true);
             if (!accepted && !this[kProtocolClosed]) {
                 throw codedError("ERR_STREAM_DESTROYED", "Cannot end a closed HTTP/2 stream");
             }
@@ -685,14 +684,11 @@ class Http2Stream extends Duplex {
         if (!this[kServer]) {
             throw codedError(
                 "ERR_HTTP2_INVALID_SESSION",
-                "respond() is only available on server streams",
+                "respond() is only available on server streams"
             );
         }
         if (this[kHeadersSent]) {
-            throw codedError(
-                "ERR_HTTP2_HEADERS_SENT",
-                "Response headers have already been sent",
-            );
+            throw codedError("ERR_HTTP2_HEADERS_SENT", "Response headers have already been sent");
         }
         const opts = options || {};
         if (opts.waitForTrailers) {
@@ -709,7 +705,8 @@ class Http2Stream extends Duplex {
         this[kHeadersSent] = true;
         this.sentHeaders = merged;
         const status = Number(merged[HTTP2_HEADER_STATUS]);
-        this[kSuppressBody] = this[kRequestMethod] === "HEAD" ||
+        this[kSuppressBody] =
+            this[kRequestMethod] === "HEAD" ||
             status === 204 ||
             status === 304 ||
             (status >= 100 && status < 200);
@@ -721,7 +718,7 @@ class Http2Stream extends Duplex {
         if (this[kHeadersSent]) {
             throw codedError(
                 "ERR_HTTP2_HEADERS_SENT",
-                "Additional headers must be queued before respond()",
+                "Additional headers must be queued before respond()"
             );
         }
         Object.assign(this[kAdditionalHeaders], headers || {});
@@ -742,11 +739,7 @@ class Http2Stream extends Duplex {
         this.rstCode = typeof code === "number" ? code : constants.NGHTTP2_CANCEL;
         let submitted = false;
         try {
-            submitted = native._closeStream(
-                this.session[kId],
-                this.id,
-                this.rstCode,
-            );
+            submitted = native._closeStream(this.session[kId], this.id, this.rstCode);
         } catch (_) {
             submitted = false;
         }
@@ -843,7 +836,11 @@ class Http2ServerRequest extends Readable {
     setTimeout(msecs, callback) {
         const value = Number(msecs);
         if (!Number.isFinite(value) || value < 0) {
-            throw codedError("ERR_OUT_OF_RANGE", "The value of 'msecs' is out of range", RangeError);
+            throw codedError(
+                "ERR_OUT_OF_RANGE",
+                "The value of 'msecs' is out of range",
+                RangeError
+            );
         }
         this._timeoutMs = value;
         if (typeof callback === "function") this.once("timeout", callback);
@@ -966,7 +963,11 @@ class Http2ServerResponse extends EventEmitter {
         }
         const code = Number(statusCode);
         if (!Number.isInteger(code) || code < 100 || code > 999) {
-            throw codedError("ERR_HTTP_INVALID_STATUS_CODE", "Invalid status code: " + statusCode, RangeError);
+            throw codedError(
+                "ERR_HTTP_INVALID_STATUS_CODE",
+                "Invalid status code: " + statusCode,
+                RangeError
+            );
         }
         this.statusCode = code;
         if (statusMessage !== undefined) this.statusMessage = String(statusMessage);
@@ -1036,7 +1037,11 @@ class Http2ServerResponse extends EventEmitter {
     setTimeout(msecs, callback) {
         const value = Number(msecs);
         if (!Number.isFinite(value) || value < 0) {
-            throw codedError("ERR_OUT_OF_RANGE", "The value of 'msecs' is out of range", RangeError);
+            throw codedError(
+                "ERR_OUT_OF_RANGE",
+                "The value of 'msecs' is out of range",
+                RangeError
+            );
         }
         if (typeof callback === "function") this.once("timeout", callback);
         return this;
@@ -1051,7 +1056,11 @@ class Http2ServerResponse extends EventEmitter {
     writeInformation(code, headers) {
         const status = Number(code);
         if (!Number.isInteger(status) || status < 100 || status > 199) {
-            throw codedError("ERR_HTTP_INVALID_STATUS_CODE", "Invalid status code: " + code, RangeError);
+            throw codedError(
+                "ERR_HTTP_INVALID_STATUS_CODE",
+                "Invalid status code: " + code,
+                RangeError
+            );
         }
         if (headers && typeof headers === "object") {
             for (const name of Object.keys(headers)) {
@@ -1128,9 +1137,9 @@ class Http2Session extends EventEmitter {
     get socket() {
         return this.remoteAddress
             ? {
-                remoteAddress: this.remoteAddress,
-                remotePort: this.remotePort,
-            }
+                  remoteAddress: this.remoteAddress,
+                  remotePort: this.remotePort,
+              }
             : null;
     }
 
@@ -1146,45 +1155,56 @@ class Http2Session extends EventEmitter {
                 tls && tls.servername,
                 tls && tls.ca,
                 resolve,
-                reject,
+                reject
             );
-        }).then((info) => {
-            if (this[kClosing] || this[kDestroyed] || this[kClosed]) {
-                try {
-                    native._destroySession(this[kId]);
-                } catch (_) {
-                    // Already finalized.
+        }).then(
+            (info) => {
+                if (this[kClosing] || this[kDestroyed] || this[kClosed]) {
+                    try {
+                        native._destroySession(this[kId]);
+                    } catch (_) {
+                        // Already finalized.
+                    }
+                    this._finalizeClose();
+                    return;
                 }
-                this._finalizeClose();
-                return;
-            }
-            if (info) {
-                if (info.remoteAddress !== undefined) this.remoteAddress = info.remoteAddress;
-                if (info.remotePort !== undefined) this.remotePort = info.remotePort;
-                if (info.localAddress !== undefined) this.localAddress = info.localAddress;
-                if (info.localPort !== undefined) this.localPort = info.localPort;
-            }
-            try {
-                native._startSession(this[kId], () => {}, () => {});
-            } catch (error) {
+                if (info) {
+                    if (info.remoteAddress !== undefined) this.remoteAddress = info.remoteAddress;
+                    if (info.remotePort !== undefined) this.remotePort = info.remotePort;
+                    if (info.localAddress !== undefined) this.localAddress = info.localAddress;
+                    if (info.localPort !== undefined) this.localPort = info.localPort;
+                }
+                try {
+                    native._startSession(
+                        this[kId],
+                        () => {},
+                        () => {}
+                    );
+                } catch (error) {
+                    this._fail(error);
+                    return;
+                }
+                this[kConnecting] = false;
+                this[kConnected] = true;
+                this.emit("connect", this, this.socket);
+            },
+            (error) => {
+                if (this[kClosing] || this[kDestroyed]) {
+                    this._finalizeClose();
+                    return;
+                }
                 this._fail(error);
-                return;
             }
-            this[kConnecting] = false;
-            this[kConnected] = true;
-            this.emit("connect", this, this.socket);
-        }, (error) => {
-            if (this[kClosing] || this[kDestroyed]) {
-                this._finalizeClose();
-                return;
-            }
-            this._fail(error);
-        });
+        );
     }
 
     _startDriverAndPump() {
         try {
-            native._startSession(this[kId], () => {}, () => {});
+            native._startSession(
+                this[kId],
+                () => {},
+                () => {}
+            );
         } catch (error) {
             this._fail(error);
             return;
@@ -1245,7 +1265,7 @@ class Http2Session extends EventEmitter {
                     stream.aborted = true;
                     const error = codedError(
                         "ERR_HTTP2_STREAM_ERROR",
-                        "Stream closed with error code NGHTTP2_" + errorName(event.errorCode),
+                        "Stream closed with error code NGHTTP2_" + errorName(event.errorCode)
                     );
                     error.errno = event.errorCode;
                     // A DATA chunk from this batch may still be queued behind
@@ -1269,16 +1289,14 @@ class Http2Session extends EventEmitter {
                 break;
             }
             case "goaway": {
-                const debug = event.debugData
-                    ? BufferCtor.from(event.debugData)
-                    : undefined;
+                const debug = event.debugData ? BufferCtor.from(event.debugData) : undefined;
                 this.emit("goaway", event.errorCode, event.lastStreamId, debug);
                 break;
             }
             case "error": {
                 const error = codedError(
                     event.code || "ERR_HTTP2_SESSION_ERROR",
-                    event.message || "HTTP/2 session error",
+                    event.message || "HTTP/2 session error"
                 );
                 if (hasErrorListener(this)) this.emit("error", error);
                 else this._lastError = error;
@@ -1316,7 +1334,7 @@ class Http2Session extends EventEmitter {
                 this.emit(
                     "request",
                     new Http2ServerRequest(stream, headers),
-                    new Http2ServerResponse(stream),
+                    new Http2ServerResponse(stream)
                 );
             }
             if (event.endStream) this._endStream(stream);
@@ -1325,7 +1343,11 @@ class Http2Session extends EventEmitter {
         if (!stream) return;
         if (this[kClient]) {
             if (event.category === 3 || stream[kHeadersSeen]) {
-                stream.emit("trailers", headers, event.endStream ? constants.NGHTTP2_FLAG_END_STREAM : 0);
+                stream.emit(
+                    "trailers",
+                    headers,
+                    event.endStream ? constants.NGHTTP2_FLAG_END_STREAM : 0
+                );
             } else {
                 stream[kHeadersSeen] = true;
                 stream.headers = headers;
@@ -1334,7 +1356,7 @@ class Http2Session extends EventEmitter {
                 stream.emit(
                     "response",
                     headers,
-                    event.endStream ? constants.NGHTTP2_FLAG_END_STREAM : 0,
+                    event.endStream ? constants.NGHTTP2_FLAG_END_STREAM : 0
                 );
             }
         } else if (stream[kHeadersSeen]) {
@@ -1348,7 +1370,7 @@ class Http2Session extends EventEmitter {
                 this.emit(
                     "request",
                     new Http2ServerRequest(stream, headers),
-                    new Http2ServerResponse(stream),
+                    new Http2ServerResponse(stream)
                 );
             }
         }
@@ -1403,7 +1425,7 @@ class Http2Session extends EventEmitter {
         if (!this[kClient]) {
             throw codedError(
                 "ERR_HTTP2_INVALID_SESSION",
-                "Client requests cannot be created on a server session",
+                "Client requests cannot be created on a server session"
             );
         }
         if (this[kClosed] || this[kDestroyed]) {
@@ -1414,7 +1436,8 @@ class Http2Session extends EventEmitter {
         if (input[HTTP2_HEADER_METHOD] === undefined) input[HTTP2_HEADER_METHOD] = "GET";
         if (input[HTTP2_HEADER_PATH] === undefined) input[HTTP2_HEADER_PATH] = "/";
         if (input[HTTP2_HEADER_SCHEME] === undefined) input[HTTP2_HEADER_SCHEME] = this[kScheme];
-        if (input[HTTP2_HEADER_AUTHORITY] === undefined) input[HTTP2_HEADER_AUTHORITY] = this[kAuthority];
+        if (input[HTTP2_HEADER_AUTHORITY] === undefined)
+            input[HTTP2_HEADER_AUTHORITY] = this[kAuthority];
         const pairs = buildHeaderPairs(input, [
             HTTP2_HEADER_METHOD,
             HTTP2_HEADER_PATH,
@@ -1500,9 +1523,10 @@ class ServerHttp2Session extends Http2Session {
     constructor(id, server) {
         super(id, false);
         this.server = server;
-        this[kAuthority] = server && typeof server.address === "function" && server.address()
-            ? String(server.address().address) + ":" + String(server.address().port)
-            : "";
+        this[kAuthority] =
+            server && typeof server.address === "function" && server.address()
+                ? String(server.address().address) + ":" + String(server.address().port)
+                : "";
         this.authority = this[kAuthority];
         this[kConnected] = true;
         this.on("stream", (stream, headers) => {
@@ -1559,23 +1583,26 @@ class Http2Server extends EventEmitter {
         }
         new Promise((resolve, reject) => {
             native._listen(this[kId], Number(listenPort) || 0, String(listenHost), resolve, reject);
-        }).then((info) => {
-            if (this[kClosed]) return;
-            if (info && info.port !== undefined) {
-                this[kAddress] = {
-                    address: info.address,
-                    family: info.family,
-                    port: info.port,
-                };
+        }).then(
+            (info) => {
+                if (this[kClosed]) return;
+                if (info && info.port !== undefined) {
+                    this[kAddress] = {
+                        address: info.address,
+                        family: info.family,
+                        port: info.port,
+                    };
+                }
+                this[kListening] = true;
+                this.listening = true;
+                this.emit("listening");
+                this._acceptLoop();
+            },
+            (error) => {
+                if (this[kClosed]) return;
+                this.emit("error", wrapError(error));
             }
-            this[kListening] = true;
-            this.listening = true;
-            this.emit("listening");
-            this._acceptLoop();
-        }, (error) => {
-            if (this[kClosed]) return;
-            this.emit("error", wrapError(error));
-        });
+        );
         return this;
     }
 
@@ -1600,7 +1627,7 @@ class Http2Server extends EventEmitter {
             if (connection.error) {
                 const error = codedError(
                     connection.error.code || "ERR_HTTP2_SESSION_ERROR",
-                    connection.error.message || "HTTP/2 TLS handshake failed",
+                    connection.error.message || "HTTP/2 TLS handshake failed"
                 );
                 // A single failed handshake must not stop the accept loop.
                 if (this.listenerCount("tlsClientError") > 0) {
@@ -1611,7 +1638,8 @@ class Http2Server extends EventEmitter {
                 continue;
             }
             const session = new ServerHttp2Session(connection.id, this);
-            if (connection.remoteAddress !== undefined) session.remoteAddress = connection.remoteAddress;
+            if (connection.remoteAddress !== undefined)
+                session.remoteAddress = connection.remoteAddress;
             if (connection.remotePort !== undefined) session.remotePort = connection.remotePort;
             this[kSessions].add(session);
             session.on("close", () => this[kSessions].delete(session));
@@ -1682,7 +1710,7 @@ function parseAuthority(authority) {
         throw codedError(
             "ERR_INVALID_ARG_VALUE",
             "Unsupported protocol: " + url.protocol,
-            TypeError,
+            TypeError
         );
     }
     const secure = url.protocol === "https:";
@@ -1692,7 +1720,8 @@ function parseAuthority(authority) {
     }
     const defaultPort = secure ? 443 : 80;
     const port = url.port ? Number(url.port) : defaultPort;
-    const authorityName = url.host || (port === defaultPort ? hostname : hostname + ":" + String(port));
+    const authorityName =
+        url.host || (port === defaultPort ? hostname : hostname + ":" + String(port));
     return { hostname, port, authority: authorityName, secure, scheme: secure ? "https" : "http" };
 }
 

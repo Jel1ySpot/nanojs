@@ -28,14 +28,14 @@ const native = njs.asyncHooks;
 // from hooks must not recurse through the async-hooks wrappers.
 const originalQueueMicrotask = typeof queueMicrotask === "function" ? queueMicrotask : null;
 const originalPromiseThen = Promise.prototype.then;
-const originalProcessNextTick = (typeof process !== "undefined" && process &&
-    typeof process.nextTick === "function") ? process.nextTick : null;
-const originalTimerStart = typeof globalThis.__njs_timer_start === "function"
-    ? globalThis.__njs_timer_start
-    : null;
-const originalTimerClear = typeof globalThis.__njs_timer_clear === "function"
-    ? globalThis.__njs_timer_clear
-    : null;
+const originalProcessNextTick =
+    typeof process !== "undefined" && process && typeof process.nextTick === "function"
+        ? process.nextTick
+        : null;
+const originalTimerStart =
+    typeof globalThis.__njs_timer_start === "function" ? globalThis.__njs_timer_start : null;
+const originalTimerClear =
+    typeof globalThis.__njs_timer_clear === "function" ? globalThis.__njs_timer_clear : null;
 
 let trackingEnabled = false;
 let wrappersInstalled = false;
@@ -49,23 +49,23 @@ const promiseIds = new WeakMap();
 const cleanupWaiters = new Map();
 const timerIds = new Map();
 const enabledHooks = new Set();
-const asyncContextKey = typeof Symbol === "function"
-    ? Symbol("nanojs.asyncContext")
-    : "__njsAsyncContext";
+const asyncContextKey =
+    typeof Symbol === "function" ? Symbol("nanojs.asyncContext") : "__njsAsyncContext";
 
 // Resource objects keyed by async id.  Promises are held through WeakRef so
 // settling a promise does not keep it (or its reactions) alive forever.
 const resourceById = new Map();
 const rootResource = {};
 const supportsWeakRef = typeof WeakRef === "function";
-const promiseResourceFinalizer = typeof FinalizationRegistry === "function"
-    ? new FinalizationRegistry((id) => {
-        const resource = resourceById.get(id);
-        if (supportsWeakRef && resource instanceof WeakRef) {
-            resourceById.delete(id);
-        }
-    })
-    : null;
+const promiseResourceFinalizer =
+    typeof FinalizationRegistry === "function"
+        ? new FinalizationRegistry((id) => {
+              const resource = resourceById.get(id);
+              if (supportsWeakRef && resource instanceof WeakRef) {
+                  resourceById.delete(id);
+              }
+          })
+        : null;
 
 function reportHookError(error) {
     if (originalQueueMicrotask) {
@@ -351,9 +351,12 @@ function installEmitterPatch() {
     const originalOn = prototype.on;
     if (typeof originalOn === "function") {
         function taggedOn(type, listener) {
-            if (currentAsyncId > 0 && this &&
+            if (
+                currentAsyncId > 0 &&
+                this &&
                 (typeof this === "object" || typeof this === "function") &&
-                this[asyncContextKey] === undefined) {
+                this[asyncContextKey] === undefined
+            ) {
                 try {
                     Object.defineProperty(this, asyncContextKey, {
                         value: currentAsyncId,
@@ -439,14 +442,12 @@ globalThis.__njs_async_promise_event = asyncPromiseEvent;
 
 function createHook(callbacks) {
     if (callbacks === null || typeof callbacks !== "object") {
-        throw new TypeError("The \"callbacks\" argument must be an object");
+        throw new TypeError('The "callbacks" argument must be an object');
     }
     const names = ["init", "before", "after", "destroy", "promiseResolve"];
     for (const name of names) {
         if (callbacks[name] !== undefined && typeof callbacks[name] !== "function") {
-            const error = new TypeError(
-                "The \"" + name + "\" callback must be a function",
-            );
+            const error = new TypeError('The "' + name + '" callback must be a function');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
@@ -521,7 +522,7 @@ class AsyncLocalStorage {
 
     run(store, callback, ...args) {
         if (typeof callback !== "function") {
-            const error = new TypeError("The \"callback\" argument must be a function");
+            const error = new TypeError('The "callback" argument must be a function');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
@@ -561,7 +562,7 @@ class AsyncLocalStorage {
 
     exit(callback, ...args) {
         if (typeof callback !== "function") {
-            const error = new TypeError("The \"callback\" argument must be a function");
+            const error = new TypeError('The "callback" argument must be a function');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
@@ -584,7 +585,7 @@ class AsyncLocalStorage {
         const id = currentAsyncId;
         return function snapshotCallback(callback, ...args) {
             if (typeof callback !== "function") {
-                throw new TypeError("The \"callback\" argument must be a function");
+                throw new TypeError('The "callback" argument must be a function');
             }
             const previous = currentAsyncId;
             const epochBefore = resolveEpoch;
@@ -614,7 +615,7 @@ class AsyncLocalStorage {
 class AsyncResource {
     constructor(type, options) {
         if (typeof type !== "string" || type.length === 0) {
-            const error = new TypeError("The \"type\" argument must be a non-empty string");
+            const error = new TypeError('The "type" argument must be a non-empty string');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
@@ -647,7 +648,7 @@ class AsyncResource {
 
     runInAsyncScope(callback, thisArg, ...args) {
         if (typeof callback !== "function") {
-            const error = new TypeError("The \"callback\" argument must be a function");
+            const error = new TypeError('The "callback" argument must be a function');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
@@ -679,7 +680,7 @@ class AsyncResource {
 
     bind(callback, thisArg) {
         if (typeof callback !== "function") {
-            const error = new TypeError("The \"callback\" argument must be a function");
+            const error = new TypeError('The "callback" argument must be a function');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
@@ -688,7 +689,7 @@ class AsyncResource {
             return resource.runInAsyncScope(
                 callback,
                 thisArg === undefined ? this : thisArg,
-                ...args,
+                ...args
             );
         }
         bound.asyncResource = resource;
@@ -697,7 +698,7 @@ class AsyncResource {
 
     static bind(callback, type, thisArg) {
         if (typeof callback !== "function") {
-            const error = new TypeError("The \"callback\" argument must be a function");
+            const error = new TypeError('The "callback" argument must be a function');
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
         }
@@ -706,7 +707,7 @@ class AsyncResource {
             return resource.runInAsyncScope(
                 callback,
                 thisArg === undefined ? this : thisArg,
-                ...args,
+                ...args
             );
         }
         bound.asyncResource = resource;

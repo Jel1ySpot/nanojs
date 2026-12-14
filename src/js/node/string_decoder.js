@@ -19,7 +19,7 @@ function toBytes(value) {
     if (isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     throw decoderError(
         "ERR_INVALID_ARG_TYPE",
-        "The \"buf\" argument must be an instance of Buffer, TypedArray, or DataView",
+        'The "buf" argument must be an instance of Buffer, TypedArray, or DataView'
     );
 }
 
@@ -53,11 +53,7 @@ class StringDecoder {
         try {
             normalized = codec.normalizeEncoding(encoding);
         } catch (_) {
-            throw decoderError(
-                "ERR_UNKNOWN_ENCODING",
-                "Unknown encoding: " + encoding,
-                TypeError,
-            );
+            throw decoderError("ERR_UNKNOWN_ENCODING", "Unknown encoding: " + encoding, TypeError);
         }
         this.encoding = normalized;
         this._pending = null;
@@ -128,20 +124,14 @@ class StringDecoder {
             case "utf16le": {
                 const combined = concat(this._pending, bytes);
                 const even = combined.length - (combined.length % 2);
-                this._pending = even === combined.length
-                    ? null
-                    : combined.slice(even);
-                return even === 0
-                    ? ""
-                    : codec.decodeBytes(combined.subarray(0, even), "utf16le");
+                this._pending = even === combined.length ? null : combined.slice(even);
+                return even === 0 ? "" : codec.decodeBytes(combined.subarray(0, even), "utf16le");
             }
             case "base64":
             case "base64url": {
                 const combined = concat(this._pending, bytes);
                 const usable = combined.length - (combined.length % 3);
-                this._pending = usable === combined.length
-                    ? null
-                    : combined.slice(usable);
+                this._pending = usable === combined.length ? null : combined.slice(usable);
                 return usable === 0
                     ? ""
                     : codec.decodeBytes(combined.subarray(0, usable), this.encoding);

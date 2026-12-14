@@ -76,9 +76,10 @@ function normalizeSignal(signal) {
 
 function nativeError(raw, fallbackMessage) {
     if (raw instanceof Error) return raw;
-    const message = raw && typeof raw.message === "string" && raw.message.length > 0
-        ? raw.message
-        : fallbackMessage;
+    const message =
+        raw && typeof raw.message === "string" && raw.message.length > 0
+            ? raw.message
+            : fallbackMessage;
     const error = new Error(message);
     if (raw && typeof raw === "object") {
         if (raw.code !== undefined && raw.code !== null) error.code = raw.code;
@@ -104,7 +105,7 @@ function serializeIpcMessage(message) {
     } catch (error) {
         const wrapped = codeError(
             "ERR_CHILD_IPC_MESSAGE_NOT_SERIALIZABLE",
-            "IPC messages must be JSON-serializable: " + error.message,
+            "IPC messages must be JSON-serializable: " + error.message
         );
         wrapped.cause = error;
         throw wrapped;
@@ -112,15 +113,18 @@ function serializeIpcMessage(message) {
     if (typeof text !== "string") {
         throw codeError(
             "ERR_CHILD_IPC_MESSAGE_NOT_SERIALIZABLE",
-            "IPC messages must not be undefined, functions, or symbols",
+            "IPC messages must not be undefined, functions, or symbols"
         );
     }
     const size = Buffer.byteLength(text, "utf8");
     if (size > MAX_IPC_MESSAGE) {
         throw codeError(
             "ERR_CHILD_IPC_MESSAGE_TOO_LARGE",
-            "IPC message of " + size + " bytes exceeds the " +
-                MAX_IPC_MESSAGE + " byte nanojs limit",
+            "IPC message of " +
+                size +
+                " bytes exceeds the " +
+                MAX_IPC_MESSAGE +
+                " byte nanojs limit"
         );
     }
     return text;
@@ -138,9 +142,7 @@ function normalizeSendArguments(sendHandle, options, callback) {
         options = undefined;
     }
     if (sendHandle !== undefined && sendHandle !== null && sendHandle !== false) {
-        throw unsupportedError(
-            "nanojs IPC supports JSON messages but not handle passing",
-        );
+        throw unsupportedError("nanojs IPC supports JSON messages but not handle passing");
     }
     if (options !== undefined && options !== null && typeof options !== "object") {
         throw typeError("The argument 'options' must be an object");
@@ -276,7 +278,7 @@ function normalizeStdio(value) {
         if (entry === undefined || entry === null) continue;
         if (typeof entry !== "string" || !STDIO_MODES.has(entry)) {
             throw valueError(
-                "nanojs child_process stdio entries must be 'pipe', 'ignore', or 'inherit'",
+                "nanojs child_process stdio entries must be 'pipe', 'ignore', or 'inherit'"
             );
         }
         output[index] = entry;
@@ -297,9 +299,10 @@ function quoteShellArg(argument) {
 }
 
 function shellInvocation(shell) {
-    const platform = njs.process && typeof njs.process.platform === "function"
-        ? njs.process.platform()
-        : "linux";
+    const platform =
+        njs.process && typeof njs.process.platform === "function"
+            ? njs.process.platform()
+            : "linux";
     const windows = platform === "windows" || platform === "win32";
     if (typeof shell === "string" && shell.length > 0) {
         if (windows) return { file: shell, args: ["/d", "/s", "/c"] };
@@ -383,24 +386,18 @@ class ChildProcess extends EventEmitter {
             throw typeError("The argument 'options' must be an object");
         }
         if (this._njsId || this._exitKnown) {
-            throw codeError(
-                "ERR_INVALID_STATE",
-                "ChildProcess instance has already been spawned",
-            );
+            throw codeError("ERR_INVALID_STATE", "ChildProcess instance has already been spawned");
         }
         const file = normalizeCommand(options.file);
-        const argv = options.args === undefined || options.args === null
-            ? []
-            : normalizeArgv(options.args);
+        const argv =
+            options.args === undefined || options.args === null ? [] : normalizeArgv(options.args);
         const config = Object.assign({}, normalizeSpawnOptions(options));
         if (config.env === undefined && Array.isArray(config.envPairs)) {
             const env = {};
             for (let index = 0; index < config.envPairs.length; index += 1) {
                 const pair = config.envPairs[index];
                 if (typeof pair !== "string") {
-                    throw typeError(
-                        "The option 'envPairs[" + index + "]' must be a string",
-                    );
+                    throw typeError("The option 'envPairs[" + index + "]' must be a string");
                 }
                 const separator = pair.indexOf("=");
                 if (separator <= 0) continue;
@@ -415,15 +412,7 @@ class ChildProcess extends EventEmitter {
             spawnFile = shell.file;
             spawnArgs = shell.args.concat([shellSpawnLine(file, argv)]);
         }
-        spawnInternal(
-            spawnFile,
-            spawnArgs,
-            config,
-            false,
-            file,
-            [file, ...argv],
-            this,
-        );
+        spawnInternal(spawnFile, spawnArgs, config, false, file, [file, ...argv], this);
     }
 
     send(message, sendHandle, options, callback) {
@@ -468,7 +457,7 @@ class ChildProcess extends EventEmitter {
                 this._njsId,
                 item.text,
                 () => complete(null),
-                (raw) => complete(nativeError(raw, "child process IPC write failed")),
+                (raw) => complete(nativeError(raw, "child process IPC write failed"))
             );
         } catch (error) {
             complete(error);
@@ -588,7 +577,7 @@ function startParentIpc(child) {
                 } catch (error) {
                     const wrapped = codeError(
                         "ERR_CHILD_IPC_INVALID_MESSAGE",
-                        "IPC child sent invalid JSON",
+                        "IPC child sent invalid JSON"
                     );
                     wrapped.cause = error;
                     child._ipcFinished(wrapped);
@@ -600,7 +589,7 @@ function startParentIpc(child) {
             (raw) => {
                 if (!child.connected) return;
                 child._ipcFinished(nativeError(raw, "child process IPC read failed"));
-            },
+            }
         );
     }
     pump();
@@ -658,7 +647,7 @@ function pipeReadable(child, which) {
                 if (destroyed || ended) return;
                 finish();
                 stream.destroy(nativeError(raw, "child process read failed"));
-            },
+            }
         );
     }
 
@@ -677,10 +666,9 @@ function pipeWritable(child) {
     return new Writable({
         write(chunk, encoding, callback) {
             if (ended) {
-                callback(codeError(
-                    "ERR_STREAM_WRITE_AFTER_END",
-                    "Cannot write to a closed child stdin",
-                ));
+                callback(
+                    codeError("ERR_STREAM_WRITE_AFTER_END", "Cannot write to a closed child stdin")
+                );
                 return;
             }
             let bytes;
@@ -692,14 +680,14 @@ function pipeWritable(child) {
             }
             callNative("write", child._njsId, bytes).then(
                 () => callback(),
-                (raw) => callback(nativeError(raw, "child process write failed")),
+                (raw) => callback(nativeError(raw, "child process write failed"))
             );
         },
         final(callback) {
             ended = true;
             callNative("endStdin", child._njsId).then(
                 () => callback(),
-                (raw) => callback(nativeError(raw, "child process stdin close failed")),
+                (raw) => callback(nativeError(raw, "child process stdin close failed"))
             );
         },
         destroy(error, callback) {
@@ -821,7 +809,7 @@ function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, 
             child._exitKnown = true;
             child.emit("error", error);
             child._maybeClose();
-        },
+        }
     );
 
     queueMicrotask(() => {
@@ -844,14 +832,7 @@ function spawn(command, args, options) {
         spawnArgs = shell.args.concat([shellSpawnLine(file, argv)]);
     }
 
-    return spawnInternal(
-        spawnFile,
-        spawnArgs,
-        config,
-        false,
-        file,
-        [file, ...argv],
-    );
+    return spawnInternal(spawnFile, spawnArgs, config, false, file, [file, ...argv]);
 }
 
 function normalizeForkStdio(config) {
@@ -869,18 +850,11 @@ function normalizeForkStdio(config) {
     }
     if (value.length > 4) {
         throw valueError(
-            "child_process.fork supports stdio descriptors 0, 1, 2, and the internal 'ipc' channel only",
+            "child_process.fork supports stdio descriptors 0, 1, 2, and the internal 'ipc' channel only"
         );
     }
-    if (
-        value.length === 4 &&
-        value[3] !== undefined &&
-        value[3] !== null &&
-        value[3] !== "ipc"
-    ) {
-        throw valueError(
-            "The fourth child_process.fork stdio entry must be 'ipc'",
-        );
+    if (value.length === 4 && value[3] !== undefined && value[3] !== null && value[3] !== "ipc") {
+        throw valueError("The fourth child_process.fork stdio entry must be 'ipc'");
     }
     const output = ["pipe", "pipe", "pipe"];
     for (let index = 0; index < value.length && index < 3; index += 1) {
@@ -888,7 +862,7 @@ function normalizeForkStdio(config) {
         if (entry === undefined || entry === null) continue;
         if (typeof entry !== "string" || !STDIO_MODES.has(entry)) {
             throw valueError(
-                "child_process.fork stdio entries must be 'pipe', 'ignore', or 'inherit'",
+                "child_process.fork stdio entries must be 'pipe', 'ignore', or 'inherit'"
             );
         }
         output[index] = entry;
@@ -903,14 +877,12 @@ function normalizeExecArgv(value) {
     }
     for (let index = 0; index < value.length; index += 1) {
         if (typeof value[index] !== "string") {
-            throw typeError(
-                "The option 'execArgv[" + index + "]' must be a string",
-            );
+            throw typeError("The option 'execArgv[" + index + "]' must be a string");
         }
     }
     if (value.length > 0) {
         throw unsupportedError(
-            "nanojs child_process.fork does not accept execArgv; the nanojs CLI has no V8 flags",
+            "nanojs child_process.fork does not accept execArgv; the nanojs CLI has no V8 flags"
         );
     }
     return value;
@@ -918,9 +890,7 @@ function normalizeExecArgv(value) {
 
 function fork(modulePath, args, options) {
     if (!native.forkSupported()) {
-        throw unsupportedError(
-            "child_process.fork requires POSIX socketpair support",
-        );
+        throw unsupportedError("child_process.fork requires POSIX socketpair support");
     }
     const normalized = normalizeArguments(args, options);
     const modulePathText = normalizeCommand(modulePath);
@@ -928,23 +898,17 @@ function fork(modulePath, args, options) {
     const config = normalizeSpawnOptions(normalized.options);
     normalizeExecArgv(config.execArgv);
     if (config.serialization !== undefined && config.serialization !== "json") {
-        throw unsupportedError(
-            "nanojs child_process.fork supports only serialization: 'json'",
-        );
+        throw unsupportedError("nanojs child_process.fork supports only serialization: 'json'");
     }
     if (config.detached) {
-        throw unsupportedError(
-            "nanojs child_process.fork does not support detached children",
-        );
+        throw unsupportedError("nanojs child_process.fork does not support detached children");
     }
     if (config.uid !== undefined || config.gid !== undefined) {
-        throw unsupportedError(
-            "nanojs child_process.fork does not change child credentials",
-        );
+        throw unsupportedError("nanojs child_process.fork does not change child credentials");
     }
     if (config.shell !== undefined && config.shell !== false) {
         throw unsupportedError(
-            "nanojs child_process.fork does not launch the module through a shell",
+            "nanojs child_process.fork does not launch the module through a shell"
         );
     }
     if (config.silent !== undefined && typeof config.silent !== "boolean") {
@@ -954,24 +918,20 @@ function fork(modulePath, args, options) {
     const resolved = path.isAbsolute(modulePathText)
         ? modulePathText
         : path.resolve(
-            cwd === null
-                ? (typeof process.cwd === "function" ? process.cwd() : ".")
-                : cwd,
-            modulePathText,
-        );
-    const executable = config.execPath === undefined || config.execPath === null
-        ? native.execPath()
-        : normalizeCommand(config.execPath);
+              cwd === null ? (typeof process.cwd === "function" ? process.cwd() : ".") : cwd,
+              modulePathText
+          );
+    const executable =
+        config.execPath === undefined || config.execPath === null
+            ? native.execPath()
+            : normalizeCommand(config.execPath);
     const stdio = normalizeForkStdio(config);
 
-    return spawnInternal(
+    return spawnInternal(executable, [resolved, ...argv], { ...config, stdio }, true, executable, [
         executable,
-        [resolved, ...argv],
-        { ...config, stdio },
-        true,
-        executable,
-        [executable, resolved, ...argv],
-    );
+        resolved,
+        ...argv,
+    ]);
 }
 
 // Node exports this internal helper for the child side of `fork`. nanojs
@@ -980,9 +940,7 @@ function fork(modulePath, args, options) {
 // bootstrap already ran.
 function _forkChild(fd, serializationMode) {
     if (serializationMode !== undefined && serializationMode !== "json") {
-        throw unsupportedError(
-            "nanojs child_process IPC supports only serialization: 'json'",
-        );
+        throw unsupportedError("nanojs child_process IPC supports only serialization: 'json'");
     }
     if (
         typeof native.installProcessIpc !== "function" ||
@@ -990,7 +948,7 @@ function _forkChild(fd, serializationMode) {
         !native.ipcChildAvailable()
     ) {
         throw unsupportedError(
-            "nanojs child_process._forkChild requires a descriptor created by child_process.fork",
+            "nanojs child_process._forkChild requires a descriptor created by child_process.fork"
         );
     }
     native.installProcessIpc();
@@ -1001,7 +959,8 @@ function validateExecOptions(options) {
     if (encoding !== null && encoding !== "buffer" && !Buffer.isEncoding(encoding)) {
         throw valueError("Unknown encoding: " + String(encoding));
     }
-    let maxBuffer = options.maxBuffer === undefined ? DEFAULT_MAX_BUFFER : Number(options.maxBuffer);
+    let maxBuffer =
+        options.maxBuffer === undefined ? DEFAULT_MAX_BUFFER : Number(options.maxBuffer);
     if (!Number.isFinite(maxBuffer) || maxBuffer < 0) {
         throw valueError("The option 'maxBuffer' must be a non-negative number");
     }
@@ -1021,7 +980,7 @@ function decodeOutput(chunks, encoding) {
 function runExec(file, args, options, callback, execCommand) {
     const checked = validateExecOptions(options);
     const killSignal = normalizeSignal(
-        options.killSignal === undefined ? "SIGTERM" : options.killSignal,
+        options.killSignal === undefined ? "SIGTERM" : options.killSignal
     );
     const spawnOptions = Object.assign({}, options);
     delete spawnOptions.shell;
@@ -1049,7 +1008,7 @@ function runExec(file, args, options, callback, execCommand) {
         if (size > checked.maxBuffer) {
             bufferError = codeError(
                 "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-                label + " maxBuffer length exceeded",
+                label + " maxBuffer length exceeded"
             );
             child.kill(killSignal);
             return;
@@ -1059,10 +1018,24 @@ function runExec(file, args, options, callback, execCommand) {
         target.push(Buffer.from(chunk));
     };
 
-    if (child.stdout) child.stdout.on("data", onData(stdout, "stdout", () => stdoutBytes));
-    if (child.stderr) child.stderr.on("data", onData(stderr, "stderr", () => stderrBytes));
-    if (child.stdout) child.stdout.on("error", (error) => { streamError = error; });
-    if (child.stderr) child.stderr.on("error", (error) => { streamError = error; });
+    if (child.stdout)
+        child.stdout.on(
+            "data",
+            onData(stdout, "stdout", () => stdoutBytes)
+        );
+    if (child.stderr)
+        child.stderr.on(
+            "data",
+            onData(stderr, "stderr", () => stderrBytes)
+        );
+    if (child.stdout)
+        child.stdout.on("error", (error) => {
+            streamError = error;
+        });
+    if (child.stderr)
+        child.stderr.on("error", (error) => {
+            streamError = error;
+        });
     child.on("error", (error) => {
         if (!child.pid) spawnError = error;
         else streamError = error;
@@ -1099,9 +1072,7 @@ function runExec(file, args, options, callback, execCommand) {
             return;
         }
         if (timedOut) {
-            const error = new Error(
-                "Command timed out after " + checked.timeout + " milliseconds",
-            );
+            const error = new Error("Command timed out after " + checked.timeout + " milliseconds");
             error.code = "ETIMEDOUT";
             error.killed = child.killed;
             error.signal = signal;
@@ -1119,9 +1090,7 @@ function runExec(file, args, options, callback, execCommand) {
             return;
         }
         if (code !== 0 || signal !== null) {
-            const error = new Error(
-                "Command failed: " + (execCommand || child.spawnfile),
-            );
+            const error = new Error("Command failed: " + (execCommand || child.spawnfile));
             error.code = code;
             error.killed = child.killed;
             error.signal = signal;
@@ -1163,13 +1132,7 @@ function execFile(file, args, options, callback) {
     if (settings.shell) {
         const shell = shellInvocation(settings.shell);
         const line = shellLine(command, normalizedArgv);
-        return runExec(
-            shell.file,
-            shell.args.concat([line]),
-            settings,
-            callback,
-            undefined,
-        );
+        return runExec(shell.file, shell.args.concat([line]), settings, callback, undefined);
     }
     return runExec(command, normalizedArgv, settings, callback, undefined);
 }
@@ -1198,7 +1161,9 @@ function syncInput(value) {
         return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
     }
     if (value instanceof ArrayBuffer) return Buffer.from(value);
-    throw typeError("The option 'input' must be a string, Buffer, TypedArray, DataView, or ArrayBuffer");
+    throw typeError(
+        "The option 'input' must be a string, Buffer, TypedArray, DataView, or ArrayBuffer"
+    );
 }
 
 function spawnSyncInternal(file, argv, settings) {
@@ -1206,7 +1171,7 @@ function spawnSyncInternal(file, argv, settings) {
     const stdio = normalizeStdio(settings.stdio);
     const input = syncInput(settings.input);
     const killSignal = normalizeSignal(
-        settings.killSignal === undefined ? "SIGTERM" : settings.killSignal,
+        settings.killSignal === undefined ? "SIGTERM" : settings.killSignal
     );
     const raw = native.spawnSync({
         file: file,
@@ -1342,11 +1307,7 @@ function execSync(command, options) {
     const config = Object.assign({}, settings);
     if (config.stdio === undefined) config.stdio = ["ignore", "pipe", "pipe"];
     const shell = shellInvocation(config.shell === undefined ? true : config.shell);
-    const result = spawnSyncInternal(
-        shell.file,
-        shell.args.concat([command]),
-        config,
-    );
+    const result = spawnSyncInternal(shell.file, shell.args.concat([command]), config);
     return throwSyncFailure(shell.file, shell.args.concat([command]), result).stdout;
 }
 

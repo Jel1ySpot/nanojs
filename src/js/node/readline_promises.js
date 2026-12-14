@@ -13,16 +13,21 @@ if (typeof BaseInterface !== "function") {
     throw new Error("nanojs:node:readline/promises requires node:readline.Interface");
 }
 
-const nextTick = typeof globalThis.process === "object" &&
+const nextTick =
+    typeof globalThis.process === "object" &&
     globalThis.process !== null &&
     typeof globalThis.process.nextTick === "function"
-    ? globalThis.process.nextTick.bind(globalThis.process)
-    : (callback) => queueMicrotask(callback);
+        ? globalThis.process.nextTick.bind(globalThis.process)
+        : (callback) => queueMicrotask(callback);
 
 function invalidArgType(name, expected, value) {
     const error = new TypeError(
-        "The \"" + name + "\" argument must be of type " + expected +
-        ". Received " + (value === null ? "null" : typeof value),
+        'The "' +
+            name +
+            '" argument must be of type ' +
+            expected +
+            ". Received " +
+            (value === null ? "null" : typeof value)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -30,8 +35,12 @@ function invalidArgType(name, expected, value) {
 
 function outOfRange(name, range, value) {
     const error = new RangeError(
-        "The value of \"" + name + "\" is out of range. It must be " + range +
-        ". Received " + String(value),
+        'The value of "' +
+            name +
+            '" is out of range. It must be ' +
+            range +
+            ". Received " +
+            String(value)
     );
     error.code = "ERR_OUT_OF_RANGE";
     return error;
@@ -108,9 +117,10 @@ class Readline {
     cursorTo(x, y = undefined) {
         validateInteger(x, "x");
         if (y !== undefined && y !== null) validateInteger(y, "y");
-        const data = y === undefined || y === null
-            ? "\x1b[" + (x + 1) + "G"
-            : "\x1b[" + (y + 1) + ";" + (x + 1) + "H";
+        const data =
+            y === undefined || y === null
+                ? "\x1b[" + (x + 1) + "G"
+                : "\x1b[" + (y + 1) + ";" + (x + 1) + "H";
         enqueueAction(this, data);
         return this;
     }
@@ -120,9 +130,9 @@ class Readline {
             validateInteger(dx, "dx");
             validateInteger(dy, "dy");
             let data = "";
-            if (dx < 0) data += "\x1b[" + (-dx) + "D";
+            if (dx < 0) data += "\x1b[" + -dx + "D";
             else if (dx > 0) data += "\x1b[" + dx + "C";
-            if (dy < 0) data += "\x1b[" + (-dy) + "A";
+            if (dy < 0) data += "\x1b[" + -dy + "A";
             else if (dy > 0) data += "\x1b[" + dy + "B";
             if (data !== "") enqueueAction(this, data);
         }

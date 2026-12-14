@@ -40,9 +40,7 @@ function encodingName(label) {
         case "hex":
             return { name: normalized, internal: normalized };
         default:
-            throw new RangeError(
-                "The encoding label provided ('" + text + "') is invalid.",
-            );
+            throw new RangeError("The encoding label provided ('" + text + "') is invalid.");
     }
 }
 
@@ -157,19 +155,24 @@ const COMPRESSION_FORMATS = ["deflate", "deflate-raw", "gzip", "brotli"];
 function createCompressionPair(format, decompress, label) {
     if (typeof format !== "string") {
         throw new TypeError(
-            "Failed to construct '" + label + "': The provided value is not of type 'CompressionFormat'",
+            "Failed to construct '" +
+                label +
+                "': The provided value is not of type 'CompressionFormat'"
         );
     }
     if (COMPRESSION_FORMATS.indexOf(format) === -1) {
         throw new TypeError(
-            "Failed to construct '" + label + "': Unsupported compression format: '" + format + "'",
+            "Failed to construct '" + label + "': Unsupported compression format: '" + format + "'"
         );
     }
     const zlib = getBuiltin("node:zlib");
     const streamModule = getBuiltin("node:stream");
-    if (!zlib || !streamModule ||
+    if (
+        !zlib ||
+        !streamModule ||
         typeof streamModule.Readable.toWeb !== "function" ||
-        typeof streamModule.Writable.toWeb !== "function") {
+        typeof streamModule.Writable.toWeb !== "function"
+    ) {
         throw unavailable(label, "missing node:zlib or stream bridges");
     }
 
@@ -180,7 +183,10 @@ function createCompressionPair(format, decompress, label) {
         transform = decompress ? zlib.createInflateRaw() : zlib.createDeflateRaw();
     } else if (format === "brotli") {
         transform = decompress ? zlib.createBrotliDecompress() : zlib.createBrotliCompress();
-        if (typeof transform !== "function" && (!transform || typeof transform.write !== "function")) {
+        if (
+            typeof transform !== "function" &&
+            (!transform || typeof transform.write !== "function")
+        ) {
             throw unavailable(label, "brotli is not available in this build");
         }
     } else {
@@ -238,12 +244,12 @@ Object.defineProperty(DecompressionStream.prototype, Symbol.toStringTag, {
 
 function ReadableStreamTee(stream, cloneForBranch2) {
     if (!stream || typeof stream.tee !== "function") {
-        const error = new TypeError("The \"stream\" argument must be an instance of ReadableStream");
+        const error = new TypeError('The "stream" argument must be an instance of ReadableStream');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (cloneForBranch2 !== undefined && typeof cloneForBranch2 !== "boolean") {
-        const error = new TypeError("The \"cloneForBranch2\" argument must be of type boolean");
+        const error = new TypeError('The "cloneForBranch2" argument must be of type boolean');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }

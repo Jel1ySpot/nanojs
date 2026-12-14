@@ -23,11 +23,7 @@ function invalidSequence() {
 
 function assertBlob(value) {
     if (!(value instanceof Blob)) {
-        throw blobError(
-            "Value of \"this\" must be of type Blob",
-            "ERR_INVALID_THIS",
-            TypeError,
-        );
+        throw blobError('Value of "this" must be of type Blob', "ERR_INVALID_THIS", TypeError);
     }
 }
 
@@ -58,8 +54,8 @@ function bytesFromPart(part) {
     }
     if (ArrayBuffer.isView(part)) return copyView(part);
     throw blobError(
-        "The \"sources\" argument must be an instance of ArrayBuffer or ArrayBufferView",
-        "ERR_INVALID_ARG_TYPE",
+        'The "sources" argument must be an instance of ArrayBuffer or ArrayBufferView',
+        "ERR_INVALID_ARG_TYPE"
     );
 }
 
@@ -112,14 +108,14 @@ class Blob {
         if (!(this instanceof Blob)) {
             throw blobError(
                 "Class constructor Blob cannot be invoked without 'new'",
-                "ERR_CONSTRUCT_CALL_REQUIRED",
+                "ERR_CONSTRUCT_CALL_REQUIRED"
             );
         }
         const parts = sourcesFrom(sources);
         this._bytes = concatParts(parts);
-        this._type = normalizeType(options === undefined || options === null
-            ? undefined
-            : options.type);
+        this._type = normalizeType(
+            options === undefined || options === null ? undefined : options.type
+        );
     }
 
     get size() {
@@ -194,16 +190,15 @@ class File extends Blob {
     constructor(fileBits, fileName, options = undefined) {
         if (arguments.length < 2) {
             throw blobError(
-                "The \"fileBits\" and \"fileName\" arguments must be specified",
-                "ERR_MISSING_ARGS",
+                'The "fileBits" and "fileName" arguments must be specified',
+                "ERR_MISSING_ARGS"
             );
         }
         const settings = options === undefined || options === null ? {} : options;
         super(fileBits, settings);
         this._name = String(fileName);
-        this._lastModified = settings.lastModified === undefined
-            ? Date.now()
-            : Number(settings.lastModified);
+        this._lastModified =
+            settings.lastModified === undefined ? Date.now() : Number(settings.lastModified);
     }
 
     get name() {
@@ -239,23 +234,22 @@ function objectURLID() {
         }
     }
     objectURLCounter += 1;
-    return "00000000-0000-4000-8000-" +
-        String(objectURLCounter).padStart(12, "0");
+    return "00000000-0000-4000-8000-" + String(objectURLCounter).padStart(12, "0");
 }
 
 function createObjectURL(blob) {
     if (!(blob instanceof Blob)) {
         throw blobError(
-            "The \"obj\" argument must be an instance of Blob. Received " +
+            'The "obj" argument must be an instance of Blob. Received ' +
                 (blob === undefined
                     ? "undefined"
                     : blob === null
-                        ? "null"
-                        : "an instance of " +
-                            (blob.constructor && blob.constructor.name
-                                ? blob.constructor.name
-                                : "Object")),
-            "ERR_INVALID_ARG_TYPE",
+                      ? "null"
+                      : "an instance of " +
+                        (blob.constructor && blob.constructor.name
+                            ? blob.constructor.name
+                            : "Object")),
+            "ERR_INVALID_ARG_TYPE"
         );
     }
     const id = "blob:nodedata:" + objectURLID();
@@ -265,10 +259,7 @@ function createObjectURL(blob) {
 
 function revokeObjectURL(id) {
     if (arguments.length === 0) {
-        throw blobError(
-            "The \"url\" argument must be specified",
-            "ERR_MISSING_ARGS",
-        );
+        throw blobError('The "url" argument must be specified', "ERR_MISSING_ARGS");
     }
     objectURLs.delete(String(id));
 }

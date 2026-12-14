@@ -14,8 +14,8 @@ function eventKey(type) {
 function checkListener(listener) {
     if (typeof listener !== "function") {
         const error = new TypeError(
-            "The \"listener\" argument must be of type function. Received " +
-                (listener === null ? "null" : typeof listener),
+            'The "listener" argument must be of type function. Received ' +
+                (listener === null ? "null" : typeof listener)
         );
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
@@ -28,8 +28,8 @@ function validateMaxListeners(count) {
         (typeof count !== "number" || !Number.isInteger(count) || count < 0)
     ) {
         const error = new RangeError(
-            "The value of \"count\" is out of range. It must be a non-negative integer or Infinity. Received " +
-                String(count),
+            'The value of "count" is out of range. It must be a non-negative integer or Infinity. Received ' +
+                String(count)
         );
         error.code = "ERR_OUT_OF_RANGE";
         throw error;
@@ -108,7 +108,7 @@ function init(options) {
     if (options && options.captureRejections) {
         if (typeof options.captureRejections !== "boolean") {
             const error = new TypeError(
-                "The \"options.captureRejections\" property must be a boolean",
+                'The "options.captureRejections" property must be a boolean'
             );
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
@@ -215,11 +215,7 @@ EventEmitter.prototype.removeAllListeners = function removeAllListeners(type) {
 
 function invokeListener(emitter, type, args, listener) {
     const result = listener.apply(emitter, args);
-    if (
-        !emitter._captureRejections ||
-        result === undefined ||
-        result === null
-    ) {
+    if (!emitter._captureRejections || result === undefined || result === null) {
         return;
     }
     let then;
@@ -307,9 +303,7 @@ EventEmitter.prototype.setMaxListeners = function setMaxListeners(count) {
 };
 
 EventEmitter.prototype.getMaxListeners = function getMaxListeners() {
-    return this._maxListeners === undefined
-        ? EventEmitter.defaultMaxListeners
-        : this._maxListeners;
+    return this._maxListeners === undefined ? EventEmitter.defaultMaxListeners : this._maxListeners;
 };
 
 EventEmitter.defaultMaxListeners = 10;
@@ -324,7 +318,7 @@ Object.defineProperty(EventEmitter, "captureRejections", {
     set(value) {
         if (typeof value !== "boolean") {
             const error = new TypeError(
-                "The \"EventEmitter.captureRejections\" property must be a boolean",
+                'The "EventEmitter.captureRejections" property must be a boolean'
             );
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
@@ -344,8 +338,8 @@ const EventEmitterAsyncResource = class EventEmitterAsyncResource extends EventE
                 const candidate = options && options.name;
                 if (typeof candidate !== "string") {
                     const error = new TypeError(
-                        "The \"options.name\" property must be of type string. Received " +
-                            (candidate === null ? "null" : typeof candidate),
+                        'The "options.name" property must be of type string. Received ' +
+                            (candidate === null ? "null" : typeof candidate)
                     );
                     error.code = "ERR_INVALID_ARG_TYPE";
                     throw error;
@@ -387,9 +381,7 @@ const EventEmitterAsyncResource = class EventEmitterAsyncResource extends EventE
 function resolveAsyncResource() {
     const hooks = getBuiltin("node:async_hooks");
     if (!hooks || typeof hooks.AsyncResource !== "function") {
-        const error = new Error(
-            "EventEmitterAsyncResource requires the node:async_hooks built-in",
-        );
+        const error = new Error("EventEmitterAsyncResource requires the node:async_hooks built-in");
         error.code = "ERR_UNSUPPORTED_OPERATION";
         throw error;
     }
@@ -439,7 +431,7 @@ function on(emitter, name, options) {
     const signal = options.signal;
     const closeEvents = options.close === undefined ? [] : options.close;
     if (!Array.isArray(closeEvents) || closeEvents.some((event) => typeof event !== "string")) {
-        const error = new TypeError("The \"options.close\" argument must be an array of strings");
+        const error = new TypeError('The "options.close" argument must be an array of strings');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -565,14 +557,11 @@ function getMaxListeners(emitterOrTarget) {
     if (emitterOrTarget && typeof emitterOrTarget.getMaxListeners === "function") {
         return emitterOrTarget.getMaxListeners();
     }
-    if (
-        emitterOrTarget &&
-        typeof emitterOrTarget[kMaxEventTargetListeners] === "number"
-    ) {
+    if (emitterOrTarget && typeof emitterOrTarget[kMaxEventTargetListeners] === "number") {
         return emitterOrTarget[kMaxEventTargetListeners];
     }
     const error = new TypeError(
-        "The \"emitter\" argument must be an instance of EventEmitter or EventTarget",
+        'The "emitter" argument must be an instance of EventEmitter or EventTarget'
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     throw error;
@@ -592,7 +581,7 @@ function setMaxListeners(count, ...emitters) {
             emitter.setMaxListeners(count);
         } else {
             const error = new TypeError(
-                "The \"eventTargets\" argument must be an instance of EventEmitter or EventTarget",
+                'The "eventTargets" argument must be an instance of EventEmitter or EventTarget'
             );
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;

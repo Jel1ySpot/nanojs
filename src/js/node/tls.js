@@ -1,7 +1,10 @@
 import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
 import { getBuiltin } from "../registry.js";
 import {
-    getCACertificates, setDefaultCACertificates, checkServerIdentity, convertALPNProtocols,
+    getCACertificates,
+    setDefaultCACertificates,
+    checkServerIdentity,
+    convertALPNProtocols,
 } from "./tls_helpers.js";
 import netModule from "./net.js";
 import { Buffer as BufferCtor } from "../node.js";
@@ -21,9 +24,10 @@ const DEFAULT_HANDSHAKE_TIMEOUT = 120000;
 
 function nodeError(info) {
     if (info instanceof Error) return info;
-    const message = info && typeof info.message === "string" && info.message
-        ? info.message
-        : "TLS operation failed";
+    const message =
+        info && typeof info.message === "string" && info.message
+            ? info.message
+            : "TLS operation failed";
     const error = new Error(message);
     if (info && typeof info === "object") {
         if (typeof info.code === "string") error.code = info.code;
@@ -37,9 +41,15 @@ function nodeError(info) {
 
 function nativeCall(fn, args, onResolve, onReject) {
     try {
-        fn.apply(native, args.concat([onResolve, function (info) {
-            onReject(nodeError(info));
-        }]));
+        fn.apply(
+            native,
+            args.concat([
+                onResolve,
+                function (info) {
+                    onReject(nodeError(info));
+                },
+            ])
+        );
     } catch (error) {
         onReject(error);
     }
@@ -71,7 +81,7 @@ function rejectOptions(options, names, where) {
     for (const name of names) {
         if (hasOwn(options, name) && options[name] !== undefined && options[name] !== null) {
             throw unsupported(
-                "nanojs:node:tls does not implement the '" + name + "' option for " + where,
+                "nanojs:node:tls does not implement the '" + name + "' option for " + where
             );
         }
     }
@@ -81,13 +91,15 @@ function normalizePem(value, name) {
     if (typeof value === "string") return value;
     if (value instanceof Uint8Array) return BufferCtor.from(value).toString("utf8");
     if (Array.isArray(value)) {
-        return value.map(function (item) {
-            return normalizePem(item, name);
-        }).join("\n");
+        return value
+            .map(function (item) {
+                return normalizePem(item, name);
+            })
+            .join("\n");
     }
     throw invalidArgument(
         "The option '" + name + "' must be a PEM string, Buffer, or array of those",
-        "ERR_INVALID_ARG_TYPE",
+        "ERR_INVALID_ARG_TYPE"
     );
 }
 
@@ -105,7 +117,10 @@ function normalizeBacklog(value) {
     if (value === undefined || value === null) return 511;
     const backlog = Number(value);
     if (!Number.isInteger(backlog) || backlog < 0) {
-        throw invalidArgument("The backlog must be a non-negative integer", "ERR_INVALID_ARG_VALUE");
+        throw invalidArgument(
+            "The backlog must be a non-negative integer",
+            "ERR_INVALID_ARG_VALUE"
+        );
     }
     return backlog;
 }
@@ -114,10 +129,7 @@ function normalizeFamily(value) {
     if (value === undefined || value === null || value === 0 || value === "0") return 0;
     const family = Number(value);
     if (family !== 4 && family !== 6) {
-        throw invalidArgument(
-            "The option 'family' must be 0, 4, or 6",
-            "ERR_INVALID_ARG_VALUE",
-        );
+        throw invalidArgument("The option 'family' must be 0, 4, or 6", "ERR_INVALID_ARG_VALUE");
     }
     return family;
 }
@@ -126,7 +138,10 @@ function normalizeVersion(value, fallback, name) {
     if (value === undefined || value === null) return fallback;
     if (value === "TLSv1.2" || value === "TLSv1.3") return value;
     throw unsupported(
-        "nanojs:node:tls supports only TLSv1.2 and TLSv1.3 for '" + name + "'; received " + String(value),
+        "nanojs:node:tls supports only TLSv1.2 and TLSv1.3 for '" +
+            name +
+            "'; received " +
+            String(value)
     );
 }
 
@@ -142,7 +157,7 @@ function normalizeAlpn(value) {
             if (length === 0 || offset + length > value.length) {
                 throw invalidArgument(
                     "The option 'ALPNProtocols' contains an invalid length-prefixed protocol list",
-                    "ERR_INVALID_ARG_VALUE",
+                    "ERR_INVALID_ARG_VALUE"
                 );
             }
             output.push(BufferCtor.from(value.subarray(offset, offset + length)));
@@ -158,13 +173,13 @@ function normalizeAlpn(value) {
             else {
                 throw invalidArgument(
                     "Each ALPN protocol must be a string or Buffer",
-                    "ERR_INVALID_ARG_TYPE",
+                    "ERR_INVALID_ARG_TYPE"
                 );
             }
             if (protocol.length === 0 || protocol.length > 255) {
                 throw invalidArgument(
                     "Each ALPN protocol must be 1 to 255 bytes",
-                    "ERR_INVALID_ARG_VALUE",
+                    "ERR_INVALID_ARG_VALUE"
                 );
             }
             return protocol;
@@ -172,7 +187,7 @@ function normalizeAlpn(value) {
     }
     throw invalidArgument(
         "The option 'ALPNProtocols' must be an array of strings/Buffers or a length-prefixed Buffer",
-        "ERR_INVALID_ARG_TYPE",
+        "ERR_INVALID_ARG_TYPE"
     );
 }
 
@@ -182,7 +197,7 @@ function normalizeHandshakeTimeout(value) {
     if (!Number.isFinite(timeout) || timeout < 0) {
         throw invalidArgument(
             "The option 'handshakeTimeout' must be a non-negative number",
-            "ERR_OUT_OF_RANGE",
+            "ERR_OUT_OF_RANGE"
         );
     }
     return timeout === 0 ? DEFAULT_HANDSHAKE_TIMEOUT : timeout;
@@ -197,9 +212,7 @@ function normalizeConnectArgs(args) {
         for (const key of Object.keys(first)) options[key] = first[key];
         if (typeof args[1] === "function") callback = args[1];
     } else if (typeof first === "string" && !/^\d+$/.test(first)) {
-        throw unsupported(
-            "nanojs:node:tls does not support Unix-domain or pipe TLS connections",
-        );
+        throw unsupported("nanojs:node:tls does not support Unix-domain or pipe TLS connections");
     } else {
         let index = 1;
         let host;
@@ -219,22 +232,21 @@ function normalizeConnectArgs(args) {
         if (typeof args[index] === "function") callback = args[index];
     }
     if (options.path !== undefined) {
-        throw unsupported(
-            "nanojs:node:tls does not support Unix-domain or pipe TLS connections",
-        );
+        throw unsupported("nanojs:node:tls does not support Unix-domain or pipe TLS connections");
     }
     if (options.socket !== undefined) {
         throw unsupported(
-            "nanojs:node:tls does not support wrapping an existing socket; use tls.connect()",
+            "nanojs:node:tls does not support wrapping an existing socket; use tls.connect()"
         );
     }
     if (options.port === undefined) {
         throw invalidArgument("The 'options.port' property is required", "ERR_MISSING_ARGS");
     }
     options.port = normalizePort(options.port, "options.port");
-    options.host = options.host === undefined || options.host === null || options.host === ""
-        ? "localhost"
-        : String(options.host);
+    options.host =
+        options.host === undefined || options.host === null || options.host === ""
+            ? "localhost"
+            : String(options.host);
     options.family = normalizeFamily(options.family);
     return { options: options, callback: callback };
 }
@@ -248,9 +260,7 @@ function normalizeListenArgs(args) {
         for (const key of Object.keys(first)) options[key] = first[key];
         if (typeof args[1] === "function") callback = args[1];
     } else if (typeof first === "string" && !/^\d+$/.test(first)) {
-        throw unsupported(
-            "nanojs:node:tls does not support Unix-domain or pipe TLS servers",
-        );
+        throw unsupported("nanojs:node:tls does not support Unix-domain or pipe TLS servers");
     } else {
         options = { port: first };
         let index = 1;
@@ -265,17 +275,16 @@ function normalizeListenArgs(args) {
         if (typeof args[index] === "function") callback = args[index];
     }
     if (options.path !== undefined) {
-        throw unsupported(
-            "nanojs:node:tls does not support Unix-domain or pipe TLS servers",
-        );
+        throw unsupported("nanojs:node:tls does not support Unix-domain or pipe TLS servers");
     }
     if (options.port === undefined) {
         throw invalidArgument("The 'options.port' property is required", "ERR_MISSING_ARGS");
     }
     options.port = normalizePort(options.port, "options.port");
-    options.host = options.host === undefined || options.host === null || options.host === ""
-        ? "127.0.0.1"
-        : String(options.host);
+    options.host =
+        options.host === undefined || options.host === null || options.host === ""
+            ? "127.0.0.1"
+            : String(options.host);
     options.backlog = normalizeBacklog(options.backlog);
     return { options: options, callback: callback };
 }
@@ -283,16 +292,17 @@ function normalizeListenArgs(args) {
 function toBuffer(chunk, encoding) {
     if (chunk instanceof BufferCtor) return chunk;
     if (typeof chunk === "string") {
-        return BufferCtor.from(chunk, typeof encoding === "string" && encoding !== "buffer"
-            ? encoding
-            : "utf8");
+        return BufferCtor.from(
+            chunk,
+            typeof encoding === "string" && encoding !== "buffer" ? encoding : "utf8"
+        );
     }
     if (chunk instanceof ArrayBuffer) return BufferCtor.from(chunk);
     if (ArrayBuffer.isView(chunk)) {
         return BufferCtor.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     }
     throw new TypeError(
-        "The 'chunk' argument must be a string, Buffer, TypedArray, DataView, or ArrayBuffer",
+        "The 'chunk' argument must be a string, Buffer, TypedArray, DataView, or ArrayBuffer"
     );
 }
 
@@ -303,7 +313,7 @@ function secureContextId(options) {
     if (context && typeof context._njsContextId === "number") return context._njsContextId;
     throw invalidArgument(
         "The option 'secureContext' must be a tls.SecureContext",
-        "ERR_INVALID_ARG_TYPE",
+        "ERR_INVALID_ARG_TYPE"
     );
 }
 
@@ -327,15 +337,14 @@ class SecureContext {
 
 function createSecureContext(options) {
     options = options && typeof options === "object" ? options : {};
-    const cert = options.cert === undefined || options.cert === null
-        ? null
-        : normalizePem(options.cert, "cert");
-    const key = options.key === undefined || options.key === null
-        ? null
-        : normalizePem(options.key, "key");
-    const ca = options.ca === undefined || options.ca === null
-        ? null
-        : normalizePem(options.ca, "ca");
+    const cert =
+        options.cert === undefined || options.cert === null
+            ? null
+            : normalizePem(options.cert, "cert");
+    const key =
+        options.key === undefined || options.key === null ? null : normalizePem(options.key, "key");
+    const ca =
+        options.ca === undefined || options.ca === null ? null : normalizePem(options.ca, "ca");
     return new SecureContext(native._createContext(cert, key, ca));
 }
 
@@ -347,7 +356,7 @@ class TLSSocket extends NetSocket {
             options = undefined;
         } else if (socket !== undefined && socket !== null) {
             throw unsupported(
-                "nanojs:node:tls does not support wrapping an existing net.Socket with new TLSSocket(socket); use tls.connect() or tls.createServer()",
+                "nanojs:node:tls does not support wrapping an existing net.Socket with new TLSSocket(socket); use tls.connect() or tls.createServer()"
             );
         }
 
@@ -391,9 +400,8 @@ class TLSSocket extends NetSocket {
         this._njsTlsInfo = info;
         this.alpnProtocol = info.alpnProtocol === undefined ? false : info.alpnProtocol;
         this.authorized = Boolean(info.authorized);
-        this.authorizationError = info.authorizationError === undefined
-            ? null
-            : info.authorizationError;
+        this.authorizationError =
+            info.authorizationError === undefined ? null : info.authorizationError;
         if (info.peerCertificate !== undefined && info.peerCertificate !== null) {
             this._njsPeerCertificate = BufferCtor.from(info.peerCertificate);
         }
@@ -414,36 +422,39 @@ class TLSSocket extends NetSocket {
         }
         if (options.rejectUnauthorized === false) {
             throw unsupported(
-                "nanojs:node:tls cannot disable certificate verification (rejectUnauthorized: false is unsupported)",
+                "nanojs:node:tls cannot disable certificate verification (rejectUnauthorized: false is unsupported)"
             );
         }
         const verify = options.checkServerIdentity;
         if (verify !== undefined && typeof verify !== "function") {
             throw invalidArgument("checkServerIdentity must be a function", "ERR_INVALID_ARG_TYPE");
         }
-        rejectOptions(options, [
-            "pskCallback",
-            "session",
-            "key",
-            "cert",
-            "pfx",
-            "passphrase",
-            "requestCert",
-            "secureOptions",
-            "ciphers",
-            "sigalgs",
-            "clientCertEngine",
-            "privateKeyEngine",
-            "privateKeyIdentifier",
-            "dhparam",
-            "ecdhCurve",
-            "localAddress",
-            "localPort",
-        ], "tls.connect()");
+        rejectOptions(
+            options,
+            [
+                "pskCallback",
+                "session",
+                "key",
+                "cert",
+                "pfx",
+                "passphrase",
+                "requestCert",
+                "secureOptions",
+                "ciphers",
+                "sigalgs",
+                "clientCertEngine",
+                "privateKeyEngine",
+                "privateKeyIdentifier",
+                "dhparam",
+                "ecdhCurve",
+                "localAddress",
+                "localPort",
+            ],
+            "tls.connect()"
+        );
 
-        const ca = options.ca === undefined || options.ca === null
-            ? null
-            : normalizePem(options.ca, "ca");
+        const ca =
+            options.ca === undefined || options.ca === null ? null : normalizePem(options.ca, "ca");
         const contextId = secureContextId(options);
         const alpn = normalizeAlpn(options.ALPNProtocols);
         const minVersion = normalizeVersion(options.minVersion, DEFAULT_MIN_VERSION, "minVersion");
@@ -479,7 +490,10 @@ class TLSSocket extends NetSocket {
             // may impose further checks before any application data flows.
             if (verify) {
                 try {
-                    const error = verify(options.servername || options.host, this.getPeerCertificate());
+                    const error = verify(
+                        options.servername || options.host,
+                        this.getPeerCertificate()
+                    );
                     if (error) return failed(error);
                 } catch (error) {
                     return failed(error);
@@ -514,21 +528,30 @@ class TLSSocket extends NetSocket {
             this.destroy(error);
         };
 
-        nativeCall(native._connect, [id, {
-            host: options.host,
-            port: options.port,
-            servername: options.servername === undefined || options.servername === null
-                ? null
-                : String(options.servername),
-            ca: ca,
-            contextId: contextId === undefined ? null : contextId,
-            alpn: alpn,
-            minVersion: minVersion,
-            maxVersion: maxVersion,
-            rejectUnauthorized: true,
-            family: options.family || 0,
-            handshakeTimeout: handshakeTimeout,
-        }], connected, failed);
+        nativeCall(
+            native._connect,
+            [
+                id,
+                {
+                    host: options.host,
+                    port: options.port,
+                    servername:
+                        options.servername === undefined || options.servername === null
+                            ? null
+                            : String(options.servername),
+                    ca: ca,
+                    contextId: contextId === undefined ? null : contextId,
+                    alpn: alpn,
+                    minVersion: minVersion,
+                    maxVersion: maxVersion,
+                    rejectUnauthorized: true,
+                    family: options.family || 0,
+                    handshakeTimeout: handshakeTimeout,
+                },
+            ],
+            connected,
+            failed
+        );
         if (!this._njsRefed) native._setRef(id, false);
         return this;
     }
@@ -543,28 +566,31 @@ class TLSSocket extends NetSocket {
         if (this._njsReadPending) return;
 
         const id = this._handle;
-        const limit = Number.isFinite(size) && size > 0
-            ? Math.min(Math.trunc(size), 65536)
-            : 65536;
+        const limit = Number.isFinite(size) && size > 0 ? Math.min(Math.trunc(size), 65536) : 65536;
         this._njsReadPending = true;
 
-        nativeCall(native._read, [id, limit], (result) => {
-            this._njsReadPending = false;
-            if (this._njsIsDestroyed() || this._handle !== id) return;
-            this._njsTouch();
-            if (result.eof) {
-                this._njsEOF = true;
-                this.push(null);
-                return;
+        nativeCall(
+            native._read,
+            [id, limit],
+            (result) => {
+                this._njsReadPending = false;
+                if (this._njsIsDestroyed() || this._handle !== id) return;
+                this._njsTouch();
+                if (result.eof) {
+                    this._njsEOF = true;
+                    this.push(null);
+                    return;
+                }
+                const data = BufferCtor.from(result.data);
+                this.bytesRead += data.length;
+                this.push(data);
+            },
+            (error) => {
+                this._njsReadPending = false;
+                if (this._njsIsDestroyed() || this._handle !== id) return;
+                this.destroy(error);
             }
-            const data = BufferCtor.from(result.data);
-            this.bytesRead += data.length;
-            this.push(data);
-        }, (error) => {
-            this._njsReadPending = false;
-            if (this._njsIsDestroyed() || this._handle !== id) return;
-            this.destroy(error);
-        });
+        );
     }
 
     _njsWrite(chunk, encoding, callback) {
@@ -587,21 +613,26 @@ class TLSSocket extends NetSocket {
         }
 
         const id = this._handle;
-        nativeCall(native._write, [id, data], () => {
-            if (this._njsIsDestroyed()) {
+        nativeCall(
+            native._write,
+            [id, data],
+            () => {
+                if (this._njsIsDestroyed()) {
+                    callback();
+                    return;
+                }
+                this._njsTouch();
+                this.bytesWritten += data.length;
                 callback();
-                return;
+            },
+            (error) => {
+                if (this._njsIsDestroyed() && error.code === "ERR_SOCKET_CLOSED") {
+                    callback();
+                    return;
+                }
+                callback(error);
             }
-            this._njsTouch();
-            this.bytesWritten += data.length;
-            callback();
-        }, (error) => {
-            if (this._njsIsDestroyed() && error.code === "ERR_SOCKET_CLOSED") {
-                callback();
-                return;
-            }
-            callback(error);
-        });
+        );
     }
 
     _njsDoFinal(callback) {
@@ -610,12 +641,17 @@ class TLSSocket extends NetSocket {
             return;
         }
         const id = this._handle;
-        nativeCall(native._shutdown, [id], () => {
-            callback();
-        }, (error) => {
-            if (this._njsIsDestroyed()) callback();
-            else callback(error);
-        });
+        nativeCall(
+            native._shutdown,
+            [id],
+            () => {
+                callback();
+            },
+            (error) => {
+                if (this._njsIsDestroyed()) callback();
+                else callback(error);
+            }
+        );
     }
 
     _njsDestroy(error, callback) {
@@ -657,7 +693,7 @@ class TLSSocket extends NetSocket {
         if (!Number.isFinite(delay) || delay < 0) {
             throw invalidArgument(
                 "The argument 'initialDelay' must be a non-negative number",
-                "ERR_OUT_OF_RANGE",
+                "ERR_OUT_OF_RANGE"
             );
         }
         this._njsKeepAlive = { enable: Boolean(enable), delay: delay };
@@ -732,15 +768,14 @@ function serverContextId(options) {
     if (options.secureContext !== undefined && options.secureContext !== null) {
         return secureContextId(options);
     }
-    const cert = options.cert === undefined || options.cert === null
-        ? null
-        : normalizePem(options.cert, "cert");
-    const key = options.key === undefined || options.key === null
-        ? null
-        : normalizePem(options.key, "key");
-    const ca = options.ca === undefined || options.ca === null
-        ? null
-        : normalizePem(options.ca, "ca");
+    const cert =
+        options.cert === undefined || options.cert === null
+            ? null
+            : normalizePem(options.cert, "cert");
+    const key =
+        options.key === undefined || options.key === null ? null : normalizePem(options.key, "key");
+    const ca =
+        options.ca === undefined || options.ca === null ? null : normalizePem(options.ca, "ca");
     return native._createContext(cert, key, ca);
 }
 
@@ -777,31 +812,42 @@ class Server extends NetServer {
         }
 
         const tlsOptions = this._tlsOptions;
-        rejectOptions(tlsOptions, [
-            "requestCert",
-            "SNICallback",
-            "pskCallback",
-            "ALPNCallback",
-            "pfx",
-            "passphrase",
-            "requestOCSP",
-            "clientCertEngine",
-            "privateKeyEngine",
-            "privateKeyIdentifier",
-            "dhparam",
-            "ciphers",
-            "ecdhCurve",
-            "secureOptions",
-            "sessionIdContext",
-            "ticketKeys",
-        ], "tls.Server");
+        rejectOptions(
+            tlsOptions,
+            [
+                "requestCert",
+                "SNICallback",
+                "pskCallback",
+                "ALPNCallback",
+                "pfx",
+                "passphrase",
+                "requestOCSP",
+                "clientCertEngine",
+                "privateKeyEngine",
+                "privateKeyIdentifier",
+                "dhparam",
+                "ciphers",
+                "ecdhCurve",
+                "secureOptions",
+                "sessionIdContext",
+                "ticketKeys",
+            ],
+            "tls.Server"
+        );
         const alpn = normalizeAlpn(tlsOptions.ALPNProtocols);
-        const minVersion = normalizeVersion(tlsOptions.minVersion, DEFAULT_MIN_VERSION, "minVersion");
-        const maxVersion = normalizeVersion(tlsOptions.maxVersion, DEFAULT_MAX_VERSION, "maxVersion");
+        const minVersion = normalizeVersion(
+            tlsOptions.minVersion,
+            DEFAULT_MIN_VERSION,
+            "minVersion"
+        );
+        const maxVersion = normalizeVersion(
+            tlsOptions.maxVersion,
+            DEFAULT_MAX_VERSION,
+            "maxVersion"
+        );
         const handshakeTimeout = normalizeHandshakeTimeout(tlsOptions.handshakeTimeout);
-        this._tlsContextId = this._tlsContextId === null
-            ? serverContextId(tlsOptions)
-            : this._tlsContextId;
+        this._tlsContextId =
+            this._tlsContextId === null ? serverContextId(tlsOptions) : this._tlsContextId;
 
         const id = native._createServer();
         this._handle = id;
@@ -820,13 +866,14 @@ class Server extends NetServer {
                 if (this._closing) this._finishClose();
                 return;
             }
-            this._address = typeof info === "string"
-                ? info
-                : {
-                    address: info.address,
-                    family: info.family,
-                    port: info.port,
-                };
+            this._address =
+                typeof info === "string"
+                    ? info
+                    : {
+                          address: info.address,
+                          family: info.family,
+                          port: info.port,
+                      };
             this.listening = true;
             this.emit("listening");
             if (typeof parsed.callback === "function") parsed.callback();
@@ -852,16 +899,24 @@ class Server extends NetServer {
             if (stale) return;
             this.emit("error", error);
         };
-        nativeCall(native._bind, [id, {
-            host: options.host,
-            port: options.port,
-            backlog: options.backlog,
-            contextId: this._tlsContextId,
-            alpn: alpn,
-            minVersion: minVersion,
-            maxVersion: maxVersion,
-            handshakeTimeout: handshakeTimeout,
-        }], bound, bindFailed);
+        nativeCall(
+            native._bind,
+            [
+                id,
+                {
+                    host: options.host,
+                    port: options.port,
+                    backlog: options.backlog,
+                    contextId: this._tlsContextId,
+                    alpn: alpn,
+                    minVersion: minVersion,
+                    maxVersion: maxVersion,
+                    handshakeTimeout: handshakeTimeout,
+                },
+            ],
+            bound,
+            bindFailed
+        );
         if (!this._njsRefed) native._setRef(id, false);
         return this;
     }
@@ -893,15 +948,17 @@ class Server extends NetServer {
                 break;
             }
             this._njsHandshakes += 1;
-            this._handleTlsHandshake(id, raw).catch((error) => {
-                if (this.listening) {
-                    this.emit("tlsClientError", error, this._failedTlsSocket(raw));
-                }
-            }).finally(() => {
-                this._njsHandshakes -= 1;
-                const waiter = this._njsHandshakeWaiters.shift();
-                if (waiter) waiter();
-            });
+            this._handleTlsHandshake(id, raw)
+                .catch((error) => {
+                    if (this.listening) {
+                        this.emit("tlsClientError", error, this._failedTlsSocket(raw));
+                    }
+                })
+                .finally(() => {
+                    this._njsHandshakes -= 1;
+                    const waiter = this._njsHandshakeWaiters.shift();
+                    if (waiter) waiter();
+                });
         }
         this._maybeFinishClose();
     }
@@ -1038,7 +1095,10 @@ function createServer(options, secureConnectionListener) {
 }
 
 function getCiphers() {
-    return native._cipherSuites().map(name => name.toLowerCase()).sort();
+    return native
+        ._cipherSuites()
+        .map((name) => name.toLowerCase())
+        .sort();
 }
 
 function getCertificateCompressionAlgorithms() {
@@ -1052,7 +1112,9 @@ const tls = {
     DEFAULT_ECDH_CURVE: "auto",
     getCiphers,
     getCertificateCompressionAlgorithms,
-    get rootCertificates() { return getCACertificates("bundled"); },
+    get rootCertificates() {
+        return getCACertificates("bundled");
+    },
     getCACertificates,
     setDefaultCACertificates,
     convertALPNProtocols,

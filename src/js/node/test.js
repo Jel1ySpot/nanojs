@@ -7,9 +7,10 @@ if (!globalThis.process || typeof globalThis.process.stdout !== "object") {
 const assertModule = getBuiltin("node:assert");
 const process = globalThis.process;
 const SIGNAL = Symbol("nanojs.test.signal");
-const now = typeof performance !== "undefined" && typeof performance.now === "function"
-    ? () => performance.now()
-    : () => Date.now();
+const now =
+    typeof performance !== "undefined" && typeof performance.now === "function"
+        ? () => performance.now()
+        : () => Date.now();
 
 // The test module exposes its own assert facade. Node's context assert adds
 // `register`, `snapshot`, and `fileSnapshot` without mutating node:assert.
@@ -215,10 +216,18 @@ function addHook(kind, fn) {
     deferredStart();
 }
 
-function before(fn) { addHook("before", fn); }
-function after(fn) { addHook("after", fn); }
-function beforeEach(fn) { addHook("beforeEach", fn); }
-function afterEach(fn) { addHook("afterEach", fn); }
+function before(fn) {
+    addHook("before", fn);
+}
+function after(fn) {
+    addHook("after", fn);
+}
+function beforeEach(fn) {
+    addHook("beforeEach", fn);
+}
+function afterEach(fn) {
+    addHook("afterEach", fn);
+}
 
 function makeContext(testItem, path, parentContext) {
     const context = {
@@ -255,13 +264,15 @@ function makeContext(testItem, path, parentContext) {
                 promise: null,
                 resolve: null,
             };
-            child.promise = new Promise((resolve) => { child.resolve = resolve; });
+            child.promise = new Promise((resolve) => {
+                child.resolve = resolve;
+            });
             const childPath = path.concat(name);
             const promise = executeRuntimeTest(child, childPath, parentContext, this);
             this._pending.add(promise);
             promise.then(
                 () => this._pending.delete(promise),
-                () => this._pending.delete(promise),
+                () => this._pending.delete(promise)
             );
             return promise;
         },
@@ -375,8 +386,9 @@ async function executeRuntimeTest(testItem, path, parentContext) {
     // Node restores test mocks and the fake timers once each test finishes.
     mock.reset();
 
-    const inheritedExpectFailure = suiteChain(testItem.parent)
-        .some((suite) => suite.options.expectFailure);
+    const inheritedExpectFailure = suiteChain(testItem.parent).some(
+        (suite) => suite.options.expectFailure
+    );
     const expectFailure = !!testItem.options.expectFailure || inheritedExpectFailure;
     let status;
     if (skipped) status = "skipped";
@@ -411,7 +423,9 @@ async function runSuite(suite, path) {
     const selected = children.filter((child) => selectedByOnly(child, onlyMode));
     if (suite.options.skip || suite.options.todo) {
         const name = path.concat(suite.name).join(" > ");
-        recordResult(makeResult(name || suite.name, suite.options.skip ? "skipped" : "todo", [], [], 0));
+        recordResult(
+            makeResult(name || suite.name, suite.options.skip ? "skipped" : "todo", [], [], 0)
+        );
         for (const child of children) settleSkippedTree(child);
         return;
     }
@@ -420,7 +434,9 @@ async function runSuite(suite, path) {
         return;
     }
     if (suite.loadError) {
-        recordResult(makeResult(path.concat(suite.name).join(" > "), "failed", [], [suite.loadError], 0));
+        recordResult(
+            makeResult(path.concat(suite.name).join(" > "), "failed", [], [suite.loadError], 0)
+        );
         for (const child of children) settleSkippedTree(child);
         return;
     }
@@ -429,7 +445,15 @@ async function runSuite(suite, path) {
         try {
             await invokeHook(hook, path.concat(suite.name || "before"));
         } catch (error) {
-            recordResult(makeResult(path.concat(suite.name, "before").filter(Boolean).join(" > "), "failed", [], [error], 0));
+            recordResult(
+                makeResult(
+                    path.concat(suite.name, "before").filter(Boolean).join(" > "),
+                    "failed",
+                    [],
+                    [error],
+                    0
+                )
+            );
             beforeFailed = true;
         }
     }
@@ -452,7 +476,15 @@ async function runSuite(suite, path) {
         try {
             await invokeHook(hook, path.concat(suite.name || "after"));
         } catch (error) {
-            recordResult(makeResult(path.concat(suite.name, "after").filter(Boolean).join(" > "), "failed", [], [error], 0));
+            recordResult(
+                makeResult(
+                    path.concat(suite.name, "after").filter(Boolean).join(" > "),
+                    "failed",
+                    [],
+                    [error],
+                    0
+                )
+            );
         }
     }
 }
@@ -497,7 +529,7 @@ function printTap() {
             fail += 1;
         }
         lines.push(
-            (ok ? "ok " : "not ok ") + (index + 1) + " - " + escapeTapName(result.name) + directive,
+            (ok ? "ok " : "not ok ") + (index + 1) + " - " + escapeTapName(result.name) + directive
         );
         for (const diagnostic of result.diagnostics) {
             lines.push("# " + diagnostic);
@@ -712,7 +744,9 @@ function assertMockTarget(target, methodName, kind) {
         throw new TypeError("methodName must be a non-empty string");
     }
     if (kind === "method" && typeof target[methodName] !== "function") {
-        throw new TypeError("The argument 'methodName' must be a method. Received " + typeof target[methodName]);
+        throw new TypeError(
+            "The argument 'methodName' must be a method. Received " + typeof target[methodName]
+        );
     }
 }
 
@@ -775,9 +809,13 @@ const mock = {
         let current = value;
         const descriptor = Object.getOwnPropertyDescriptor(target, propertyName);
         const getter = makeMockFunction(descriptor && descriptor.get, () => current, propertyName);
-        const setter = makeMockFunction(descriptor && descriptor.set, (next) => {
-            current = next;
-        }, propertyName);
+        const setter = makeMockFunction(
+            descriptor && descriptor.set,
+            (next) => {
+                current = next;
+            },
+            propertyName
+        );
         Object.defineProperty(target, propertyName, {
             configurable: true,
             enumerable: descriptor ? descriptor.enumerable : true,
@@ -842,8 +880,10 @@ const mockTimers = {
             this._queue.push({ id, at: this._now + ms, delay: ms, args, repeat, callback });
             return id;
         };
-        globalThis.setTimeout = (callback, delay, ...args) => schedule(callback, delay, args, false);
-        globalThis.setInterval = (callback, delay, ...args) => schedule(callback, delay, args, true);
+        globalThis.setTimeout = (callback, delay, ...args) =>
+            schedule(callback, delay, args, false);
+        globalThis.setInterval = (callback, delay, ...args) =>
+            schedule(callback, delay, args, true);
         globalThis.setImmediate = (callback, ...args) => schedule(callback, 0, args, false);
         const clear = (id) => {
             const index = this._queue.findIndex((timer) => timer.id === Number(id));
@@ -976,7 +1016,10 @@ function writeSnapshotFile(path, entries) {
     const lines = [];
     for (const [key, value] of entries) {
         const escapedKey = key.replace(/\\/g, "\\\\").replace(/`/g, "\\`");
-        const escapedValue = value.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+        const escapedValue = value
+            .replace(/\\/g, "\\\\")
+            .replace(/`/g, "\\`")
+            .replace(/\$\{/g, "\\${");
         lines.push("exports[`" + escapedKey + "`] = `");
         lines.push(escapedValue);
         lines.push("`;");
@@ -995,7 +1038,8 @@ function serializeSnapshot(value) {
 }
 
 function snapshotKey(context) {
-    const name = context && context._fullName ? context._fullName : (context && context.name) || "test";
+    const name =
+        context && context._fullName ? context._fullName : (context && context.name) || "test";
     const index = context ? ++context._snapshotIndex : 1;
     return name + " " + index;
 }
@@ -1014,9 +1058,12 @@ function assertSnapshot(value) {
             return;
         }
         const error = new Error(
-            "Invalid state: Cannot read snapshot '" + key + "' from '" + path +
+            "Invalid state: Cannot read snapshot '" +
+                key +
+                "' from '" +
+                path +
                 "'. Missing snapshots can be generated by rerunning the command with the " +
-                "--test-update-snapshots flag.",
+                "--test-update-snapshots flag."
         );
         error.code = "ERR_INVALID_STATE";
         throw error;
@@ -1028,8 +1075,12 @@ function assertSnapshot(value) {
             return;
         }
         const error = new assertModule.AssertionError({
-            message: "snapshot does not match\n--- expected\n+++ actual\n" +
-                "expected: " + existing + "\nactual: " + serialized,
+            message:
+                "snapshot does not match\n--- expected\n+++ actual\n" +
+                "expected: " +
+                existing +
+                "\nactual: " +
+                serialized,
             actual: serialized,
             expected: existing,
             operator: "snapshot",
@@ -1050,9 +1101,10 @@ function assertFileSnapshot(value, file) {
         existing = fs.readFileSync(file, "utf8");
     } catch (cause) {
         const error = new Error(
-            "Invalid state: Cannot read snapshot file '" + file +
+            "Invalid state: Cannot read snapshot file '" +
+                file +
                 "'. Missing snapshots can be generated by rerunning the command with the " +
-                "--test-update-snapshots flag.",
+                "--test-update-snapshots flag."
         );
         error.code = "ERR_INVALID_STATE";
         error.cause = cause;
@@ -1060,8 +1112,12 @@ function assertFileSnapshot(value, file) {
     }
     if (existing !== serialized) {
         throw new assertModule.AssertionError({
-            message: "snapshot does not match\n--- expected\n+++ actual\n" +
-                "expected: " + existing + "\nactual: " + serialized,
+            message:
+                "snapshot does not match\n--- expected\n+++ actual\n" +
+                "expected: " +
+                existing +
+                "\nactual: " +
+                serialized,
             actual: serialized,
             expected: existing,
             operator: "snapshot",
@@ -1140,9 +1196,10 @@ function run(options) {
 }
 
 function reportAlreadyFinished(stream) {
-    const schedule = typeof setTimeout === "function"
-        ? (callback) => setTimeout(callback, 0)
-        : (callback) => queueMicrotask(callback);
+    const schedule =
+        typeof setTimeout === "function"
+            ? (callback) => setTimeout(callback, 0)
+            : (callback) => queueMicrotask(callback);
     schedule(() => {
         stream.push({ type: "test:summary", data: { counts: { tests: results.length } } });
         stream.push(null);

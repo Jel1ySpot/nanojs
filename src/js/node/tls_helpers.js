@@ -23,7 +23,9 @@ export function setDefaultCACertificates(certs) {
     const pem = Array.from(certs, (cert, index) => {
         if (typeof cert === "string") return cert;
         if (ArrayBuffer.isView(cert)) {
-            return Buffer.from(new Uint8Array(cert.buffer, cert.byteOffset, cert.byteLength)).toString();
+            return Buffer.from(
+                new Uint8Array(cert.buffer, cert.byteOffset, cert.byteLength)
+            ).toString();
         }
         throw invalid("certs[" + index + "] must be a string or ArrayBufferView");
     });
@@ -39,10 +41,14 @@ export function convertALPNProtocols(protocols, out) {
     if (Array.isArray(protocols)) {
         const chunks = [];
         for (const [index, name] of protocols.entries()) {
-            if (typeof name !== "string") throw invalid("protocols[" + index + "] must be a string");
+            if (typeof name !== "string")
+                throw invalid("protocols[" + index + "] must be a string");
             const bytes = Buffer.from(name);
             if (bytes.length === 0) {
-                throw invalid("protocols[" + index + "] must be non-empty", "ERR_INVALID_ARG_VALUE");
+                throw invalid(
+                    "protocols[" + index + "] must be non-empty",
+                    "ERR_INVALID_ARG_VALUE"
+                );
             }
             if (bytes.length > 255) {
                 const error = new RangeError("Protocol at index " + index + " exceeds 255 bytes");
@@ -53,8 +59,10 @@ export function convertALPNProtocols(protocols, out) {
         }
         out.ALPNProtocols = Buffer.concat(chunks);
     } else if (ArrayBuffer.isView(protocols)) {
-        const bytes = Buffer.from(new Uint8Array(protocols.buffer, protocols.byteOffset, protocols.byteLength));
-        for (let i = 0; i < bytes.length;) {
+        const bytes = Buffer.from(
+            new Uint8Array(protocols.buffer, protocols.byteOffset, protocols.byteLength)
+        );
+        for (let i = 0; i < bytes.length; ) {
             const size = bytes[i++];
             if (!size || i + size > bytes.length) {
                 throw invalid("Invalid length-prefixed ALPN protocol", "ERR_INVALID_ARG_VALUE");
@@ -70,7 +78,7 @@ export function convertALPNProtocols(protocols, out) {
 function altNames(input) {
     const result = [];
     let field = "";
-    for (let i = 0; i < input.length;) {
+    for (let i = 0; i < input.length; ) {
         if (input.startsWith(", ", i)) {
             result.push(field);
             field = "";
@@ -81,7 +89,10 @@ function altNames(input) {
             try {
                 field += JSON.parse(input.slice(start, ++i));
             } catch {
-                throw invalid("Invalid subject alternative name string", "ERR_TLS_CERT_ALTNAME_FORMAT");
+                throw invalid(
+                    "Invalid subject alternative name string",
+                    "ERR_TLS_CERT_ALTNAME_FORMAT"
+                );
             }
         } else {
             field += input[i++];
@@ -96,13 +107,22 @@ function matches(host, pattern) {
     const labels = host.toLowerCase().split(".");
     const names = pattern.replace(/\.$/, "").toLowerCase().split(".");
     if (labels.length !== names.length || names.includes("") || labels.includes("")) return false;
-    if (names.slice(1).some((name, i) => name !== labels[i + 1] || name.includes("*"))) return false;
+    if (names.slice(1).some((name, i) => name !== labels[i + 1] || name.includes("*")))
+        return false;
     const parts = names[0].split("*");
     if (parts.length === 1) return labels[0] === names[0];
-    if (parts.length !== 2 || labels.length < 3 || labels[0].startsWith("xn--") ||
-        names[0].includes("xn--")) return false;
-    return labels[0].length >= parts[0].length + parts[1].length &&
-        labels[0].startsWith(parts[0]) && labels[0].endsWith(parts[1]);
+    if (
+        parts.length !== 2 ||
+        labels.length < 3 ||
+        labels[0].startsWith("xn--") ||
+        names[0].includes("xn--")
+    )
+        return false;
+    return (
+        labels[0].length >= parts[0].length + parts[1].length &&
+        labels[0].startsWith(parts[0]) &&
+        labels[0].endsWith(parts[1])
+    );
 }
 
 export function checkServerIdentity(hostname, cert) {
@@ -122,11 +142,11 @@ export function checkServerIdentity(hostname, cert) {
         if (ips.includes(address)) return;
         reason = "IP: " + host + " is not in the cert's list: " + ips.join(", ");
     } else if (dns.length) {
-        if (dns.some(name => matches(host, name))) return;
+        if (dns.some((name) => matches(host, name))) return;
         reason = "Host: " + host + ". is not in the cert's altnames: " + cert.subjectaltname;
     } else if (cert.subject?.CN) {
         const names = [].concat(cert.subject.CN);
-        if (names.some(name => matches(host, name))) return;
+        if (names.some((name) => matches(host, name))) return;
         reason = "Host: " + host + ". is not cert's CN: " + cert.subject.CN;
     } else {
         reason = "Cert does not contain a DNS name";

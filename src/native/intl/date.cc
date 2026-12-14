@@ -62,9 +62,9 @@ namespace {
 using icu::Calendar;
 using icu::ConstrainedFieldPosition;
 using icu::DateFormat;
+using icu::DateFormatSymbols;
 using icu::DateInterval;
 using icu::DateIntervalFormat;
-using icu::DateFormatSymbols;
 using icu::DateTimePatternGenerator;
 using icu::DecimalFormat;
 using icu::FieldPosition;
@@ -167,16 +167,19 @@ std::string ascii_upper(std::string_view text) {
     return out;
 }
 
-
 Locale locale_from_tag(std::string_view tag, UErrorCode& status) {
     return parse_locale(tag, status);
 }
 
 HourCycle hour_cycle_from_string(std::string_view value) {
-    if (value == "h11") return HourCycle::kH11;
-    if (value == "h12") return HourCycle::kH12;
-    if (value == "h23") return HourCycle::kH23;
-    if (value == "h24") return HourCycle::kH24;
+    if (value == "h11")
+        return HourCycle::kH11;
+    if (value == "h12")
+        return HourCycle::kH12;
+    if (value == "h23")
+        return HourCycle::kH23;
+    if (value == "h24")
+        return HourCycle::kH24;
     return HourCycle::kUndefined;
 }
 
@@ -219,8 +222,7 @@ bool is_twenty_four_hour(HourCycle cycle) {
     return cycle == HourCycle::kH23 || cycle == HourCycle::kH24;
 }
 
-HourCycle resolve_hour_cycle(const State& state, HourCycle default_cycle,
-                             const Locale& locale) {
+HourCycle resolve_hour_cycle(const State& state, HourCycle default_cycle, const Locale& locale) {
     if (!state.hour12.empty()) {
         if (state.hour12 == "true") {
             if (is_twelve_hour(default_cycle)) {
@@ -299,8 +301,7 @@ HourCycle hour_cycle_from_pattern(const UnicodeString& pattern) {
 
 // V8 applies the requested hour cycle by rewriting only the hour symbol and
 // preserving everything else in the best-fit pattern.
-UnicodeString replace_hour_cycle(const UnicodeString& pattern,
-                                 HourCycle cycle) {
+UnicodeString replace_hour_cycle(const UnicodeString& pattern, HourCycle cycle) {
     if (cycle == HourCycle::kUndefined) {
         return pattern;
     }
@@ -335,8 +336,7 @@ UnicodeString replace_hour_cycle(const UnicodeString& pattern,
     return result;
 }
 
-UnicodeString replace_skeleton_hour(const UnicodeString& skeleton,
-                                    HourCycle cycle) {
+UnicodeString replace_skeleton_hour(const UnicodeString& skeleton, HourCycle cycle) {
     if (cycle == HourCycle::kUndefined) {
         return skeleton;
     }
@@ -364,8 +364,7 @@ UnicodeString replace_skeleton_hour(const UnicodeString& skeleton,
     return result;
 }
 
-void set_hour_letter_skeleton(std::string& skeleton, HourCycle cycle,
-                              bool two_digit) {
+void set_hour_letter_skeleton(std::string& skeleton, HourCycle cycle, bool two_digit) {
     char letter = 'j';
     switch (cycle) {
     case HourCycle::kH11:
@@ -394,32 +393,46 @@ void set_hour_letter_skeleton(std::string& skeleton, HourCycle cycle,
 std::string skeleton_from_state(const State& state, HourCycle cycle) {
     std::string skeleton;
     if (!state.weekday.empty()) {
-        if (state.weekday == "narrow") skeleton += "EEEEE";
-        else if (state.weekday == "long") skeleton += "EEEE";
-        else skeleton += "EEE";
+        if (state.weekday == "narrow")
+            skeleton += "EEEEE";
+        else if (state.weekday == "long")
+            skeleton += "EEEE";
+        else
+            skeleton += "EEE";
     }
     if (!state.era.empty()) {
-        if (state.era == "narrow") skeleton += "GGGGG";
-        else if (state.era == "long") skeleton += "GGGG";
-        else skeleton += "GGG";
+        if (state.era == "narrow")
+            skeleton += "GGGGG";
+        else if (state.era == "long")
+            skeleton += "GGGG";
+        else
+            skeleton += "GGG";
     }
     if (!state.year.empty()) {
         skeleton += state.year == "2-digit" ? "yy" : "y";
     }
     if (!state.month.empty()) {
-        if (state.month == "narrow") skeleton += "MMMMM";
-        else if (state.month == "long") skeleton += "MMMM";
-        else if (state.month == "short") skeleton += "MMM";
-        else if (state.month == "2-digit") skeleton += "MM";
-        else skeleton += "M";
+        if (state.month == "narrow")
+            skeleton += "MMMMM";
+        else if (state.month == "long")
+            skeleton += "MMMM";
+        else if (state.month == "short")
+            skeleton += "MMM";
+        else if (state.month == "2-digit")
+            skeleton += "MM";
+        else
+            skeleton += "M";
     }
     if (!state.day.empty()) {
         skeleton += state.day == "2-digit" ? "dd" : "d";
     }
     if (!state.day_period.empty()) {
-        if (state.day_period == "narrow") skeleton += "BBBBB";
-        else if (state.day_period == "long") skeleton += "BBBB";
-        else skeleton += "B";
+        if (state.day_period == "narrow")
+            skeleton += "BBBBB";
+        else if (state.day_period == "long")
+            skeleton += "BBBB";
+        else
+            skeleton += "B";
     }
     if (!state.hour.empty()) {
         set_hour_letter_skeleton(skeleton, cycle, state.hour == "2-digit");
@@ -442,12 +455,18 @@ std::string skeleton_from_state(const State& state, HourCycle cycle) {
         }
     }
     if (!state.time_zone_name.empty()) {
-        if (state.time_zone_name == "long") skeleton += "zzzz";
-        else if (state.time_zone_name == "short") skeleton += "z";
-        else if (state.time_zone_name == "longOffset") skeleton += "OOOO";
-        else if (state.time_zone_name == "shortOffset") skeleton += "O";
-        else if (state.time_zone_name == "longGeneric") skeleton += "vvvv";
-        else if (state.time_zone_name == "shortGeneric") skeleton += "v";
+        if (state.time_zone_name == "long")
+            skeleton += "zzzz";
+        else if (state.time_zone_name == "short")
+            skeleton += "z";
+        else if (state.time_zone_name == "longOffset")
+            skeleton += "OOOO";
+        else if (state.time_zone_name == "shortOffset")
+            skeleton += "O";
+        else if (state.time_zone_name == "longGeneric")
+            skeleton += "vvvv";
+        else if (state.time_zone_name == "shortGeneric")
+            skeleton += "v";
     }
     return skeleton;
 }
@@ -466,8 +485,7 @@ bool parse_offset_identifier(std::string_view input, std::string& canonical) {
         // Hours only.
     } else if (input.size() == 5 && digit(input[3]) && digit(input[4])) {
         minutes = (input[3] - '0') * 10 + (input[4] - '0');
-    } else if (input.size() == 6 && input[3] == ':' && digit(input[4]) &&
-               digit(input[5])) {
+    } else if (input.size() == 6 && input[3] == ':' && digit(input[4]) && digit(input[5])) {
         minutes = (input[4] - '0') * 10 + (input[5] - '0');
     } else {
         return false;
@@ -500,8 +518,7 @@ const std::vector<std::string>& available_zone_ids() {
     static const std::vector<std::string> ids = [] {
         std::vector<std::string> result;
         UErrorCode status = U_ZERO_ERROR;
-        std::unique_ptr<StringEnumeration> enumeration(
-            TimeZone::createEnumeration(status));
+        std::unique_ptr<StringEnumeration> enumeration(TimeZone::createEnumeration(status));
         if (U_FAILURE(status) || enumeration == nullptr) {
             return result;
         }
@@ -523,9 +540,8 @@ const std::set<std::string>& legacy_zone_ids() {
     // ICU's tzcode adds these aliases from its private icuzones data; they are
     // not IANA Zone or Link names and ECMA-402 rejects them.
     static const std::set<std::string> values = {
-        "ACT", "AET", "AGT", "ART", "AST", "BET", "BST", "CAT", "CNT",
-        "CST", "CTT", "EAT", "ECT", "IET", "IST", "JST", "MIT", "NET",
-        "NST", "PLT", "PNT", "PRT", "PST", "SST", "VST",
+        "ACT", "AET", "AGT", "ART", "AST", "BET", "BST", "CAT", "CNT", "CST", "CTT", "EAT", "ECT",
+        "IET", "IST", "JST", "MIT", "NET", "NST", "PLT", "PNT", "PRT", "PST", "SST", "VST",
     };
     return values;
 }
@@ -565,13 +581,11 @@ struct ZoneResult {
     std::string canonical;
 };
 
-bool canonicalize_zone(std::string_view input, ZoneResult& result,
-                       std::string& message) {
+bool canonicalize_zone(std::string_view input, ZoneResult& result, std::string& message) {
     std::string offset;
     if (parse_offset_identifier(input, offset)) {
         std::string icu_id = offset_to_icu_id(offset);
-        result.zone.reset(
-            TimeZone::createTimeZone(UnicodeString::fromUTF8(icu_id)));
+        result.zone.reset(TimeZone::createTimeZone(UnicodeString::fromUTF8(icu_id)));
         if (result.zone == nullptr) {
             message = "Invalid time zone specified: " + std::string(input);
             return false;
@@ -589,8 +603,7 @@ bool canonicalize_zone(std::string_view input, ZoneResult& result,
     }
     const std::string& id = found->second;
 
-    std::unique_ptr<TimeZone> zone(
-        TimeZone::createTimeZone(UnicodeString::fromUTF8(id)));
+    std::unique_ptr<TimeZone> zone(TimeZone::createTimeZone(UnicodeString::fromUTF8(id)));
     if (zone == nullptr) {
         message = "Invalid time zone specified: " + std::string(input);
         return false;
@@ -653,15 +666,16 @@ std::string calendar_from_icu(const char* type) {
     return std::string(type);
 }
 
-
 // The calendar option accepts BCP-47 calendar values.  ICU reports legacy
 // calendar type names, so convert them before comparing.
 std::string bcp47_calendar_from_type(const char* type) {
     if (type == nullptr) {
         return "";
     }
-    if (std::string_view(type) == "gregorian") return "gregory";
-    if (std::string_view(type) == "ethiopic-amete-alem") return "ethioaa";
+    if (std::string_view(type) == "gregorian")
+        return "gregory";
+    if (std::string_view(type) == "ethiopic-amete-alem")
+        return "ethioaa";
     return std::string(type);
 }
 
@@ -670,8 +684,7 @@ const std::set<std::string>& supported_calendars() {
         std::set<std::string> result;
         UErrorCode status = U_ZERO_ERROR;
         std::unique_ptr<StringEnumeration> enumeration(
-            Calendar::getKeywordValuesForLocale("calendar", Locale::getRoot(),
-                                                false, status));
+            Calendar::getKeywordValuesForLocale("calendar", Locale::getRoot(), false, status));
         if (U_FAILURE(status) || enumeration == nullptr) {
             return result;
         }
@@ -689,7 +702,9 @@ const std::set<std::string>& supported_calendars() {
 
 std::string fallback_islamic_calendar(const Locale& locale) {
     static const std::set<std::string> accepted = {
-        "islamic-umalqura", "islamic-civil", "islamic-tbla",
+        "islamic-umalqura",
+        "islamic-civil",
+        "islamic-tbla",
     };
     UErrorCode status = U_ZERO_ERROR;
     std::unique_ptr<StringEnumeration> enumeration(
@@ -709,16 +724,14 @@ std::string fallback_islamic_calendar(const Locale& locale) {
     return "islamic-civil";
 }
 
-bool canonical_calendar(std::string_view candidate, const Locale& locale,
-                        std::string& canonical) {
+bool canonical_calendar(std::string_view candidate, const Locale& locale, std::string& canonical) {
     // ICU canonicalizes the CLDR aliases (islamicc -> islamic-civil and
     // ethiopic-amete-alem -> ethioaa) when parsing a Unicode keyword value.
     std::string tag = "und-u-ca-";
     tag.append(candidate.data(), candidate.size());
     UErrorCode status = U_ZERO_ERROR;
     Locale probe = Locale::createFromName(tag.c_str());
-    std::string keyword =
-        probe.getUnicodeKeywordValue<std::string>("ca", status);
+    std::string keyword = probe.getUnicodeKeywordValue<std::string>("ca", status);
     if (U_FAILURE(status) || keyword.empty()) {
         return false;
     }
@@ -740,8 +753,7 @@ bool canonical_calendar(std::string_view candidate, const Locale& locale,
     return true;
 }
 
-bool canonical_numbering_system(std::string_view candidate,
-                                std::string& canonical) {
+bool canonical_numbering_system(std::string_view candidate, std::string& canonical) {
     UErrorCode status = U_ZERO_ERROR;
     std::unique_ptr<icu::NumberingSystem> system(
         icu::NumberingSystem::createInstanceByName(candidate.data(), status));
@@ -755,7 +767,6 @@ bool canonical_numbering_system(std::string_view candidate,
     canonical = name;
     return true;
 }
-
 
 const char* part_type_for_field(int32_t field) {
     switch (field) {
@@ -806,8 +817,8 @@ const char* part_type_for_field(int32_t field) {
     }
 }
 
-void append_part(std::string& out, bool& first, const char* type,
-                 const UnicodeString& value, const char* source = nullptr) {
+void append_part(std::string& out, bool& first, const char* type, const UnicodeString& value,
+                 const char* source = nullptr) {
     if (!first) {
         out.push_back(',');
     }
@@ -823,7 +834,6 @@ void append_part(std::string& out, bool& first, const char* type,
     out.push_back('}');
 }
 
-
 struct Formatter {
     std::unique_ptr<SimpleDateFormat> date_format;
     HourCycle hour_cycle = HourCycle::kUndefined;
@@ -835,12 +845,10 @@ struct Formatter {
 };
 
 std::string icu_failure(const char* operation) {
-    return error("Error", std::string("Intl.DateTimeFormat failed during ") +
-                              operation);
+    return error("Error", std::string("Intl.DateTimeFormat failed during ") + operation);
 }
 
-bool build_formatter(const State& state, Formatter& result,
-                     std::string& error_text) {
+bool build_formatter(const State& state, Formatter& result, std::string& error_text) {
     UErrorCode status = U_ZERO_ERROR;
     Locale locale = locale_from_tag(state.locale, status);
     if (U_FAILURE(status)) {
@@ -876,8 +884,7 @@ bool build_formatter(const State& state, Formatter& result,
     status = U_ZERO_ERROR;
     UDateFormatHourCycle default_icu_cycle = generator->getDefaultHourCycle(status);
     HourCycle default_cycle =
-        U_SUCCESS(status) ? hour_cycle_from_icu(default_icu_cycle)
-                          : HourCycle::kH23;
+        U_SUCCESS(status) ? hour_cycle_from_icu(default_icu_cycle) : HourCycle::kH23;
     HourCycle cycle = resolve_hour_cycle(state, default_cycle, locale);
     bool active = false;
 
@@ -894,9 +901,12 @@ bool build_formatter(const State& state, Formatter& result,
         DateFormat::EStyle date_style = DateFormat::kDefault;
         DateFormat::EStyle time_style = DateFormat::kDefault;
         auto convert_style = [](const std::string& value) {
-            if (value == "full") return DateFormat::kFull;
-            if (value == "long") return DateFormat::kLong;
-            if (value == "medium") return DateFormat::kMedium;
+            if (value == "full")
+                return DateFormat::kFull;
+            if (value == "long")
+                return DateFormat::kLong;
+            if (value == "medium")
+                return DateFormat::kMedium;
             return DateFormat::kShort;
         };
         if (state.has_date_style()) {
@@ -909,8 +919,7 @@ bool build_formatter(const State& state, Formatter& result,
 
         DateFormat* created = nullptr;
         if (state.has_date_style() && state.has_time_style()) {
-            created = DateFormat::createDateTimeInstance(date_style, time_style,
-                                                         locale);
+            created = DateFormat::createDateTimeInstance(date_style, time_style, locale);
         } else if (state.has_date_style()) {
             created = DateFormat::createDateInstance(date_style, locale);
         } else {
@@ -938,8 +947,8 @@ bool build_formatter(const State& state, Formatter& result,
                 skeleton = replace_skeleton_hour(skeleton, cycle);
                 if (!skeleton.isEmpty()) {
                     status = U_ZERO_ERROR;
-                    pattern = generator->getBestPattern(
-                        skeleton, UDATPG_MATCH_HOUR_FIELD_LENGTH, status);
+                    pattern =
+                        generator->getBestPattern(skeleton, UDATPG_MATCH_HOUR_FIELD_LENGTH, status);
                     if (U_FAILURE(status)) {
                         error_text = "Cannot create a date time pattern";
                         return false;
@@ -968,9 +977,8 @@ bool build_formatter(const State& state, Formatter& result,
             // the locale defaults, but keep an ICU-valid fallback.
             skeleton = "yMd";
         }
-        pattern = generator->getBestPattern(
-            UnicodeString::fromUTF8(skeleton), UDATPG_MATCH_HOUR_FIELD_LENGTH,
-            status);
+        pattern = generator->getBestPattern(UnicodeString::fromUTF8(skeleton),
+                                            UDATPG_MATCH_HOUR_FIELD_LENGTH, status);
         if (U_FAILURE(status)) {
             error_text = "Cannot create a date time pattern";
             return false;
@@ -1010,17 +1018,14 @@ bool build_formatter(const State& state, Formatter& result,
     result.date_format = std::move(date_format);
     result.hour_cycle = cycle;
     result.hour_cycle_active = active;
-    result.calendar = calendar_from_icu(
-        result.date_format->getCalendar()->getType());
-    result.numbering_system = state.numbering_system.empty()
-                                  ? default_numbering_system(locale)
-                                  : state.numbering_system;
+    result.calendar = calendar_from_icu(result.date_format->getCalendar()->getType());
+    result.numbering_system =
+        state.numbering_system.empty() ? default_numbering_system(locale) : state.numbering_system;
     result.locale = locale;
     return true;
 }
 
-bool create_state(const Args& args, std::size_t base, State& state,
-                  std::string& error_text) {
+bool create_state(const Args& args, std::size_t base, State& state, std::string& error_text) {
     if (args.size() < base + 20) {
         error_text = "Invalid Intl.DateTimeFormat backend arguments";
         return false;
@@ -1040,8 +1045,7 @@ bool create_state(const Args& args, std::size_t base, State& state,
     state.hour = std::string(argument(args, base + 12));
     state.minute = std::string(argument(args, base + 13));
     state.second = std::string(argument(args, base + 14));
-    state.fractional_second_digits =
-        std::string(argument(args, base + 15));
+    state.fractional_second_digits = std::string(argument(args, base + 15));
     state.time_zone_name = std::string(argument(args, base + 16));
     state.hour_cycle = std::string(argument(args, base + 17));
     state.hour12 = std::string(argument(args, base + 18));
@@ -1049,14 +1053,11 @@ bool create_state(const Args& args, std::size_t base, State& state,
     return true;
 }
 
-
 void normalize_narrow_space(UnicodeString& text) {
     text.findAndReplace(UnicodeString(0x202f), UnicodeString(0x20));
 }
 
-bool is_islamic_calendar(std::string_view calendar) {
-    return calendar.rfind("islamic", 0) == 0;
-}
+bool is_islamic_calendar(std::string_view calendar) { return calendar.rfind("islamic", 0) == 0; }
 
 bool has_negative_islamic_year(const Formatter& formatter, UDate time) {
     if (!is_islamic_calendar(formatter.calendar) ||
@@ -1064,8 +1065,7 @@ bool has_negative_islamic_year(const Formatter& formatter, UDate time) {
         return false;
     }
     UErrorCode status = U_ZERO_ERROR;
-    std::unique_ptr<Calendar> calendar(
-        formatter.date_format->getCalendar()->clone());
+    std::unique_ptr<Calendar> calendar(formatter.date_format->getCalendar()->clone());
     if (calendar == nullptr) {
         return false;
     }
@@ -1077,8 +1077,7 @@ bool has_negative_islamic_year(const Formatter& formatter, UDate time) {
     return U_SUCCESS(status) && year < 1;
 }
 
-UnicodeString era_override_for(const UnicodeString& pattern,
-                               std::string_view requested_style) {
+UnicodeString era_override_for(const UnicodeString& pattern, std::string_view requested_style) {
     int count = 0;
     for (int32_t index = 0; index < pattern.length() && count < 4; ++index) {
         if (pattern.charAt(index) == u'G') {
@@ -1146,8 +1145,7 @@ UnicodeString format_with_era_override(SimpleDateFormat& format, UDate time,
     return result;
 }
 
-const UnicodeString* coptic_era_name(SimpleDateFormat& format,
-                                     std::string_view style,
+const UnicodeString* coptic_era_name(SimpleDateFormat& format, std::string_view style,
                                      UnicodeString& storage) {
     const DateFormatSymbols* symbols = format.getDateFormatSymbols();
     if (symbols == nullptr) {
@@ -1174,10 +1172,9 @@ const UnicodeString* coptic_era_name(SimpleDateFormat& format,
     return nullptr;
 }
 
-std::string field_parts(const UnicodeString& formatted,
-                        FieldPositionIterator& iterator,
-                        const UnicodeString* era_override,
-                        const UnicodeString* missing_era, bool& saw_era) {
+std::string field_parts(const UnicodeString& formatted, FieldPositionIterator& iterator,
+                        const UnicodeString* era_override, const UnicodeString* missing_era,
+                        bool& saw_era) {
     std::string out("[");
     bool first = true;
     int32_t previous = 0;
@@ -1189,14 +1186,12 @@ std::string field_parts(const UnicodeString& formatted,
             continue;
         }
         if (previous < begin) {
-            append_part(out, first, "literal",
-                        formatted.tempSubStringBetween(previous, begin));
+            append_part(out, first, "literal", formatted.tempSubStringBetween(previous, begin));
         }
         const char* type = part_type_for_field(position.getField());
         if (type != nullptr) {
             if (position.getField() == UDAT_ERA_FIELD) {
-                const UnicodeString value =
-                    formatted.tempSubStringBetween(begin, end);
+                const UnicodeString value = formatted.tempSubStringBetween(begin, end);
                 if (era_override != nullptr) {
                     append_part(out, first, type, *era_override);
                     saw_era = true;
@@ -1208,19 +1203,16 @@ std::string field_parts(const UnicodeString& formatted,
                     saw_era = !value.isEmpty();
                 }
             } else {
-                append_part(out, first, type,
-                            formatted.tempSubStringBetween(begin, end));
+                append_part(out, first, type, formatted.tempSubStringBetween(begin, end));
             }
         }
         previous = end;
     }
     if (previous < formatted.length()) {
-        append_part(out, first, "literal",
-                    formatted.tempSubString(previous));
+        append_part(out, first, "literal", formatted.tempSubString(previous));
     }
     if (!saw_era && missing_era != nullptr) {
-        if (formatted.isEmpty() ||
-            formatted.charAt(formatted.length() - 1) != u' ') {
+        if (formatted.isEmpty() || formatted.charAt(formatted.length() - 1) != u' ') {
             append_part(out, first, "literal", UnicodeString(" ", -1, US_INV));
         }
         append_part(out, first, "era", *missing_era);
@@ -1242,8 +1234,8 @@ struct RangeTracker {
 
     const char* source(int32_t begin, int32_t end) const {
         for (int index = 0; index < 2; ++index) {
-            if (start[index] <= begin && begin <= limit[index] &&
-                start[index] <= end && end <= limit[index]) {
+            if (start[index] <= begin && begin <= limit[index] && start[index] <= end &&
+                end <= limit[index]) {
                 return index == 0 ? "startRange" : "endRange";
             }
         }
@@ -1276,8 +1268,7 @@ std::string range_parts_from_events(const UnicodeString& formatted,
         }
         const char* type = part_type_for_field(event.field);
         if (type != nullptr) {
-            append_part(out, first, type,
-                        formatted.tempSubStringBetween(event.start, event.limit),
+            append_part(out, first, type, formatted.tempSubStringBetween(event.start, event.limit),
                         tracker.source(event.start, event.limit));
         }
         previous = event.limit;
@@ -1290,8 +1281,7 @@ std::string range_parts_from_events(const UnicodeString& formatted,
     return out;
 }
 
-bool collect_range_events(FormattedDateInterval& formatted,
-                          UErrorCode& status,
+bool collect_range_events(FormattedDateInterval& formatted, UErrorCode& status,
                           std::vector<RangeEvent>& events, bool& has_span) {
     ConstrainedFieldPosition position;
     while (formatted.nextPosition(position, status)) {
@@ -1325,15 +1315,11 @@ std::string op_resolved(const Args& args) {
     std::size_t count = 0;
     object_field(out, count, "calendar", quote(formatter.calendar));
     if (!formatter.numbering_system.empty()) {
-        object_field(out, count, "numberingSystem",
-                     quote(formatter.numbering_system));
+        object_field(out, count, "numberingSystem", quote(formatter.numbering_system));
     }
-    if (formatter.hour_cycle_active &&
-        formatter.hour_cycle != HourCycle::kUndefined) {
-        object_field(out, count, "hourCycle",
-                     quote(hour_cycle_name(formatter.hour_cycle)));
-        object_field(out, count, "hour12",
-                     bool_value(is_twelve_hour(formatter.hour_cycle)));
+    if (formatter.hour_cycle_active && formatter.hour_cycle != HourCycle::kUndefined) {
+        object_field(out, count, "hourCycle", quote(hour_cycle_name(formatter.hour_cycle)));
+        object_field(out, count, "hour12", bool_value(is_twelve_hour(formatter.hour_cycle)));
     }
 
     struct FieldPair {
@@ -1343,59 +1329,78 @@ std::string op_resolved(const Args& args) {
     };
     // Longer spellings must be tested first when one contains another.
     static const FieldPair pairs[] = {
-        {"weekday", "EEEEE", "narrow"}, {"weekday", "EEEE", "long"},
-        {"weekday", "EEE", "short"},    {"weekday", "ccccc", "narrow"},
-        {"weekday", "cccc", "long"},    {"weekday", "ccc", "short"},
-        {"era", "GGGGG", "narrow"},     {"era", "GGGG", "long"},
-        {"era", "GGG", "short"},        {"year", "yy", "2-digit"},
-        {"year", "y", "numeric"},       {"year", "YY", "2-digit"},
-        {"year", "Y", "numeric"},       {"month", "MMMMM", "narrow"},
-        {"month", "MMMM", "long"},      {"month", "MMM", "short"},
-        {"month", "MM", "2-digit"},     {"month", "M", "numeric"},
-        {"month", "LLLLL", "narrow"},   {"month", "LLLL", "long"},
-        {"month", "LLL", "short"},      {"month", "LL", "2-digit"},
-        {"month", "L", "numeric"},      {"day", "dd", "2-digit"},
-        {"day", "d", "numeric"},        {"dayPeriod", "BBBBB", "narrow"},
-        {"dayPeriod", "bbbbb", "narrow"}, {"dayPeriod", "BBBB", "long"},
-        {"dayPeriod", "bbbb", "long"},  {"dayPeriod", "B", "short"},
-        {"dayPeriod", "b", "short"},    {"hour", "HH", "2-digit"},
-        {"hour", "H", "numeric"},       {"hour", "hh", "2-digit"},
-        {"hour", "h", "numeric"},       {"hour", "kk", "2-digit"},
-        {"hour", "k", "numeric"},       {"hour", "KK", "2-digit"},
-        {"hour", "K", "numeric"},       {"minute", "mm", "2-digit"},
-        {"minute", "m", "numeric"},     {"second", "ss", "2-digit"},
-        {"second", "s", "numeric"},     {"timeZoneName", "zzzz", "long"},
-        {"timeZoneName", "z", "short"}, {"timeZoneName", "OOOO", "longOffset"},
+        {"weekday", "EEEEE", "narrow"},
+        {"weekday", "EEEE", "long"},
+        {"weekday", "EEE", "short"},
+        {"weekday", "ccccc", "narrow"},
+        {"weekday", "cccc", "long"},
+        {"weekday", "ccc", "short"},
+        {"era", "GGGGG", "narrow"},
+        {"era", "GGGG", "long"},
+        {"era", "GGG", "short"},
+        {"year", "yy", "2-digit"},
+        {"year", "y", "numeric"},
+        {"year", "YY", "2-digit"},
+        {"year", "Y", "numeric"},
+        {"month", "MMMMM", "narrow"},
+        {"month", "MMMM", "long"},
+        {"month", "MMM", "short"},
+        {"month", "MM", "2-digit"},
+        {"month", "M", "numeric"},
+        {"month", "LLLLL", "narrow"},
+        {"month", "LLLL", "long"},
+        {"month", "LLL", "short"},
+        {"month", "LL", "2-digit"},
+        {"month", "L", "numeric"},
+        {"day", "dd", "2-digit"},
+        {"day", "d", "numeric"},
+        {"dayPeriod", "BBBBB", "narrow"},
+        {"dayPeriod", "bbbbb", "narrow"},
+        {"dayPeriod", "BBBB", "long"},
+        {"dayPeriod", "bbbb", "long"},
+        {"dayPeriod", "B", "short"},
+        {"dayPeriod", "b", "short"},
+        {"hour", "HH", "2-digit"},
+        {"hour", "H", "numeric"},
+        {"hour", "hh", "2-digit"},
+        {"hour", "h", "numeric"},
+        {"hour", "kk", "2-digit"},
+        {"hour", "k", "numeric"},
+        {"hour", "KK", "2-digit"},
+        {"hour", "K", "numeric"},
+        {"minute", "mm", "2-digit"},
+        {"minute", "m", "numeric"},
+        {"second", "ss", "2-digit"},
+        {"second", "s", "numeric"},
+        {"timeZoneName", "zzzz", "long"},
+        {"timeZoneName", "z", "short"},
+        {"timeZoneName", "OOOO", "longOffset"},
         {"timeZoneName", "O", "shortOffset"},
         {"timeZoneName", "vvvv", "longGeneric"},
         {"timeZoneName", "v", "shortGeneric"},
     };
 
     if (state.date_style.empty() && state.time_style.empty()) {
-        const char* field_options[] = {"weekday", "era", "year", "month",
-                                       "day", "dayPeriod", "hour", "minute",
-                                       "second"};
+        const char* field_options[] = {"weekday",   "era",  "year",   "month", "day",
+                                       "dayPeriod", "hour", "minute", "second"};
         for (std::size_t index = 0; index < 9; ++index) {
             for (const FieldPair& pair : pairs) {
                 if (field_options[index] == std::string_view(pair.option) &&
                     pattern.indexOf(UnicodeString(pair.key, -1, US_INV)) >= 0) {
-                    object_field(out, count, field_options[index],
-                                 quote(pair.value));
+                    object_field(out, count, field_options[index], quote(pair.value));
                     break;
                 }
             }
         }
 
         int digits = 0;
-        for (int32_t index = 0; index < pattern.length() && digits < 3;
-             ++index) {
+        for (int32_t index = 0; index < pattern.length() && digits < 3; ++index) {
             if (pattern.charAt(index) == u'S') {
                 ++digits;
             }
         }
         if (digits > 0) {
-            object_field(out, count, "fractionalSecondDigits",
-                         std::to_string(digits));
+            object_field(out, count, "fractionalSecondDigits", std::to_string(digits));
         }
 
         for (const FieldPair& pair : pairs) {
@@ -1435,8 +1440,7 @@ std::string op_format(const Args& args, bool as_parts) {
         era_override = era_override_for(formatter.pattern, state.era);
         era_override_ptr = &era_override;
     } else if (formatter.calendar == "coptic" && !state.era.empty()) {
-        missing_era_ptr = coptic_era_name(*formatter.date_format, state.era,
-                                          missing_era);
+        missing_era_ptr = coptic_era_name(*formatter.date_format, state.era, missing_era);
     }
     if (as_parts) {
         FieldPositionIterator iterator;
@@ -1446,12 +1450,11 @@ std::string op_format(const Args& args, bool as_parts) {
         }
         normalize_narrow_space(formatted);
         bool saw_era = false;
-        return field_parts(formatted, iterator, era_override_ptr,
-                           missing_era_ptr, saw_era);
+        return field_parts(formatted, iterator, era_override_ptr, missing_era_ptr, saw_era);
     }
     if (era_override_ptr != nullptr || missing_era_ptr != nullptr) {
-        formatted = format_with_era_override(
-            *formatter.date_format, time, era_override_ptr, missing_era_ptr);
+        formatted = format_with_era_override(*formatter.date_format, time, era_override_ptr,
+                                             missing_era_ptr);
     } else {
         formatter.date_format->format(time, formatted);
     }
@@ -1459,20 +1462,16 @@ std::string op_format(const Args& args, bool as_parts) {
     return quote16(formatted);
 }
 
-std::unique_ptr<DateIntervalFormat> create_interval_formatter(
-    Formatter& formatter) {
+std::unique_ptr<DateIntervalFormat> create_interval_formatter(Formatter& formatter) {
     UErrorCode status = U_ZERO_ERROR;
-    UnicodeString skeleton =
-        DateTimePatternGenerator::staticGetSkeleton(formatter.pattern, status);
+    UnicodeString skeleton = DateTimePatternGenerator::staticGetSkeleton(formatter.pattern, status);
     if (U_FAILURE(status)) {
         return nullptr;
     }
     Locale locale = formatter.locale;
-    if (formatter.hour_cycle_active &&
-        formatter.hour_cycle != HourCycle::kUndefined) {
+    if (formatter.hour_cycle_active && formatter.hour_cycle != HourCycle::kUndefined) {
         status = U_ZERO_ERROR;
-        locale.setUnicodeKeywordValue(
-            "hc", hour_cycle_name(formatter.hour_cycle), status);
+        locale.setUnicodeKeywordValue("hc", hour_cycle_name(formatter.hour_cycle), status);
         if (U_FAILURE(status)) {
             return nullptr;
         }
@@ -1495,8 +1494,7 @@ std::string field_parts_with_source(const UnicodeString& formatted,
 std::string op_range(const Args& args, bool as_parts) {
     double start = 0;
     double end = 0;
-    if (!parse_time(argument(args, 0), start) ||
-        !parse_time(argument(args, 1), end)) {
+    if (!parse_time(argument(args, 0), start) || !parse_time(argument(args, 1), end)) {
         return error("RangeError", "Invalid time value");
     }
     State state;
@@ -1513,8 +1511,7 @@ std::string op_range(const Args& args, bool as_parts) {
     if (U_FAILURE(status)) {
         return error("RangeError", "Incorrect locale information provided");
     }
-    std::unique_ptr<DateIntervalFormat> interval =
-        create_interval_formatter(formatter);
+    std::unique_ptr<DateIntervalFormat> interval = create_interval_formatter(formatter);
     if (interval == nullptr) {
         return icu_failure("range formatting");
     }
@@ -1535,8 +1532,7 @@ std::string op_range(const Args& args, bool as_parts) {
     }
 
     status = U_ZERO_ERROR;
-    FormattedDateInterval formatted = interval->formatToValue(*first, *second,
-                                                              status);
+    FormattedDateInterval formatted = interval->formatToValue(*first, *second, status);
     if (U_FAILURE(status)) {
         return icu_failure("range formatting");
     }
@@ -1592,20 +1588,17 @@ std::string field_parts_with_source(const UnicodeString& formatted,
             continue;
         }
         if (previous < begin) {
-            append_part(out, first, "literal",
-                        formatted.tempSubStringBetween(previous, begin),
+            append_part(out, first, "literal", formatted.tempSubStringBetween(previous, begin),
                         "shared");
         }
         const char* type = part_type_for_field(position.getField());
         if (type != nullptr) {
-            append_part(out, first, type,
-                        formatted.tempSubStringBetween(begin, end), "shared");
+            append_part(out, first, type, formatted.tempSubStringBetween(begin, end), "shared");
         }
         previous = end;
     }
     if (previous < formatted.length()) {
-        append_part(out, first, "literal", formatted.tempSubString(previous),
-                    "shared");
+        append_part(out, first, "literal", formatted.tempSubString(previous), "shared");
     }
     out.push_back(']');
     return out;
@@ -1648,14 +1641,22 @@ std::string op_timezone(const Args& args) {
 
 std::string date(std::string_view op, const Args& args) {
     try {
-        if (op == "resolved") return op_resolved(args);
-        if (op == "format") return op_format(args, false);
-        if (op == "parts") return op_format(args, true);
-        if (op == "range") return op_range(args, false);
-        if (op == "rangeToParts") return op_range(args, true);
-        if (op == "validate") return op_validate(args);
-        if (op == "timezone") return op_timezone(args);
-        if (op == "default-timezone") return quote(default_time_zone());
+        if (op == "resolved")
+            return op_resolved(args);
+        if (op == "format")
+            return op_format(args, false);
+        if (op == "parts")
+            return op_format(args, true);
+        if (op == "range")
+            return op_range(args, false);
+        if (op == "rangeToParts")
+            return op_range(args, true);
+        if (op == "validate")
+            return op_validate(args);
+        if (op == "timezone")
+            return op_timezone(args);
+        if (op == "default-timezone")
+            return quote(default_time_zone());
         return error("Error", "unknown intl date operation");
     } catch (...) {
         return error("Error", "internal error in the intl date backend");

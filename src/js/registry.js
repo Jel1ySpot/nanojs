@@ -7,7 +7,7 @@ const records = new Map();
 const own = Object.hasOwn;
 const keys = Object.keys;
 export const moduleLoadList = [];
-export const builtinModules = Object.freeze(catalog.filter(s => s.enabled).map(s => s.name));
+export const builtinModules = Object.freeze(catalog.filter((s) => s.enabled).map((s) => s.name));
 
 for (const spec of catalog) {
     const record = { spec, value: undefined, keys: null, facade: false };
@@ -43,8 +43,8 @@ export function publicRecord(id) {
     if (!record?.spec.enabled) throw new Error("Unavailable builtin: " + id);
     if (record.keys === null) {
         const value = initialize(record);
-        record.keys = keys(value).filter(key => key !== "default");
-        record.read = key => own(value, key) ? value[key] : undefined;
+        record.keys = keys(value).filter((key) => key !== "default");
+        record.read = (key) => (own(value, key) ? value[key] : undefined);
     }
     return record;
 }

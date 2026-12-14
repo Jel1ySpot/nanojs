@@ -46,8 +46,9 @@ function fileExists(filename) {
 function isDirectory(filename) {
     try {
         const stat = statPath(filename, true);
-        return stat.isDirectory === true || (
-            typeof stat.isDirectory === "function" && stat.isDirectory()
+        return (
+            stat.isDirectory === true ||
+            (typeof stat.isDirectory === "function" && stat.isDirectory())
         );
     } catch (_) {
         return false;
@@ -65,9 +66,7 @@ function readTextFile(filename) {
 
 function currentDirectory() {
     try {
-        return processObject && typeof processObject.cwd === "function"
-            ? processObject.cwd()
-            : "/";
+        return processObject && typeof processObject.cwd === "function" ? processObject.cwd() : "/";
     } catch (_) {
         return "/";
     }
@@ -131,13 +130,14 @@ Module.prototype._compile = function _compile(content, filename) {
     if (typeof content !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "content" argument must be of type string. Received type ' + receivedType(content),
+            'The "content" argument must be of type string. Received type ' + receivedType(content)
         );
     }
     if (typeof filename !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "filename" argument must be of type string. Received type ' + receivedType(filename),
+            'The "filename" argument must be of type string. Received type ' +
+                receivedType(filename)
         );
     }
     this.filename = filename;
@@ -150,7 +150,8 @@ Module.prototype.load = function load(filename) {
     if (typeof filename !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "filename" argument must be of type string. Received type ' + receivedType(filename),
+            'The "filename" argument must be of type string. Received type ' +
+                receivedType(filename)
         );
     }
     const extension = findLongestRegisteredExtension(filename);
@@ -158,7 +159,7 @@ Module.prototype.load = function load(filename) {
     if (typeof handler !== "function") {
         throw moduleError(
             "ERR_UNKNOWN_FILE_EXTENSION",
-            "Unknown file extension " + JSON.stringify(extension) + " for " + filename,
+            "Unknown file extension " + JSON.stringify(extension) + " for " + filename
         );
     }
     this.filename = filename;
@@ -189,16 +190,13 @@ function resolveFilename(request, parent, _isMain) {
     if (typeof request !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "request" argument must be of type string. Received type ' + receivedType(request),
+            'The "request" argument must be of type string. Received type ' + receivedType(request)
         );
     }
     if (resolveBuiltin(request)) return request;
-    const directory = parent && typeof parent.path === "string"
-        ? parent.path
-        : currentDirectory();
-    const parentFilename = parent && typeof parent.filename === "string"
-        ? parent.filename
-        : undefined;
+    const directory = parent && typeof parent.path === "string" ? parent.path : currentDirectory();
+    const parentFilename =
+        parent && typeof parent.filename === "string" ? parent.filename : undefined;
     return cjsResolve(request, directory, parentFilename);
 }
 
@@ -207,9 +205,10 @@ function load(request, parent, isMain) {
     const filename = resolveFilename(request, parent, isMain);
     const builtin = tryBuiltin(filename);
     if (builtin) return builtin;
-    const base = parent && typeof parent.filename === "string" && parent.filename
-        ? parent.filename
-        : path.join(currentDirectory(), "__njs_module_loader__.js");
+    const base =
+        parent && typeof parent.filename === "string" && parent.filename
+            ? parent.filename
+            : path.join(currentDirectory(), "__njs_module_loader__.js");
     return createRequire(base)(filename);
 }
 
@@ -217,7 +216,7 @@ function nodeModulePaths(from) {
     if (typeof from !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "from" argument must be of type string. Received type ' + receivedType(from),
+            'The "from" argument must be of type string. Received type ' + receivedType(from)
         );
     }
     let directory = path.resolve(from);
@@ -265,11 +264,12 @@ function resolveLookupPaths(request, parent) {
     if (isBuiltin(request)) return null;
     let parentPath = parent && typeof parent.path === "string" ? parent.path : null;
     if (parentPath === null) {
-        const parentFile = parent && typeof parent.filename === "string" && parent.filename
-            ? parent.filename
-            : parent && typeof parent.id === "string" && parent.id
-                ? parent.id
-                : null;
+        const parentFile =
+            parent && typeof parent.filename === "string" && parent.filename
+                ? parent.filename
+                : parent && typeof parent.id === "string" && parent.id
+                  ? parent.id
+                  : null;
         if (parentFile) parentPath = path.dirname(parentFile);
     }
     if (
@@ -281,9 +281,10 @@ function resolveLookupPaths(request, parent) {
         return [parentPath || currentDirectory()];
     }
     const paths = [];
-    const parentPaths = parent && Array.isArray(parent.paths) && parent.paths.length
-        ? parent.paths
-        : nodeModulePaths(parentPath || currentDirectory());
+    const parentPaths =
+        parent && Array.isArray(parent.paths) && parent.paths.length
+            ? parent.paths
+            : nodeModulePaths(parentPath || currentDirectory());
     for (const entry of parentPaths) {
         if (!paths.includes(entry)) paths.push(entry);
     }
@@ -297,7 +298,7 @@ function findPath(request, paths, _isMain) {
     if (typeof request !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "request" argument must be of type string. Received type ' + receivedType(request),
+            'The "request" argument must be of type string. Received type ' + receivedType(request)
         );
     }
     if (isBuiltin(request)) return false;
@@ -342,7 +343,7 @@ function preloadModules(requests, parent) {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
             'The "requests" argument must be an instance of Array. Received type ' +
-                receivedType(requests),
+                receivedType(requests)
         );
     }
     for (const request of requests) load(request, parent, false);
@@ -357,7 +358,7 @@ function readPackage(directory) {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
             'The "paths[0]" argument must be of type string. Received type ' +
-                receivedType(directory),
+                receivedType(directory)
         );
     }
     const pjsonPath = path.join(directory, "package.json");
@@ -404,8 +405,7 @@ function findPackageJSON(specifier, base = "data:") {
         } else {
             throw moduleError(
                 "ERR_INVALID_ARG_TYPE",
-                'The "base" argument must be of type string. Received type ' +
-                    receivedType(base),
+                'The "base" argument must be of type string. Received type ' + receivedType(base)
             );
         }
     }
@@ -416,14 +416,11 @@ function findPackageJSON(specifier, base = "data:") {
     if (!isBare && !isURLSpecifier && base === "data:") {
         throw moduleError(
             "ERR_UNSUPPORTED_RESOLVE_REQUEST",
-            'Failed to resolve module specifier "' + specifier + '" from "data:"',
+            'Failed to resolve module specifier "' + specifier + '" from "data:"'
         );
     }
     if (isURLSpecifier && !specifier.startsWith("file:")) {
-        throw moduleError(
-            "ERR_INVALID_URL_SCHEME",
-            "The URL must be of scheme file",
-        );
+        throw moduleError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
     }
 
     let baseDirectory = currentDirectory();
@@ -449,7 +446,7 @@ function findPackageJSON(specifier, base = "data:") {
         }
         throw moduleError(
             "ERR_MODULE_NOT_FOUND",
-            "Cannot find package '" + specifier + "' imported from " + base,
+            "Cannot find package '" + specifier + "' imported from " + base
         );
     }
 
@@ -460,7 +457,7 @@ function findPackageJSON(specifier, base = "data:") {
     if (!fileExists(target)) {
         throw moduleError(
             "ERR_MODULE_NOT_FOUND",
-            "Cannot find module '" + specifier + "' imported from " + base,
+            "Cannot find module '" + specifier + "' imported from " + base
         );
     }
     return nearestPackageJSON(target);
@@ -525,8 +522,7 @@ function cloneSourceMapV3(payload) {
     if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "payload" argument must be of type object. Received type ' +
-                receivedType(payload),
+            'The "payload" argument must be of type object. Received type ' + receivedType(payload)
         );
     }
     const clone = {
@@ -555,9 +551,7 @@ function cloneSourceMapV3(payload) {
 
 class SourceMap {
     constructor(payload, options) {
-        this._payload = cloneSourceMapV3(
-            payload instanceof SourceMap ? payload.payload : payload,
-        );
+        this._payload = cloneSourceMapV3(payload instanceof SourceMap ? payload.payload : payload);
         this._mappings = [];
         this._sources = Object.create(null);
         this._sourceContentByURL = Object.create(null);
@@ -669,8 +663,7 @@ class SourceMap {
         if (
             !first &&
             entry &&
-            (lineOffset < entry[0] ||
-                (lineOffset === entry[0] && columnOffset < entry[1]))
+            (lineOffset < entry[0] || (lineOffset === entry[0] && columnOffset < entry[1]))
         ) {
             return {};
         } else if (!entry) {
@@ -708,11 +701,13 @@ class SourceMap {
     }
 }
 
-let sourceMapsSupport = Object.freeze(Object.assign(Object.create(null), {
-    enabled: false,
-    nodeModules: false,
-    generatedCode: false,
-}));
+let sourceMapsSupport = Object.freeze(
+    Object.assign(Object.create(null), {
+        enabled: false,
+        nodeModules: false,
+        generatedCode: false,
+    })
+);
 
 function getSourceMapsSupport() {
     return sourceMapsSupport;
@@ -722,15 +717,13 @@ function setSourceMapsSupport(enabled, options = {}) {
     if (typeof enabled !== "boolean") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "enabled" argument must be of type boolean. Received type ' +
-                receivedType(enabled),
+            'The "enabled" argument must be of type boolean. Received type ' + receivedType(enabled)
         );
     }
     if (options === null || typeof options !== "object") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "options" argument must be of type object. Received type ' +
-                receivedType(options),
+            'The "options" argument must be of type object. Received type ' + receivedType(options)
         );
     }
     const nodeModules = options.nodeModules === undefined ? false : options.nodeModules;
@@ -739,21 +732,23 @@ function setSourceMapsSupport(enabled, options = {}) {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
             'The "options.nodeModules" property must be of type boolean. Received type ' +
-                receivedType(nodeModules),
+                receivedType(nodeModules)
         );
     }
     if (typeof generatedCode !== "boolean") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
             'The "options.generatedCode" property must be of type boolean. Received type ' +
-                receivedType(generatedCode),
+                receivedType(generatedCode)
         );
     }
-    sourceMapsSupport = Object.freeze(Object.assign(Object.create(null), {
-        enabled,
-        nodeModules,
-        generatedCode,
-    }));
+    sourceMapsSupport = Object.freeze(
+        Object.assign(Object.create(null), {
+            enabled,
+            nodeModules,
+            generatedCode,
+        })
+    );
 }
 
 function findSourceMap(sourceURL) {
@@ -770,12 +765,14 @@ function findSourceMap(sourceURL) {
 // reports FAILED instead of pretending that compilation results are cached.
 // ---------------------------------------------------------------------------
 
-const compileCacheStatus = Object.freeze(Object.assign(Object.create(null), {
-    FAILED: 0,
-    ENABLED: 1,
-    ALREADY_ENABLED: 2,
-    DISABLED: 3,
-}));
+const compileCacheStatus = Object.freeze(
+    Object.assign(Object.create(null), {
+        FAILED: 0,
+        ENABLED: 1,
+        ALREADY_ENABLED: 2,
+        DISABLED: 3,
+    })
+);
 
 let compileCacheDirectory;
 
@@ -790,7 +787,7 @@ function enableCompileCache(options) {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
             'The "options.directory" property must be of type string. Received type ' +
-                receivedType(directory),
+                receivedType(directory)
         );
     }
     return {
@@ -807,9 +804,11 @@ function getCompileCacheDir() {
     return compileCacheDirectory || undefined;
 }
 
-const moduleConstants = Object.freeze(Object.assign(Object.create(null), {
-    compileCacheStatus,
-}));
+const moduleConstants = Object.freeze(
+    Object.assign(Object.create(null), {
+        compileCacheStatus,
+    })
+);
 
 // ---------------------------------------------------------------------------
 // Synchronous loader hooks. The CommonJS loader consults these bridges; the
@@ -841,8 +840,10 @@ function validateHook(value, name) {
     if (value !== undefined && typeof value !== "function") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "' + name + '" property must be of type function. Received type ' +
-                receivedType(value),
+            'The "' +
+                name +
+                '" property must be of type function. Received type ' +
+                receivedType(value)
         );
     }
 }
@@ -851,8 +852,7 @@ function registerHooks(hooks) {
     if (hooks === null || typeof hooks !== "object") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "hooks" argument must be of type object. Received type ' +
-                receivedType(hooks),
+            'The "hooks" argument must be of type object. Received type ' + receivedType(hooks)
         );
     }
     const resolve = hooks.resolve;
@@ -872,7 +872,7 @@ function ensureHookSync(result, name) {
     if (result && typeof result.then === "function") {
         throw moduleError(
             "ERR_INVALID_RETURN_VALUE",
-            "The \"" + name + "\" hook must return synchronously",
+            'The "' + name + '" hook must return synchronously'
         );
     }
     return result;
@@ -899,11 +899,7 @@ function formatForPath(filename) {
     return undefined;
 }
 
-cjsHooks.resolve = function cjsResolveHook(
-    specifier,
-    fromDirectory,
-    parentFilename,
-) {
+cjsHooks.resolve = function cjsResolveHook(specifier, fromDirectory, parentFilename) {
     if (resolveHooks.length === 0) return undefined;
     const parentURL = parentFilename
         ? pathToFileHref(parentFilename)
@@ -929,13 +925,10 @@ cjsHooks.resolve = function cjsResolveHook(
         }
         const hook = resolveHooks[index];
         return ensureHookSync(
-            hook.resolve(
-                currentSpecifier,
-                currentContext,
-                (nextSpecifier, nextContext) =>
-                    run(index + 1, nextSpecifier, nextContext || currentContext),
+            hook.resolve(currentSpecifier, currentContext, (nextSpecifier, nextContext) =>
+                run(index + 1, nextSpecifier, nextContext || currentContext)
             ),
-            "resolve",
+            "resolve"
         );
     }
 
@@ -944,7 +937,7 @@ cjsHooks.resolve = function cjsResolveHook(
     if (typeof result !== "object" || typeof result.url !== "string") {
         throw moduleError(
             "ERR_INVALID_RETURN_VALUE",
-            "The \"resolve\" hook must return an object with a \"url\" property",
+            'The "resolve" hook must return an object with a "url" property'
         );
     }
     return hookPath(result.url);
@@ -962,9 +955,7 @@ cjsHooks.load = function cjsLoadHook(filename) {
 
     function nextLoad(_currentUrl, currentContext) {
         return {
-            format: currentContext && currentContext.format
-                ? currentContext.format
-                : format,
+            format: currentContext && currentContext.format ? currentContext.format : format,
             source: null,
             shortCircuit: true,
         };
@@ -976,23 +967,17 @@ cjsHooks.load = function cjsLoadHook(filename) {
         }
         const hook = loadHooks[index];
         return ensureHookSync(
-            hook.load(
-                currentUrl,
-                currentContext,
-                (nextUrl, nextContext) =>
-                    run(index + 1, nextUrl, nextContext || currentContext),
+            hook.load(currentUrl, currentContext, (nextUrl, nextContext) =>
+                run(index + 1, nextUrl, nextContext || currentContext)
             ),
-            "load",
+            "load"
         );
     }
 
     const result = run(0, url, context);
     if (result === undefined || result === null) return undefined;
     if (typeof result !== "object") {
-        throw moduleError(
-            "ERR_INVALID_RETURN_VALUE",
-            "The \"load\" hook must return an object",
-        );
+        throw moduleError("ERR_INVALID_RETURN_VALUE", 'The "load" hook must return an object');
     }
     if (result.source === undefined || result.source === null) return undefined;
     return {
@@ -1005,7 +990,7 @@ function register(_specifier, _parentURL, _options) {
     throw moduleError(
         "ERR_NANOJS_UNSUPPORTED",
         "module.register() needs the asynchronous off-thread loader, which nanojs does not provide; " +
-            "module.registerHooks() is available for CommonJS require()",
+            "module.registerHooks() is available for CommonJS require()"
     );
 }
 
@@ -1016,8 +1001,7 @@ function runMain(main) {
     if (typeof main !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "main" argument must be of type string. Received type ' +
-                receivedType(main),
+            'The "main" argument must be of type string. Received type ' + receivedType(main)
         );
     }
     if (isBuiltin(main)) return load(main, null, true);
@@ -1026,7 +1010,7 @@ function runMain(main) {
     if (path.extname(resolved) === ".mjs") {
         throw moduleError(
             "ERR_NANOJS_UNSUPPORTED",
-            "runMain() cannot execute an ES module in nanojs",
+            "runMain() cannot execute an ES module in nanojs"
         );
     }
     return load(resolved, null, true);
@@ -1042,35 +1026,34 @@ function stripTypeScriptTypes(code, options = {}) {
     if (typeof code !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "code" argument must be of type string. Received type ' +
-                receivedType(code),
+            'The "code" argument must be of type string. Received type ' + receivedType(code)
         );
     }
     if (options === null || typeof options !== "object") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
-            'The "options" argument must be of type object. Received type ' +
-                receivedType(options),
+            'The "options" argument must be of type object. Received type ' + receivedType(options)
         );
     }
     const mode = options.mode === undefined ? "strip" : options.mode;
     if (mode !== "strip" && mode !== "transform") {
         throw moduleError(
             "ERR_INVALID_ARG_VALUE",
-            'The argument \'options.mode\' must be one of: \'strip\', \'transform\'. Received \'' +
-                String(mode) + "'",
+            "The argument 'options.mode' must be one of: 'strip', 'transform'. Received '" +
+                String(mode) +
+                "'"
         );
     }
     if (mode === "transform") {
         throw moduleError(
             "ERR_NANOJS_UNSUPPORTED",
-            "stripTypeScriptTypes() transform mode is not supported by nanojs",
+            "stripTypeScriptTypes() transform mode is not supported by nanojs"
         );
     }
     if (options.sourceMap) {
         throw moduleError(
             "ERR_NANOJS_UNSUPPORTED",
-            "stripTypeScriptTypes() source map generation is not supported by nanojs",
+            "stripTypeScriptTypes() source map generation is not supported by nanojs"
         );
     }
 
@@ -1096,23 +1079,32 @@ function stripTypeScriptTypes(code, options = {}) {
         throw tsSyntaxError("Namespaces are not supported by nanojs stripTypeScriptTypes()");
     }
     if (/constructor\s*\([^)]*\b(?:public|private|protected|readonly)\b/.test(codeOnly)) {
-        throw tsSyntaxError("Parameter properties are not supported by nanojs stripTypeScriptTypes()");
+        throw tsSyntaxError(
+            "Parameter properties are not supported by nanojs stripTypeScriptTypes()"
+        );
     }
     if (/(^|[^A-Za-z0-9_$])import\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=/.test(codeOnly)) {
-        throw tsSyntaxError("TypeScript import-equals is not supported by nanojs stripTypeScriptTypes()");
+        throw tsSyntaxError(
+            "TypeScript import-equals is not supported by nanojs stripTypeScriptTypes()"
+        );
     }
 
     // `declare` statements have no runtime representation.
     for (let index = 0; index < source.length; index += 1) {
         if (!codeMask[index]) continue;
-        if (!source.startsWith("declare", index) || !isWordBoundary(source, index - 1) ||
-            !isWordBoundary(source, index + 7)) {
+        if (
+            !source.startsWith("declare", index) ||
+            !isWordBoundary(source, index - 1) ||
+            !isWordBoundary(source, index + 7)
+        ) {
             continue;
         }
         const next = skipSpace(source, index + 7);
-        if (!/^(?:const|let|var|function|class|interface|type|namespace|module|global|enum|abstract)\b/.test(
-            source.slice(next),
-        )) {
+        if (
+            !/^(?:const|let|var|function|class|interface|type|namespace|module|global|enum|abstract)\b/.test(
+                source.slice(next)
+            )
+        ) {
             continue;
         }
         const end = findStatementEnd(source, index + 7);
@@ -1158,8 +1150,8 @@ function stripTypeScriptTypes(code, options = {}) {
             const keyword = source.startsWith("satisfies", index)
                 ? "satisfies"
                 : source.startsWith("as", index)
-                    ? "as"
-                    : null;
+                  ? "as"
+                  : null;
             if (keyword && isWordBoundary(source, index + keyword.length)) {
                 let end = scanTypeExpression(source, index + keyword.length);
                 mask(index, end);
@@ -1198,7 +1190,7 @@ function stripTypeScriptTypes(code, options = {}) {
             const next = skipSpace(source, end + 1);
             if (source[next] !== "(") {
                 throw tsSyntaxError(
-                    "Angle-bracket type assertions are not supported by nanojs stripTypeScriptTypes()",
+                    "Angle-bracket type assertions are not supported by nanojs stripTypeScriptTypes()"
                 );
             }
         }
@@ -1248,7 +1240,7 @@ function matchBracket(source, start, open, close) {
     let depth = 0;
     for (let index = start; index < source.length; index += 1) {
         const char = source[index];
-        if (char === "\"" || char === "'" || char === "`") {
+        if (char === '"' || char === "'" || char === "`") {
             index = skipString(source, index, char) - 1;
         } else if (source.startsWith("//", index)) {
             while (index < source.length && source[index] !== "\n") index += 1;
@@ -1283,7 +1275,7 @@ function findStatementEnd(source, index) {
     let depth = 0;
     for (; index < source.length; index += 1) {
         const char = source[index];
-        if (char === "\"" || char === "'" || char === "`") {
+        if (char === '"' || char === "'" || char === "`") {
             index = skipString(source, index, char) - 1;
         } else if (source.startsWith("//", index)) {
             while (index < source.length && source[index] !== "\n") index += 1;
@@ -1311,7 +1303,7 @@ function scanTypeExpression(source, index) {
     let leadingBracket = null;
     for (; index < source.length; index += 1) {
         const char = source[index];
-        if (char === "\"" || char === "'" || char === "`") {
+        if (char === '"' || char === "'" || char === "`") {
             index = skipString(source, index, char) - 1;
             sawToken = true;
         } else if (source.startsWith("//", index)) {
@@ -1319,7 +1311,7 @@ function scanTypeExpression(source, index) {
             index -= 1;
         } else if (source.startsWith("/*", index)) {
             const close = source.indexOf("*/", index + 2);
-            index = (close < 0 ? source.length : close + 1);
+            index = close < 0 ? source.length : close + 1;
         } else if (char === "(" || char === "[" || char === "<") {
             if (depth === 0 && !sawToken && leadingBracket === null) leadingBracket = char;
             depth += 1;
@@ -1378,7 +1370,7 @@ function analyzeCode(source) {
     const code = new Uint8Array(source.length).fill(1);
     for (let index = 0; index < source.length; index += 1) {
         const char = source[index];
-        if (char === "\"" || char === "'" || char === "`") {
+        if (char === '"' || char === "'" || char === "`") {
             const end = skipString(source, index, char);
             code.fill(0, index, end);
             index = end - 1;
@@ -1405,7 +1397,7 @@ function analyzeBraces(source) {
     let current = -1;
     for (let index = 0; index < source.length; index += 1) {
         const char = source[index];
-        if (char === "\"" || char === "'" || char === "`") {
+        if (char === '"' || char === "'" || char === "`") {
             index = skipString(source, index, char) - 1;
             continue;
         }
@@ -1527,9 +1519,15 @@ function isTypeAnnotationPosition(source, index, braceKind) {
         terminatorIndex += 1;
     }
     const terminator = source[terminatorIndex];
-    if (terminator === "=" || terminator === "," || terminator === ")" ||
-        terminator === ";" || terminator === "{" || terminator === "\n" ||
-        terminator === undefined) {
+    if (
+        terminator === "=" ||
+        terminator === "," ||
+        terminator === ")" ||
+        terminator === ";" ||
+        terminator === "{" ||
+        terminator === "\n" ||
+        terminator === undefined
+    ) {
         return /^[\s]*[A-Za-z0-9_$"'([{-]/.test(source.slice(index + 1, end));
     }
     return false;
@@ -1538,7 +1536,7 @@ function isTypeAnnotationPosition(source, index, braceKind) {
 function isNonNullAssertion(source, index) {
     const next = source[index + 1];
     if (next === "=") return false;
-    if (next === "!" ) return false;
+    if (next === "!") return false;
     let cursor = index - 1;
     while (cursor >= 0 && /\s/.test(source[cursor])) cursor -= 1;
     return cursor >= 0 && /[A-Za-z0-9_$)\]]/.test(source[cursor]);
@@ -1554,8 +1552,10 @@ function isGenericParameterList(source, index) {
     const prefix = source.slice(Math.max(0, cursor - 32), cursor + 1);
     // Only declaration headers and arrow-function generic parameters are
     // recognized; comparisons like `a < b > c` must be left untouched.
-    return /\b(function|class|interface|type)\s+[A-Za-z0-9_$]+\s*$/.test(prefix) ||
-        /=\s*$/.test(prefix);
+    return (
+        /\b(function|class|interface|type)\s+[A-Za-z0-9_$]+\s*$/.test(prefix) ||
+        /=\s*$/.test(prefix)
+    );
 }
 
 function tsSyntaxError(message) {
@@ -1574,9 +1574,12 @@ Module._debug = function debug(...args) {
     const env = processObject && processObject.env ? processObject.env.NODE_DEBUG : undefined;
     if (typeof env !== "string" || (env !== "*" && !/(^|,)\s*module\s*(,|$)/.test(env))) return;
     const util = getBuiltin("node:util");
-    const text = "MODULE " + (util && typeof util.format === "function"
-        ? util.format(...args)
-        : args.map(String).join(" ")) + "\n";
+    const text =
+        "MODULE " +
+        (util && typeof util.format === "function"
+            ? util.format(...args)
+            : args.map(String).join(" ")) +
+        "\n";
     const stderr = processObject && processObject.stderr;
     if (stderr && typeof stderr.write === "function") stderr.write(text);
 };
@@ -1592,17 +1595,13 @@ Module._extensions[".json"] = function compileJson(module, filename) {
         throw moduleError(
             "ERR_INVALID_JSON",
             "Invalid JSON in '" + filename + "': " + error.message,
-            SyntaxError,
+            SyntaxError
         );
     }
     module.loaded = true;
 };
 Module._extensions[".node"] = function compileNativeAddon() {
-    throw moduleError(
-        "ERR_DLOPEN_FAILED",
-        "nanojs does not support native addons",
-        Error,
-    );
+    throw moduleError("ERR_DLOPEN_FAILED", "nanojs does not support native addons", Error);
 };
 Module._findPath = findPath;
 Module._initPaths = initializeGlobalPaths;
@@ -1648,7 +1647,7 @@ function moduleStat(filename) {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
             'The "filename" argument must be of type string. Received type ' +
-                receivedType(filename),
+                receivedType(filename)
         );
     }
     // Matches Node's internalModuleStat contract: 0 for a file, 1 for a
@@ -1679,10 +1678,7 @@ Object.defineProperty(Module, "_stat", {
     },
 });
 
-let wrapperValue = [
-    "(function (exports, require, module, __filename, __dirname) { ",
-    "\n});",
-];
+let wrapperValue = ["(function (exports, require, module, __filename, __dirname) { ", "\n});"];
 Object.defineProperty(Module, "wrapper", {
     configurable: false,
     enumerable: false,

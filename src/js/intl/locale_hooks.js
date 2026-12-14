@@ -63,8 +63,10 @@ const stringHooks = {
     localeCompare(that, locales, options) {
         const left = requireCoercible(this, "localeCompare");
         const right = C.toString(that);
-        return new (requireConstructor(CollatorIntrinsic, "Collator"))(locales, options)
-            .compare(left, right);
+        return new (requireConstructor(CollatorIntrinsic, "Collator"))(locales, options).compare(
+            left,
+            right
+        );
     },
     toLocaleLowerCase(locales) {
         const text = requireCoercible(this, "toLocaleLowerCase");
@@ -214,15 +216,16 @@ const arrayHooks = {
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 
 function isTypedArray(value) {
-    return ArrayBuffer.isView(value) &&
-        Object.prototype.toString.call(value) !== "[object DataView]";
+    return (
+        ArrayBuffer.isView(value) && Object.prototype.toString.call(value) !== "[object DataView]"
+    );
 }
 
 const typedArrayHooks = {
     toLocaleString(locales, options) {
         if (!isTypedArray(this)) {
             throw new TypeError(
-                "Method %TypedArray%.prototype.toLocaleString called on incompatible receiver",
+                "Method %TypedArray%.prototype.toLocaleString called on incompatible receiver"
             );
         }
         const NumberFormat = requireConstructor(NumberFormatIntrinsic, "NumberFormat");

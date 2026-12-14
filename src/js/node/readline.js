@@ -10,9 +10,7 @@ import { getBuiltin } from "../registry.js";
 // persistent history files are not implemented.
 
 const eventsModule = getBuiltin("node:events");
-const EventEmitter = typeof eventsModule === "function"
-    ? eventsModule
-    : eventsModule.EventEmitter;
+const EventEmitter = typeof eventsModule === "function" ? eventsModule : eventsModule.EventEmitter;
 if (typeof EventEmitter !== "function") {
     throw new Error("nanojs:node:readline requires node:events.EventEmitter");
 }
@@ -41,8 +39,12 @@ const ESCAPE_DECODER = Symbol("escape-decoder");
 
 function invalidArgType(name, expected, value) {
     const error = new TypeError(
-        "The \"" + name + "\" argument must be of type " + expected +
-        ". Received " + (value === null ? "null" : typeof value),
+        'The "' +
+            name +
+            '" argument must be of type ' +
+            expected +
+            ". Received " +
+            (value === null ? "null" : typeof value)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -50,7 +52,7 @@ function invalidArgType(name, expected, value) {
 
 function invalidArgValue(name, value) {
     const error = new TypeError(
-        "The argument '" + name + "' is invalid. Received " + String(value),
+        "The argument '" + name + "' is invalid. Received " + String(value)
     );
     error.code = "ERR_INVALID_ARG_VALUE";
     return error;
@@ -78,10 +80,13 @@ function abortErrorWithCause(signal) {
 }
 
 function isAbortSignal(value) {
-    return value !== null && typeof value === "object" &&
+    return (
+        value !== null &&
+        typeof value === "object" &&
         typeof value.aborted === "boolean" &&
         typeof value.addEventListener === "function" &&
-        typeof value.removeEventListener === "function";
+        typeof value.removeEventListener === "function"
+    );
 }
 
 function completeUtf8Cut(bytes) {
@@ -167,7 +172,8 @@ function codePointWidth(codePoint) {
     }
     if (
         (codePoint >= 0x1100 && codePoint <= 0x115f) ||
-        codePoint === 0x2329 || codePoint === 0x232a ||
+        codePoint === 0x2329 ||
+        codePoint === 0x232a ||
         (codePoint >= 0x2e80 && codePoint <= 0x303e) ||
         (codePoint >= 0x3040 && codePoint <= 0xa4cf) ||
         (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
@@ -236,8 +242,12 @@ function yank(iface) {
 function applyCompletions(iface, lastKeypressWasTab, value, completeOn) {
     if (!value) return;
     let completions;
-    if (Array.isArray(value) && value.length === 2 &&
-        Array.isArray(value[0]) && typeof value[1] === "string") {
+    if (
+        Array.isArray(value) &&
+        value.length === 2 &&
+        Array.isArray(value[0]) &&
+        typeof value[1] === "string"
+    ) {
         completions = value[0];
         completeOn = value[1];
     } else if (Array.isArray(value)) {
@@ -256,8 +266,9 @@ function applyCompletions(iface, lastKeypressWasTab, value, completeOn) {
     if (!completeOn.startsWith(prefix)) {
         setLine(
             iface,
-            iface.line.slice(0, iface.cursor - completeOn.length) + prefix +
-            iface.line.slice(iface.cursor),
+            iface.line.slice(0, iface.cursor - completeOn.length) +
+                prefix +
+                iface.line.slice(iface.cursor)
         );
         iface.cursor = iface.cursor - completeOn.length + prefix.length;
         iface._refreshLine();
@@ -283,9 +294,7 @@ function activateQuestion(iface, entry) {
     } else {
         writeOutput(iface.output, entry.query);
     }
-    iface._questionCallback = typeof entry.callback === "function"
-        ? entry.callback
-        : null;
+    iface._questionCallback = typeof entry.callback === "function" ? entry.callback : null;
 }
 
 function ttyWriteDumb(iface, s, key) {
@@ -311,8 +320,7 @@ function ttyWriteDumb(iface, s, key) {
             iface._line();
             break;
         case "enter":
-            if (iface._sawReturnAt === 0 ||
-                Date.now() - iface._sawReturnAt > iface.crlfDelay) {
+            if (iface._sawReturnAt === 0 || Date.now() - iface._sawReturnAt > iface.crlfDelay) {
                 iface._line();
             }
             iface._sawReturnAt = 0;
@@ -345,8 +353,8 @@ function* emitKeys(stream) {
 
         if (ch === "\x1b") {
             escaped = true;
-            s += (ch = yield);
-            if (ch === "\x1b") s += (ch = yield);
+            s += ch = yield;
+            if (ch === "\x1b") s += ch = yield;
         }
 
         if (escaped && (ch === "O" || ch === "[")) {
@@ -354,29 +362,29 @@ function* emitKeys(stream) {
             let modifier = 0;
 
             if (ch === "O") {
-                s += (ch = yield);
+                s += ch = yield;
                 if (ch >= "0" && ch <= "9") {
                     modifier = (ch >> 0) - 1;
-                    s += (ch = yield);
+                    s += ch = yield;
                 }
                 code += ch;
             } else {
-                s += (ch = yield);
+                s += ch = yield;
                 if (ch === "[") {
                     code += ch;
-                    s += (ch = yield);
+                    s += ch = yield;
                 }
 
                 const cmdStart = s.length - 1;
                 if (ch >= "0" && ch <= "9") {
-                    s += (ch = yield);
+                    s += ch = yield;
                     if (ch >= "0" && ch <= "9") {
-                        s += (ch = yield);
-                        if (ch >= "0" && ch <= "9") s += (ch = yield);
+                        s += ch = yield;
+                        if (ch >= "0" && ch <= "9") s += ch = yield;
                     }
                 }
                 if (ch === ";") {
-                    s += (ch = yield);
+                    s += ch = yield;
                     if (ch >= "0" && ch <= "9") s += yield;
                 }
 
@@ -403,81 +411,254 @@ function* emitKeys(stream) {
             key.code = code;
 
             switch (code) {
-                case "[P": key.name = "f1"; break;
-                case "[Q": key.name = "f2"; break;
-                case "[R": key.name = "f3"; break;
-                case "[S": key.name = "f4"; break;
-                case "OP": key.name = "f1"; break;
-                case "OQ": key.name = "f2"; break;
-                case "OR": key.name = "f3"; break;
-                case "OS": key.name = "f4"; break;
-                case "[11~": key.name = "f1"; break;
-                case "[12~": key.name = "f2"; break;
-                case "[13~": key.name = "f3"; break;
-                case "[14~": key.name = "f4"; break;
-                case "[200~": key.name = "paste-start"; break;
-                case "[201~": key.name = "paste-end"; break;
-                case "[[A": key.name = "f1"; break;
-                case "[[B": key.name = "f2"; break;
-                case "[[C": key.name = "f3"; break;
-                case "[[D": key.name = "f4"; break;
-                case "[[E": key.name = "f5"; break;
-                case "[15~": key.name = "f5"; break;
-                case "[17~": key.name = "f6"; break;
-                case "[18~": key.name = "f7"; break;
-                case "[19~": key.name = "f8"; break;
-                case "[20~": key.name = "f9"; break;
-                case "[21~": key.name = "f10"; break;
-                case "[23~": key.name = "f11"; break;
-                case "[24~": key.name = "f12"; break;
-                case "[A": key.name = "up"; break;
-                case "[B": key.name = "down"; break;
-                case "[C": key.name = "right"; break;
-                case "[D": key.name = "left"; break;
-                case "[E": key.name = "clear"; break;
-                case "[F": key.name = "end"; break;
-                case "[H": key.name = "home"; break;
-                case "OA": key.name = "up"; break;
-                case "OB": key.name = "down"; break;
-                case "OC": key.name = "right"; break;
-                case "OD": key.name = "left"; break;
-                case "OE": key.name = "clear"; break;
-                case "OF": key.name = "end"; break;
-                case "OH": key.name = "home"; break;
-                case "[1~": key.name = "home"; break;
-                case "[2~": key.name = "insert"; break;
-                case "[3~": key.name = "delete"; break;
-                case "[4~": key.name = "end"; break;
-                case "[5~": key.name = "pageup"; break;
-                case "[6~": key.name = "pagedown"; break;
-                case "[[5~": key.name = "pageup"; break;
-                case "[[6~": key.name = "pagedown"; break;
-                case "[7~": key.name = "home"; break;
-                case "[8~": key.name = "end"; break;
-                case "[a": key.name = "up"; key.shift = true; break;
-                case "[b": key.name = "down"; key.shift = true; break;
-                case "[c": key.name = "right"; key.shift = true; break;
-                case "[d": key.name = "left"; key.shift = true; break;
-                case "[e": key.name = "clear"; key.shift = true; break;
-                case "[2$": key.name = "insert"; key.shift = true; break;
-                case "[3$": key.name = "delete"; key.shift = true; break;
-                case "[5$": key.name = "pageup"; key.shift = true; break;
-                case "[6$": key.name = "pagedown"; key.shift = true; break;
-                case "[7$": key.name = "home"; key.shift = true; break;
-                case "[8$": key.name = "end"; key.shift = true; break;
-                case "Oa": key.name = "up"; key.ctrl = true; break;
-                case "Ob": key.name = "down"; key.ctrl = true; break;
-                case "Oc": key.name = "right"; key.ctrl = true; break;
-                case "Od": key.name = "left"; key.ctrl = true; break;
-                case "Oe": key.name = "clear"; key.ctrl = true; break;
-                case "[2^": key.name = "insert"; key.ctrl = true; break;
-                case "[3^": key.name = "delete"; key.ctrl = true; break;
-                case "[5^": key.name = "pageup"; key.ctrl = true; break;
-                case "[6^": key.name = "pagedown"; key.ctrl = true; break;
-                case "[7^": key.name = "home"; key.ctrl = true; break;
-                case "[8^": key.name = "end"; key.ctrl = true; break;
-                case "[Z": key.name = "tab"; key.shift = true; break;
-                default: key.name = "undefined"; break;
+                case "[P":
+                    key.name = "f1";
+                    break;
+                case "[Q":
+                    key.name = "f2";
+                    break;
+                case "[R":
+                    key.name = "f3";
+                    break;
+                case "[S":
+                    key.name = "f4";
+                    break;
+                case "OP":
+                    key.name = "f1";
+                    break;
+                case "OQ":
+                    key.name = "f2";
+                    break;
+                case "OR":
+                    key.name = "f3";
+                    break;
+                case "OS":
+                    key.name = "f4";
+                    break;
+                case "[11~":
+                    key.name = "f1";
+                    break;
+                case "[12~":
+                    key.name = "f2";
+                    break;
+                case "[13~":
+                    key.name = "f3";
+                    break;
+                case "[14~":
+                    key.name = "f4";
+                    break;
+                case "[200~":
+                    key.name = "paste-start";
+                    break;
+                case "[201~":
+                    key.name = "paste-end";
+                    break;
+                case "[[A":
+                    key.name = "f1";
+                    break;
+                case "[[B":
+                    key.name = "f2";
+                    break;
+                case "[[C":
+                    key.name = "f3";
+                    break;
+                case "[[D":
+                    key.name = "f4";
+                    break;
+                case "[[E":
+                    key.name = "f5";
+                    break;
+                case "[15~":
+                    key.name = "f5";
+                    break;
+                case "[17~":
+                    key.name = "f6";
+                    break;
+                case "[18~":
+                    key.name = "f7";
+                    break;
+                case "[19~":
+                    key.name = "f8";
+                    break;
+                case "[20~":
+                    key.name = "f9";
+                    break;
+                case "[21~":
+                    key.name = "f10";
+                    break;
+                case "[23~":
+                    key.name = "f11";
+                    break;
+                case "[24~":
+                    key.name = "f12";
+                    break;
+                case "[A":
+                    key.name = "up";
+                    break;
+                case "[B":
+                    key.name = "down";
+                    break;
+                case "[C":
+                    key.name = "right";
+                    break;
+                case "[D":
+                    key.name = "left";
+                    break;
+                case "[E":
+                    key.name = "clear";
+                    break;
+                case "[F":
+                    key.name = "end";
+                    break;
+                case "[H":
+                    key.name = "home";
+                    break;
+                case "OA":
+                    key.name = "up";
+                    break;
+                case "OB":
+                    key.name = "down";
+                    break;
+                case "OC":
+                    key.name = "right";
+                    break;
+                case "OD":
+                    key.name = "left";
+                    break;
+                case "OE":
+                    key.name = "clear";
+                    break;
+                case "OF":
+                    key.name = "end";
+                    break;
+                case "OH":
+                    key.name = "home";
+                    break;
+                case "[1~":
+                    key.name = "home";
+                    break;
+                case "[2~":
+                    key.name = "insert";
+                    break;
+                case "[3~":
+                    key.name = "delete";
+                    break;
+                case "[4~":
+                    key.name = "end";
+                    break;
+                case "[5~":
+                    key.name = "pageup";
+                    break;
+                case "[6~":
+                    key.name = "pagedown";
+                    break;
+                case "[[5~":
+                    key.name = "pageup";
+                    break;
+                case "[[6~":
+                    key.name = "pagedown";
+                    break;
+                case "[7~":
+                    key.name = "home";
+                    break;
+                case "[8~":
+                    key.name = "end";
+                    break;
+                case "[a":
+                    key.name = "up";
+                    key.shift = true;
+                    break;
+                case "[b":
+                    key.name = "down";
+                    key.shift = true;
+                    break;
+                case "[c":
+                    key.name = "right";
+                    key.shift = true;
+                    break;
+                case "[d":
+                    key.name = "left";
+                    key.shift = true;
+                    break;
+                case "[e":
+                    key.name = "clear";
+                    key.shift = true;
+                    break;
+                case "[2$":
+                    key.name = "insert";
+                    key.shift = true;
+                    break;
+                case "[3$":
+                    key.name = "delete";
+                    key.shift = true;
+                    break;
+                case "[5$":
+                    key.name = "pageup";
+                    key.shift = true;
+                    break;
+                case "[6$":
+                    key.name = "pagedown";
+                    key.shift = true;
+                    break;
+                case "[7$":
+                    key.name = "home";
+                    key.shift = true;
+                    break;
+                case "[8$":
+                    key.name = "end";
+                    key.shift = true;
+                    break;
+                case "Oa":
+                    key.name = "up";
+                    key.ctrl = true;
+                    break;
+                case "Ob":
+                    key.name = "down";
+                    key.ctrl = true;
+                    break;
+                case "Oc":
+                    key.name = "right";
+                    key.ctrl = true;
+                    break;
+                case "Od":
+                    key.name = "left";
+                    key.ctrl = true;
+                    break;
+                case "Oe":
+                    key.name = "clear";
+                    key.ctrl = true;
+                    break;
+                case "[2^":
+                    key.name = "insert";
+                    key.ctrl = true;
+                    break;
+                case "[3^":
+                    key.name = "delete";
+                    key.ctrl = true;
+                    break;
+                case "[5^":
+                    key.name = "pageup";
+                    key.ctrl = true;
+                    break;
+                case "[6^":
+                    key.name = "pagedown";
+                    key.ctrl = true;
+                    break;
+                case "[7^":
+                    key.name = "home";
+                    key.ctrl = true;
+                    break;
+                case "[8^":
+                    key.name = "end";
+                    key.ctrl = true;
+                    break;
+                case "[Z":
+                    key.name = "tab";
+                    key.shift = true;
+                    break;
+                default:
+                    key.name = "undefined";
+                    break;
             }
         } else if (ch === "\r") {
             key.name = "return";
@@ -528,9 +709,8 @@ function emitKeypressEvents(stream, iface = undefined) {
     stream[ESCAPE_DECODER].next();
 
     const triggerEscape = () => stream[ESCAPE_DECODER].next("");
-    const escapeCodeTimeout = target.escapeCodeTimeout === undefined
-        ? ESCAPE_CODE_TIMEOUT
-        : target.escapeCodeTimeout;
+    const escapeCodeTimeout =
+        target.escapeCodeTimeout === undefined ? ESCAPE_CODE_TIMEOUT : target.escapeCodeTimeout;
     let timeoutId;
 
     function onData(input) {
@@ -612,8 +792,11 @@ class Interface extends EventEmitter {
         if (!input || typeof input.on !== "function" || typeof input.resume !== "function") {
             throw invalidArgType("input", "stream.Readable", input);
         }
-        if (options.output !== undefined && options.output !== null &&
-            typeof options.output.write !== "function") {
+        if (
+            options.output !== undefined &&
+            options.output !== null &&
+            typeof options.output.write !== "function"
+        ) {
             throw invalidArgType("output", "stream.Writable", options.output);
         }
 
@@ -630,25 +813,30 @@ class Interface extends EventEmitter {
         }
 
         this.input = input;
-        this.output = options.output === undefined || options.output === null
-            ? (options.terminal ? (globalThis.process && globalThis.process.stdout) || null : null)
-            : options.output;
-        this.terminal = options.terminal === undefined
-            ? Boolean(this.output && this.output.isTTY)
-            : Boolean(options.terminal);
-        this.crlfDelay = options.crlfDelay === undefined
-            ? 100
-            : Math.max(100, Number(options.crlfDelay) || 0);
+        this.output =
+            options.output === undefined || options.output === null
+                ? options.terminal
+                    ? (globalThis.process && globalThis.process.stdout) || null
+                    : null
+                : options.output;
+        this.terminal =
+            options.terminal === undefined
+                ? Boolean(this.output && this.output.isTTY)
+                : Boolean(options.terminal);
+        this.crlfDelay =
+            options.crlfDelay === undefined ? 100 : Math.max(100, Number(options.crlfDelay) || 0);
         this.completer = requestedCompleter;
-        this.escapeCodeTimeout = options.escapeCodeTimeout === undefined
-            ? ESCAPE_CODE_TIMEOUT
-            : Number(options.escapeCodeTimeout);
+        this.escapeCodeTimeout =
+            options.escapeCodeTimeout === undefined
+                ? ESCAPE_CODE_TIMEOUT
+                : Number(options.escapeCodeTimeout);
         if (!Number.isFinite(this.escapeCodeTimeout)) {
             this.escapeCodeTimeout = ESCAPE_CODE_TIMEOUT;
         }
-        this.tabSize = options.tabSize === undefined
-            ? 8
-            : Math.max(1, Math.trunc(Number(options.tabSize) || 8));
+        this.tabSize =
+            options.tabSize === undefined
+                ? 8
+                : Math.max(1, Math.trunc(Number(options.tabSize) || 8));
         this.isCompletionEnabled = true;
         this.closed = false;
         this.paused = false;
@@ -656,9 +844,10 @@ class Interface extends EventEmitter {
         this._isMultiline = false;
         this.prevRows = 0;
         this._history = options.history === undefined ? [] : options.history.slice();
-        this._historySize = options.historySize === undefined
-            ? DEFAULT_HISTORY_SIZE
-            : Math.max(0, Math.trunc(Number(options.historySize) || 0));
+        this._historySize =
+            options.historySize === undefined
+                ? DEFAULT_HISTORY_SIZE
+                : Math.max(0, Math.trunc(Number(options.historySize) || 0));
         this._historyIndex = -1;
         this._substringSearch = null;
         this._removeHistoryDuplicates = Boolean(options.removeHistoryDuplicates);
@@ -668,24 +857,36 @@ class Interface extends EventEmitter {
             history: {
                 configurable: true,
                 enumerable: true,
-                get() { return this._history; },
-                set(value) { this._history = value; },
+                get() {
+                    return this._history;
+                },
+                set(value) {
+                    this._history = value;
+                },
             },
             historyIndex: {
                 configurable: true,
                 enumerable: true,
-                get() { return this._historyIndex; },
-                set(value) { this._historyIndex = value; },
+                get() {
+                    return this._historyIndex;
+                },
+                set(value) {
+                    this._historyIndex = value;
+                },
             },
             historySize: {
                 configurable: true,
                 enumerable: true,
-                get() { return this._historySize; },
+                get() {
+                    return this._historySize;
+                },
             },
             isFlushing: {
                 configurable: true,
                 enumerable: true,
-                get() { return false; },
+                get() {
+                    return false;
+                },
             },
         });
 
@@ -728,8 +929,11 @@ class Interface extends EventEmitter {
             setRawMode(this, true);
             this.terminal = true;
             this.cursor = 0;
-            if (this.output !== null && this.output !== undefined &&
-                typeof this.output.on === "function") {
+            if (
+                this.output !== null &&
+                this.output !== undefined &&
+                typeof this.output.on === "function"
+            ) {
                 this.output.on("resize", this._onResize);
             }
         }
@@ -737,7 +941,11 @@ class Interface extends EventEmitter {
         if (signal) {
             const onAborted = () => this.close();
             if (signal.aborted) {
-                if (typeof process === "object" && process && typeof process.nextTick === "function") {
+                if (
+                    typeof process === "object" &&
+                    process &&
+                    typeof process.nextTick === "function"
+                ) {
                     process.nextTick(onAborted);
                 } else {
                     queueMicrotask(onAborted);
@@ -844,20 +1052,16 @@ class Interface extends EventEmitter {
     _normalWrite(chunk) {
         if (chunk === undefined) return;
         let string = this._decoder ? this._decoder.write(chunk) : String(chunk);
-        if (
-            this._sawReturnAt &&
-            Date.now() - this._sawReturnAt <= this.crlfDelay
-        ) {
+        if (this._sawReturnAt && Date.now() - this._sawReturnAt <= this.crlfDelay) {
             if (string.codePointAt(0) === 10) string = string.slice(1);
             this._sawReturnAt = 0;
         }
         if (!string) return;
 
-        const lines = string.includes("\r") ||
-            string.includes("\u2028") ||
-            string.includes("\u2029")
-            ? string.split(lineEnding)
-            : string.split("\n");
+        const lines =
+            string.includes("\r") || string.includes("\u2028") || string.includes("\u2029")
+                ? string.split(lineEnding)
+                : string.split("\n");
         const lastIndex = lines.length - 1;
         if (lastIndex === 0) {
             if (this._line_buffer) this._line_buffer += string;
@@ -879,8 +1083,8 @@ class Interface extends EventEmitter {
     _insertString(character) {
         if (!this.isCompletionEnabled) {
             if (this.cursor < this.line.length) {
-                this.line = this.line.slice(0, this.cursor) + character +
-                    this.line.slice(this.cursor);
+                this.line =
+                    this.line.slice(0, this.cursor) + character + this.line.slice(this.cursor);
             } else {
                 this.line += character;
             }
@@ -890,8 +1094,10 @@ class Interface extends EventEmitter {
         }
 
         if (this.cursor < this.line.length) {
-            setLine(this, this.line.slice(0, this.cursor) + character +
-                this.line.slice(this.cursor));
+            setLine(
+                this,
+                this.line.slice(0, this.cursor) + character + this.line.slice(this.cursor)
+            );
             this.cursor += character.length;
             this._refreshLine();
         } else {
@@ -950,8 +1156,7 @@ class Interface extends EventEmitter {
     _deleteLeft() {
         if (this.cursor <= 0 || this.line.length === 0) return;
         const size = charLengthLeft(this.line, this.cursor);
-        this.line = this.line.slice(0, this.cursor - size) +
-            this.line.slice(this.cursor);
+        this.line = this.line.slice(0, this.cursor - size) + this.line.slice(this.cursor);
         this.cursor -= size;
         this._refreshLine();
     }
@@ -959,8 +1164,7 @@ class Interface extends EventEmitter {
     _deleteRight() {
         if (this.cursor >= this.line.length) return;
         const size = charLengthAt(this.line, this.cursor);
-        this.line = this.line.slice(0, this.cursor) +
-            this.line.slice(this.cursor + size);
+        this.line = this.line.slice(0, this.cursor) + this.line.slice(this.cursor + size);
         this._refreshLine();
     }
 
@@ -982,8 +1186,7 @@ class Interface extends EventEmitter {
         const trailing = this.line.slice(this.cursor);
         const match = /^(?:\s+|\W+|\w+)\s*/.exec(trailing);
         pushKill(this, match[0]);
-        this.line = this.line.slice(0, this.cursor) +
-            trailing.slice(match[0].length);
+        this.line = this.line.slice(0, this.cursor) + trailing.slice(match[0].length);
         this._refreshLine();
     }
 
@@ -1014,16 +1217,11 @@ class Interface extends EventEmitter {
         }
         const search = this._substringSearch || "";
         let index = this._historyIndex + 1;
-        while (
-            index < this._history.length &&
-            !this._history[index].startsWith(search)
-        ) {
+        while (index < this._history.length && !this._history[index].startsWith(search)) {
             index += 1;
         }
         this._historyIndex = index;
-        setLine(this, index === this._history.length
-            ? search
-            : this._history[index]);
+        setLine(this, index === this._history.length ? search : this._history[index]);
         moveCursorToEnd(this);
         this._refreshLine();
     }
@@ -1076,9 +1274,7 @@ class Interface extends EventEmitter {
     }
 
     getCursorPos() {
-        return this._getDisplayPos(
-            this._prompt + this.line.slice(0, this.cursor || 0),
-        );
+        return this._getDisplayPos(this._prompt + this.line.slice(0, this.cursor || 0));
     }
 
     _moveCursor(delta) {
@@ -1097,18 +1293,19 @@ class Interface extends EventEmitter {
     }
 
     _ttyWrite(s, key) {
-        if (this.terminal && globalThis.process &&
-            globalThis.process.env && globalThis.process.env.TERM === "dumb") {
+        if (
+            this.terminal &&
+            globalThis.process &&
+            globalThis.process.env &&
+            globalThis.process.env.TERM === "dumb"
+        ) {
             return ttyWriteDumb(this, s, key);
         }
         const previousKey = this._previousKey;
         key = key || {};
         this._previousKey = key;
 
-        if (
-            (key.name === "up" || key.name === "down") &&
-            !key.ctrl && !key.meta && !key.shift
-        ) {
+        if ((key.name === "up" || key.name === "down") && !key.ctrl && !key.meta && !key.shift) {
             if (this._substringSearch === null && !this._isMultiline) {
                 this._substringSearch = this.line.slice(0, this.cursor);
             }
@@ -1225,8 +1422,10 @@ class Interface extends EventEmitter {
                     this._line();
                     break;
                 case "enter":
-                    if (this._sawReturnAt === 0 ||
-                        Date.now() - this._sawReturnAt > this.crlfDelay) {
+                    if (
+                        this._sawReturnAt === 0 ||
+                        Date.now() - this._sawReturnAt > this.crlfDelay
+                    ) {
                         this._line();
                     }
                     this._sawReturnAt = 0;
@@ -1256,11 +1455,8 @@ class Interface extends EventEmitter {
                     this._historyNext();
                     break;
                 case "tab":
-                    if (typeof this.completer === "function" &&
-                        this.isCompletionEnabled) {
-                        this._tabComplete(
-                            previousKey !== null && previousKey.name === "tab",
-                        );
+                    if (typeof this.completer === "function" && this.isCompletionEnabled) {
+                        this._tabComplete(previousKey !== null && previousKey.name === "tab");
                         break;
                     }
                 // falls through
@@ -1392,8 +1588,12 @@ class Interface extends EventEmitter {
     prompt(preserveCursor) {
         if (this.closed) throw useAfterClose();
         if (this.paused) this.resume();
-        if (this.terminal && globalThis.process &&
-            globalThis.process.env && globalThis.process.env.TERM !== "dumb") {
+        if (
+            this.terminal &&
+            globalThis.process &&
+            globalThis.process.env &&
+            globalThis.process.env.TERM !== "dumb"
+        ) {
             if (!preserveCursor) this.cursor = 0;
             this._refreshLine();
         } else {
@@ -1536,43 +1736,75 @@ class Interface extends EventEmitter {
 Object.defineProperties(Interface.prototype, {
     _decoder: {
         configurable: true,
-        get() { return this[kDecoder]; },
-        set(value) { this[kDecoder] = value; },
+        get() {
+            return this[kDecoder];
+        },
+        set(value) {
+            this[kDecoder] = value;
+        },
     },
     _line_buffer: {
         configurable: true,
-        get() { return this[kLineBuffer]; },
-        set(value) { this[kLineBuffer] = value; },
+        get() {
+            return this[kLineBuffer];
+        },
+        set(value) {
+            this[kLineBuffer] = value;
+        },
     },
     _oldPrompt: {
         configurable: true,
-        get() { return this[kOldPrompt]; },
-        set(value) { this[kOldPrompt] = value; },
+        get() {
+            return this[kOldPrompt];
+        },
+        set(value) {
+            this[kOldPrompt] = value;
+        },
     },
     _previousKey: {
         configurable: true,
-        get() { return this[kPreviousKey]; },
-        set(value) { this[kPreviousKey] = value; },
+        get() {
+            return this[kPreviousKey];
+        },
+        set(value) {
+            this[kPreviousKey] = value;
+        },
     },
     _prompt: {
         configurable: true,
-        get() { return this[kPrompt]; },
-        set(value) { this[kPrompt] = value; },
+        get() {
+            return this[kPrompt];
+        },
+        set(value) {
+            this[kPrompt] = value;
+        },
     },
     _questionCallback: {
         configurable: true,
-        get() { return this[kQuestionCallback]; },
-        set(value) { this[kQuestionCallback] = value; },
+        get() {
+            return this[kQuestionCallback];
+        },
+        set(value) {
+            this[kQuestionCallback] = value;
+        },
     },
     _sawKeyPress: {
         configurable: true,
-        get() { return this[kSawKeyPress]; },
-        set(value) { this[kSawKeyPress] = value; },
+        get() {
+            return this[kSawKeyPress];
+        },
+        set(value) {
+            this[kSawKeyPress] = value;
+        },
     },
     _sawReturnAt: {
         configurable: true,
-        get() { return this[kSawReturnAt]; },
-        set(value) { this[kSawReturnAt] = value; },
+        get() {
+            return this[kSawReturnAt];
+        },
+        set(value) {
+            this[kSawReturnAt] = value;
+        },
     },
 });
 
@@ -1645,7 +1877,9 @@ const readline = {
 Object.defineProperty(readline, "promises", {
     enumerable: true,
     configurable: true,
-    get() { return getBuiltin("node:readline/promises"); },
+    get() {
+        return getBuiltin("node:readline/promises");
+    },
 });
 
 export default readline;

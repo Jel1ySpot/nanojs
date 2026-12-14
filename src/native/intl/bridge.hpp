@@ -194,15 +194,11 @@ inline icu::Locale parse_locale(std::string_view tag, UErrorCode& status) {
         }
         int32_t parsed = 0;
         UErrorCode local = status;
-        int32_t size = uloc_forLanguageTag(input.c_str(),
-                                           buffer.data(),
-                                           static_cast<int32_t>(buffer.size()),
-                                           &parsed,
-                                           &local);
+        int32_t size = uloc_forLanguageTag(input.c_str(), buffer.data(),
+                                           static_cast<int32_t>(buffer.size()), &parsed, &local);
         if (local == U_BUFFER_OVERFLOW_ERROR) {
             // The overflow return value is the required length excluding NUL.
-            if (size < 0 || static_cast<std::size_t>(size) >=
-                                static_cast<std::size_t>(INT32_MAX)) {
+            if (size < 0 || static_cast<std::size_t>(size) >= static_cast<std::size_t>(INT32_MAX)) {
                 status = U_ILLEGAL_ARGUMENT_ERROR;
                 return icu::Locale::getRoot();
             }
@@ -264,21 +260,15 @@ inline std::string number_array(const std::vector<int32_t>& values) {
     return out;
 }
 
-inline std::string bool_value(bool value) {
-    return value ? "true" : "false";
-}
+inline std::string bool_value(bool value) { return value ? "true" : "false"; }
 
-inline std::string null_value() {
-    return "null";
-}
+inline std::string null_value() { return "null"; }
 
-inline std::string object_start() {
-    return "{";
-}
+inline std::string object_start() { return "{"; }
 
 /** Append `"key":value` to an object that already contains `count` fields. */
-inline void object_field(std::string& out, std::size_t& count,
-                         std::string_view key, std::string_view json_value) {
+inline void object_field(std::string& out, std::size_t& count, std::string_view key,
+                         std::string_view json_value) {
     if (count != 0) {
         out.push_back(',');
     }
@@ -300,13 +290,11 @@ inline void object_field(std::string& out, std::size_t& count,
 
 extern "C" {
 
-const char* njs_intl_call(const char* group, std::size_t group_len,
-                          const char* op, std::size_t op_len,
-                          const char* const* args, const std::size_t* arg_lens,
+const char* njs_intl_call(const char* group, std::size_t group_len, const char* op,
+                          std::size_t op_len, const char* const* args, const std::size_t* arg_lens,
                           std::size_t argc, std::size_t* out_len);
 
 void njs_intl_free(const char* pointer);
-
 }
 
 #endif // NJS_INTL_BRIDGE_HPP

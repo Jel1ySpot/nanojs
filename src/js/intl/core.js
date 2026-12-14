@@ -168,8 +168,12 @@ function stringOption(options, key, allowed, fallback, where) {
     value = toString(value, key);
     if (allowed !== undefined && intrinsicIndexOf.call(allowed, value) === -1) {
         throw new IntrinsicRangeError(
-            "Value " + value + " out of range for " +
-            (where === undefined ? "locale" : where) + " options property " + key,
+            "Value " +
+                value +
+                " out of range for " +
+                (where === undefined ? "locale" : where) +
+                " options property " +
+                key
         );
     }
     return value;
@@ -187,15 +191,12 @@ function numberOption(options, key, min, max, fallback) {
     value = Number(value);
     if (!Number.isFinite(value)) {
         throw new IntrinsicRangeError(
-            "Value " + value + " out of range for locale options property " + key,
+            "Value " + value + " out of range for locale options property " + key
         );
     }
-    if (
-        (min !== undefined && value < min) ||
-        (max !== undefined && value > max)
-    ) {
+    if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
         throw new IntrinsicRangeError(
-            "Value " + value + " out of range for locale options property " + key,
+            "Value " + value + " out of range for locale options property " + key
         );
     }
     return Math.floor(value);
@@ -206,8 +207,10 @@ const ALNUM = /^[A-Za-z0-9]+$/;
 const DIGITS = /^[0-9]+$/;
 
 function isLanguageSubtag(value) {
-    return (value.length >= 2 && value.length <= 3 && ALPHA.test(value)) ||
-        (value.length >= 5 && value.length <= 8 && ALPHA.test(value));
+    return (
+        (value.length >= 2 && value.length <= 3 && ALPHA.test(value)) ||
+        (value.length >= 5 && value.length <= 8 && ALPHA.test(value))
+    );
 }
 
 function isScriptSubtag(value) {
@@ -215,13 +218,14 @@ function isScriptSubtag(value) {
 }
 
 function isRegionSubtag(value) {
-    return (value.length === 2 && ALPHA.test(value)) ||
-        (value.length === 3 && DIGITS.test(value));
+    return (value.length === 2 && ALPHA.test(value)) || (value.length === 3 && DIGITS.test(value));
 }
 
 function isVariantSubtag(value) {
-    return (value.length >= 5 && value.length <= 8 && ALNUM.test(value)) ||
-        (value.length === 4 && DIGITS.test(value[0]) && ALNUM.test(value));
+    return (
+        (value.length >= 5 && value.length <= 8 && ALNUM.test(value)) ||
+        (value.length === 4 && DIGITS.test(value[0]) && ALNUM.test(value))
+    );
 }
 
 function isPrivateUseSubtag(value) {
@@ -285,12 +289,20 @@ function isStructurallyValidLanguageTag(tag) {
         index += 1;
         if (key === "u") {
             const start = index;
-            while (index < subtags.length && subtags[index].length >= 3 &&
-                   subtags[index].length <= 8 && ALNUM.test(subtags[index])) {
+            while (
+                index < subtags.length &&
+                subtags[index].length >= 3 &&
+                subtags[index].length <= 8 &&
+                ALNUM.test(subtags[index])
+            ) {
                 index += 1;
             }
-            while (index < subtags.length && subtags[index].length === 2 &&
-                   ALNUM.test(subtags[index][0]) && ALPHA.test(subtags[index][1])) {
+            while (
+                index < subtags.length &&
+                subtags[index].length === 2 &&
+                ALNUM.test(subtags[index][0]) &&
+                ALPHA.test(subtags[index][1])
+            ) {
                 index += 1;
                 while (index < subtags.length && isTypeSubtag(subtags[index])) {
                     index += 1;
@@ -613,8 +625,7 @@ function canonicalizeUnicodeType(key, value) {
     if (!/^[A-Za-z0-9]{3,8}(?:-[A-Za-z0-9]{3,8})*$/.test(value)) {
         throw new IntrinsicRangeError("Incorrect locale information provided");
     }
-    const canonical =
-        canonicalizeLanguageTag("und-u-" + key + "-" + value.toLowerCase());
+    const canonical = canonicalizeLanguageTag("und-u-" + key + "-" + value.toLowerCase());
     const parsed = parseLocaleTag(canonical);
     const mapped = parsed.keywords.get(key);
     return mapped === undefined ? value.toLowerCase() : mapped;
@@ -704,10 +715,14 @@ function newLocaleState(tag, optionsValue) {
     // unlike calendar/numberingSystem values, case is not canonicalized here.
     const hourCycle = stringOption(bag, "hourCycle", undefined, undefined, "locale");
     if (hourCycle !== undefined) {
-        if (hourCycle !== "h11" && hourCycle !== "h12" &&
-            hourCycle !== "h23" && hourCycle !== "h24") {
+        if (
+            hourCycle !== "h11" &&
+            hourCycle !== "h12" &&
+            hourCycle !== "h23" &&
+            hourCycle !== "h24"
+        ) {
             throw new IntrinsicRangeError(
-                "Value " + hourCycle + " out of range for locale options property hourCycle",
+                "Value " + hourCycle + " out of range for locale options property hourCycle"
             );
         }
         state.keywords.set("hc", hourCycle);
@@ -716,7 +731,7 @@ function newLocaleState(tag, optionsValue) {
     if (caseFirst !== undefined) {
         if (caseFirst !== "upper" && caseFirst !== "lower" && caseFirst !== "false") {
             throw new IntrinsicRangeError(
-                "Value " + caseFirst + " out of range for locale options property caseFirst",
+                "Value " + caseFirst + " out of range for locale options property caseFirst"
             );
         }
         state.keywords.set("kf", caseFirst);
@@ -799,8 +814,7 @@ function requireLocale(receiver, method) {
     const state = localeSlots.get(receiver);
     if (state === undefined) {
         throw new IntrinsicTypeError(
-            "Method Intl.Locale.prototype." + method +
-            " called on incompatible receiver #<Object>",
+            "Method Intl.Locale.prototype." + method + " called on incompatible receiver #<Object>"
         );
     }
     return state;
@@ -828,16 +842,15 @@ function Locale(tag, optionsValue) {
     if (new.target === undefined) {
         throw new IntrinsicTypeError("Constructor Intl.Locale requires 'new'");
     }
-    if (tag === undefined || tag === null ||
-        (typeof tag !== "string" && !isObject(tag))) {
+    if (tag === undefined || tag === null || (typeof tag !== "string" && !isObject(tag))) {
         throw new IntrinsicTypeError(
-            "First argument to Intl.Locale constructor can't be empty or missing",
+            "First argument to Intl.Locale constructor can't be empty or missing"
         );
     }
     tag = toString(tag, "locale");
     if (tag.length === 0) {
         throw new IntrinsicRangeError(
-            "First argument to Intl.Locale constructor can't be empty or missing",
+            "First argument to Intl.Locale constructor can't be empty or missing"
         );
     }
     if (optionsValue !== undefined && optionsValue === null) {
@@ -1054,8 +1067,9 @@ const localeMethods = {
         for (let index = 0; index < values.length; index += 1) {
             let supported = false;
             try {
-                supported = new Collator(locale, { collation: values[index] })
-                    .resolvedOptions().collation === values[index];
+                supported =
+                    new Collator(locale, { collation: values[index] }).resolvedOptions()
+                        .collation === values[index];
             } catch (_) {
                 supported = false;
             }
@@ -1105,14 +1119,34 @@ const localeMethods = {
 
 const LOCALE_METHOD_ORDER = ["toString", "maximize", "minimize"];
 const LOCALE_GETTER_ORDER = [
-    "language", "script", "region", "baseName", "variants", "calendar",
-    "caseFirst", "collation", "firstDayOfWeek", "hourCycle", "numeric",
-    "numberingSystem", "calendars", "collations", "hourCycles",
-    "numberingSystems", "textInfo", "timeZones", "weekInfo",
+    "language",
+    "script",
+    "region",
+    "baseName",
+    "variants",
+    "calendar",
+    "caseFirst",
+    "collation",
+    "firstDayOfWeek",
+    "hourCycle",
+    "numeric",
+    "numberingSystem",
+    "calendars",
+    "collations",
+    "hourCycles",
+    "numberingSystems",
+    "textInfo",
+    "timeZones",
+    "weekInfo",
 ];
 const LOCALE_INFO_METHOD_ORDER = [
-    "getCalendars", "getCollations", "getHourCycles", "getNumberingSystems",
-    "getTimeZones", "getTextInfo", "getWeekInfo",
+    "getCalendars",
+    "getCollations",
+    "getHourCycles",
+    "getNumberingSystems",
+    "getTimeZones",
+    "getTextInfo",
+    "getWeekInfo",
 ];
 
 for (let index = 0; index < LOCALE_METHOD_ORDER.length; index += 1) {
@@ -1145,9 +1179,7 @@ for (let index = 0; index < LOCALE_INFO_METHOD_ORDER.length; index += 1) {
     });
 }
 
-const SUPPORTED_KEYS = [
-    "calendar", "collation", "currency", "numberingSystem", "timeZone", "unit",
-];
+const SUPPORTED_KEYS = ["calendar", "collation", "currency", "numberingSystem", "timeZone", "unit"];
 
 let filteredCurrencies = null;
 let filteredCollations = null;
@@ -1199,9 +1231,7 @@ function acceptedCurrencies() {
     return accepted;
 }
 
-const COLLATION_PROBE_LOCALES = [
-    "en", "ar", "de", "es", "hi", "ko", "ln", "si", "sv", "zh",
-];
+const COLLATION_PROBE_LOCALES = ["en", "ar", "de", "es", "hi", "ko", "ln", "si", "sv", "zh"];
 
 function acceptedCollations() {
     if (filteredCollations !== null) return filteredCollations;
@@ -1215,9 +1245,11 @@ function acceptedCollations() {
     for (let index = 0; index < values.length; index += 1) {
         const value = values[index];
         let supported = false;
-        for (let localeIndex = 0;
-             localeIndex < COLLATION_PROBE_LOCALES.length && !supported;
-             localeIndex += 1) {
+        for (
+            let localeIndex = 0;
+            localeIndex < COLLATION_PROBE_LOCALES.length && !supported;
+            localeIndex += 1
+        ) {
             try {
                 const collator = new Collator(COLLATION_PROBE_LOCALES[localeIndex], {
                     collation: value,

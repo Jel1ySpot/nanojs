@@ -11,9 +11,12 @@ if (!codec || typeof BufferClass !== "function") {
 }
 
 const native = njs.zlib;
-const defer = njs.process && typeof njs.process.nextTick === "function"
-    ? njs.process.nextTick
-    : function deferMicrotask(callback) { queueMicrotask(callback); };
+const defer =
+    njs.process && typeof njs.process.nextTick === "function"
+        ? njs.process.nextTick
+        : function deferMicrotask(callback) {
+              queueMicrotask(callback);
+          };
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -43,7 +46,7 @@ function invalidArgType(name, expected, actual) {
     return codeError(
         TypeError,
         "ERR_INVALID_ARG_TYPE",
-        'The "' + name + '" argument must be ' + expected + ". Received " + describe(actual),
+        'The "' + name + '" argument must be ' + expected + ". Received " + describe(actual)
     );
 }
 
@@ -51,8 +54,12 @@ function outOfRange(name, range, value) {
     return codeError(
         RangeError,
         "ERR_OUT_OF_RANGE",
-        'The value of "' + name + '" is out of range. It must be ' + range +
-            ". Received " + String(value),
+        'The value of "' +
+            name +
+            '" is out of range. It must be ' +
+            range +
+            ". Received " +
+            String(value)
     );
 }
 
@@ -60,8 +67,11 @@ function invalidValue(name, value, reason) {
     return codeError(
         TypeError,
         "ERR_INVALID_ARG_VALUE",
-        'The argument \'' + name + '\' is invalid. Received ' + describe(value) +
-            (reason ? " (" + reason + ")" : ""),
+        "The argument '" +
+            name +
+            "' is invalid. Received " +
+            describe(value) +
+            (reason ? " (" + reason + ")" : "")
     );
 }
 
@@ -354,7 +364,7 @@ function optionFlushFlag(options, name, fallback) {
         throw invalidValue(
             "options." + name,
             value,
-            "only Z_NO_FLUSH, Z_PARTIAL_FLUSH, Z_SYNC_FLUSH and Z_FULL_FLUSH are implemented",
+            "only Z_NO_FLUSH, Z_PARTIAL_FLUSH, Z_SYNC_FLUSH and Z_FULL_FLUSH are implemented"
         );
     }
     return value;
@@ -367,31 +377,54 @@ function optionFinishFlush(options) {
         throw outOfRange("options.finishFlush", "an integer", value);
     }
     if (value !== constants.Z_FINISH) {
-        throw invalidValue(
-            "options.finishFlush",
-            value,
-            "nanojs can only finish with Z_FINISH",
-        );
+        throw invalidValue("options.finishFlush", value, "nanojs can only finish with Z_FINISH");
     }
     return value;
 }
 
 function validateFlateOptions(options) {
     if (options.params !== undefined && options.params !== null) {
-        throw invalidValue("options.params", options.params, "Brotli params are not valid for zlib codecs");
+        throw invalidValue(
+            "options.params",
+            options.params,
+            "Brotli params are not valid for zlib codecs"
+        );
     }
-    if (options.windowBits !== undefined && options.windowBits !== null && options.windowBits !== 15) {
-        throw invalidValue("options.windowBits", options.windowBits, "only the default window size 15 is implemented");
+    if (
+        options.windowBits !== undefined &&
+        options.windowBits !== null &&
+        options.windowBits !== 15
+    ) {
+        throw invalidValue(
+            "options.windowBits",
+            options.windowBits,
+            "only the default window size 15 is implemented"
+        );
     }
     if (options.memLevel !== undefined && options.memLevel !== null && options.memLevel !== 8) {
-        throw invalidValue("options.memLevel", options.memLevel, "only the default memLevel 8 is implemented");
+        throw invalidValue(
+            "options.memLevel",
+            options.memLevel,
+            "only the default memLevel 8 is implemented"
+        );
     }
-    if (options.strategy !== undefined && options.strategy !== null &&
-        options.strategy !== constants.Z_DEFAULT_STRATEGY) {
-        throw invalidValue("options.strategy", options.strategy, "only Z_DEFAULT_STRATEGY is implemented");
+    if (
+        options.strategy !== undefined &&
+        options.strategy !== null &&
+        options.strategy !== constants.Z_DEFAULT_STRATEGY
+    ) {
+        throw invalidValue(
+            "options.strategy",
+            options.strategy,
+            "only Z_DEFAULT_STRATEGY is implemented"
+        );
     }
     if (options.dictionary !== undefined && options.dictionary !== null) {
-        throw invalidValue("options.dictionary", options.dictionary, "compression dictionaries are not implemented");
+        throw invalidValue(
+            "options.dictionary",
+            options.dictionary,
+            "compression dictionaries are not implemented"
+        );
     }
     if (options.info !== undefined && options.info !== null && options.info !== false) {
         throw invalidValue("options.info", options.info, "engine info objects are not implemented");
@@ -400,7 +433,11 @@ function validateFlateOptions(options) {
 
 function validateBrotliOptions(options) {
     if (options.windowBits !== undefined && options.windowBits !== null) {
-        throw invalidValue("options.windowBits", options.windowBits, "use params[BROTLI_PARAM_LGWIN]");
+        throw invalidValue(
+            "options.windowBits",
+            options.windowBits,
+            "use params[BROTLI_PARAM_LGWIN]"
+        );
     }
     if (options.memLevel !== undefined && options.memLevel !== null) {
         throw invalidValue("options.memLevel", options.memLevel, "memLevel is not a Brotli option");
@@ -409,7 +446,11 @@ function validateBrotliOptions(options) {
         throw invalidValue("options.strategy", options.strategy, "strategy is not a Brotli option");
     }
     if (options.dictionary !== undefined && options.dictionary !== null) {
-        throw invalidValue("options.dictionary", options.dictionary, "compression dictionaries are not implemented");
+        throw invalidValue(
+            "options.dictionary",
+            options.dictionary,
+            "compression dictionaries are not implemented"
+        );
     }
     if (options.info !== undefined && options.info !== null && options.info !== false) {
         throw invalidValue("options.info", options.info, "engine info objects are not implemented");
@@ -421,13 +462,16 @@ function validateBrotliOptions(options) {
     }
     for (const key of Object.keys(params)) {
         const numeric = Number(key);
-        if (numeric === constants.BROTLI_PARAM_QUALITY || numeric === constants.BROTLI_PARAM_LGWIN) {
+        if (
+            numeric === constants.BROTLI_PARAM_QUALITY ||
+            numeric === constants.BROTLI_PARAM_LGWIN
+        ) {
             continue;
         }
         throw codeError(
             TypeError,
             "ERR_BROTLI_INVALID_PARAM",
-            "Unsupported Brotli parameter: " + key,
+            "Unsupported Brotli parameter: " + key
         );
     }
 }
@@ -458,10 +502,7 @@ function resolveOptions(codecName, operation, options) {
 }
 
 const ZSTD_COMPRESS_PARAMS = new Set([
-    100, 101, 102, 103, 104, 105, 106, 107,
-    160, 161, 162, 163, 164,
-    200, 201, 202,
-    400, 401, 402,
+    100, 101, 102, 103, 104, 105, 106, 107, 160, 161, 162, 163, 164, 200, 201, 202, 400, 401, 402,
 ]);
 const ZSTD_DECOMPRESS_PARAMS = new Set([100]);
 
@@ -479,7 +520,7 @@ function zstdParams(options, decompress) {
             throw codeError(
                 RangeError,
                 "ERR_ZSTD_INVALID_PARAM",
-                key + " is not a valid zstd parameter",
+                key + " is not a valid zstd parameter"
             );
         }
         const value = params[key];
@@ -566,7 +607,7 @@ function bytesFrom(value, options) {
     throw invalidArgType(
         "buffer",
         "of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-        value,
+        value
     );
 }
 
@@ -590,7 +631,7 @@ function streamBytes(chunk, encoding) {
     throw invalidArgType(
         "chunk",
         "of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-        chunk,
+        chunk
     );
 }
 
@@ -604,9 +645,7 @@ function runSync(operation, codecName, data, options) {
     try {
         let result;
         if (operation === "compress") {
-            const pledged = resolved.pledgedSrcSize >= 0
-                ? resolved.pledgedSrcSize
-                : bytes.length;
+            const pledged = resolved.pledgedSrcSize >= 0 ? resolved.pledgedSrcSize : bytes.length;
             result = native.compressSync(
                 codecName,
                 bytes,
@@ -614,15 +653,10 @@ function runSync(operation, codecName, data, options) {
                 resolved.lgwin,
                 resolved.maxOutput,
                 resolved.params,
-                pledged,
+                pledged
             );
         } else {
-            result = native.decompressSync(
-                codecName,
-                bytes,
-                resolved.maxOutput,
-                resolved.params,
-            );
+            result = native.decompressSync(codecName, bytes, resolved.maxOutput, resolved.params);
         }
         return toBuffer(result);
     } catch (error) {
@@ -689,17 +723,28 @@ function runAsync(operation, codecName, data, options, callback) {
     if (typeof native[asyncName] === "function") {
         try {
             if (operation === "compress") {
-                const pledged = resolved.pledgedSrcSize >= 0
-                    ? resolved.pledgedSrcSize
-                    : bytes.length;
-                native.compressAsync(codecName, bytes, resolved.level, resolved.lgwin,
-                    resolved.maxOutput, resolved.params, pledged,
+                const pledged =
+                    resolved.pledgedSrcSize >= 0 ? resolved.pledgedSrcSize : bytes.length;
+                native.compressAsync(
+                    codecName,
+                    bytes,
+                    resolved.level,
+                    resolved.lgwin,
+                    resolved.maxOutput,
+                    resolved.params,
+                    pledged,
                     (result) => finish(null, result),
-                    (error) => finish(error));
+                    (error) => finish(error)
+                );
             } else {
-                native.decompressAsync(codecName, bytes, resolved.maxOutput, resolved.params,
+                native.decompressAsync(
+                    codecName,
+                    bytes,
+                    resolved.maxOutput,
+                    resolved.params,
                     (result) => finish(null, result),
-                    (error) => finish(error));
+                    (error) => finish(error)
+                );
             }
         } catch (error) {
             defer(() => finish(error));
@@ -713,14 +758,24 @@ function runAsync(operation, codecName, data, options, callback) {
         try {
             let result;
             if (operation === "compress") {
-                const pledged = resolved.pledgedSrcSize >= 0
-                    ? resolved.pledgedSrcSize
-                    : bytes.length;
-                result = native.compressSync(codecName, bytes, resolved.level, resolved.lgwin,
-                    resolved.maxOutput, resolved.params, pledged);
+                const pledged =
+                    resolved.pledgedSrcSize >= 0 ? resolved.pledgedSrcSize : bytes.length;
+                result = native.compressSync(
+                    codecName,
+                    bytes,
+                    resolved.level,
+                    resolved.lgwin,
+                    resolved.maxOutput,
+                    resolved.params,
+                    pledged
+                );
             } else {
-                result = native.decompressSync(codecName, bytes, resolved.maxOutput,
-                    resolved.params);
+                result = native.decompressSync(
+                    codecName,
+                    bytes,
+                    resolved.maxOutput,
+                    resolved.params
+                );
             }
             finish(null, result);
         } catch (error) {
@@ -792,16 +847,18 @@ function makeStreamClass(codecName, operation, className) {
             this._pledgedSrcSize = resolved.pledgedSrcSize;
             this._transformFlush = resolved.flush;
             this._finishFlush = resolved.finishFlush;
-            this._native = auto ? null : native.streamCreate(
-                nativeCodec,
-                operation,
-                resolved.level,
-                resolved.lgwin,
-                resolved.chunkSize,
-                resolved.maxOutput,
-                resolved.params,
-                resolved.pledgedSrcSize,
-            );
+            this._native = auto
+                ? null
+                : native.streamCreate(
+                      nativeCodec,
+                      operation,
+                      resolved.level,
+                      resolved.lgwin,
+                      resolved.chunkSize,
+                      resolved.maxOutput,
+                      resolved.params,
+                      resolved.pledgedSrcSize
+                  );
             this._autoBuffer = [];
             this._pendingChunks = [];
             this._draining = false;
@@ -832,7 +889,7 @@ function makeStreamClass(codecName, operation, className) {
                 this._chunkSize,
                 this._maxOutput,
                 this._params,
-                this._pledgedSrcSize,
+                this._pledgedSrcSize
             );
         }
 
@@ -1017,20 +1074,42 @@ function makeStreamClass(codecName, operation, className) {
             if (typeof callback !== "function") {
                 throw invalidArgType("callback", "of type function", callback);
             }
-            if (typeof kind !== "number" || !Number.isInteger(kind) ||
-                kind < constants.Z_NO_FLUSH || kind > maximumKind) {
-                throw invalidValue("kind", kind,
-                    "supported flags are " + constants.Z_NO_FLUSH + " through " + maximumKind);
+            if (
+                typeof kind !== "number" ||
+                !Number.isInteger(kind) ||
+                kind < constants.Z_NO_FLUSH ||
+                kind > maximumKind
+            ) {
+                throw invalidValue(
+                    "kind",
+                    kind,
+                    "supported flags are " + constants.Z_NO_FLUSH + " through " + maximumKind
+                );
             }
             if (this.destroyed) {
-                defer(() => callback(streamModule.destroyedError
-                    ? streamModule.destroyedError()
-                    : new Error("Cannot call flush after a stream was destroyed")));
+                defer(() =>
+                    callback(
+                        streamModule.destroyedError
+                            ? streamModule.destroyedError()
+                            : new Error("Cannot call flush after a stream was destroyed")
+                    )
+                );
                 return undefined;
             }
-            if (this._flushRequest !== null || this._activeFlush !== null || this._finishCallback !== null) {
-                defer(() => callback(codeError(Error, "ERR_STREAM_FLUSH",
-                    "A flush is already pending on this stream")));
+            if (
+                this._flushRequest !== null ||
+                this._activeFlush !== null ||
+                this._finishCallback !== null
+            ) {
+                defer(() =>
+                    callback(
+                        codeError(
+                            Error,
+                            "ERR_STREAM_FLUSH",
+                            "A flush is already pending on this stream"
+                        )
+                    )
+                );
                 return undefined;
             }
             if (auto && !this._native) {

@@ -7,8 +7,14 @@ async function inspect(name) {
     const id = name.startsWith("node:") ? name : "node:" + name;
     const value = require(name);
     const ns = await import(id);
-    if (!isBuiltin(name) || !isBuiltin(id) || ns !== await import(name) ||
-        ns.default !== value || require(id) !== value || process.getBuiltinModule(id) !== value) {
+    if (
+        !isBuiltin(name) ||
+        !isBuiltin(id) ||
+        ns !== (await import(name)) ||
+        ns.default !== value ||
+        require(id) !== value ||
+        process.getBuiltinModule(id) !== value
+    ) {
         throw new Error("Module identity mismatch for " + name);
     }
     const types = Object.create(null);
@@ -19,11 +25,15 @@ async function inspect(name) {
         types[key] = typeof ns[key];
     }
     return {
-        types, keys: Object.keys(value),
+        types,
+        keys: Object.keys(value),
         shape: [
-            Object.prototype.toString.call(value), Object.getPrototypeOf(value)?.constructor?.name,
-            typeof value === "function" ? value.name : null, Object.prototype.toString.call(ns),
-            Object.getPrototypeOf(ns) === null, Object.isExtensible(ns),
+            Object.prototype.toString.call(value),
+            Object.getPrototypeOf(value)?.constructor?.name,
+            typeof value === "function" ? value.name : null,
+            Object.prototype.toString.call(ns),
+            Object.getPrototypeOf(ns) === null,
+            Object.isExtensible(ns),
         ],
     };
 }
@@ -47,7 +57,11 @@ if (process.versions.nanojs) {
         for (const key of expected.keys) assert(actual.keys.includes(key), name + "." + key);
         for (const [key, type] of Object.entries(expected.types)) {
             // nanojs implements these on Linux, where Node exposes undefined.
-            if (name === "fs" && (key === "lchmod" || key === "lchmodSync") && type === "undefined") {
+            if (
+                name === "fs" &&
+                (key === "lchmod" || key === "lchmodSync") &&
+                type === "undefined"
+            ) {
                 assert.equal(actual.types[key], "function", name + "." + key);
             } else {
                 assert.equal(actual.types[key], type, name + "." + key);
@@ -55,6 +69,13 @@ if (process.versions.nanojs) {
             count++;
         }
     }
-    console.log("Node " + process.version + " matched " + records.length + " built-ins, " +
-        count + " exports checked (see README for allowed differences).");
+    console.log(
+        "Node " +
+            process.version +
+            " matched " +
+            records.length +
+            " built-ins, " +
+            count +
+            " exports checked (see README for allowed differences)."
+    );
 }

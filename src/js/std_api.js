@@ -7,11 +7,7 @@ if (!codec) {
     throw new Error("nanojs:std-api bootstrap requires the private codec");
 }
 const nativeFs = globalThis.__njs_fs;
-const {
-    asUint8Array,
-    bytesFrom,
-    encodeString,
-} = codec;
+const { asUint8Array, bytesFrom, encodeString } = codec;
 
 const argv = Array.isArray(globalThis.__njs_argv) ? globalThis.__njs_argv.slice() : [];
 
@@ -28,7 +24,11 @@ let hasExitCode = false;
 function exitCodeTypeError(value) {
     const error = new TypeError(
         'The "code" argument must be of type number. ' +
-        "Received type " + typeof value + " (" + String(value) + ")",
+            "Received type " +
+            typeof value +
+            " (" +
+            String(value) +
+            ")"
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -36,7 +36,7 @@ function exitCodeTypeError(value) {
 
 function exitCodeRangeError(value, message) {
     const error = new RangeError(
-        'The value of "code" is out of range. ' + message + " Received " + String(value),
+        'The value of "code" is out of range. ' + message + " Received " + String(value)
     );
     error.code = "ERR_OUT_OF_RANGE";
     return error;
@@ -64,10 +64,7 @@ function setExitCode(value) {
         throw exitCodeRangeError(code, "It must be an integer.");
     }
     if (!Number.isSafeInteger(code)) {
-        throw exitCodeRangeError(
-            code,
-            "It must be >= -9007199254740991 && <= 9007199254740991.",
-        );
+        throw exitCodeRangeError(code, "It must be >= -9007199254740991 && <= 9007199254740991.");
     }
     exitCode = code | 0;
     hasExitCode = true;
@@ -179,8 +176,7 @@ function promiseFromNative(name, ...args) {
 
 if (nativeFs && typeof nativeFs._readFile === "function") {
     njs.fs.readFile = (path) => promiseFromNative("_readFile", String(path));
-    njs.fs.readTextFile = (path) =>
-        promiseFromNative("_readTextFile", String(path));
+    njs.fs.readTextFile = (path) => promiseFromNative("_readTextFile", String(path));
     njs.fs.writeFile = (path, data) =>
         promiseFromNative("_writeFile", String(path), bytesFrom(data));
     njs.fs.appendFile = (path, data) =>
@@ -190,8 +186,7 @@ if (nativeFs && typeof nativeFs._readFile === "function") {
         promiseFromNative("_mkdir", String(path), Boolean(recursive));
     njs.fs.remove = (path, recursive = false, force = false) =>
         promiseFromNative("_remove", String(path), Boolean(recursive), Boolean(force));
-    njs.fs.rename = (from, to) =>
-        promiseFromNative("_rename", String(from), String(to));
+    njs.fs.rename = (from, to) => promiseFromNative("_rename", String(from), String(to));
     njs.fs.copyFile = (from, to, mode = 0) =>
         promiseFromNative("_copyFile", String(from), String(to), mode);
     njs.fs.stat = (path, follow = true) =>

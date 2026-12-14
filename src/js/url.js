@@ -12,9 +12,10 @@ if (
 }
 
 function parseUrl(input, base) {
-    const parsed = arguments.length > 1
-        ? __njs_url_parse(String(input), base)
-        : __njs_url_parse(String(input));
+    const parsed =
+        arguments.length > 1
+            ? __njs_url_parse(String(input), base)
+            : __njs_url_parse(String(input));
     if (!parsed || parsed.ok !== true) {
         const error = new TypeError("Invalid URL");
         error.code = "ERR_INVALID_URL";
@@ -108,7 +109,7 @@ class URLSearchParams {
         name = String(name);
         const hasValue = arguments.length > 1;
         return this._pairs.some(
-            (pair) => pair[0] === name && (!hasValue || pair[1] === String(value)),
+            (pair) => pair[0] === name && (!hasValue || pair[1] === String(value))
         );
     }
 
@@ -170,9 +171,7 @@ class URLSearchParams {
 class URL {
     constructor(input, base) {
         if (arguments.length === 0) throw new TypeError("URL input is required");
-        const parsed = base === undefined
-            ? parseUrl(input)
-            : parseUrl(input, String(base));
+        const parsed = base === undefined ? parseUrl(input) : parseUrl(input, String(base));
         this._data = parsed;
         this._params = null;
         this._set(parsed);
@@ -193,11 +192,7 @@ class URL {
     }
 
     _syncSearchFromParams() {
-        const href = __njs_url_update(
-            this._data.href,
-            "search",
-            this._params.toString(),
-        );
+        const href = __njs_url_update(this._data.href, "search", this._params.toString());
         this._set(parseUrl(href));
     }
 

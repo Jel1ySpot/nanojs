@@ -35,8 +35,7 @@ std::string names(std::string_view op, const Args& args);
 
 namespace {
 
-std::string dispatch(std::string_view group, std::string_view op,
-                     const Args& args) {
+std::string dispatch(std::string_view group, std::string_view op, const Args& args) {
     if (group == "locale") {
         return locale(op, args);
     }
@@ -60,19 +59,18 @@ std::string dispatch(std::string_view group, std::string_view op,
         return names(op, args);
     }
 #endif
-    return error("Error", "Intl backend group '" + std::string(group) +
-                              "' is not available in this build");
+    return error("Error",
+                 "Intl backend group '" + std::string(group) + "' is not available in this build");
 }
 
 } // namespace
 
 } // namespace njs_intl
 
-extern "C" const char* njs_intl_call(const char* group, std::size_t group_len,
-                                     const char* op, std::size_t op_len,
-                                     const char* const* args,
-                                     const std::size_t* arg_lens,
-                                     std::size_t argc, std::size_t* out_len) {
+extern "C" const char* njs_intl_call(const char* group, std::size_t group_len, const char* op,
+                                     std::size_t op_len, const char* const* args,
+                                     const std::size_t* arg_lens, std::size_t argc,
+                                     std::size_t* out_len) {
     std::string result;
     try {
         njs_intl::Args values;
@@ -95,8 +93,7 @@ extern "C" const char* njs_intl_call(const char* group, std::size_t group_len,
     } catch (const std::bad_alloc&) {
         result = njs_intl::error("Error", "Intl backend ran out of memory");
     } catch (const std::exception& error) {
-        result = njs_intl::error("Error",
-                                 std::string("Intl backend failure: ") + error.what());
+        result = njs_intl::error("Error", std::string("Intl backend failure: ") + error.what());
     } catch (...) {
         result = njs_intl::error("Error", "Intl backend failure");
     }
@@ -121,6 +118,4 @@ extern "C" const char* njs_intl_call(const char* group, std::size_t group_len,
     return output;
 }
 
-extern "C" void njs_intl_free(const char* pointer) {
-    std::free(const_cast<char*>(pointer));
-}
+extern "C" void njs_intl_free(const char* pointer) { std::free(const_cast<char*>(pointer)); }

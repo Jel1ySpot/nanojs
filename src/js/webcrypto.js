@@ -51,7 +51,7 @@ function copyBytes(value, name) {
     const view = toView(value);
     if (view === null) {
         throw typeError(
-            'The "' + name + '" argument must be an instance of ArrayBuffer or ArrayBufferView',
+            'The "' + name + '" argument must be an instance of ArrayBuffer or ArrayBufferView'
         );
     }
     return new Uint8Array(view);
@@ -98,10 +98,10 @@ const DIGESTS = {
 
 const CURVES = {
     "P-256": { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
-    "PRIME256V1": { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
-    "SECP256R1": { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
+    PRIME256V1: { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
+    SECP256R1: { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
     "P-384": { label: "P-384", native: "p384", nativeName: "secp384r1", coordinate: 48 },
-    "SECP384R1": { label: "P-384", native: "p384", nativeName: "secp384r1", coordinate: 48 },
+    SECP384R1: { label: "P-384", native: "p384", nativeName: "secp384r1", coordinate: 48 },
 };
 
 function algorithmName(algorithm) {
@@ -155,7 +155,12 @@ function normalizeHmac(algorithm, forGeneration) {
         throw webError("NotSupportedError", "Unrecognized algorithm name");
     }
     const hash = normalizeHash(algorithm.hash);
-    const result = { name: "HMAC", hash: { name: hash.label }, hashKey: hash.key, blockBits: hash.blockBits };
+    const result = {
+        name: "HMAC",
+        hash: { name: hash.label },
+        hashKey: hash.key,
+        blockBits: hash.blockBits,
+    };
     if (forGeneration && algorithm.length !== undefined) {
         const length = algorithm.length;
         if (typeof length !== "number" || !Number.isInteger(length)) {
@@ -177,7 +182,7 @@ function normalizeAesGcm(algorithm, forGeneration) {
     const length = algorithm.length;
     if (length === undefined) {
         throw typeError(
-            "Failed to normalize algorithm: passed algorithm cannot be converted to 'AesKeyGenParams' because 'length' is required in 'AesKeyGenParams'.",
+            "Failed to normalize algorithm: passed algorithm cannot be converted to 'AesKeyGenParams' because 'length' is required in 'AesKeyGenParams'."
         );
     }
     if (typeof length !== "number" || !Number.isInteger(length)) {
@@ -268,19 +273,27 @@ class CryptoKey {
 Object.defineProperties(CryptoKey.prototype, {
     type: {
         configurable: true,
-        get() { return keyState(this).type; },
+        get() {
+            return keyState(this).type;
+        },
     },
     extractable: {
         configurable: true,
-        get() { return keyState(this).extractable; },
+        get() {
+            return keyState(this).extractable;
+        },
     },
     algorithm: {
         configurable: true,
-        get() { return keyState(this).algorithm; },
+        get() {
+            return keyState(this).algorithm;
+        },
     },
     usages: {
         configurable: true,
-        get() { return keyState(this).usages; },
+        get() {
+            return keyState(this).usages;
+        },
     },
     [Symbol.toStringTag]: {
         configurable: true,
@@ -368,7 +381,10 @@ class SubtleCrypto {
                     privateKey: makeCryptoKey({
                         type: "private",
                         extractable: extractableFlag,
-                        algorithm: freezeAlgorithm({ name: "ECDSA", namedCurve: params.curve.label }),
+                        algorithm: freezeAlgorithm({
+                            name: "ECDSA",
+                            namedCurve: params.curve.label,
+                        }),
                         usages: privateUsages,
                         raw: null,
                         handle,
@@ -376,7 +392,10 @@ class SubtleCrypto {
                     publicKey: makeCryptoKey({
                         type: "public",
                         extractable: extractableFlag,
-                        algorithm: freezeAlgorithm({ name: "ECDSA", namedCurve: params.curve.label }),
+                        algorithm: freezeAlgorithm({
+                            name: "ECDSA",
+                            namedCurve: params.curve.label,
+                        }),
                         usages: publicUsages,
                         raw: null,
                         handle: bridge.publicFromPrivate(handle),
@@ -468,7 +487,10 @@ class SubtleCrypto {
                 }
                 const bits = raw.byteLength * 8;
                 if (bits === 192) {
-                    throw webError("NotSupportedError", "AES-192-GCM is not supported by this build");
+                    throw webError(
+                        "NotSupportedError",
+                        "AES-192-GCM is not supported by this build"
+                    );
                 }
                 if (bits !== 128 && bits !== 256) {
                     throw webError("DataError", "Invalid AES key length");
@@ -484,11 +506,12 @@ class SubtleCrypto {
             }
             case "ECDSA": {
                 const params = normalizeEcdsa(algorithm);
-                const type = formatName === "pkcs8"
-                    ? "private"
-                    : formatName === "jwk" && keyData && keyData.d !== undefined
+                const type =
+                    formatName === "pkcs8"
                         ? "private"
-                        : "public";
+                        : formatName === "jwk" && keyData && keyData.d !== undefined
+                          ? "private"
+                          : "public";
                 const nusages = validateAsymmetricUsages(usages, type, "ECDSA");
                 let handle;
                 let raw = null;
@@ -500,7 +523,10 @@ class SubtleCrypto {
                     handle = importHandle(() => bridge.privateFromPkcs8(bytes), "ECDSA");
                 } else if (formatName === "raw") {
                     const bytes = copyBytes(keyData, "keyData");
-                    handle = importHandle(() => bridge.publicFromRaw(params.curve.native, bytes), "ECDSA");
+                    handle = importHandle(
+                        () => bridge.publicFromRaw(params.curve.native, bytes),
+                        "ECDSA"
+                    );
                 } else if (formatName === "jwk") {
                     const imported = importEcJwk(keyData, params.curve);
                     if (imported.type !== type) {
@@ -512,7 +538,10 @@ class SubtleCrypto {
                 }
                 const curve = keyCurve(handle);
                 if (curve !== params.curve.nativeName) {
-                    throw webError("DataError", "The imported key curve does not match the algorithm");
+                    throw webError(
+                        "DataError",
+                        "The imported key curve does not match the algorithm"
+                    );
                 }
                 return makeCryptoKey({
                     type,
@@ -525,11 +554,12 @@ class SubtleCrypto {
             }
             case "ED25519": {
                 normalizeEd25519(algorithm);
-                const type = formatName === "pkcs8"
-                    ? "private"
-                    : formatName === "jwk" && keyData && keyData.d !== undefined
+                const type =
+                    formatName === "pkcs8"
                         ? "private"
-                        : "public";
+                        : formatName === "jwk" && keyData && keyData.d !== undefined
+                          ? "private"
+                          : "public";
                 const nusages = validateAsymmetricUsages(usages, type, "Ed25519");
                 let handle;
                 let raw = null;
@@ -594,7 +624,7 @@ class SubtleCrypto {
                 }
                 throw webError(
                     "NotSupportedError",
-                    "Unable to export " + name + " private key using " + formatName + " format",
+                    "Unable to export " + name + " private key using " + formatName + " format"
                 );
             }
             if (formatName === "spki") {
@@ -619,7 +649,9 @@ class SubtleCrypto {
         const bytes = copyBytes(data, "data");
         if (state.algorithm.name === "HMAC") {
             normalizeHmacOperation(algorithm);
-            return toArrayBuffer(bridge.hmacSign(digestKeyOf(state.algorithm.hash.name), state.raw, bytes));
+            return toArrayBuffer(
+                bridge.hmacSign(digestKeyOf(state.algorithm.hash.name), state.raw, bytes)
+            );
         }
         if (state.algorithm.name === "ECDSA") {
             const digest = normalizeEcdsaUsageAlgorithm(algorithm);
@@ -648,7 +680,12 @@ class SubtleCrypto {
         const bytes = copyBytes(data, "data");
         if (state.algorithm.name === "HMAC") {
             normalizeHmacOperation(algorithm);
-            return bridge.hmacVerify(digestKeyOf(state.algorithm.hash.name), state.raw, bytes, signatureBytes);
+            return bridge.hmacVerify(
+                digestKeyOf(state.algorithm.hash.name),
+                state.raw,
+                bytes,
+                signatureBytes
+            );
         }
         if (state.algorithm.name === "ECDSA") {
             const digest = normalizeEcdsaUsageAlgorithm(algorithm);
@@ -689,7 +726,7 @@ class SubtleCrypto {
             state.raw,
             params.iv,
             params.aad,
-            plaintext,
+            plaintext
         );
         const ciphertext = new Uint8Array(result.ciphertext);
         const tag = new Uint8Array(result.tag);
@@ -710,7 +747,10 @@ class SubtleCrypto {
         const params = normalizeAesGcmParameters(algorithm);
         const input = copyBytes(data, "data");
         if (input.byteLength < 16) {
-            throw webError("OperationError", "The AES-GCM input is shorter than the authentication tag");
+            throw webError(
+                "OperationError",
+                "The AES-GCM input is shorter than the authentication tag"
+            );
         }
         const ciphertext = input.subarray(0, input.byteLength - 16);
         const tag = input.subarray(input.byteLength - 16);
@@ -722,11 +762,14 @@ class SubtleCrypto {
                     params.iv,
                     params.aad,
                     ciphertext,
-                    tag,
-                ),
+                    tag
+                )
             );
         } catch (error) {
-            throw webError("OperationError", "The operation failed for an operation-specific reason");
+            throw webError(
+                "OperationError",
+                "The operation failed for an operation-specific reason"
+            );
         }
     }
 
@@ -762,19 +805,20 @@ function normalizeAesGcmParameters(algorithm) {
     if (iv.byteLength !== 12) {
         throw webError(
             "NotSupportedError",
-            "This build implements AES-GCM with 12-byte initialization vectors only",
+            "This build implements AES-GCM with 12-byte initialization vectors only"
         );
     }
     const tagLength = algorithm.tagLength === undefined ? 128 : algorithm.tagLength;
     if (tagLength !== 128) {
         throw webError(
             "NotSupportedError",
-            "This build implements AES-GCM with 128-bit authentication tags only",
+            "This build implements AES-GCM with 128-bit authentication tags only"
         );
     }
-    const aad = algorithm.additionalData === undefined
-        ? new Uint8Array(0)
-        : copyBytes(algorithm.additionalData, "additionalData");
+    const aad =
+        algorithm.additionalData === undefined
+            ? new Uint8Array(0)
+            : copyBytes(algorithm.additionalData, "additionalData");
     return { iv, aad };
 }
 
@@ -882,11 +926,16 @@ function secretJwk(state) {
 
 function hmacJwkAlgorithm(label) {
     switch (label) {
-        case "SHA-1": return "HS1";
-        case "SHA-256": return "HS256";
-        case "SHA-384": return "HS384";
-        case "SHA-512": return "HS512";
-        default: return "HS256";
+        case "SHA-1":
+            return "HS1";
+        case "SHA-256":
+            return "HS256";
+        case "SHA-384":
+            return "HS384";
+        case "SHA-512":
+            return "HS512";
+        default:
+            return "HS256";
     }
 }
 
@@ -948,7 +997,10 @@ class Crypto {
             }
         }
         if (!valid || array instanceof DataView) {
-            throw webError("TypeMismatchError", "The data argument must be an integer-type TypedArray");
+            throw webError(
+                "TypeMismatchError",
+                "The data argument must be an integer-type TypedArray"
+            );
         }
         if (array.byteLength > 65536) {
             throw webError("QuotaExceededError", "The requested length exceeds 65,536 bytes");
@@ -1028,7 +1080,7 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
             if (raw.byteLength !== 16 && raw.byteLength !== 32) {
                 throw webError(
                     "NotSupportedError",
-                    "This build implements AES-GCM with 128-bit and 256-bit keys only",
+                    "This build implements AES-GCM with 128-bit and 256-bit keys only"
                 );
             }
             const allowed = validateUsages(checkedUsages, ["encrypt", "decrypt"], "AES-GCM");
@@ -1075,10 +1127,7 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
     if (kind === "ec") {
         const params = normalizeEcdsa(algorithm);
         if (params.curve.nativeName !== details.namedCurve) {
-            throw webError(
-                "InvalidAccessError",
-                "The algorithm namedCurve does not match the key",
-            );
+            throw webError("InvalidAccessError", "The algorithm namedCurve does not match the key");
         }
         const algorithmObject = freezeAlgorithm({
             name: "ECDSA",
@@ -1105,7 +1154,7 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
     }
     throw webError(
         "NotSupportedError",
-        "This build cannot convert " + String(kind) + " keys to CryptoKey",
+        "This build cannot convert " + String(kind) + " keys to CryptoKey"
     );
 }
 

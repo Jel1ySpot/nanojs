@@ -18,17 +18,53 @@ const numberFormatSlots = new WeakMap();
 const pluralRulesSlots = new WeakMap();
 
 const WELL_FORMED_NUMBERING_SYSTEM = /^[0-9A-Za-z]{3,8}(?:-[0-9A-Za-z]{3,8})*$/;
-const ROUNDING_INCREMENTS = [
-    1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000,
-];
+const ROUNDING_INCREMENTS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
 const SANCTIONED_SIMPLE_UNITS = [
-    "acre", "bit", "byte", "celsius", "centimeter", "day", "degree",
-    "fahrenheit", "fluid-ounce", "foot", "gallon", "gigabit", "gigabyte",
-    "gram", "hectare", "hour", "inch", "kilobit", "kilobyte", "kilogram",
-    "kilometer", "liter", "megabit", "megabyte", "meter", "microsecond",
-    "mile", "mile-scandinavian", "millimeter", "milliliter", "millisecond",
-    "minute", "month", "nanosecond", "ounce", "percent", "petabyte", "pound",
-    "second", "stone", "terabit", "terabyte", "week", "yard", "year",
+    "acre",
+    "bit",
+    "byte",
+    "celsius",
+    "centimeter",
+    "day",
+    "degree",
+    "fahrenheit",
+    "fluid-ounce",
+    "foot",
+    "gallon",
+    "gigabit",
+    "gigabyte",
+    "gram",
+    "hectare",
+    "hour",
+    "inch",
+    "kilobit",
+    "kilobyte",
+    "kilogram",
+    "kilometer",
+    "liter",
+    "megabit",
+    "megabyte",
+    "meter",
+    "microsecond",
+    "mile",
+    "mile-scandinavian",
+    "millimeter",
+    "milliliter",
+    "millisecond",
+    "minute",
+    "month",
+    "nanosecond",
+    "ounce",
+    "percent",
+    "petabyte",
+    "pound",
+    "second",
+    "stone",
+    "terabit",
+    "terabyte",
+    "week",
+    "yard",
+    "year",
 ];
 const SIMPLE_UNIT_SET = new Set(SANCTIONED_SIMPLE_UNITS);
 
@@ -77,9 +113,7 @@ function isObject(value) {
 function requireSlot(map, receiver, name) {
     const slot = map.get(receiver);
     if (slot === undefined) {
-        throw new TypeError(
-            "Method Intl." + name + " called on incompatible receiver",
-        );
+        throw new TypeError("Method Intl." + name + " called on incompatible receiver");
     }
     return slot;
 }
@@ -95,9 +129,12 @@ function getOption(options, property, type, values, fallback, service) {
     value = toStringValue(value);
     if (values !== undefined && !optionContains(values, value)) {
         throw new RangeError(
-            "Value " + value + " out of range for " +
+            "Value " +
+                value +
+                " out of range for " +
                 (service === undefined ? "Intl.NumberFormat" : service) +
-                " options property " + property,
+                " options property " +
+                property
         );
     }
     return value;
@@ -118,8 +155,7 @@ function getNumberOption(options, property, minimum, maximum, fallback) {
 
 // GetStringOrBooleanOption.  The legacy "true"/"false" strings fall back
 // instead of throwing; other strings use ToBoolean for falsy detection.
-function stringOrBooleanOption(options, property, values, trueValue, falseValue,
-                               fallback) {
+function stringOrBooleanOption(options, property, values, trueValue, falseValue, fallback) {
     const value = options[property];
     if (value === undefined) {
         return fallback;
@@ -142,8 +178,7 @@ function stringOrBooleanOption(options, property, values, trueValue, falseValue,
         return falseValue;
     }
     throw new RangeError(
-        "Value " + valueString +
-            " out of range for Intl.NumberFormat options property " + property,
+        "Value " + valueString + " out of range for Intl.NumberFormat options property " + property
     );
 }
 
@@ -209,9 +244,7 @@ function unicodeKeyword(tag, key) {
         }
         let type;
         while (index < subtags.length && subtags[index].length >= 3) {
-            type = type === undefined
-                ? subtags[index]
-                : type + "-" + subtags[index];
+            type = type === undefined ? subtags[index] : type + "-" + subtags[index];
             index += 1;
         }
         if (current.toLowerCase() === key) {
@@ -296,8 +329,14 @@ function toIntlMathematicalValue(value) {
     }
     if (text.length > 2 && text[0] === "0") {
         const prefix = text[1];
-        if (prefix === "b" || prefix === "B" || prefix === "o" || prefix === "O" ||
-            prefix === "x" || prefix === "X") {
+        if (
+            prefix === "b" ||
+            prefix === "B" ||
+            prefix === "o" ||
+            prefix === "O" ||
+            prefix === "x" ||
+            prefix === "X"
+        ) {
             const approximate = Number(text);
             if (approximate < Number.MAX_SAFE_INTEGER) {
                 return encodeNumber(approximate);
@@ -323,34 +362,55 @@ function toIntlMathematicalValue(value) {
 // SetNumberFormatDigitOptions and rounding helpers.
 // ---------------------------------------------------------------------------
 
-function setNumberFormatDigitOptions(options, mnfdDefault, mxfdDefault,
-                                     notationIsCompact, service) {
-    const minimumIntegerDigits = getNumberOption(
-        options, "minimumIntegerDigits", 1, 21, 1,
-    );
+function setNumberFormatDigitOptions(
+    options,
+    mnfdDefault,
+    mxfdDefault,
+    notationIsCompact,
+    service
+) {
+    const minimumIntegerDigits = getNumberOption(options, "minimumIntegerDigits", 1, 21, 1);
     const mnfd = options.minimumFractionDigits;
     const mxfd = options.maximumFractionDigits;
     const mnsd = options.minimumSignificantDigits;
     const mxsd = options.maximumSignificantDigits;
-    const roundingIncrement = getNumberOption(
-        options, "roundingIncrement", 1, 5000, 1,
-    );
+    const roundingIncrement = getNumberOption(options, "roundingIncrement", 1, 5000, 1);
     if (!optionContains(ROUNDING_INCREMENTS, roundingIncrement)) {
         throw new RangeError("roundingIncrement value is out of range.");
     }
     const roundingMode = getOption(
-        options, "roundingMode", "string",
-        ["ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor",
-         "halfExpand", "halfTrunc", "halfEven"],
-        "halfExpand", service,
+        options,
+        "roundingMode",
+        "string",
+        [
+            "ceil",
+            "floor",
+            "expand",
+            "trunc",
+            "halfCeil",
+            "halfFloor",
+            "halfExpand",
+            "halfTrunc",
+            "halfEven",
+        ],
+        "halfExpand",
+        service
     );
     const roundingPriority = getOption(
-        options, "roundingPriority", "string",
-        ["auto", "morePrecision", "lessPrecision"], "auto", service,
+        options,
+        "roundingPriority",
+        "string",
+        ["auto", "morePrecision", "lessPrecision"],
+        "auto",
+        service
     );
     const trailingZeroDisplay = getOption(
-        options, "trailingZeroDisplay", "string",
-        ["auto", "stripIfInteger"], "auto", service,
+        options,
+        "trailingZeroDisplay",
+        "string",
+        ["auto", "stripIfInteger"],
+        "auto",
+        service
     );
 
     const hasSd = mnsd !== undefined || mxsd !== undefined;
@@ -369,10 +429,18 @@ function setNumberFormatDigitOptions(options, mnfdDefault, mxfdDefault,
     if (needSd) {
         if (hasSd) {
             minimumSignificantDigits = defaultNumberOption(
-                mnsd, "minimumSignificantDigits", 1, 21, 1,
+                mnsd,
+                "minimumSignificantDigits",
+                1,
+                21,
+                1
             );
             maximumSignificantDigits = defaultNumberOption(
-                mxsd, "maximumSignificantDigits", minimumSignificantDigits, 21, 21,
+                mxsd,
+                "maximumSignificantDigits",
+                minimumSignificantDigits,
+                21,
+                21
             );
         } else {
             minimumSignificantDigits = 1;
@@ -384,12 +452,8 @@ function setNumberFormatDigitOptions(options, mnfdDefault, mxfdDefault,
     let maximumFractionDigits = 0;
     if (needFd) {
         if (hasFd) {
-            minimumFractionDigits = defaultNumberOption(
-                mnfd, "minimumFractionDigits", 0, 100, -1,
-            );
-            maximumFractionDigits = defaultNumberOption(
-                mxfd, "maximumFractionDigits", 0, 100, -1,
-            );
+            minimumFractionDigits = defaultNumberOption(mnfd, "minimumFractionDigits", 0, 100, -1);
+            maximumFractionDigits = defaultNumberOption(mxfd, "maximumFractionDigits", 0, 100, -1);
             if (mnfd === undefined) {
                 minimumFractionDigits = Math.min(mnfdDefault, maximumFractionDigits);
             } else if (mxfd === undefined) {
@@ -469,26 +533,30 @@ function initializeNumberFormat(locales, optionsValue) {
     const resolved = C.resolve(requestedLocales, options, "NumberFormat");
 
     let numberingSystemOption = getOption(
-        options, "numberingSystem", "string", undefined, undefined,
+        options,
+        "numberingSystem",
+        "string",
+        undefined,
+        undefined
     );
-    if (numberingSystemOption !== undefined &&
-        !WELL_FORMED_NUMBERING_SYSTEM.test(numberingSystemOption)) {
+    if (
+        numberingSystemOption !== undefined &&
+        !WELL_FORMED_NUMBERING_SYSTEM.test(numberingSystemOption)
+    ) {
         throw new RangeError("Invalid numberingSystem : " + numberingSystemOption);
     }
 
     const extensionNu = unicodeKeyword(resolved.locale, "nu");
-    const extensionNuValid = extensionNu !== undefined &&
-        C.call("number", "numberingSystemValid", [extensionNu]).valid;
-    const optionNuValid = numberingSystemOption !== undefined &&
+    const extensionNuValid =
+        extensionNu !== undefined && C.call("number", "numberingSystemValid", [extensionNu]).valid;
+    const optionNuValid =
+        numberingSystemOption !== undefined &&
         C.call("number", "numberingSystemValid", [numberingSystemOption]).valid;
     const extensionNuLower = extensionNuValid ? extensionNu.toLowerCase() : undefined;
-    const optionNuLower = optionNuValid
-        ? numberingSystemOption.toLowerCase()
-        : undefined;
+    const optionNuLower = optionNuValid ? numberingSystemOption.toLowerCase() : undefined;
     // 2026 ResolveLocale keeps a valid nu extension unless a supported
     // numberingSystem option selects a different value.
-    const keepNu = extensionNuValid &&
-        !(optionNuValid && optionNuLower !== extensionNuLower);
+    const keepNu = extensionNuValid && !(optionNuValid && optionNuLower !== extensionNuLower);
     const base = stripExtensions(resolved.locale);
     const locale = keepNu ? base + "-u-nu-" + extensionNuLower : base;
     const dataLocale = stripExtensions(resolved.dataLocale || resolved.locale);
@@ -499,13 +567,17 @@ function initializeNumberFormat(locales, optionsValue) {
     } else if (extensionNuValid) {
         numberingSystemRequest = extensionNu;
     }
-    const numberingSystem = C.call(
-        "number", "numberingSystem", [dataLocale, numberingSystemRequest],
-    ).nu;
+    const numberingSystem = C.call("number", "numberingSystem", [
+        dataLocale,
+        numberingSystemRequest,
+    ]).nu;
 
     const style = getOption(
-        options, "style", "string",
-        ["decimal", "percent", "currency", "unit"], "decimal",
+        options,
+        "style",
+        "string",
+        ["decimal", "percent", "currency", "unit"],
+        "decimal"
     );
 
     let currency = getOption(options, "currency", "string", undefined, undefined);
@@ -518,40 +590,48 @@ function initializeNumberFormat(locales, optionsValue) {
     }
 
     const currencyDisplay = getOption(
-        options, "currencyDisplay", "string",
-        ["code", "symbol", "name", "narrowSymbol"], "symbol",
+        options,
+        "currencyDisplay",
+        "string",
+        ["code", "symbol", "name", "narrowSymbol"],
+        "symbol"
     );
     const currencySign = getOption(
-        options, "currencySign", "string",
-        ["standard", "accounting"], "standard",
+        options,
+        "currencySign",
+        "string",
+        ["standard", "accounting"],
+        "standard"
     );
 
     const unit = getOption(options, "unit", "string", undefined, undefined);
     if (unit !== undefined) {
         if (!isWellFormedUnitIdentifier(unit)) {
-            throw new RangeError(
-                "Invalid unit argument for Intl.NumberFormat() '" + unit + "'",
-            );
+            throw new RangeError("Invalid unit argument for Intl.NumberFormat() '" + unit + "'");
         }
     } else if (style === "unit") {
         throw new TypeError("Invalid unit argument for Intl.NumberFormat() ''");
     }
 
     const unitDisplay = getOption(
-        options, "unitDisplay", "string",
-        ["short", "narrow", "long"], "short",
+        options,
+        "unitDisplay",
+        "string",
+        ["short", "narrow", "long"],
+        "short"
     );
     const notation = getOption(
-        options, "notation", "string",
-        ["standard", "scientific", "engineering", "compact"], "standard",
+        options,
+        "notation",
+        "string",
+        ["standard", "scientific", "engineering", "compact"],
+        "standard"
     );
 
     let minimumFractionDigitsDefault;
     let maximumFractionDigitsDefault;
     if (style === "currency" && notation === "standard") {
-        const digits = C.call(
-            "number", "currencyDigits", [currency.toUpperCase()],
-        ).digits;
+        const digits = C.call("number", "currencyDigits", [currency.toUpperCase()]).digits;
         minimumFractionDigitsDefault = digits;
         maximumFractionDigitsDefault = digits;
     } else {
@@ -560,23 +640,37 @@ function initializeNumberFormat(locales, optionsValue) {
     }
 
     const digits = setNumberFormatDigitOptions(
-        options, minimumFractionDigitsDefault, maximumFractionDigitsDefault,
-        notation === "compact", "Intl.NumberFormat",
+        options,
+        minimumFractionDigitsDefault,
+        maximumFractionDigitsDefault,
+        notation === "compact",
+        "Intl.NumberFormat"
     );
 
     const compactDisplay = getOption(
-        options, "compactDisplay", "string", ["short", "long"], "short",
+        options,
+        "compactDisplay",
+        "string",
+        ["short", "long"],
+        "short"
     );
 
     const defaultGrouping = notation === "compact" ? "min2" : "auto";
     const useGrouping = stringOrBooleanOption(
-        options, "useGrouping", ["min2", "auto", "always"],
-        "always", false, defaultGrouping,
+        options,
+        "useGrouping",
+        ["min2", "auto", "always"],
+        "always",
+        false,
+        defaultGrouping
     );
 
     const signDisplay = getOption(
-        options, "signDisplay", "string",
-        ["auto", "never", "always", "exceptZero", "negative"], "auto",
+        options,
+        "signDisplay",
+        "string",
+        ["auto", "never", "always", "exceptZero", "negative"],
+        "auto"
     );
 
     const slot = {
@@ -609,27 +703,36 @@ function initializeNumberFormat(locales, optionsValue) {
 
 function formatOptionsArray(slot, kind, text) {
     return [
-        kind, text,
-        slot.dataLocale, slot.numberingSystem, slot.style,
+        kind,
+        text,
+        slot.dataLocale,
+        slot.numberingSystem,
+        slot.style,
         slot.currency === undefined ? "" : slot.currency,
-        slot.currencyDisplay, slot.currencySign,
+        slot.currencyDisplay,
+        slot.currencySign,
         slot.unit === undefined ? "" : slot.unit,
-        slot.unitDisplay, slot.notation, slot.compactDisplay,
+        slot.unitDisplay,
+        slot.notation,
+        slot.compactDisplay,
         slot.useGrouping === false ? "false" : slot.useGrouping,
-        String(slot.minimumIntegerDigits), slot.roundingType,
-        String(slot.minimumFractionDigits), String(slot.maximumFractionDigits),
-        String(slot.minimumSignificantDigits), String(slot.maximumSignificantDigits),
-        slot.roundingMode, String(slot.roundingIncrement),
-        "auto", slot.trailingZeroDisplay,
+        String(slot.minimumIntegerDigits),
+        slot.roundingType,
+        String(slot.minimumFractionDigits),
+        String(slot.maximumFractionDigits),
+        String(slot.minimumSignificantDigits),
+        String(slot.maximumSignificantDigits),
+        slot.roundingMode,
+        String(slot.roundingIncrement),
+        "auto",
+        slot.trailingZeroDisplay,
         slot.signDisplay,
     ];
 }
 
 function backendFormat(slot, value) {
     const encoded = toIntlMathematicalValue(value);
-    const result = C.call(
-        "number", "format", formatOptionsArray(slot, encoded.kind, encoded.text),
-    );
+    const result = C.call("number", "format", formatOptionsArray(slot, encoded.kind, encoded.text));
     return result;
 }
 
@@ -643,18 +746,32 @@ function backendFormatRange(slot, start, end) {
         throw new RangeError("Invalid endRange : NaN");
     }
     return C.call("number", "range", [
-        first.kind, first.text, second.kind, second.text,
-        slot.dataLocale, slot.numberingSystem, slot.style,
+        first.kind,
+        first.text,
+        second.kind,
+        second.text,
+        slot.dataLocale,
+        slot.numberingSystem,
+        slot.style,
         slot.currency === undefined ? "" : slot.currency,
-        slot.currencyDisplay, slot.currencySign,
+        slot.currencyDisplay,
+        slot.currencySign,
         slot.unit === undefined ? "" : slot.unit,
-        slot.unitDisplay, slot.notation, slot.compactDisplay,
+        slot.unitDisplay,
+        slot.notation,
+        slot.compactDisplay,
         slot.useGrouping === false ? "false" : slot.useGrouping,
-        String(slot.minimumIntegerDigits), slot.roundingType,
-        String(slot.minimumFractionDigits), String(slot.maximumFractionDigits),
-        String(slot.minimumSignificantDigits), String(slot.maximumSignificantDigits),
-        slot.roundingMode, String(slot.roundingIncrement),
-        "auto", slot.trailingZeroDisplay, slot.signDisplay,
+        String(slot.minimumIntegerDigits),
+        slot.roundingType,
+        String(slot.minimumFractionDigits),
+        String(slot.maximumFractionDigits),
+        String(slot.minimumSignificantDigits),
+        String(slot.maximumSignificantDigits),
+        slot.roundingMode,
+        String(slot.roundingIncrement),
+        "auto",
+        slot.trailingZeroDisplay,
+        slot.signDisplay,
     ]);
 }
 
@@ -671,9 +788,8 @@ function partObjects(parts) {
     return result;
 }
 
-const LEGACY_SYMBOL = typeof C.fallbackSymbol === "symbol"
-    ? C.fallbackSymbol
-    : Symbol("IntlLegacyConstructedSymbol");
+const LEGACY_SYMBOL =
+    typeof C.fallbackSymbol === "symbol" ? C.fallbackSymbol : Symbol("IntlLegacyConstructedSymbol");
 
 function ordinaryHasInstance(constructor, value) {
     if (!isObject(value)) {
@@ -705,8 +821,7 @@ function unwrapNumberFormat(receiver, method) {
         }
     }
     throw new TypeError(
-        "Method Intl.NumberFormat.prototype." + method +
-            " called on incompatible receiver",
+        "Method Intl.NumberFormat.prototype." + method + " called on incompatible receiver"
     );
 }
 
@@ -744,19 +859,13 @@ function resolvedOptionsFromSlot(slot) {
         dataProperty(options, "unitDisplay", slot.unitDisplay);
     }
     dataProperty(options, "minimumIntegerDigits", slot.minimumIntegerDigits);
-    if (slot.roundingType === "f" || slot.roundingType === "m" ||
-        slot.roundingType === "l") {
-        dataProperty(options, "minimumFractionDigits",
-                     slot.minimumFractionDigits);
-        dataProperty(options, "maximumFractionDigits",
-                     slot.maximumFractionDigits);
+    if (slot.roundingType === "f" || slot.roundingType === "m" || slot.roundingType === "l") {
+        dataProperty(options, "minimumFractionDigits", slot.minimumFractionDigits);
+        dataProperty(options, "maximumFractionDigits", slot.maximumFractionDigits);
     }
-    if (slot.roundingType === "s" || slot.roundingType === "m" ||
-        slot.roundingType === "l") {
-        dataProperty(options, "minimumSignificantDigits",
-                     slot.minimumSignificantDigits);
-        dataProperty(options, "maximumSignificantDigits",
-                     slot.maximumSignificantDigits);
+    if (slot.roundingType === "s" || slot.roundingType === "m" || slot.roundingType === "l") {
+        dataProperty(options, "minimumSignificantDigits", slot.minimumSignificantDigits);
+        dataProperty(options, "maximumSignificantDigits", slot.maximumSignificantDigits);
     }
     dataProperty(options, "useGrouping", slot.useGrouping);
     dataProperty(options, "notation", slot.notation);
@@ -766,18 +875,18 @@ function resolvedOptionsFromSlot(slot) {
     dataProperty(options, "signDisplay", slot.signDisplay);
     dataProperty(options, "roundingIncrement", slot.roundingIncrement);
     dataProperty(options, "roundingMode", slot.roundingMode);
-    dataProperty(options, "roundingPriority", resolvedRoundingPriority(
-        slot.roundingType, slot.trailingZeroDisplay,
-    ));
+    dataProperty(
+        options,
+        "roundingPriority",
+        resolvedRoundingPriority(slot.roundingType, slot.trailingZeroDisplay)
+    );
     dataProperty(options, "trailingZeroDisplay", slot.trailingZeroDisplay);
     return options;
 }
 
 const numberFormatPrototypeMethods = {
     resolvedOptions() {
-        return resolvedOptionsFromSlot(
-            unwrapNumberFormat(this, "resolvedOptions"),
-        );
+        return resolvedOptionsFromSlot(unwrapNumberFormat(this, "resolvedOptions"));
     },
 
     formatToParts(value) {
@@ -809,18 +918,14 @@ const numberFormatPrototypeMethods = {
     formatRangeToParts(start, end) {
         const slot = unwrapNumberFormat(this, "formatRangeToParts");
         if (start === undefined || end === undefined) {
-            throw new TypeError(
-                "formatRangeToParts requires both start and end",
-            );
+            throw new TypeError("formatRangeToParts requires both start and end");
         }
         return partObjects(backendFormatRange(slot, start, end).p);
     },
 };
 
 for (const name of Object.getOwnPropertyNames(numberFormatPrototypeMethods)) {
-    const descriptor = Object.getOwnPropertyDescriptor(
-        numberFormatPrototypeMethods, name,
-    );
+    const descriptor = Object.getOwnPropertyDescriptor(numberFormatPrototypeMethods, name);
     descriptor.enumerable = false;
     Object.defineProperty(NumberFormat.prototype, name, descriptor);
 }
@@ -838,13 +943,9 @@ const numberFormatStatics = {
         const requested = C.canonicalLocales(locales);
         const options = arguments[1];
         if (options === null) {
-            throw new TypeError(
-                "Intl.NumberFormat.supportedLocalesOf called on null or undefined",
-            );
+            throw new TypeError("Intl.NumberFormat.supportedLocalesOf called on null or undefined");
         }
-        const bag = options === undefined
-            ? C.options(undefined)
-            : C.options(options);
+        const bag = options === undefined ? C.options(undefined) : C.options(options);
         return C.supported(requested, bag, "NumberFormat");
     },
 };
@@ -864,25 +965,38 @@ function initializePluralRules(locales, optionsValue) {
     const options = C.options(optionsValue);
     const resolved = C.resolve(requested, options, "PluralRules");
     const type = getOption(
-        options, "type", "string", ["cardinal", "ordinal"], "cardinal",
-        "Intl.PluralRules",
+        options,
+        "type",
+        "string",
+        ["cardinal", "ordinal"],
+        "cardinal",
+        "Intl.PluralRules"
     );
     const notation = getOption(
-        options, "notation", "string",
-        ["standard", "compact", "scientific", "engineering"], "standard",
-        "Intl.PluralRules",
+        options,
+        "notation",
+        "string",
+        ["standard", "compact", "scientific", "engineering"],
+        "standard",
+        "Intl.PluralRules"
     );
     const compactDisplay = getOption(
-        options, "compactDisplay", "string", ["short", "long"], "short",
-        "Intl.PluralRules",
+        options,
+        "compactDisplay",
+        "string",
+        ["short", "long"],
+        "short",
+        "Intl.PluralRules"
     );
     const digits = setNumberFormatDigitOptions(
-        options, 0, 3, notation === "compact", "Intl.PluralRules",
+        options,
+        0,
+        3,
+        notation === "compact",
+        "Intl.PluralRules"
     );
     const baseLocale = stripExtensions(resolved.dataLocale || resolved.locale);
-    const dataLocale = C.call(
-        "number", "pluralLocale", [baseLocale],
-    ).locale;
+    const dataLocale = C.call("number", "pluralLocale", [baseLocale]).locale;
     return {
         locale: dataLocale,
         dataLocale,
@@ -904,31 +1018,31 @@ function initializePluralRules(locales, optionsValue) {
 
 function pluralOptionArguments(slot) {
     return [
-        slot.dataLocale, slot.type, slot.notation, slot.compactDisplay,
-        String(slot.minimumIntegerDigits), slot.roundingType,
+        slot.dataLocale,
+        slot.type,
+        slot.notation,
+        slot.compactDisplay,
+        String(slot.minimumIntegerDigits),
+        slot.roundingType,
         String(slot.minimumFractionDigits),
         String(slot.maximumFractionDigits),
         String(slot.minimumSignificantDigits),
-        String(slot.maximumSignificantDigits), slot.roundingMode,
-        String(slot.roundingIncrement), slot.trailingZeroDisplay,
+        String(slot.maximumSignificantDigits),
+        slot.roundingMode,
+        String(slot.roundingIncrement),
+        slot.trailingZeroDisplay,
     ];
 }
 
 function pluralRulesSelect(value) {
-    const slot = requireSlot(
-        pluralRulesSlots, this, "PluralRules.prototype.select",
-    );
+    const slot = requireSlot(pluralRulesSlots, this, "PluralRules.prototype.select");
     const encoded = toIntlMathematicalValue(value);
-    return C.call(
-        "number", "select",
-        [encoded.kind, encoded.text, ...pluralOptionArguments(slot)],
-    ).c;
+    return C.call("number", "select", [encoded.kind, encoded.text, ...pluralOptionArguments(slot)])
+        .c;
 }
 
 function pluralRulesSelectRange(start, end) {
-    const slot = requireSlot(
-        pluralRulesSlots, this, "PluralRules.prototype.selectRange",
-    );
+    const slot = requireSlot(pluralRulesSlots, this, "PluralRules.prototype.selectRange");
     if (start === undefined || end === undefined) {
         throw new TypeError("selectRange requires both start and end");
     }
@@ -941,19 +1055,22 @@ function pluralRulesSelectRange(start, end) {
         throw new RangeError("Invalid endRange : NaN");
     }
     return C.call("number", "selectRange", [
-        first.kind, first.text, second.kind, second.text,
+        first.kind,
+        first.text,
+        second.kind,
+        second.text,
         ...pluralOptionArguments(slot),
     ]).c;
 }
 
 function pluralRulesResolvedOptions() {
-    const slot = requireSlot(
-        pluralRulesSlots, this, "PluralRules.prototype.resolvedOptions",
-    );
+    const slot = requireSlot(pluralRulesSlots, this, "PluralRules.prototype.resolvedOptions");
     if (slot.pluralCategories === undefined) {
-        dataProperty(slot, "pluralCategories", C.call(
-            "number", "categories", [slot.locale, slot.type],
-        ).categories);
+        dataProperty(
+            slot,
+            "pluralCategories",
+            C.call("number", "categories", [slot.locale, slot.type]).categories
+        );
     }
     const options = {};
     dataProperty(options, "locale", slot.locale);
@@ -964,23 +1081,20 @@ function pluralRulesResolvedOptions() {
     }
     dataProperty(options, "minimumIntegerDigits", slot.minimumIntegerDigits);
     if (slot.roundingType === "f") {
-        dataProperty(options, "minimumFractionDigits",
-                     slot.minimumFractionDigits);
-        dataProperty(options, "maximumFractionDigits",
-                     slot.maximumFractionDigits);
+        dataProperty(options, "minimumFractionDigits", slot.minimumFractionDigits);
+        dataProperty(options, "maximumFractionDigits", slot.maximumFractionDigits);
     } else {
-        dataProperty(options, "minimumSignificantDigits",
-                     slot.minimumSignificantDigits);
-        dataProperty(options, "maximumSignificantDigits",
-                     slot.maximumSignificantDigits);
+        dataProperty(options, "minimumSignificantDigits", slot.minimumSignificantDigits);
+        dataProperty(options, "maximumSignificantDigits", slot.maximumSignificantDigits);
     }
-    dataProperty(options, "pluralCategories",
-                 copyArray(slot.pluralCategories));
+    dataProperty(options, "pluralCategories", copyArray(slot.pluralCategories));
     dataProperty(options, "roundingIncrement", slot.roundingIncrement);
     dataProperty(options, "roundingMode", slot.roundingMode);
-    dataProperty(options, "roundingPriority", resolvedRoundingPriority(
-        slot.roundingType, slot.trailingZeroDisplay,
-    ));
+    dataProperty(
+        options,
+        "roundingPriority",
+        resolvedRoundingPriority(slot.roundingType, slot.trailingZeroDisplay)
+    );
     dataProperty(options, "trailingZeroDisplay", slot.trailingZeroDisplay);
     return options;
 }
@@ -1009,9 +1123,7 @@ const pluralRulesPrototypeMethods = {
 };
 
 for (const name of Object.getOwnPropertyNames(pluralRulesPrototypeMethods)) {
-    const descriptor = Object.getOwnPropertyDescriptor(
-        pluralRulesPrototypeMethods, name,
-    );
+    const descriptor = Object.getOwnPropertyDescriptor(pluralRulesPrototypeMethods, name);
     descriptor.enumerable = false;
     Object.defineProperty(PluralRules.prototype, name, descriptor);
 }
@@ -1029,13 +1141,9 @@ const pluralRulesStatics = {
         const requested = C.canonicalLocales(locales);
         const options = arguments[1];
         if (options === null) {
-            throw new TypeError(
-                "Intl.PluralRules.supportedLocalesOf called on null or undefined",
-            );
+            throw new TypeError("Intl.PluralRules.supportedLocalesOf called on null or undefined");
         }
-        const bag = options === undefined
-            ? C.options(undefined)
-            : C.options(options);
+        const bag = options === undefined ? C.options(undefined) : C.options(options);
         return C.supported(requested, bag, "PluralRules");
     },
 };

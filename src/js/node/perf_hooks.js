@@ -39,12 +39,11 @@ const nativePerf = njs._perf && typeof njs._perf === "object" ? njs._perf : null
 // Clock
 // ---------------------------------------------------------------------------
 
-const webNow = typeof globalThis.__njs_perf_now === "function"
-    ? globalThis.__njs_perf_now
-    : null;
-const webOrigin = typeof globalThis.__njs_perf_time_origin === "function"
-    ? globalThis.__njs_perf_time_origin
-    : null;
+const webNow = typeof globalThis.__njs_perf_now === "function" ? globalThis.__njs_perf_now : null;
+const webOrigin =
+    typeof globalThis.__njs_perf_time_origin === "function"
+        ? globalThis.__njs_perf_time_origin
+        : null;
 
 let clockNow;
 let timeOrigin;
@@ -85,18 +84,22 @@ function illegalConstructor() {
 }
 
 function invalidThis(name) {
-    return createError(TypeError, "ERR_INVALID_THIS", "Value of \"this\" must be of type " + name);
+    return createError(TypeError, "ERR_INVALID_THIS", 'Value of "this" must be of type ' + name);
 }
 
 function missingArgument(name) {
-    return createError(TypeError, "ERR_MISSING_ARGS", 'The "' + name + '" argument must be specified');
+    return createError(
+        TypeError,
+        "ERR_MISSING_ARGS",
+        'The "' + name + '" argument must be specified'
+    );
 }
 
 function invalidArgumentType(name, expected, received) {
     return createError(
         TypeError,
         "ERR_INVALID_ARG_TYPE",
-        'The "' + name + '" argument must be ' + expected + ". Received " + received,
+        'The "' + name + '" argument must be ' + expected + ". Received " + received
     );
 }
 
@@ -104,7 +107,7 @@ function invalidArgumentValue(name, value) {
     return createError(
         TypeError,
         "ERR_INVALID_ARG_VALUE",
-        'The argument \'' + name + '\' ' + value + " is invalid",
+        "The argument '" + name + "' " + value + " is invalid"
     );
 }
 
@@ -112,7 +115,12 @@ function outOfRange(name, range, value) {
     return createError(
         RangeError,
         "ERR_OUT_OF_RANGE",
-        'The value of "' + name + '" is out of range. It must be ' + range + ". Received " + String(value),
+        'The value of "' +
+            name +
+            '" is out of range. It must be ' +
+            range +
+            ". Received " +
+            String(value)
     );
 }
 
@@ -120,7 +128,7 @@ function invalidTimestamp(value) {
     return createError(
         TypeError,
         "ERR_PERFORMANCE_INVALID_TIMESTAMP",
-        String(value) + " is not a valid timestamp",
+        String(value) + " is not a valid timestamp"
     );
 }
 
@@ -239,9 +247,7 @@ class PerformanceMark extends PerformanceEntry {
         } else if (options === null || typeof options !== "object") {
             throw invalidArgumentType("options", "an object", typeof options);
         }
-        let startTime = options.startTime === undefined
-            ? clockNow()
-            : Number(options.startTime);
+        let startTime = options.startTime === undefined ? clockNow() : Number(options.startTime);
         if (startTime < 0) throw invalidTimestamp(startTime);
         setEntry(this, {
             name: String(name),
@@ -353,10 +359,7 @@ Object.defineProperty(PerformanceResourceTiming.prototype, "toJSON", {
 // class, Node's resource accessors are non-enumerable class getters.
 for (const name of ["name", "startTime", "duration"]) {
     defineEntryGetter(PerformanceResourceTiming.prototype, name);
-    const descriptor = Object.getOwnPropertyDescriptor(
-        PerformanceResourceTiming.prototype,
-        name,
-    );
+    const descriptor = Object.getOwnPropertyDescriptor(PerformanceResourceTiming.prototype, name);
     Object.defineProperty(PerformanceResourceTiming.prototype, name, {
         ...descriptor,
         enumerable: false,
@@ -465,9 +468,9 @@ function flushResourceTimingSecondaryBuffer() {
         const numbersToPreserve = Math.max(
             Math.min(
                 resourceTimingBufferSizeLimit - resourceEntryBuffer.length,
-                resourceTimingSecondaryBuffer.length,
+                resourceTimingSecondaryBuffer.length
             ),
-            0,
+            0
         );
         const after = resourceTimingSecondaryBuffer.length - numbersToPreserve;
         for (let index = 0; index < numbersToPreserve; index += 1) {
@@ -512,7 +515,7 @@ function markResourceTiming(
     cacheMode,
     bodyInfo,
     responseStatus,
-    deliveryType = "",
+    deliveryType = ""
 ) {
     if (cacheMode !== undefined && cacheMode !== "" && cacheMode !== "local") {
         const error = new Error("cache must be an empty string or 'local'");
@@ -529,13 +532,11 @@ function markResourceTiming(
     const connection = timingInfo.finalConnectionTimingInfo || null;
     const encodedBodySize = numberOr(timingInfo.encodedBodySize, 0);
     const decodedBodySize = numberOr(timingInfo.decodedBodySize, 0);
-    const finalNetworkResponseStartTime = numberOr(
-        timingInfo.finalNetworkResponseStartTime,
-        0,
-    );
-    const firstInterimNetworkResponseStartTime = timingInfo.firstInterimNetworkResponseStartTime === undefined
-        ? 0
-        : numberOr(timingInfo.firstInterimNetworkResponseStartTime, 0);
+    const finalNetworkResponseStartTime = numberOr(timingInfo.finalNetworkResponseStartTime, 0);
+    const firstInterimNetworkResponseStartTime =
+        timingInfo.firstInterimNetworkResponseStartTime === undefined
+            ? 0
+            : numberOr(timingInfo.firstInterimNetworkResponseStartTime, 0);
 
     let transferSize;
     if (cacheMode === "local") {
@@ -556,21 +557,14 @@ function markResourceTiming(
         redirectStart: numberOr(timingInfo.redirectStartTime, 0),
         redirectEnd: numberOr(timingInfo.redirectEndTime, 0),
         fetchStart: numberOr(timingInfo.postRedirectStartTime, 0),
-        domainLookupStart: connection === null
-            ? undefined
-            : numberOr(connection.domainLookupStartTime, 0),
-        domainLookupEnd: connection === null
-            ? undefined
-            : numberOr(connection.domainLookupEndTime, 0),
-        connectStart: connection === null
-            ? undefined
-            : numberOr(connection.connectionStartTime, 0),
-        connectEnd: connection === null
-            ? undefined
-            : numberOr(connection.connectionEndTime, 0),
-        secureConnectionStart: connection === null
-            ? undefined
-            : numberOr(connection.secureConnectionStartTime, 0),
+        domainLookupStart:
+            connection === null ? undefined : numberOr(connection.domainLookupStartTime, 0),
+        domainLookupEnd:
+            connection === null ? undefined : numberOr(connection.domainLookupEndTime, 0),
+        connectStart: connection === null ? undefined : numberOr(connection.connectionStartTime, 0),
+        connectEnd: connection === null ? undefined : numberOr(connection.connectionEndTime, 0),
+        secureConnectionStart:
+            connection === null ? undefined : numberOr(connection.secureConnectionStartTime, 0),
         requestStart: numberOr(timingInfo.finalNetworkRequestStartTime, 0),
         finalResponseHeadersStart: finalNetworkResponseStartTime,
         firstInterimResponseStart: firstInterimNetworkResponseStartTime,
@@ -583,9 +577,8 @@ function markResourceTiming(
         responseStatus,
         renderBlockingStatus: timingInfo.renderBlocking === true ? "blocking" : "non-blocking",
         contentType: bodyInfo && bodyInfo.contentType !== undefined ? bodyInfo.contentType : "",
-        contentEncoding: bodyInfo && bodyInfo.contentEncoding !== undefined
-            ? bodyInfo.contentEncoding
-            : "",
+        contentEncoding:
+            bodyInfo && bodyInfo.contentEncoding !== undefined ? bodyInfo.contentEncoding : "",
     });
     notifyObservers(resource);
     bufferResourceTiming(resource);
@@ -596,8 +589,7 @@ function markResourceTiming(
 // Shared event constructors
 // ---------------------------------------------------------------------------
 
-const { EventTarget: EventTargetBase, Event: EventBase, TextDecoder } =
-    webPlatform;
+const { EventTarget: EventTargetBase, Event: EventBase, TextDecoder } = webPlatform;
 
 // ---------------------------------------------------------------------------
 // Performance
@@ -678,9 +670,9 @@ class Performance extends EventTargetBase {
     getEntriesByType(type) {
         const wanted = String(type);
         return sortedEntries(
-            entryBuffer.concat(resourceEntryBuffer).filter(
-                (entry) => entryState.get(entry).entryType === wanted,
-            ),
+            entryBuffer
+                .concat(resourceEntryBuffer)
+                .filter((entry) => entryState.get(entry).entryType === wanted)
         );
     }
 
@@ -690,9 +682,11 @@ class Performance extends EventTargetBase {
         return sortedEntries(
             entryBuffer.concat(resourceEntryBuffer).filter((entry) => {
                 const state = entryState.get(entry);
-                return state.name === wantedName &&
-                    (wantedType === null || state.entryType === wantedType);
-            }),
+                return (
+                    state.name === wantedName &&
+                    (wantedType === null || state.entryType === wantedType)
+                );
+            })
         );
     }
 
@@ -721,7 +715,10 @@ class Performance extends EventTargetBase {
     clearResourceTimings(name) {
         const wantedName = name === undefined ? null : String(name);
         for (let index = resourceEntryBuffer.length - 1; index >= 0; index -= 1) {
-            if (wantedName === null || entryState.get(resourceEntryBuffer[index]).name === wantedName) {
+            if (
+                wantedName === null ||
+                entryState.get(resourceEntryBuffer[index]).name === wantedName
+            ) {
                 resourceEntryBuffer.splice(index, 1);
             }
         }
@@ -947,9 +944,7 @@ function bitLength(value) {
 
 function histogramConfig(lowest, highest, figures) {
     const largestValueWithSingleUnitResolution = 2 * Math.pow(10, figures);
-    const subBucketCountMagnitude = Math.ceil(
-        Math.log2(largestValueWithSingleUnitResolution),
-    );
+    const subBucketCountMagnitude = Math.ceil(Math.log2(largestValueWithSingleUnitResolution));
     const subBucketHalfCountMagnitude = Math.max(subBucketCountMagnitude, 1) - 1;
     const unitMagnitude = Math.floor(Math.log2(lowest));
     const subBucketCount = 2 ** (subBucketHalfCountMagnitude + 1);
@@ -983,9 +978,7 @@ function bucketIndexFor(config, value) {
     // `subBucketMask` is a contiguous low-bit mask, so the larger of the two
     // has the same bit length as C's `value | mask` without 32-bit coercion.
     const combined = value > config.subBucketMask ? value : config.subBucketMask;
-    return bitLength(combined) -
-        config.unitMagnitude -
-        (config.subBucketHalfCountMagnitude + 1);
+    return bitLength(combined) - config.unitMagnitude - (config.subBucketHalfCountMagnitude + 1);
 }
 
 function subBucketIndexFor(config, value, bucketIndex) {
@@ -995,8 +988,9 @@ function subBucketIndexFor(config, value, bucketIndex) {
 function countsIndexFor(config, value) {
     const bucketIndex = bucketIndexFor(config, value);
     const subBucketIndex = subBucketIndexFor(config, value, bucketIndex);
-    return (bucketIndex + 1) * config.subBucketHalfCount +
-        (subBucketIndex - config.subBucketHalfCount);
+    return (
+        (bucketIndex + 1) * config.subBucketHalfCount + (subBucketIndex - config.subBucketHalfCount)
+    );
 }
 
 function valueAtIndex(config, index) {
@@ -1018,20 +1012,19 @@ function lowestEquivalentValue(config, value) {
 function sizeOfEquivalentValueRange(config, value) {
     const bucketIndex = bucketIndexFor(config, value);
     const subBucketIndex = subBucketIndexFor(config, value, bucketIndex);
-    const adjustedBucket = subBucketIndex >= config.subBucketCount
-        ? bucketIndex + 1
-        : bucketIndex;
+    const adjustedBucket = subBucketIndex >= config.subBucketCount ? bucketIndex + 1 : bucketIndex;
     return 2 ** (config.unitMagnitude + adjustedBucket);
 }
 
 function highestEquivalentValue(config, value) {
-    return lowestEquivalentValue(config, value) +
-        sizeOfEquivalentValueRange(config, value) - 1;
+    return lowestEquivalentValue(config, value) + sizeOfEquivalentValueRange(config, value) - 1;
 }
 
 function medianEquivalentValue(config, value) {
-    return lowestEquivalentValue(config, value) +
-        Math.floor(sizeOfEquivalentValueRange(config, value) / 2);
+    return (
+        lowestEquivalentValue(config, value) +
+        Math.floor(sizeOfEquivalentValueRange(config, value) / 2)
+    );
 }
 
 function emptyHistogramState(config) {
@@ -1312,7 +1305,8 @@ class Histogram {
         const mean = moments.sum / state.totalCount;
         const variance = moments.sum2 / state.totalCount - mean * mean;
         if (variance <= 0) return 0;
-        const third = moments.sum3 / state.totalCount -
+        const third =
+            moments.sum3 / state.totalCount -
             3 * mean * (moments.sum2 / state.totalCount) +
             2 * mean * mean * mean;
         return third / Math.pow(variance, 1.5);
@@ -1325,7 +1319,8 @@ class Histogram {
         const mean = moments.sum / state.totalCount;
         const variance = moments.sum2 / state.totalCount - mean * mean;
         if (variance <= 0) return 0;
-        const fourth = moments.sum4 / state.totalCount -
+        const fourth =
+            moments.sum4 / state.totalCount -
             4 * mean * (moments.sum3 / state.totalCount) +
             6 * mean * mean * (moments.sum2 / state.totalCount) -
             3 * mean * mean * mean * mean;
@@ -1539,11 +1534,7 @@ function validateHistogramOptions(lowest, highest, figures) {
     lowest = normalizeHistogramBound(lowest, "options.lowest");
     highest = normalizeHistogramBound(highest, "options.highest");
     if (highest < 2 * lowest) {
-        throw outOfRange(
-            "options.highest",
-            ">= 2 * options.lowest (" + 2 * lowest + ")",
-            highest,
-        );
+        throw outOfRange("options.highest", ">= 2 * options.lowest (" + 2 * lowest + ")", highest);
     }
     validateInteger(figures, "options.figures", 1, 5);
     return { lowest, highest, figures };
@@ -1552,9 +1543,7 @@ function validateHistogramOptions(lowest, highest, figures) {
 function createHistogram(options = {}) {
     validateObject(options, "options");
     const lowestOption = options.lowest === undefined ? 1 : options.lowest;
-    const highestOption = options.highest === undefined
-        ? Number.MAX_SAFE_INTEGER
-        : options.highest;
+    const highestOption = options.highest === undefined ? Number.MAX_SAFE_INTEGER : options.highest;
     const figuresOption = options.figures === undefined ? 3 : options.figures;
     const bounds = validateHistogramOptions(lowestOption, highestOption, figuresOption);
     const halfLife = options.halfLife === undefined ? 0 : options.halfLife;
@@ -1565,7 +1554,7 @@ function createHistogram(options = {}) {
     if (threshold < 0) throw outOfRange("options.threshold", ">= 0", threshold);
 
     const state = emptyHistogramState(
-        histogramConfig(bounds.lowest, bounds.highest, bounds.figures),
+        histogramConfig(bounds.lowest, bounds.highest, bounds.figures)
     );
     state.halfLife = halfLife;
     state.threshold = threshold;
@@ -1636,7 +1625,7 @@ function exportHistogram(state) {
     bytes.push(...cborInteger(4), ...cborInteger(state.totalCount));
     bytes.push(
         ...cborInteger(5),
-        ...cborInteger(state.totalCount === 0 ? 9223372036854775807n : state.minValue),
+        ...cborInteger(state.totalCount === 0 ? 9223372036854775807n : state.minValue)
     );
     bytes.push(...cborInteger(6), ...cborInteger(state.maxValue));
     bytes.push(...cborInteger(7), ...cborInteger(0));
@@ -1879,8 +1868,10 @@ class SlidingWindowHistogram {
             }
             merged.totalCount += chunk.totalCount;
             merged.exceeds += chunk.exceeds;
-            if (chunk.minValue !== null &&
-                (merged.minValue === null || chunk.minValue < merged.minValue)) {
+            if (
+                chunk.minValue !== null &&
+                (merged.minValue === null || chunk.minValue < merged.minValue)
+            ) {
                 merged.minValue = chunk.minValue;
             }
             if (chunk.maxValue > merged.maxValue) merged.maxValue = chunk.maxValue;
@@ -1896,14 +1887,14 @@ function createSlidingWindowHistogram(options) {
     const bounds = validateHistogramOptions(
         options.lowest === undefined ? 1 : options.lowest,
         options.highest === undefined ? Number.MAX_SAFE_INTEGER : options.highest,
-        options.figures === undefined ? 3 : options.figures,
+        options.figures === undefined ? 3 : options.figures
     );
     const timeBased = options.chunkDuration !== undefined;
     const countBased = options.recordsPerChunk !== undefined;
     if (timeBased === countBased) {
         throw invalidArgumentValue(
             "options",
-            "must specify exactly one of \"chunkDuration\" or \"recordsPerChunk\"",
+            'must specify exactly one of "chunkDuration" or "recordsPerChunk"'
         );
     }
 
@@ -1913,7 +1904,12 @@ function createSlidingWindowHistogram(options) {
         validateInteger(options.chunkDuration, "options.chunkDuration", 1, 18446744073709);
         chunkDuration = options.chunkDuration;
     } else {
-        validateInteger(options.recordsPerChunk, "options.recordsPerChunk", 1, Number.MAX_SAFE_INTEGER);
+        validateInteger(
+            options.recordsPerChunk,
+            "options.recordsPerChunk",
+            1,
+            Number.MAX_SAFE_INTEGER
+        );
         recordsPerChunk = options.recordsPerChunk;
     }
 
@@ -1992,16 +1988,13 @@ if (typeof Symbol.dispose === "symbol") {
 
 function monitorEventLoopDelay(options = {}) {
     validateObject(options, "options");
-    const samplePerIteration = options.samplePerIteration === undefined
-        ? false
-        : options.samplePerIteration;
+    const samplePerIteration =
+        options.samplePerIteration === undefined ? false : options.samplePerIteration;
     const resolution = options.resolution === undefined ? 10 : options.resolution;
     validateBoolean(samplePerIteration, "options.samplePerIteration");
     validateInteger(resolution, "options.resolution", 1);
 
-    const state = emptyHistogramState(
-        histogramConfig(1, Number.MAX_SAFE_INTEGER, 3),
-    );
+    const state = emptyHistogramState(histogramConfig(1, Number.MAX_SAFE_INTEGER, 3));
     return new ELDHistogram(ELD_TOKEN, state, {
         enabled: false,
         resolution,
@@ -2017,11 +2010,12 @@ const observers = new Set();
 const observerState = new WeakMap();
 let flushScheduled = false;
 
-const scheduleMicrotask = typeof queueMicrotask === "function"
-    ? queueMicrotask
-    : function promiseMicrotask(callback) {
-        Promise.resolve().then(callback);
-    };
+const scheduleMicrotask =
+    typeof queueMicrotask === "function"
+        ? queueMicrotask
+        : function promiseMicrotask(callback) {
+              Promise.resolve().then(callback);
+          };
 
 function notifyObservers(entry) {
     const entryType = entryState.get(entry).entryType;
@@ -2080,9 +2074,9 @@ class PerformanceObserverEntryList {
 
     getEntriesByType(type) {
         const wanted = String(type);
-        return entryListState.get(this).filter(
-            (entry) => entryState.get(entry).entryType === wanted,
-        );
+        return entryListState
+            .get(this)
+            .filter((entry) => entryState.get(entry).entryType === wanted);
     }
 
     getEntriesByName(name, type) {
@@ -2090,8 +2084,9 @@ class PerformanceObserverEntryList {
         const wantedType = type === undefined ? null : String(type);
         return entryListState.get(this).filter((entry) => {
             const state = entryState.get(entry);
-            return state.name === wantedName &&
-                (wantedType === null || state.entryType === wantedType);
+            return (
+                state.name === wantedName && (wantedType === null || state.entryType === wantedType)
+            );
         });
     }
 }
@@ -2115,7 +2110,7 @@ class PerformanceObserver {
             throw createError(
                 TypeError,
                 "ERR_MISSING_ARGS",
-                'The "options.entryTypes" and "options.type" arguments must be specified',
+                'The "options.entryTypes" and "options.type" arguments must be specified'
             );
         }
         if (options === null || typeof options !== "object") {
@@ -2127,14 +2122,14 @@ class PerformanceObserver {
             throw createError(
                 TypeError,
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'options.entryTypes' can not be set together with 'options.type'",
+                "The property 'options.entryTypes' can not be set together with 'options.type'"
             );
         }
         if (!hasEntryTypes && !hasType) {
             throw createError(
                 TypeError,
                 "ERR_MISSING_ARGS",
-                'The "options.entryTypes" and "options.type" arguments must be specified',
+                'The "options.entryTypes" and "options.type" arguments must be specified'
             );
         }
 
@@ -2146,7 +2141,7 @@ class PerformanceObserver {
                 throw invalidArgumentType(
                     "options.entryTypes",
                     "string[]",
-                    typeof options.entryTypes,
+                    typeof options.entryTypes
                 );
             }
             types = options.entryTypes.map((type) => String(type));
@@ -2159,9 +2154,9 @@ class PerformanceObserver {
 
         if (options.buffered === true) {
             const buffered = sortedEntries(
-                entryBuffer.concat(resourceEntryBuffer).filter(
-                    (entry) => state.types.has(entryState.get(entry).entryType),
-                ),
+                entryBuffer
+                    .concat(resourceEntryBuffer)
+                    .filter((entry) => state.types.has(entryState.get(entry).entryType))
             );
             if (buffered.length > 0) {
                 state.pending.push(...buffered);
@@ -2202,9 +2197,8 @@ function timerify(fn) {
     if (typeof fn !== "function") {
         throw invalidArgumentType("fn", "of type function", typeof fn);
     }
-    const functionName = typeof fn.name === "string" && fn.name.length > 0
-        ? fn.name
-        : "<anonymous>";
+    const functionName =
+        typeof fn.name === "string" && fn.name.length > 0 ? fn.name : "<anonymous>";
     const wrapped = function timerified(...args) {
         const startTime = clockNow();
         try {
@@ -2277,8 +2271,10 @@ Object.defineProperty(Performance.prototype, "onresourcetimingbufferfull", {
             bufferFullHandlers.delete(this);
         }
         if (handler === null || handler === undefined) return;
-        if (typeof handler !== "function" &&
-            (typeof handler !== "object" || typeof handler.handleEvent !== "function")) {
+        if (
+            typeof handler !== "function" &&
+            (typeof handler !== "object" || typeof handler.handleEvent !== "function")
+        ) {
             throw invalidArgumentType("handler", "of type function", typeof handler);
         }
         bufferFullHandlers.set(this, handler);

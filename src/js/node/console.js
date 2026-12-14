@@ -7,11 +7,7 @@ import { getBuiltin } from "../registry.js";
 // current process streams. node-only builds do not publish a global console;
 // a WinterTC build keeps the global console created by nanojs:winter-tc.
 
-if (
-    !util ||
-    typeof util.formatWithOptions !== "function" ||
-    typeof util.inspect !== "function"
-) {
+if (!util || typeof util.formatWithOptions !== "function" || typeof util.inspect !== "function") {
     throw new Error("nanojs:node:console requires node:util");
 }
 
@@ -54,7 +50,7 @@ function validateWritable(name, value) {
         throw codedError(
             TypeError,
             "ERR_CONSOLE_WRITABLE_STREAM",
-            "Console expects a writable stream instance for " + name,
+            "Console expects a writable stream instance for " + name
         );
     }
 }
@@ -67,8 +63,12 @@ function validateOneOf(value, name, allowed) {
     throw codedError(
         TypeError,
         "ERR_INVALID_ARG_VALUE",
-        "The argument '" + name + "' must be one of: " + rendered +
-            ". Received " + describeReceived(value),
+        "The argument '" +
+            name +
+            "' must be one of: " +
+            rendered +
+            ". Received " +
+            describeReceived(value)
     );
 }
 
@@ -77,16 +77,24 @@ function validateInteger(value, name, min, max) {
         throw codedError(
             RangeError,
             "ERR_OUT_OF_RANGE",
-            "The value of \"" + name + "\" is out of range. It must be an integer. Received " +
-                describeReceived(value),
+            'The value of "' +
+                name +
+                '" is out of range. It must be an integer. Received ' +
+                describeReceived(value)
         );
     }
     if (value < min || value > max) {
         throw codedError(
             RangeError,
             "ERR_OUT_OF_RANGE",
-            "The value of \"" + name + "\" is out of range. It must be >= " + min +
-                " && <= " + max + ". Received " + value,
+            'The value of "' +
+                name +
+                '" is out of range. It must be >= ' +
+                min +
+                " && <= " +
+                max +
+                ". Received " +
+                value
         );
     }
 }
@@ -96,8 +104,8 @@ function validateInspectOptions(value) {
         throw codedError(
             TypeError,
             "ERR_INVALID_ARG_TYPE",
-            "The \"options.inspectOptions\" property must be of type object. Received " +
-                describeReceived(value),
+            'The "options.inspectOptions" property must be of type object. Received ' +
+                describeReceived(value)
         );
     }
 }
@@ -128,9 +136,8 @@ function noop() {}
 function isStackOverflowError(error) {
     return Boolean(
         error &&
-        (error.name === "InternalError" ||
-            error.name === "RangeError") &&
-        /stack overflow/i.test(String(error.message || "")),
+        (error.name === "InternalError" || error.name === "RangeError") &&
+        /stack overflow/i.test(String(error.message || ""))
     );
 }
 
@@ -140,11 +147,7 @@ function createWriteErrorHandler(instance, useStdout) {
         if (
             error !== null &&
             error !== undefined &&
-            !(
-                stream &&
-                stream._writableState &&
-                stream._writableState.errorEmitted
-            )
+            !(stream && stream._writableState && stream._writableState.errorEmitted)
         ) {
             addNoopErrorHandler(stream);
         }
@@ -211,14 +214,12 @@ function writeToConsole(instance, useStdout, string) {
     }
 
     const previousListeners =
-        typeof stream.listenerCount === "function"
-            ? stream.listenerCount("error")
-            : -1;
+        typeof stream.listenerCount === "function" ? stream.listenerCount("error") : -1;
     try {
         if (previousListeners === 0) addNoopErrorHandler(stream);
         stream.write(
             string,
-            useStdout ? instance._stdoutErrorHandler : instance._stderrErrorHandler,
+            useStdout ? instance._stdoutErrorHandler : instance._stderrErrorHandler
         );
     } catch (error) {
         if (isStackOverflowError(error)) throw error;
@@ -247,10 +248,8 @@ function Console(options /* or: stdout, stderr, ignoreErrors */) {
 
     const stdout = settings.stdout;
     const stderr = settings.stderr === undefined ? stdout : settings.stderr;
-    const ignoreErrors =
-        settings.ignoreErrors === undefined ? true : settings.ignoreErrors;
-    const colorMode =
-        settings.colorMode === undefined ? "auto" : settings.colorMode;
+    const ignoreErrors = settings.ignoreErrors === undefined ? true : settings.ignoreErrors;
+    const colorMode = settings.colorMode === undefined ? "auto" : settings.colorMode;
     const inspectOptions = settings.inspectOptions;
     const groupIndentation = settings.groupIndentation;
 
@@ -258,12 +257,7 @@ function Console(options /* or: stdout, stderr, ignoreErrors */) {
     validateWritable("stderr", stderr);
     validateOneOf(colorMode, "colorMode", ["auto", true, false]);
     if (groupIndentation !== undefined) {
-        validateInteger(
-            groupIndentation,
-            "groupIndentation",
-            0,
-            kMaxGroupIndentation,
-        );
+        validateInteger(groupIndentation, "groupIndentation", 0, kMaxGroupIndentation);
     }
 
     if (inspectOptions !== undefined) {
@@ -276,15 +270,11 @@ function Console(options /* or: stdout, stderr, ignoreErrors */) {
                       [stderr, inspectOptions],
                   ]);
         for (const value of map.values()) {
-            if (
-                value &&
-                value.colors !== undefined &&
-                settings.colorMode !== undefined
-            ) {
+            if (value && value.colors !== undefined && settings.colorMode !== undefined) {
                 throw codedError(
                     TypeError,
                     "ERR_INCOMPATIBLE_OPTION_PAIR",
-                    "Option \"options.inspectOptions.color\" cannot be used in combination with option \"colorMode\"",
+                    'Option "options.inspectOptions.color" cannot be used in combination with option "colorMode"'
                 );
             }
         }
@@ -418,16 +408,14 @@ const consoleMethods = {
                 customInspect: false,
                 ...inspectOptions,
                 ...(options === undefined ? {} : options),
-            }),
+            })
         );
     },
 
     time(label = "default") {
         label = `${label}`;
         if (this._times.has(label)) {
-            emitWarning(
-                "Label '" + label + "' already exists for console.time()",
-            );
+            emitWarning("Label '" + label + "' already exists for console.time()");
             return;
         }
         this._times.set(label, startTimer());
@@ -437,9 +425,7 @@ const consoleMethods = {
         label = `${label}`;
         const start = this._times.get(label);
         if (start === undefined) {
-            emitWarning(
-                "No such label '" + label + "' for console.timeEnd()",
-            );
+            emitWarning("No such label '" + label + "' for console.timeEnd()");
             return;
         }
         const formatted = formatTime(elapsedMilliseconds(start));
@@ -451,9 +437,7 @@ const consoleMethods = {
         label = `${label}`;
         const start = this._times.get(label);
         if (start === undefined) {
-            emitWarning(
-                "No such label '" + label + "' for console.timeLog()",
-            );
+            emitWarning("No such label '" + label + "' for console.timeLog()");
             return;
         }
         const formatted = formatTime(elapsedMilliseconds(start));
@@ -520,18 +504,13 @@ const consoleMethods = {
 
     group(...data) {
         if (data.length !== 0) this.log(...data);
-        this[kGroupIndentationString] += " ".repeat(
-            this[kGroupIndentationWidth],
-        );
+        this[kGroupIndentationString] += " ".repeat(this[kGroupIndentationWidth]);
     },
 
     groupEnd() {
         const current = this[kGroupIndentationString];
         const width = this[kGroupIndentationWidth];
-        this[kGroupIndentationString] = current.slice(
-            0,
-            current.length - width,
-        );
+        this[kGroupIndentationString] = current.slice(0, current.length - width);
     },
 
     table(tabularData, properties) {
@@ -539,8 +518,8 @@ const consoleMethods = {
             throw codedError(
                 TypeError,
                 "ERR_INVALID_ARG_TYPE",
-                "The \"properties\" argument must be an instance of Array. Received " +
-                    describeReceived(properties),
+                'The "properties" argument must be an instance of Array. Received ' +
+                    describeReceived(properties)
             );
         }
         if (tabularData === null || typeof tabularData !== "object") {
@@ -569,8 +548,7 @@ const consoleMethods = {
             }
             return output;
         };
-        const render = (head, columns) =>
-            this.log(renderTable(head, columns));
+        const render = (head, columns) => this.log(renderTable(head, columns));
 
         const iteratorKind = tableIteratorKind(tabularData);
         if (iteratorKind === "map") {
@@ -584,7 +562,7 @@ const consoleMethods = {
             }
             return render(
                 ["(iteration index)", "Key", "Values"],
-                [indexArray(length), keys, values],
+                [indexArray(length), keys, values]
             );
         }
         if (iteratorKind === "set") {
@@ -594,10 +572,7 @@ const consoleMethods = {
                 values.push(inspectCell(value));
                 length += 1;
             }
-            return render(
-                ["(iteration index)", "Values"],
-                [indexArray(length), values],
-            );
+            return render(["(iteration index)", "Values"], [indexArray(length), values]);
         }
 
         if (tabularData instanceof Map) {
@@ -611,7 +586,7 @@ const consoleMethods = {
             }
             return render(
                 ["(iteration index)", "Key", "Values"],
-                [indexArray(length), keys, values],
+                [indexArray(length), keys, values]
             );
         }
 
@@ -622,10 +597,7 @@ const consoleMethods = {
                 values.push(inspectCell(value));
                 length += 1;
             }
-            return render(
-                ["(iteration index)", "Values"],
-                [indexArray(length), values],
-            );
+            return render(["(iteration index)", "Values"], [indexArray(length), values]);
         }
 
         const columns = Object.create(null);
@@ -636,8 +608,7 @@ const consoleMethods = {
         for (let index = 0; index < indexKeys.length; index += 1) {
             const item = tabularData[indexKeys[index]];
             const primitive =
-                item === null ||
-                (typeof item !== "function" && typeof item !== "object");
+                item === null || (typeof item !== "function" && typeof item !== "object");
             if (properties === undefined && primitive) {
                 hasPrimitives = true;
                 primitiveValues[index] = inspectCell(item);
@@ -646,10 +617,7 @@ const consoleMethods = {
             const keys = properties || Object.keys(item);
             for (const key of keys) {
                 if (columns[key] === undefined) columns[key] = [];
-                if (
-                    (primitive && properties) ||
-                    !Object.prototype.hasOwnProperty.call(item, key)
-                ) {
+                if ((primitive && properties) || !Object.prototype.hasOwnProperty.call(item, key)) {
                     columns[key][index] = "";
                 } else {
                     columns[key][index] = inspectCell(item[key]);
@@ -785,10 +753,7 @@ function createTask(...args) {
 // ---------------------------------------------------------------------------
 
 function performanceNow() {
-    if (
-        typeof performance !== "undefined" &&
-        typeof performance.now === "function"
-    ) {
+    if (typeof performance !== "undefined" && typeof performance.now === "function") {
         return performance.now();
     }
     return Date.now();
@@ -837,8 +802,14 @@ function formatTime(milliseconds) {
         const fraction = parts[1];
         const prefix = hours !== 0 ? hours + ":" + pad(minutes) : String(minutes);
         return (
-            prefix + ":" + pad(wholeSeconds) + "." + fraction +
-            " (" + (hours !== 0 ? "h:m" : "") + "m:ss.mmm)"
+            prefix +
+            ":" +
+            pad(wholeSeconds) +
+            "." +
+            fraction +
+            " (" +
+            (hours !== 0 ? "h:m" : "") +
+            "m:ss.mmm)"
         );
     }
     if (seconds !== 0) return seconds.toFixed(3) + "s";
@@ -883,11 +854,7 @@ function isArrayLike(value) {
 }
 
 function tableIteratorKind(value) {
-    if (
-        value === null ||
-        typeof value !== "object" ||
-        typeof value.next !== "function"
-    ) {
+    if (value === null || typeof value !== "object" || typeof value.next !== "function") {
         return null;
     }
     const tag = Object.prototype.toString.call(value);
@@ -963,8 +930,7 @@ function renderTable(head, columns) {
         for (let rowIndex = 0; rowIndex < longestColumn; rowIndex += 1) {
             if (rows[rowIndex] === undefined) rows[rowIndex] = [];
             const cell =
-                column &&
-                Object.prototype.hasOwnProperty.call(column, rowIndex)
+                column && Object.prototype.hasOwnProperty.call(column, rowIndex)
                     ? column[rowIndex]
                     : "";
             rows[rowIndex][index] = cell;
@@ -973,25 +939,24 @@ function renderTable(head, columns) {
         }
     }
 
-    const divider = widths.map((width) =>
-        tableChars.middleMiddle.repeat(width + 2),
-    );
+    const divider = widths.map((width) => tableChars.middleMiddle.repeat(width + 2));
 
     let result =
         tableChars.topLeft +
         divider.join(tableChars.topMiddle) +
-        tableChars.topRight + "\n" +
-        renderTableRow(head, widths) + "\n" +
+        tableChars.topRight +
+        "\n" +
+        renderTableRow(head, widths) +
+        "\n" +
         tableChars.leftMiddle +
         divider.join(tableChars.rowMiddle) +
-        tableChars.rightMiddle + "\n";
+        tableChars.rightMiddle +
+        "\n";
     for (const row of rows) {
         result += renderTableRow(row, widths) + "\n";
     }
     result +=
-        tableChars.bottomLeft +
-        divider.join(tableChars.bottomMiddle) +
-        tableChars.bottomRight;
+        tableChars.bottomLeft + divider.join(tableChars.bottomMiddle) + tableChars.bottomRight;
     return result;
 }
 

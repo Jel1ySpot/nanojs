@@ -17,14 +17,18 @@ function typeError(code, message) {
 function invalidArgType(name, expected, actual) {
     return typeError(
         "ERR_INVALID_ARG_TYPE",
-        "The \"" + name + "\" argument must be " + expected +
-            ". Received type " + (actual === null ? "null" : typeof actual),
+        'The "' +
+            name +
+            '" argument must be ' +
+            expected +
+            ". Received type " +
+            (actual === null ? "null" : typeof actual)
     );
 }
 
 function invalidArgValue(name, value, reason) {
     const error = new TypeError(
-        "The argument '" + name + "' " + reason + ". Received " + JSON.stringify(value),
+        "The argument '" + name + "' " + reason + ". Received " + JSON.stringify(value)
     );
     error.code = "ERR_INVALID_ARG_VALUE";
     return error;
@@ -33,9 +37,7 @@ function invalidArgValue(name, value, reason) {
 function encodeFilePath(path) {
     // Percent-encode a filesystem path without letting URL syntax characters
     // start a query/fragment. Preserve separators and the drive colon.
-    return encodeURI(String(path))
-        .replace(/#/g, "%23")
-        .replace(/\?/g, "%3F");
+    return encodeURI(String(path)).replace(/#/g, "%23").replace(/\?/g, "%3F");
 }
 
 function createFileURL(href) {
@@ -56,17 +58,12 @@ function pathToFileURLWindows(filepath) {
     if (!win32) {
         throw typeError(
             "ERR_NANOJS_UNAVAILABLE",
-            "Windows path conversion requires the Windows path implementation",
+            "Windows path conversion requires the Windows path implementation"
         );
     }
     const uncInput = filepath.startsWith("\\\\") || filepath.startsWith("//");
-    let resolved = uncInput
-        ? filepath.replace(/\//g, "\\")
-        : win32.resolve(filepath);
-    if (
-        (filepath.endsWith("\\") || filepath.endsWith("/")) &&
-        !resolved.endsWith("/")
-    ) {
+    let resolved = uncInput ? filepath.replace(/\//g, "\\") : win32.resolve(filepath);
+    if ((filepath.endsWith("\\") || filepath.endsWith("/")) && !resolved.endsWith("/")) {
         resolved += "/";
     }
 
@@ -108,14 +105,14 @@ function getPathFromURLPosix(value) {
     if (hostname !== "" && hostname !== "localhost") {
         throw typeError(
             "ERR_INVALID_FILE_URL_HOST",
-            'File URL host must be "localhost" or empty on linux',
+            'File URL host must be "localhost" or empty on linux'
         );
     }
     const pathname = value.pathname;
     if (/%2f/i.test(pathname)) {
         throw typeError(
             "ERR_INVALID_FILE_URL_PATH",
-            "File URL path must not include encoded / characters",
+            "File URL path must not include encoded / characters"
         );
     }
     return pathname.includes("%") ? decodeURIComponent(pathname) : pathname;
@@ -127,7 +124,7 @@ function getPathFromURLWindows(value) {
     if (/%2f|%5c/i.test(pathname)) {
         throw typeError(
             "ERR_INVALID_FILE_URL_PATH",
-            "File URL path must not include encoded \\ or / characters",
+            "File URL path must not include encoded \\ or / characters"
         );
     }
     pathname = pathname.replace(/\//g, "\\");
@@ -135,13 +132,10 @@ function getPathFromURLWindows(value) {
     if (hostname !== "") {
         return "\\\\" + domainToUnicode(hostname) + pathname;
     }
-    const letter = (pathname.charCodeAt(1) | 0x20);
+    const letter = pathname.charCodeAt(1) | 0x20;
     const separator = pathname.charAt(2);
     if (letter < 97 || letter > 122 || separator !== ":") {
-        throw typeError(
-            "ERR_INVALID_FILE_URL_PATH",
-            "File URL path must be absolute",
-        );
+        throw typeError("ERR_INVALID_FILE_URL_PATH", "File URL path must be absolute");
     }
     return pathname.slice(1);
 }
@@ -153,21 +147,12 @@ function fileURLToPath(value, options) {
     } else if (value instanceof URL) {
         url = value;
     } else {
-        throw invalidArgType(
-            "path",
-            "of type string or an instance of URL",
-            value,
-        );
+        throw invalidArgType("path", "of type string or an instance of URL", value);
     }
     if (url.protocol !== "file:") {
-        throw typeError(
-            "ERR_INVALID_URL_SCHEME",
-            "The URL must be of scheme file",
-        );
+        throw typeError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
     }
-    return options && options.windows
-        ? getPathFromURLWindows(url)
-        : getPathFromURLPosix(url);
+    return options && options.windows ? getPathFromURLWindows(url) : getPathFromURLPosix(url);
 }
 
 function domainToASCII(domain) {
@@ -185,9 +170,7 @@ function urlToHttpOptions(value) {
     const hostname = value.hostname;
     const options = {
         protocol: value.protocol,
-        hostname: hostname && hostname[0] === "["
-            ? hostname.slice(1, -1)
-            : hostname,
+        hostname: hostname && hostname[0] === "[" ? hostname.slice(1, -1) : hostname,
         hash: value.hash,
         search: value.search,
         pathname: value.pathname,
@@ -196,8 +179,8 @@ function urlToHttpOptions(value) {
     };
     if (value.port !== "") options.port = Number(value.port);
     if (value.username || value.password) {
-        options.auth = decodeURIComponent(value.username) + ":" +
-            decodeURIComponent(value.password);
+        options.auth =
+            decodeURIComponent(value.username) + ":" + decodeURIComponent(value.password);
     }
     return options;
 }
@@ -262,14 +245,18 @@ function parseFields(input, parseQueryString, slashesDenoteHost) {
             };
             return result;
         }
-        const auth = parsed.username !== "" || parsed.password !== ""
-            ? decodeMaybe(parsed.username) + ":" + decodeMaybe(parsed.password)
-            : null;
-        const query = parsed.search === "" ? (parseQueryString ? {} : null) : (
-            parseQueryString
-                ? parseQueryObject(parsed.search.slice(1))
-                : parsed.search.slice(1)
-        );
+        const auth =
+            parsed.username !== "" || parsed.password !== ""
+                ? decodeMaybe(parsed.username) + ":" + decodeMaybe(parsed.password)
+                : null;
+        const query =
+            parsed.search === ""
+                ? parseQueryString
+                    ? {}
+                    : null
+                : parseQueryString
+                  ? parseQueryObject(parsed.search.slice(1))
+                  : parsed.search.slice(1);
         return {
             protocol: parsed.protocol,
             slashes: SPECIAL_PROTOCOLS.has(parsed.protocol) || null,
@@ -288,11 +275,14 @@ function parseFields(input, parseQueryString, slashesDenoteHost) {
 
     if (slashesDenoteHost && source.startsWith("//")) {
         const parsed = new URL("http:" + source);
-        const query = parsed.search === "" ? (parseQueryString ? {} : null) : (
-            parseQueryString
-                ? parseQueryObject(parsed.search.slice(1))
-                : parsed.search.slice(1)
-        );
+        const query =
+            parsed.search === ""
+                ? parseQueryString
+                    ? {}
+                    : null
+                : parseQueryString
+                  ? parseQueryObject(parsed.search.slice(1))
+                  : parsed.search.slice(1);
         return {
             protocol: null,
             slashes: true,
@@ -315,12 +305,15 @@ function parseFields(input, parseQueryString, slashesDenoteHost) {
     const searchIndex = beforeHash.indexOf("?");
     const search = searchIndex >= 0 ? beforeHash.slice(searchIndex) : null;
     const pathname = searchIndex >= 0 ? beforeHash.slice(0, searchIndex) : beforeHash;
-    const query = search === null
-        ? (parseQueryString ? {} : null)
-        : (parseQueryString ? parseQueryObject(search.slice(1)) : search.slice(1));
-    const encodedPathname = pathname
-        ? encodeURI(pathname).replace(/%25/g, "%")
-        : "";
+    const query =
+        search === null
+            ? parseQueryString
+                ? {}
+                : null
+            : parseQueryString
+              ? parseQueryObject(search.slice(1))
+              : search.slice(1);
+    const encodedPathname = pathname ? encodeURI(pathname).replace(/%25/g, "%") : "";
     return {
         protocol: null,
         slashes: null,
@@ -332,9 +325,7 @@ function parseFields(input, parseQueryString, slashesDenoteHost) {
         search,
         query,
         pathname: encodedPathname || null,
-        path: encodedPathname
-            ? encodedPathname + (search || "")
-            : (search || null),
+        path: encodedPathname ? encodedPathname + (search || "") : search || null,
         href: encodedPathname + (search || "") + (hash || ""),
     };
 }
@@ -401,9 +392,7 @@ function format(urlObject) {
     if (search.includes("#")) search = search.replace(/#/g, "%23");
     if (search && !search.startsWith("?")) search = "?" + search;
 
-    const slashes = urlObject.slashes !== undefined
-        ? Boolean(urlObject.slashes)
-        : false;
+    const slashes = urlObject.slashes !== undefined ? Boolean(urlObject.slashes) : false;
     if (slashes || SPECIAL_PROTOCOLS.has(protocol)) {
         if (slashes || host) {
             if (pathname && !pathname.startsWith("/")) pathname = "/" + pathname;
@@ -426,9 +415,7 @@ function resolve(from, to) {
     }
     if (from.startsWith("//")) {
         const joined = new URL(to, "http:" + from).href;
-        return joined.startsWith("http:")
-            ? joined.slice("http:".length)
-            : joined;
+        return joined.startsWith("http:") ? joined.slice("http:".length) : joined;
     }
     const absolute = from.startsWith("/");
     const joined = new URL(to, "file://" + (absolute ? "" : "/") + from).href;
@@ -555,8 +542,13 @@ function findLastUnescaped(text, character) {
 function isPatternModifierAt(text, index) {
     if (index === 0) return false;
     const previous = text[index - 1];
-    if (previous === ")" || previous === "}" || previous === "*" ||
-        previous === "+" || previous === "?") {
+    if (
+        previous === ")" ||
+        previous === "}" ||
+        previous === "*" ||
+        previous === "+" ||
+        previous === "?"
+    ) {
         return true;
     }
     if (/[A-Za-z0-9_]/.test(previous)) {
@@ -607,8 +599,11 @@ function encodePattern(value, component) {
     if (component === "search" && text.startsWith("?")) text = text.slice(1);
     if (component === "hash" && text.startsWith("#")) text = text.slice(1);
     if (
-        component === "username" || component === "password" ||
-        component === "pathname" || component === "search" || component === "hash"
+        component === "username" ||
+        component === "password" ||
+        component === "pathname" ||
+        component === "search" ||
+        component === "hash"
     ) {
         text = text
             .replace(/[^\x21-\x7e]/gu, (character) => encodeURIComponent(character))
@@ -620,9 +615,12 @@ function encodePattern(value, component) {
 function resolvePatternPath(basePath, inputPath) {
     if (inputPath === "") return basePath || "/";
     if (inputPath.startsWith("/")) return normalizePatternPath(inputPath);
-    const directory = basePath && basePath.endsWith("/")
-        ? basePath
-        : (basePath ? basePath.slice(0, basePath.lastIndexOf("/") + 1) : "/");
+    const directory =
+        basePath && basePath.endsWith("/")
+            ? basePath
+            : basePath
+              ? basePath.slice(0, basePath.lastIndexOf("/") + 1)
+              : "/";
     return normalizePatternPath(directory + inputPath);
 }
 
@@ -669,8 +667,12 @@ function splitAuthority(authority) {
         const colon = rest.lastIndexOf(":");
         if (colon > 0) {
             const candidate = rest.slice(colon + 1);
-            if (candidate === "*" || candidate === "" || /^\d+$/.test(candidate) ||
-                /^:[A-Za-z_][A-Za-z0-9_]*$/.test(candidate)) {
+            if (
+                candidate === "*" ||
+                candidate === "" ||
+                /^\d+$/.test(candidate) ||
+                /^:[A-Za-z_][A-Za-z0-9_]*$/.test(candidate)
+            ) {
                 hostname = rest.slice(0, colon);
                 port = candidate;
             }
@@ -769,9 +771,7 @@ function parsePatternString(input, base) {
         components.search = main === "" ? valueFromBase(base, "search") : "*";
     }
     if (hash === null) {
-        components.hash = main === "" && search === null
-            ? valueFromBase(base, "hash")
-            : "*";
+        components.hash = main === "" && search === null ? valueFromBase(base, "hash") : "*";
     }
     return components;
 }
@@ -800,8 +800,8 @@ function normalizePatternInput(input, baseURL) {
     for (const component of PATTERN_COMPONENTS) {
         let value = input[component];
         if (value === undefined) {
-            const inherits = base && !stopped &&
-                component !== "username" && component !== "password";
+            const inherits =
+                base && !stopped && component !== "username" && component !== "password";
             value = inherits ? valueFromBase(base, component) : "*";
         } else {
             if (component !== "username" && component !== "password") stopped = true;
@@ -841,9 +841,7 @@ function sanitizeRegExpGroup(source) {
 }
 
 function compilePattern(pattern, component) {
-    const delimiter = component === "pathname"
-        ? "/"
-        : component === "hostname" ? "." : null;
+    const delimiter = component === "pathname" ? "/" : component === "hostname" ? "." : null;
     const mappings = [];
     let index = 0;
     let groupIndex = 0;
@@ -903,9 +901,8 @@ function compilePattern(pattern, component) {
                 const capture = "g" + groupIndex;
                 groupIndex += 1;
                 mappings.push({ capture, group: name });
-                const body = delimiter === null
-                    ? "(.+?)"
-                    : "([^" + escapeRegExp(delimiter) + "]+?)";
+                const body =
+                    delimiter === null ? "(.+?)" : "([^" + escapeRegExp(delimiter) + "]+?)";
                 output += wrap("(?<" + capture + ">" + body.slice(1, -1) + ")", modifier);
                 continue;
             }
@@ -972,8 +969,14 @@ function patternInputComponents(input) {
     if (input === undefined || input === null) return null;
     if (typeof input === "string") {
         const values = {
-            protocol: "", username: "", password: "", hostname: "",
-            port: "", pathname: "", search: "", hash: "",
+            protocol: "",
+            username: "",
+            password: "",
+            hostname: "",
+            port: "",
+            pathname: "",
+            search: "",
+            hash: "",
         };
         try {
             const url = new URL(input);
@@ -996,8 +999,14 @@ function patternInputComponents(input) {
     if (typeof input !== "object") return null;
 
     const values = {
-        protocol: "", username: "", password: "", hostname: "",
-        port: "", pathname: "", search: "", hash: "",
+        protocol: "",
+        username: "",
+        password: "",
+        hostname: "",
+        port: "",
+        pathname: "",
+        search: "",
+        hash: "",
     };
     let base = null;
     if (input.baseURL !== undefined) {
@@ -1021,9 +1030,10 @@ function patternInputComponents(input) {
     }
     if (!base && (input.protocol !== undefined || input.hostname !== undefined)) {
         const protocol = values.protocol || "http";
-        const auth = values.username || values.password
-            ? values.username + (values.password ? ":" + values.password : "") + "@"
-            : "";
+        const auth =
+            values.username || values.password
+                ? values.username + (values.password ? ":" + values.password : "") + "@"
+                : "";
         const host = values.hostname + (values.port ? ":" + values.port : "");
         let pathname = values.pathname || "/";
         if (!pathname.startsWith("/")) pathname = "/" + pathname;
@@ -1059,16 +1069,36 @@ class URLPattern {
         }
     }
 
-    get protocol() { return this._components.protocol; }
-    get username() { return this._components.username; }
-    get password() { return this._components.password; }
-    get hostname() { return this._components.hostname; }
-    get port() { return this._components.port; }
-    get pathname() { return this._components.pathname; }
-    get search() { return this._components.search; }
-    get hash() { return this._components.hash; }
-    get hasRegExpGroups() { return this._hasRegExpGroups; }
-    get [Symbol.toStringTag]() { return "URLPattern"; }
+    get protocol() {
+        return this._components.protocol;
+    }
+    get username() {
+        return this._components.username;
+    }
+    get password() {
+        return this._components.password;
+    }
+    get hostname() {
+        return this._components.hostname;
+    }
+    get port() {
+        return this._components.port;
+    }
+    get pathname() {
+        return this._components.pathname;
+    }
+    get search() {
+        return this._components.search;
+    }
+    get hash() {
+        return this._components.hash;
+    }
+    get hasRegExpGroups() {
+        return this._hasRegExpGroups;
+    }
+    get [Symbol.toStringTag]() {
+        return "URLPattern";
+    }
 
     exec(input) {
         const parsed = patternInputComponents(input);

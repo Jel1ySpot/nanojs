@@ -19,9 +19,10 @@ const native = njs.tty;
 
 function ttyError(info) {
     if (info instanceof Error) return info;
-    const message = info && typeof info.message === "string" && info.message
-        ? info.message
-        : "terminal operation failed";
+    const message =
+        info && typeof info.message === "string" && info.message
+            ? info.message
+            : "terminal operation failed";
     const error = new Error(message);
     if (info && typeof info === "object") {
         if (typeof info.code === "string") error.code = info.code;
@@ -61,8 +62,12 @@ function windowSizeError(caught) {
 
 function invalidArgType(name, expected, value) {
     const error = new TypeError(
-        "The \"" + name + "\" argument must be of type " + expected +
-        ". Received " + (value === null ? "null" : typeof value),
+        'The "' +
+            name +
+            '" argument must be of type ' +
+            expected +
+            ". Received " +
+            (value === null ? "null" : typeof value)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -106,7 +111,7 @@ class ReadStream extends Readable {
                 const error = ttyError(info);
                 if (error.code === "ECANCELLED") return;
                 this.destroy(error);
-            },
+            }
         );
     }
 
@@ -254,9 +259,7 @@ class WriteStream extends Writable {
         }
         const previous = this._njsWindowSize;
         this._njsWindowSize = { columns: size.columns, rows: size.rows };
-        if (!previous ||
-            previous.columns !== size.columns ||
-            previous.rows !== size.rows) {
+        if (!previous || previous.columns !== size.columns || previous.rows !== size.rows) {
             this.emit("resize");
         }
     }
@@ -365,10 +368,7 @@ if (processObject) {
     njs.process.stdin = stdin;
     njs.process.stdout = stdout;
     njs.process.stderr = stderr;
-    if (
-        stdout.isTTY &&
-        typeof globalThis.__njs_signal_watch === "function"
-    ) {
+    if (stdout.isTTY && typeof globalThis.__njs_signal_watch === "function") {
         try {
             // The TTY watcher must not keep an otherwise idle process alive.
             globalThis.__njs_signal_watch("SIGWINCH", false);

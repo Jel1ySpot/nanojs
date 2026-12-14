@@ -38,13 +38,22 @@ set -a
 set +a
 ```
 
+## Format runtime code
+
+Run `./scripts/format.sh` to apply formatting or `./scripts/format.sh --check`
+to check it without writing files. The script runs rustfmt on the Cargo
+workspace, Prettier on `src/js/**/*.js` and `tests/*.mjs`, and clang-format
+on the C++ sources and headers in `src/native/intl/`. It leaves vendored
+code (including `src/js/web_streams.js`), fixtures and the documentation
+site unchanged.
+
 ## Run the tests
 
 Start with the affected fixture. For example, after changing HTTP/2, run
 `cargo test --test cli node_fixture_http2`. Then run the full suite.
 
 ```sh
-cargo fmt --all -- --check
+./scripts/format.sh --check
 cargo test
 cargo build --release
 NANOJS=./target/release/nanojs bash tests/esbuild_acceptance.sh
@@ -61,8 +70,9 @@ NANOJS_BYTECODE=1 cargo test
 ## Build without Nix
 
 Use Rust 1.87 or newer, Cargo, a C/C++ toolchain, pkg-config, CMake, Perl
-and GNU Make. On macOS, include libiconv. Install rustfmt and Clippy for
-checks, plus Node.js and esbuild for compatibility and bundle tests.
+and GNU Make. On macOS, include libiconv. Install rustfmt, Prettier 3.8.3,
+clang-format 21 and Clippy for checks, plus Node.js and esbuild for compatibility
+and bundle tests.
 
 | Symptom | What to check |
 | --- | --- |

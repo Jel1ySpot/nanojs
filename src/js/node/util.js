@@ -139,7 +139,7 @@ function deepEqualValue(left, right, strict, state) {
             if (left.byteLength !== right.byteLength) return false;
             return sameBytes(
                 new Uint8Array(left.buffer, left.byteOffset, left.byteLength),
-                new Uint8Array(right.buffer, right.byteOffset, right.byteLength),
+                new Uint8Array(right.buffer, right.byteOffset, right.byteLength)
             );
         case "[object Map]":
             if (!mapEntriesEqual(left, right, strict, state)) return false;
@@ -242,14 +242,17 @@ function partialEqualValue(actual, expected, state) {
             return actual.source === expected.source && actual.flags === expected.flags;
         case "[object ArrayBuffer]":
         case "[object SharedArrayBuffer]":
-            return expected.byteLength <= actual.byteLength && sameBytes(
-                new Uint8Array(actual, 0, expected.byteLength),
-                new Uint8Array(expected),
+            return (
+                expected.byteLength <= actual.byteLength &&
+                sameBytes(new Uint8Array(actual, 0, expected.byteLength), new Uint8Array(expected))
             );
         case "[object DataView]":
-            return expected.byteLength <= actual.byteLength && sameBytes(
-                new Uint8Array(actual.buffer, actual.byteOffset, expected.byteLength),
-                new Uint8Array(expected.buffer, expected.byteOffset, expected.byteLength),
+            return (
+                expected.byteLength <= actual.byteLength &&
+                sameBytes(
+                    new Uint8Array(actual.buffer, actual.byteOffset, expected.byteLength),
+                    new Uint8Array(expected.buffer, expected.byteOffset, expected.byteLength)
+                )
             );
         case "[object Map]": {
             if (expected.size > actual.size) return false;
@@ -295,12 +298,13 @@ function partialEqualValue(actual, expected, state) {
             if (actual.name !== expected.name || actual.message !== expected.message) {
                 return false;
             }
-            if (hasOwn(expected, "cause") &&
-                !partialEqual(actual.cause, expected.cause, state)) {
+            if (hasOwn(expected, "cause") && !partialEqual(actual.cause, expected.cause, state)) {
                 return false;
             }
-            if (hasOwn(expected, "errors") &&
-                !partialEqual(actual.errors, expected.errors, state)) {
+            if (
+                hasOwn(expected, "errors") &&
+                !partialEqual(actual.errors, expected.errors, state)
+            ) {
                 return false;
             }
             break;
@@ -377,9 +381,10 @@ function formatNumber(value) {
 }
 
 function inspect(value, options) {
-    const defaults = inspect.defaultOptions && typeof inspect.defaultOptions === "object"
-        ? inspect.defaultOptions
-        : {};
+    const defaults =
+        inspect.defaultOptions && typeof inspect.defaultOptions === "object"
+            ? inspect.defaultOptions
+            : {};
     if (options === null || options === undefined) {
         options = Object.assign({}, defaults);
     } else if (typeof options === "boolean") {
@@ -394,15 +399,24 @@ function inspect(value, options) {
         seen: new Map(),
         counter: 0,
         options,
-        depthLimit: options.depth === null
-            ? Infinity
-            : typeof options.depth === "number" ? options.depth : 2,
-        maxArrayLength: options.maxArrayLength === null
-            ? Infinity
-            : typeof options.maxArrayLength === "number" ? options.maxArrayLength : 100,
-        maxStringLength: options.maxStringLength === null
-            ? Infinity
-            : typeof options.maxStringLength === "number" ? options.maxStringLength : 10000,
+        depthLimit:
+            options.depth === null
+                ? Infinity
+                : typeof options.depth === "number"
+                  ? options.depth
+                  : 2,
+        maxArrayLength:
+            options.maxArrayLength === null
+                ? Infinity
+                : typeof options.maxArrayLength === "number"
+                  ? options.maxArrayLength
+                  : 100,
+        maxStringLength:
+            options.maxStringLength === null
+                ? Infinity
+                : typeof options.maxStringLength === "number"
+                  ? options.maxStringLength
+                  : 10000,
         sorted: options.sorted === true,
         showHidden: options.showHidden === true,
         getters: options.getters === true,
@@ -457,7 +471,8 @@ function inspect(value, options) {
                 const keys = enumerableKeys(current);
                 if (keys.length === 0) return header;
                 const parts = keys.map(
-                    (key) => formatKey(key, context) + ": " + formatWithDepth(current[key], depth + 1),
+                    (key) =>
+                        formatKey(key, context) + ": " + formatWithDepth(current[key], depth + 1)
                 );
                 return header + " { " + parts.join(", ") + " }";
             }
@@ -475,8 +490,7 @@ function inspect(value, options) {
                         break;
                     }
                     parts.push(
-                        formatWithDepth(key, depth + 1) + " => " +
-                            formatWithDepth(entry, depth + 1),
+                        formatWithDepth(key, depth + 1) + " => " + formatWithDepth(entry, depth + 1)
                     );
                     count += 1;
                 }
@@ -507,7 +521,7 @@ function inspect(value, options) {
                     parts.push(
                         hasOwn(current, index)
                             ? formatWithDepth(current[index], depth + 1)
-                            : "<1 empty item>",
+                            : "<1 empty item>"
                     );
                 }
                 if (current.length > limit) {
@@ -531,17 +545,23 @@ function inspect(value, options) {
                 : Object.keys(current);
             if (context.showHidden) {
                 for (const symbol of Object.getOwnPropertySymbols(current)) {
-                    if (context.showHidden || Object.prototype.propertyIsEnumerable.call(current, symbol)) {
+                    if (
+                        context.showHidden ||
+                        Object.prototype.propertyIsEnumerable.call(current, symbol)
+                    ) {
                         keys.push(symbol);
                     }
                 }
             } else {
                 for (const symbol of Object.getOwnPropertySymbols(current)) {
-                    if (Object.prototype.propertyIsEnumerable.call(current, symbol)) keys.push(symbol);
+                    if (Object.prototype.propertyIsEnumerable.call(current, symbol))
+                        keys.push(symbol);
                 }
             }
             if (context.sorted) {
-                keys = keys.slice().sort((left, right) => String(left).localeCompare(String(right)));
+                keys = keys
+                    .slice()
+                    .sort((left, right) => String(left).localeCompare(String(right)));
             }
             const parts = [];
             for (const key of keys) {
@@ -551,9 +571,12 @@ function inspect(value, options) {
                 if (hasOwn(descriptor, "value")) {
                     rendered = formatWithDepth(descriptor.value, depth + 1);
                 } else if (!context.getters) {
-                    rendered = descriptor.get && descriptor.set
-                        ? "[Getter/Setter]"
-                        : descriptor.get ? "[Getter]" : "[Setter]";
+                    rendered =
+                        descriptor.get && descriptor.set
+                            ? "[Getter/Setter]"
+                            : descriptor.get
+                              ? "[Getter]"
+                              : "[Setter]";
                 } else {
                     try {
                         rendered = formatWithDepth(current[key], depth + 1);
@@ -568,9 +591,8 @@ function inspect(value, options) {
                 return name && name !== "Object" ? name + " {}" : "{}";
             }
             const constructorName = current.constructor && current.constructor.name;
-            const prefix = constructorName && constructorName !== "Object"
-                ? constructorName + " "
-                : "";
+            const prefix =
+                constructorName && constructorName !== "Object" ? constructorName + " " : "";
             return prefix + "{ " + parts.join(", ") + " }";
         } finally {
             context.seen.delete(current);
@@ -586,11 +608,7 @@ function formatValue(value, options) {
 }
 
 function formatWithOptions(options, template, ...args) {
-    return formatTemplate(
-        options && typeof options === "object" ? options : {},
-        template,
-        args,
-    );
+    return formatTemplate(options && typeof options === "object" ? options : {}, template, args);
 }
 
 function format(template, ...args) {
@@ -626,9 +644,10 @@ function formatTemplate(options, template, args) {
         index += 1;
         switch (placeholder) {
             case "s":
-                output += typeof value === "object" && value !== null
-                    ? inspect(value, options)
-                    : String(value);
+                output +=
+                    typeof value === "object" && value !== null
+                        ? inspect(value, options)
+                        : String(value);
                 break;
             case "d":
                 if (typeof value === "bigint") output += String(value) + "n";
@@ -674,7 +693,7 @@ function formatTemplate(options, template, args) {
 
 function promisify(original) {
     if (typeof original !== "function") {
-        const error = new TypeError("The \"original\" argument must be of type function");
+        const error = new TypeError('The "original" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -700,7 +719,7 @@ promisify.custom = promisifyCustom;
 
 function callbackify(original) {
     if (typeof original !== "function") {
-        const error = new TypeError("The \"original\" argument must be of type function");
+        const error = new TypeError('The "original" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -720,7 +739,7 @@ function callbackify(original) {
         }
         if (!result || typeof result.then !== "function") {
             const error = new TypeError(
-                "The \"original\" argument must return a Promise. Received " + typeof result,
+                'The "original" argument must return a Promise. Received ' + typeof result
             );
             error.code = "ERR_INVALID_RETURN_VALUE";
             throw error;
@@ -734,24 +753,24 @@ function callbackify(original) {
                     error.code = "ERR_FALSY_VALUE_REJECTION";
                 }
                 Promise.resolve().then(() => callback(error));
-            },
+            }
         );
     };
 }
 
 function deprecate(fn, message, code) {
     if (typeof fn !== "function") {
-        const error = new TypeError("The \"fn\" argument must be of type function");
+        const error = new TypeError('The "fn" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (typeof message !== "string") {
-        const error = new TypeError("The \"msg\" argument must be of type string");
+        const error = new TypeError('The "msg" argument must be of type string');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (code !== undefined && typeof code !== "string") {
-        const error = new TypeError("The \"code\" argument must be of type string");
+        const error = new TypeError('The "code" argument must be of type string');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -759,19 +778,31 @@ function deprecate(fn, message, code) {
     function deprecated(...args) {
         if (!warned) {
             warned = true;
-            if (typeof process !== "undefined" && process &&
-                typeof process.emitWarning === "function") {
+            if (
+                typeof process !== "undefined" &&
+                process &&
+                typeof process.emitWarning === "function"
+            ) {
                 if (code === undefined) {
                     process.emitWarning(message, "DeprecationWarning", deprecated);
                 } else {
                     process.emitWarning(message, "DeprecationWarning", code, deprecated);
                 }
-            } else if (typeof process !== "undefined" && process && process.stderr &&
-                typeof process.stderr.write === "function") {
+            } else if (
+                typeof process !== "undefined" &&
+                process &&
+                process.stderr &&
+                typeof process.stderr.write === "function"
+            ) {
                 const label = code === undefined ? "" : "[" + code + "] ";
                 process.stderr.write(
-                    "(node:" + String(process.pid) + ") " + label +
-                        "DeprecationWarning: " + message + "\n",
+                    "(node:" +
+                        String(process.pid) +
+                        ") " +
+                        label +
+                        "DeprecationWarning: " +
+                        message +
+                        "\n"
                 );
             }
         }
@@ -782,8 +813,8 @@ function deprecate(fn, message, code) {
     return deprecated;
 }
 
-const initialDebugEnv = (typeof process !== "undefined" && process && process.env &&
-    process.env.NODE_DEBUG) || "";
+const initialDebugEnv =
+    (typeof process !== "undefined" && process && process.env && process.env.NODE_DEBUG) || "";
 
 function debuglogEnabled(section) {
     if (!initialDebugEnv) return false;
@@ -797,12 +828,12 @@ function debuglogEnabled(section) {
 
 function debuglog(section, callback) {
     if (typeof section !== "string") {
-        const error = new TypeError("The \"section\" argument must be of type string");
+        const error = new TypeError('The "section" argument must be of type string');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (callback !== undefined && typeof callback !== "function") {
-        const error = new TypeError("The \"callback\" argument must be of type function");
+        const error = new TypeError('The "callback" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -812,13 +843,18 @@ function debuglog(section, callback) {
     let callbackCalled = false;
     function debugImpl(...args) {
         if (!enabled) return;
-        const identifier = typeof process !== "undefined" && process && process.pid !== undefined
-            ? String(process.pid)
-            : "0";
+        const identifier =
+            typeof process !== "undefined" && process && process.pid !== undefined
+                ? String(process.pid)
+                : "0";
         const text = args.length === 0 ? "" : format(...args);
         const line = label + " " + identifier + ": " + text + "\n";
-        if (typeof process !== "undefined" && process && process.stderr &&
-            typeof process.stderr.write === "function") {
+        if (
+            typeof process !== "undefined" &&
+            process &&
+            process.stderr &&
+            typeof process.stderr.write === "function"
+        ) {
             process.stderr.write(line);
         }
     }
@@ -946,20 +982,18 @@ const ERRNO_ENTRIES = [
     [-8, "ENOEXEC", "exec format error"],
 ];
 
-const ERRNO_TABLE = new Map(
-    ERRNO_ENTRIES.map((entry) => [entry[0], [entry[1], entry[2]]]),
-);
+const ERRNO_TABLE = new Map(ERRNO_ENTRIES.map((entry) => [entry[0], [entry[1], entry[2]]]));
 
 function getSystemErrorName(err) {
     if (typeof err !== "number") {
-        const error = new TypeError("The \"err\" argument must be of type number");
+        const error = new TypeError('The "err" argument must be of type number');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (!Number.isInteger(err) || err >= 0) {
         const error = new RangeError(
-            "The value of \"err\" is out of range. It must be a negative integer. Received " +
-                String(err),
+            'The value of "err" is out of range. It must be a negative integer. Received ' +
+                String(err)
         );
         error.code = "ERR_OUT_OF_RANGE";
         throw error;
@@ -974,10 +1008,10 @@ function getSystemErrorMap() {
 
 function inherits(constructor, superConstructor) {
     if (typeof constructor !== "function") {
-        throw new TypeError("The \"constructor\" argument must be of type function");
+        throw new TypeError('The "constructor" argument must be of type function');
     }
     if (superConstructor === undefined) {
-        throw new TypeError("The \"superConstructor\" argument is required");
+        throw new TypeError('The "superConstructor" argument is required');
     }
     Object.setPrototypeOf(constructor.prototype, superConstructor.prototype);
     constructor.super_ = superConstructor;
@@ -1013,9 +1047,10 @@ function makeTypes() {
 
     const dataViewByteLength = getter(DataView.prototype, "byteLength");
     const arrayBufferByteLength = getter(ArrayBuffer.prototype, "byteLength");
-    const sharedArrayBufferByteLength = typeof SharedArrayBuffer === "function"
-        ? getter(SharedArrayBuffer.prototype, "byteLength")
-        : null;
+    const sharedArrayBufferByteLength =
+        typeof SharedArrayBuffer === "function"
+            ? getter(SharedArrayBuffer.prototype, "byteLength")
+            : null;
     const mapSize = getter(Map.prototype, "size");
     const setSize = getter(Set.prototype, "size");
     const weakMapHas = WeakMap.prototype.has;
@@ -1046,9 +1081,7 @@ function makeTypes() {
         return source !== null && /^(?:function\s*)?\*/.test(source);
     };
 
-    const generatorPrototype = Object.getPrototypeOf(
-        Object.getPrototypeOf((function* () {})()),
-    );
+    const generatorPrototype = Object.getPrototypeOf(Object.getPrototypeOf((function* () {})()));
     const mapIteratorPrototype = Object.getPrototypeOf(new Map().entries());
     const setIteratorPrototype = Object.getPrototypeOf(new Set().values());
 
@@ -1056,12 +1089,14 @@ function makeTypes() {
         arrayBufferByteLength !== null && brand(arrayBufferByteLength, value);
     const isSharedArrayBuffer = (value) =>
         sharedArrayBufferByteLength !== null && brand(sharedArrayBufferByteLength, value);
-    const isDataView = (value) =>
-        dataViewByteLength !== null && brand(dataViewByteLength, value);
+    const isDataView = (value) => dataViewByteLength !== null && brand(dataViewByteLength, value);
     const isBoxedPrimitive = (value) =>
-        isObjectLike(value) && typeof value === "object" &&
-        (brand(stringValueOf, value) || brand(numberValueOf, value) ||
-            brand(booleanValueOf, value) || brand(symbolValueOf, value) ||
+        isObjectLike(value) &&
+        typeof value === "object" &&
+        (brand(stringValueOf, value) ||
+            brand(numberValueOf, value) ||
+            brand(booleanValueOf, value) ||
+            brand(symbolValueOf, value) ||
             (bigintValueOf !== null && brand(bigintValueOf, value)));
 
     // Deliberately structural limits: QuickJS exposes no side-effect-free
@@ -1094,8 +1129,10 @@ function makeTypes() {
             if (Object.getPrototypeOf(value) !== Object.prototype) return false;
             const length = Object.getOwnPropertyDescriptor(value, "length");
             if (
-                !length || length.enumerable !== false ||
-                typeof length.value !== "number" || !Number.isInteger(length.value) ||
+                !length ||
+                length.enumerable !== false ||
+                typeof length.value !== "number" ||
+                !Number.isInteger(length.value) ||
                 length.value < 0
             ) {
                 return false;
@@ -1142,9 +1179,11 @@ function makeTypes() {
             if (!isObjectLike(value) || typeof value !== "object") return false;
             if (tagOf(value) !== "[object Generator]") return false;
             const prototype = Object.getPrototypeOf(value);
-            return prototype !== generatorPrototype &&
+            return (
+                prototype !== generatorPrototype &&
                 generatorPrototype.isPrototypeOf(value) &&
-                typeof value.next === "function";
+                typeof value.next === "function"
+            );
         },
         isInt8Array(value) {
             return typedArrayName(value) === "Int8Array";
@@ -1169,14 +1208,19 @@ function makeTypes() {
                 return false;
             }
             const descriptor = Object.getOwnPropertyDescriptor(value, Symbol.toStringTag);
-            return Boolean(descriptor) && descriptor.value === "Module" &&
-                descriptor.writable === false && descriptor.enumerable === false &&
-                descriptor.configurable === false;
+            return (
+                Boolean(descriptor) &&
+                descriptor.value === "Module" &&
+                descriptor.writable === false &&
+                descriptor.enumerable === false &&
+                descriptor.configurable === false
+            );
         },
         isNativeError(value) {
             if (typeof Error.isError === "function") return Error.isError(value);
-            return isObjectLike(value) && value instanceof Error &&
-                tagOf(value) === "[object Error]";
+            return (
+                isObjectLike(value) && value instanceof Error && tagOf(value) === "[object Error]"
+            );
         },
         isNumberObject(value) {
             return brand(numberValueOf, value);
@@ -1186,8 +1230,9 @@ function makeTypes() {
         isRegExp(value) {
             // RegExp.prototype is not a RegExp, but the source getter is
             // specified to answer for it instead of throwing.
-            return value !== RegExp.prototype &&
-                regexpSource !== null && brand(regexpSource, value);
+            return (
+                value !== RegExp.prototype && regexpSource !== null && brand(regexpSource, value)
+            );
         },
         isSet(value) {
             return setSize !== null && brand(setSize, value);
@@ -1262,7 +1307,7 @@ function parseArgs(config) {
         }
         if (definition.type !== "string" && definition.type !== "boolean") {
             const error = new TypeError(
-                "Option \"" + name + "\" must have type \"string\" or \"boolean\"",
+                'Option "' + name + '" must have type "string" or "boolean"'
             );
             error.code = "ERR_INVALID_ARG_VALUE";
             throw error;
@@ -1280,7 +1325,7 @@ function parseArgs(config) {
                 definition.short.startsWith("-")
             ) {
                 const error = new TypeError(
-                    "Option \"" + name + "\" must have a single-character short option",
+                    'Option "' + name + '" must have a single-character short option'
                 );
                 error.code = "ERR_INVALID_ARG_VALUE";
                 throw error;
@@ -1289,9 +1334,9 @@ function parseArgs(config) {
         }
         if (definition.default !== undefined) {
             values[name] = entry.multiple
-                ? (Array.isArray(definition.default)
+                ? Array.isArray(definition.default)
                     ? definition.default.slice()
-                    : [definition.default])
+                    : [definition.default]
                 : definition.default;
         } else if (entry.multiple) {
             values[name] = [];
@@ -1340,9 +1385,7 @@ function parseArgs(config) {
     }
 
     function invalidValue(entry, rawName) {
-        const error = new TypeError(
-            "Option '" + rawName + "' argument is missing",
-        );
+        const error = new TypeError("Option '" + rawName + "' argument is missing");
         error.code = "ERR_PARSE_ARGS_INVALID_OPTION_VALUE";
         throw error;
     }
@@ -1423,8 +1466,9 @@ function parseArgs(config) {
         }
         if (!allowPositionals && strict) {
             const error = new TypeError(
-                "Unexpected argument '" + argument +
-                    "'. This command does not take positional arguments",
+                "Unexpected argument '" +
+                    argument +
+                    "'. This command does not take positional arguments"
             );
             error.code = "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL";
             throw error;
@@ -1445,7 +1489,7 @@ function stripVTControlCharacters(value) {
     return String(value).replace(
         // eslint-disable-next-line no-control-regex
         /[\u001b\u009b][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d\/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g,
-        "",
+        ""
     );
 }
 
@@ -1522,8 +1566,8 @@ function styleText(format, text, options) {
     const stream = settings.stream || (globalThis.process && globalThis.process.stdout);
     const validateStream = settings.validateStream !== false;
     if (validateStream && stream) {
-        const colorSupport = stream.isTTY === true ||
-            (typeof stream.hasColors === "function" && stream.hasColors());
+        const colorSupport =
+            stream.isTTY === true || (typeof stream.hasColors === "function" && stream.hasColors());
         if (!colorSupport) return value;
     }
 
@@ -1531,7 +1575,9 @@ function styleText(format, text, options) {
     for (const name of formats) {
         const style = INSPECT_COLORS[name];
         if (!style) {
-            const error = new TypeError("The argument 'format' must be one of the supported formats");
+            const error = new TypeError(
+                "The argument 'format' must be one of the supported formats"
+            );
             error.code = "ERR_INVALID_ARG_VALUE";
             throw error;
         }
@@ -1585,8 +1631,7 @@ function splitMimeSegments(input) {
 function mimeSyntax(field, input, at) {
     const suffix = at === undefined ? "" : " at " + at;
     const error = new TypeError(
-        "The MIME syntax for " + field + " in " + JSON.stringify(input) +
-            " is invalid" + suffix,
+        "The MIME syntax for " + field + " in " + JSON.stringify(input) + " is invalid" + suffix
     );
     error.code = "ERR_INVALID_MIME_SYNTAX";
     return error;
@@ -1741,14 +1786,14 @@ class MIMEType {
 
 function getSystemErrorMessage(err) {
     if (typeof err !== "number") {
-        const error = new TypeError("The \"err\" argument must be of type number");
+        const error = new TypeError('The "err" argument must be of type number');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (!Number.isInteger(err) || err >= 0) {
         const error = new RangeError(
-            "The value of \"err\" is out of range. It must be a negative integer. Received " +
-                String(err),
+            'The value of "err" is out of range. It must be a negative integer. Received ' +
+                String(err)
         );
         error.code = "ERR_OUT_OF_RANGE";
         throw error;
@@ -1759,13 +1804,14 @@ function getSystemErrorMessage(err) {
 
 function errnoException(err, syscall, original) {
     if (typeof err !== "number") {
-        const error = new TypeError("The \"err\" argument must be of type number. Received " + typeof err);
+        const error = new TypeError(
+            'The "err" argument must be of type number. Received ' + typeof err
+        );
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     const code = getSystemErrorName(err);
-    const message = String(syscall) + " " + code +
-        (original ? " " + original : "");
+    const message = String(syscall) + " " + code + (original ? " " + original : "");
     const error = new Error(message);
     error.errno = err;
     error.code = code;
@@ -1775,14 +1821,17 @@ function errnoException(err, syscall, original) {
 
 function exceptionWithHostPort(err, syscall, address, port) {
     if (typeof err !== "number") {
-        const error = new TypeError("The \"err\" argument must be of type number. Received " + typeof err);
+        const error = new TypeError(
+            'The "err" argument must be of type number. Received ' + typeof err
+        );
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     const code = getSystemErrorName(err);
-    const suffix = port === undefined || port === null || port === ""
-        ? String(address)
-        : String(address) + ":" + String(port);
+    const suffix =
+        port === undefined || port === null || port === ""
+            ? String(address)
+            : String(address) + ":" + String(port);
     const error = new Error(String(syscall) + " " + code + " " + suffix);
     error.errno = err;
     error.code = code;
@@ -1831,18 +1880,41 @@ function getSignalTable() {
         // Fall through to the small portable table.
     }
     return {
-        SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6,
-        SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11,
-        SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17,
-        SIGCONT: 18, SIGSTOP: 19, SIGTSTP: 20, SIGTTIN: 21, SIGTTOU: 22,
-        SIGURG: 23, SIGXCPU: 24, SIGXFSZ: 25, SIGVTALRM: 26, SIGPROF: 27,
-        SIGWINCH: 28, SIGIO: 29, SIGSYS: 31,
+        SIGHUP: 1,
+        SIGINT: 2,
+        SIGQUIT: 3,
+        SIGILL: 4,
+        SIGTRAP: 5,
+        SIGABRT: 6,
+        SIGBUS: 7,
+        SIGFPE: 8,
+        SIGKILL: 9,
+        SIGUSR1: 10,
+        SIGSEGV: 11,
+        SIGUSR2: 12,
+        SIGPIPE: 13,
+        SIGALRM: 14,
+        SIGTERM: 15,
+        SIGCHLD: 17,
+        SIGCONT: 18,
+        SIGSTOP: 19,
+        SIGTSTP: 20,
+        SIGTTIN: 21,
+        SIGTTOU: 22,
+        SIGURG: 23,
+        SIGXCPU: 24,
+        SIGXFSZ: 25,
+        SIGVTALRM: 26,
+        SIGPROF: 27,
+        SIGWINCH: 28,
+        SIGIO: 29,
+        SIGSYS: 31,
     };
 }
 
 function convertProcessSignalToExitCode(signal) {
     if (typeof signal !== "string") {
-        const error = new TypeError("The \"signal\" argument must be of type string");
+        const error = new TypeError('The "signal" argument must be of type string');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -1857,7 +1929,7 @@ function convertProcessSignalToExitCode(signal) {
 
 function markPromiseAsHandled(promise) {
     if (!isObjectLike(promise) || typeof promise.then !== "function") {
-        const error = new TypeError("The \"promise\" argument must be a Promise");
+        const error = new TypeError('The "promise" argument must be a Promise');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -1879,7 +1951,7 @@ function isAbortSignal(value) {
 
 function transferableAbortSignal(signal) {
     if (!isAbortSignal(signal)) {
-        const error = new TypeError("The \"signal\" argument must be an instance of AbortSignal");
+        const error = new TypeError('The "signal" argument must be an instance of AbortSignal');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -1892,12 +1964,12 @@ function transferableAbortController() {
 
 async function aborted(signal, resource) {
     if (!isAbortSignal(signal)) {
-        const error = new TypeError("The \"signal\" argument must be an instance of AbortSignal");
+        const error = new TypeError('The "signal" argument must be an instance of AbortSignal');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (resource === null || (typeof resource !== "object" && typeof resource !== "function")) {
-        const error = new TypeError("The \"resource\" argument must be of type object");
+        const error = new TypeError('The "resource" argument must be of type object');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -1954,7 +2026,7 @@ function parseEnvValue(raw) {
 
 function parseEnv(content) {
     if (typeof content !== "string") {
-        const error = new TypeError("The \"content\" argument must be of type string");
+        const error = new TypeError('The "content" argument must be of type string');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -1989,9 +2061,10 @@ function diff(actual, expected) {
     for (let j = 0; j <= right.length; j += 1) rows[left.length][j] = 0;
     for (let i = left.length - 1; i >= 0; i -= 1) {
         for (let j = right.length - 1; j >= 0; j -= 1) {
-            rows[i][j] = left[i] === right[j]
-                ? rows[i + 1][j + 1] + 1
-                : Math.max(rows[i + 1][j], rows[i][j + 1]);
+            rows[i][j] =
+                left[i] === right[j]
+                    ? rows[i + 1][j + 1] + 1
+                    : Math.max(rows[i + 1][j], rows[i][j + 1]);
         }
     }
     const output = [];
@@ -2025,8 +2098,8 @@ function getCallSites(frameCount, options) {
     if (frameCount === undefined) frameCount = 10;
     if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > 200) {
         const error = new RangeError(
-            "The value of \"frameCount\" is out of range. It must be >= 1 && <= 200. Received " +
-                String(frameCount),
+            'The value of "frameCount" is out of range. It must be >= 1 && <= 200. Received ' +
+                String(frameCount)
         );
         error.code = "ERR_OUT_OF_RANGE";
         throw error;
@@ -2061,13 +2134,15 @@ function makeAbortError(reason, message) {
 
 function debounce(fn, wait, options) {
     if (typeof fn !== "function") {
-        const error = new TypeError("The \"fn\" argument must be of type function");
+        const error = new TypeError('The "fn" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     const delay = Number(wait);
     if (!Number.isInteger(delay) || delay < 0) {
-        const error = new RangeError("The value of \"wait\" is out of range. Received " + String(wait));
+        const error = new RangeError(
+            'The value of "wait" is out of range. Received ' + String(wait)
+        );
         error.code = "ERR_OUT_OF_RANGE";
         throw error;
     }
@@ -2098,7 +2173,8 @@ function debounce(fn, wait, options) {
     function cancel(reason) {
         clearTimer();
         pendingArgs = null;
-        if (rejectOnCancel) rejectPending(makeAbortError(reason, "The debounced call was cancelled"));
+        if (rejectOnCancel)
+            rejectPending(makeAbortError(reason, "The debounced call was cancelled"));
         else rejectPending(makeAbortError(reason));
     }
 
@@ -2198,24 +2274,29 @@ function debounce(fn, wait, options) {
 
 function throttle(fn, limit, interval, options) {
     if (typeof fn !== "function") {
-        const error = new TypeError("The \"fn\" argument must be of type function");
+        const error = new TypeError('The "fn" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     const windowLimit = Number(limit);
     const windowInterval = Number(interval);
     if (!Number.isInteger(windowLimit) || windowLimit < 1) {
-        const error = new RangeError("The value of \"limit\" is out of range. Received " + String(limit));
+        const error = new RangeError(
+            'The value of "limit" is out of range. Received ' + String(limit)
+        );
         error.code = "ERR_OUT_OF_RANGE";
         throw error;
     }
     if (!Number.isInteger(windowInterval) || windowInterval < 0) {
-        const error = new RangeError("The value of \"interval\" is out of range. Received " + String(interval));
+        const error = new RangeError(
+            'The value of "interval" is out of range. Received ' + String(interval)
+        );
         error.code = "ERR_OUT_OF_RANGE";
         throw error;
     }
     const settings = options && typeof options === "object" ? options : {};
-    const concurrency = settings.concurrency === undefined ? Infinity : Number(settings.concurrency);
+    const concurrency =
+        settings.concurrency === undefined ? Infinity : Number(settings.concurrency);
     const maxPending = settings.maxPending === undefined ? Infinity : Number(settings.maxPending);
     const overflow = settings.overflow === "drop" ? "drop" : "queue";
     const signal = settings.signal;
@@ -2337,8 +2418,8 @@ function throttle(fn, limit, interval, options) {
         }
         rejectAll(makeAbortError());
     };
-    throttled.hasImmediateCapacity = () => pendingCalls.length === 0 &&
-        activeCount < concurrency && hasCapacity();
+    throttled.hasImmediateCapacity = () =>
+        pendingCalls.length === 0 && activeCount < concurrency && hasCapacity();
     throttled.ref = () => {
         refed = true;
         if (timer && typeof timer.ref === "function") timer.ref();

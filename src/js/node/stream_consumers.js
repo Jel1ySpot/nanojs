@@ -22,8 +22,8 @@ function invalidChunk(value) {
     }
     return consumerError(
         "ERR_INVALID_ARG_TYPE",
-        "The \"input\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received " +
-            (kind === "object" || kind === "function" ? "an instance of Object" : kind),
+        'The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received ' +
+            (kind === "object" || kind === "function" ? "an instance of Object" : kind)
     );
 }
 
@@ -96,7 +96,7 @@ async function collect(input, lenient) {
 
     throw consumerError(
         "ERR_INVALID_ARG_TYPE",
-        "The \"stream\" argument must be a Readable stream, a Web ReadableStream, or an async iterable",
+        'The "stream" argument must be a Readable stream, a Web ReadableStream, or an async iterable'
     );
 }
 
@@ -124,7 +124,7 @@ const consumers = {
             throw consumerError(
                 "ERR_NANOJS_UNAVAILABLE",
                 "node:buffer.Blob is not available",
-                Error,
+                Error
             );
         }
         return new bufferModule.Blob([buffer]);

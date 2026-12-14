@@ -3,8 +3,12 @@
 function timerDelay(delay) {
     const value = Number(delay);
     if (value > 2147483647) {
-        process.emitWarning(value + " does not fit into a 32-bit signed integer.\n" +
-            "Timeout duration was set to 1.", "TimeoutOverflowWarning");
+        process.emitWarning(
+            value +
+                " does not fit into a 32-bit signed integer.\n" +
+                "Timeout duration was set to 1.",
+            "TimeoutOverflowWarning"
+        );
     }
     return value >= 1 && value <= 2147483647 ? Math.trunc(value) : 1;
 }
@@ -52,7 +56,7 @@ class Timeout {
                 this._delay,
                 this._nativeCallback,
                 this._refed,
-                active,
+                active
             );
         }
         return this;
@@ -114,11 +118,12 @@ class Immediate {
 
 function startTimer(kind, delay, callback, args) {
     if (typeof callback !== "function") {
-        throw new TypeError(kind === 0 ? "setTimeout expects a function" : "setInterval expects a function");
+        throw new TypeError(
+            kind === 0 ? "setTimeout expects a function" : "setInterval expects a function"
+        );
     }
-    const handle = kind === 2
-        ? new Immediate(callback, args)
-        : new Timeout(kind, delay, callback, args);
+    const handle =
+        kind === 2 ? new Immediate(callback, args) : new Timeout(kind, delay, callback, args);
     handle._nativeCallback = () => {
         // Node binds the callback's `this` to the handle, including for
         // setImmediate.
@@ -285,11 +290,17 @@ function intervalPromise(ms, value, options) {
 
 const timers = {
     setTimeout: nodeSetTimeout,
-    clearTimeout(handle) { clearTimer(handle); },
+    clearTimeout(handle) {
+        clearTimer(handle);
+    },
     setInterval: nodeSetInterval,
-    clearInterval(handle) { clearTimer(handle); },
+    clearInterval(handle) {
+        clearTimer(handle);
+    },
     setImmediate: nodeSetImmediate,
-    clearImmediate(handle) { clearTimer(handle); },
+    clearImmediate(handle) {
+        clearTimer(handle);
+    },
 };
 Object.assign(globalThis, timers);
 

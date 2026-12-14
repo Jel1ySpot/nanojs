@@ -31,9 +31,9 @@ function setDefaultHighWaterMark(objectMode, value) {
     if (!Number.isInteger(limit) || limit < 0) {
         throw streamError(
             "ERR_OUT_OF_RANGE",
-            "The value of \"value\" is out of range. It must be a non-negative integer. Received " +
+            'The value of "value" is out of range. It must be a non-negative integer. Received ' +
                 String(value),
-            RangeError,
+            RangeError
         );
     }
     if (objectMode) DEFAULT_HIGH_WATER_MARK.object = limit;
@@ -152,7 +152,8 @@ function encodeText(text, encoding) {
     if (codec) return codec.encodeString(text, encoding);
     if (BufferCtor) return BufferCtor.from(text, encoding);
     const output = new Uint8Array(text.length);
-    for (let index = 0; index < text.length; index += 1) output[index] = text.charCodeAt(index) & 0xff;
+    for (let index = 0; index < text.length; index += 1)
+        output[index] = text.charCodeAt(index) & 0xff;
     return output;
 }
 
@@ -162,7 +163,8 @@ function encodeChunk(text, encoding) {
 
 function decodeBytes(bytes, encoding) {
     if (codec) return codec.decodeBytes(bytes, encoding);
-    if (BufferCtor) return BufferCtor.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(encoding);
+    if (BufferCtor)
+        return BufferCtor.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(encoding);
     let text = "";
     for (const byte of bytes) text += String.fromCharCode(byte);
     return text;
@@ -192,7 +194,8 @@ function createDecoder(encoding) {
     function write(chunk) {
         if (typeof chunk === "string") return chunk;
         let bytes = chunk;
-        if (pending && pending.length) bytes = concatBytes([pending, bytes], pending.length + bytes.length);
+        if (pending && pending.length)
+            bytes = concatBytes([pending, bytes], pending.length + bytes.length);
         pending = null;
         let cut = 0;
         if (encoding === "utf8") {
@@ -241,9 +244,8 @@ function invalidArgType(name, expected, actual) {
     }
     return streamError(
         "ERR_INVALID_ARG_TYPE",
-        "The \"" + name + "\" argument must be of type " + expectedText +
-            ". Received " + actualText,
-        TypeError,
+        'The "' + name + '" argument must be of type ' + expectedText + ". Received " + actualText,
+        TypeError
     );
 }
 
@@ -342,9 +344,11 @@ Object.defineProperties(Stream.prototype, {
         enumerable: true,
         configurable: true,
         get() {
-            return this._destroyCalled === true ||
+            return (
+                this._destroyCalled === true ||
                 Boolean(this._readableState && this._readableState.destroyed) ||
-                Boolean(this._writableState && this._writableState.destroyed);
+                Boolean(this._writableState && this._writableState.destroyed)
+            );
         },
     },
     closed: {
@@ -389,9 +393,8 @@ Stream.prototype.destroy = function destroy(error) {
             const entry = pending[index];
             entry.done = true;
             if (!entry.callback) continue;
-            const entryError = index === 0 && inFlight
-                ? (error || destroyedError())
-                : destroyedError();
+            const entryError =
+                index === 0 && inFlight ? error || destroyedError() : destroyedError();
             nextTick(entry.callback, entryError);
         }
     }
@@ -450,10 +453,8 @@ function emitClose(stream) {
 function maybeAutoDestroy(stream) {
     const readableState = stream._readableState;
     const writableState = stream._writableState;
-    const readDone = !readableState ||
-        (readableState.endEmitted && readableState.length === 0);
-    const writeDone = !writableState ||
-        (writableState.finished && writableState.finishEmitted);
+    const readDone = !readableState || (readableState.endEmitted && readableState.length === 0);
+    const writeDone = !writableState || (writableState.finished && writableState.finishEmitted);
     if (readDone && writeDone) {
         const state = readableState || writableState;
         if (state && state.autoDestroy !== false && !stream._destroyCalled) {
@@ -473,7 +474,8 @@ function ReadableState(options) {
     if (highWaterMark === undefined) highWaterMark = options.readableHighWaterMark;
     if (highWaterMark === undefined) highWaterMark = getDefaultHighWaterMark(objectMode);
     highWaterMark = Math.floor(Number(highWaterMark));
-    if (!Number.isFinite(highWaterMark) || highWaterMark < 0) highWaterMark = getDefaultHighWaterMark(objectMode);
+    if (!Number.isFinite(highWaterMark) || highWaterMark < 0)
+        highWaterMark = getDefaultHighWaterMark(objectMode);
 
     this.objectMode = objectMode;
     this.highWaterMark = highWaterMark;
@@ -607,25 +609,25 @@ Object.defineProperties(Readable.prototype, {
         enumerable: true,
         configurable: true,
         get() {
-            return this._closed === true ||
-                Boolean(this._readableState && this._readableState.closed);
+            return (
+                this._closed === true || Boolean(this._readableState && this._readableState.closed)
+            );
         },
     },
     destroyed: {
         enumerable: true,
         configurable: true,
         get() {
-            return this._destroyCalled === true ||
-                Boolean(this._readableState && this._readableState.destroyed);
+            return (
+                this._destroyCalled === true ||
+                Boolean(this._readableState && this._readableState.destroyed)
+            );
         },
     },
 });
 
 Readable.prototype._read = function _readNotImplemented() {
-    throw streamError(
-        "ERR_METHOD_NOT_IMPLEMENTED",
-        "The _read() method is not implemented",
-    );
+    throw streamError("ERR_METHOD_NOT_IMPLEMENTED", "The _read() method is not implemented");
 };
 
 Readable.prototype._destroy = function _destroyReadable(error, callback) {
@@ -945,7 +947,8 @@ Readable.prototype.unshift = function unshift(chunk, encoding) {
     const state = this._readableState;
     if (!state || state.destroyed) return false;
     if (!state.objectMode) {
-        if (typeof chunk === "string") chunk = encodeChunk(chunk, normalizeEncoding(encoding || "utf8"));
+        if (typeof chunk === "string")
+            chunk = encodeChunk(chunk, normalizeEncoding(encoding || "utf8"));
         else chunk = toBufferView(chunk);
         if (chunk.length === 0) return state.length < state.highWaterMark;
     }
@@ -1096,9 +1099,7 @@ Readable.prototype.off = Readable.prototype.removeListener;
 
 Readable.prototype.removeAllListeners = function removeAllListeners(type) {
     const removeAll = emitterPrototype.removeAllListeners;
-    const result = typeof removeAll === "function"
-        ? removeAll.call(this, type)
-        : this;
+    const result = typeof removeAll === "function" ? removeAll.call(this, type) : this;
     if ((type === "data" || type === undefined) && this._readableState) {
         this._readableState.flowing = false;
     }
@@ -1247,11 +1248,12 @@ async function* flatMapIterator(source, fn, options) {
             }
             const mapped = await fn(step.value, { signal });
             if (mapped === null || mapped === undefined) continue;
-            const inner = typeof mapped[Symbol.asyncIterator] === "function"
-                ? mapped[Symbol.asyncIterator]()
-                : typeof mapped[Symbol.iterator] === "function"
-                    ? mapped[Symbol.iterator]()
-                    : null;
+            const inner =
+                typeof mapped[Symbol.asyncIterator] === "function"
+                    ? mapped[Symbol.asyncIterator]()
+                    : typeof mapped[Symbol.iterator] === "function"
+                      ? mapped[Symbol.iterator]()
+                      : null;
             if (!inner) {
                 throw invalidArgType("fn", "Iterable or AsyncIterable", mapped);
             }
@@ -1471,28 +1473,31 @@ function readableFrom(iterable, options) {
             stream.destroy(error);
             return;
         }
-        Promise.resolve(result).then((record) => {
-            pulling = false;
-            if (stream.destroyed) return;
-            if (!record || record.done) {
-                iteratorDone = true;
-                stream.push(null);
-                return;
-            }
-            let accepted;
-            try {
-                accepted = stream.push(record.value);
-            } catch (error) {
+        Promise.resolve(result).then(
+            (record) => {
+                pulling = false;
+                if (stream.destroyed) return;
+                if (!record || record.done) {
+                    iteratorDone = true;
+                    stream.push(null);
+                    return;
+                }
+                let accepted;
+                try {
+                    accepted = stream.push(record.value);
+                } catch (error) {
+                    iteratorDone = true;
+                    stream.destroy(error);
+                    return;
+                }
+                if (accepted) pull();
+            },
+            (error) => {
+                pulling = false;
                 iteratorDone = true;
                 stream.destroy(error);
-                return;
             }
-            if (accepted) pull();
-        }, (error) => {
-            pulling = false;
-            iteratorDone = true;
-            stream.destroy(error);
-        });
+        );
     }
 
     stream._read = function readFromIterator() {
@@ -1548,7 +1553,7 @@ function abortableNext(iterator, signal) {
                 settled = true;
                 cleanup();
                 reject(error);
-            },
+            }
         );
     });
 }
@@ -1668,7 +1673,7 @@ Readable.prototype.reduce = async function reduce(fn, initialValue, options) {
             throw streamError(
                 "ERR_MISSING_ARGS",
                 "Reduce of an empty stream requires an initial value",
-                TypeError,
+                TypeError
             );
         }
         return accumulator;
@@ -1696,12 +1701,15 @@ function WritableState(options) {
     if (highWaterMark === undefined) highWaterMark = options.writableHighWaterMark;
     if (highWaterMark === undefined) highWaterMark = getDefaultHighWaterMark(objectMode);
     highWaterMark = Math.floor(Number(highWaterMark));
-    if (!Number.isFinite(highWaterMark) || highWaterMark < 0) highWaterMark = getDefaultHighWaterMark(objectMode);
+    if (!Number.isFinite(highWaterMark) || highWaterMark < 0)
+        highWaterMark = getDefaultHighWaterMark(objectMode);
 
     this.objectMode = objectMode;
     this.highWaterMark = highWaterMark;
     this.decodeStrings = options.decodeStrings !== false;
-    this.defaultEncoding = options.defaultEncoding ? normalizeEncoding(options.defaultEncoding) : "utf8";
+    this.defaultEncoding = options.defaultEncoding
+        ? normalizeEncoding(options.defaultEncoding)
+        : "utf8";
     this.buffer = [];
     this.length = 0;
     this.writing = false;
@@ -1828,16 +1836,19 @@ Object.defineProperties(Writable.prototype, {
         enumerable: true,
         configurable: true,
         get() {
-            return this._closed === true ||
-                Boolean(this._writableState && this._writableState.closed);
+            return (
+                this._closed === true || Boolean(this._writableState && this._writableState.closed)
+            );
         },
     },
     destroyed: {
         enumerable: true,
         configurable: true,
         get() {
-            return this._destroyCalled === true ||
-                Boolean(this._writableState && this._writableState.destroyed);
+            return (
+                this._destroyCalled === true ||
+                Boolean(this._writableState && this._writableState.destroyed)
+            );
         },
     },
 });
@@ -1857,29 +1868,35 @@ Writable.prototype._undestroy = function _undestroy() {
 Writable.prototype._writev = null;
 
 Writable.prototype.pipe = function pipeNotReadable() {
-    this.destroy(streamError(
-        "ERR_STREAM_CANNOT_PIPE",
-        "Cannot pipe, not readable",
-    ));
+    this.destroy(streamError("ERR_STREAM_CANNOT_PIPE", "Cannot pipe, not readable"));
     return this;
 };
 
 function normalizeWrite(stream, state, chunk, encoding) {
     if (chunk === null || chunk === undefined) {
         return {
-            error: streamError("ERR_STREAM_NULL_VALUES", "May not write null values to stream", TypeError),
+            error: streamError(
+                "ERR_STREAM_NULL_VALUES",
+                "May not write null values to stream",
+                TypeError
+            ),
         };
     }
     if (state.objectMode) {
-        const textEncoding = typeof chunk === "string"
-            ? normalizeEncoding(encoding || state.defaultEncoding)
-            : "utf8";
+        const textEncoding =
+            typeof chunk === "string"
+                ? normalizeEncoding(encoding || state.defaultEncoding)
+                : "utf8";
         return { chunk, encoding: textEncoding, size: 1 };
     }
     if (typeof chunk === "string") {
         const normalized = normalizeEncoding(encoding || state.defaultEncoding);
         if (state.decodeStrings) {
-            return { chunk: encodeChunk(chunk, normalized), encoding: "buffer", size: byteLengthOf(chunk, normalized) };
+            return {
+                chunk: encodeChunk(chunk, normalized),
+                encoding: "buffer",
+                size: byteLengthOf(chunk, normalized),
+            };
         }
         return { chunk, encoding: normalized, size: byteLengthOf(chunk, normalized) };
     }
@@ -2018,12 +2035,13 @@ Writable.prototype.write = function write(chunk, encoding, callback) {
     if (state.destroyed) {
         const error = destroyedError();
         if (callback) nextTick(callback, error);
-        else nextTick(() => {
-            if (!this._errorEmitted) {
-                this._errorEmitted = true;
-                this.emit("error", error);
-            }
-        });
+        else
+            nextTick(() => {
+                if (!this._errorEmitted) {
+                    this._errorEmitted = true;
+                    this.emit("error", error);
+                }
+            });
         return false;
     }
 
@@ -2163,7 +2181,9 @@ Transform.prototype = Object.create(Duplex.prototype);
 Transform.prototype.constructor = Transform;
 
 Transform.prototype._transform = function _transformNotImplemented(chunk, encoding, callback) {
-    callback(streamError("ERR_METHOD_NOT_IMPLEMENTED", "The _transform() method is not implemented"));
+    callback(
+        streamError("ERR_METHOD_NOT_IMPLEMENTED", "The _transform() method is not implemented")
+    );
 };
 
 Transform.prototype._write = function _writeTransform(chunk, encoding, callback) {
@@ -2320,14 +2340,16 @@ function finished(stream, options, callback) {
     }
 
     on("error", (error) => done(error));
-    if (!readDone) on("end", () => {
-        readDone = true;
-        maybeDone();
-    });
-    if (!writeDone) on("finish", () => {
-        writeDone = true;
-        maybeDone();
-    });
+    if (!readDone)
+        on("end", () => {
+            readDone = true;
+            maybeDone();
+        });
+    if (!writeDone)
+        on("finish", () => {
+            writeDone = true;
+            maybeDone();
+        });
     on("close", () => {
         if (settled) return;
         if (readDone && writeDone) done();
@@ -2360,8 +2382,8 @@ function pipeline(...args) {
     if (args.length < 2) {
         throw streamError(
             "ERR_INVALID_ARG_VALUE",
-            "The \"streams\" argument must contain at least two streams",
-            TypeError,
+            'The "streams" argument must contain at least two streams',
+            TypeError
         );
     }
     const streams = args;
@@ -2418,22 +2440,12 @@ function pipeline(...args) {
 
 function isReadable(stream) {
     const state = stream && stream._readableState;
-    return Boolean(
-        state &&
-        !state.destroyed &&
-        !state.endEmitted &&
-        stream.destroyed !== true,
-    );
+    return Boolean(state && !state.destroyed && !state.endEmitted && stream.destroyed !== true);
 }
 
 function isWritable(stream) {
     const state = stream && stream._writableState;
-    return Boolean(
-        state &&
-        !state.destroyed &&
-        !state.ending &&
-        stream.destroyed !== true,
-    );
+    return Boolean(state && !state.destroyed && !state.ending && stream.destroyed !== true);
 }
 
 function isDestroyed(stream) {
@@ -2520,78 +2532,82 @@ function readableToWeb(stream) {
     stream.on("end", onEnd);
     stream.on("close", onClose);
 
-    return new classes.ReadableStream({
-        start(controller) {
-            controllerRef = controller;
-            iterator = typeof stream[Symbol.asyncIterator] === "function"
-                ? stream[Symbol.asyncIterator]()
-                : null;
-        },
-        async pull(controller) {
-            if (closed || errored) return;
-            try {
-                if (!iterator) {
-                    throw streamError(
-                        "ERR_INVALID_ARG_TYPE",
-                        "The stream is not async iterable",
-                        TypeError,
-                    );
-                }
-                const result = await iterator.next();
+    return new classes.ReadableStream(
+        {
+            start(controller) {
+                controllerRef = controller;
+                iterator =
+                    typeof stream[Symbol.asyncIterator] === "function"
+                        ? stream[Symbol.asyncIterator]()
+                        : null;
+            },
+            async pull(controller) {
                 if (closed || errored) return;
-                if (result.done) {
-                    if (
-                        stream.destroyed &&
-                        !ended &&
-                        !stream.readableEnded &&
-                        !stream._readableState.endEmitted
-                    ) {
-                        errored = true;
-                        removeListeners();
-                        try {
-                            controller.error(stream._destroyError || abortError());
-                        } catch (_) {
-                            // The stream is already settled.
+                try {
+                    if (!iterator) {
+                        throw streamError(
+                            "ERR_INVALID_ARG_TYPE",
+                            "The stream is not async iterable",
+                            TypeError
+                        );
+                    }
+                    const result = await iterator.next();
+                    if (closed || errored) return;
+                    if (result.done) {
+                        if (
+                            stream.destroyed &&
+                            !ended &&
+                            !stream.readableEnded &&
+                            !stream._readableState.endEmitted
+                        ) {
+                            errored = true;
+                            removeListeners();
+                            try {
+                                controller.error(stream._destroyError || abortError());
+                            } catch (_) {
+                                // The stream is already settled.
+                            }
+                            return;
                         }
+                        closed = true;
+                        removeListeners();
+                        controller.close();
                         return;
                     }
-                    closed = true;
+                    controller.enqueue(result.value);
+                } catch (error) {
+                    if (closed || errored) return;
+                    errored = true;
                     removeListeners();
-                    controller.close();
-                    return;
+                    try {
+                        controller.error(error);
+                    } catch (_) {
+                        // The stream is already settled.
+                    }
                 }
-                controller.enqueue(result.value);
-            } catch (error) {
-                if (closed || errored) return;
-                errored = true;
+            },
+            cancel(reason) {
+                closed = true;
+                cancelled = true;
                 removeListeners();
                 try {
-                    controller.error(error);
+                    if (iterator && typeof iterator.return === "function") {
+                        return Promise.resolve(iterator.return()).then(
+                            function cancelled() {},
+                            function cancelledWithError() {}
+                        );
+                    }
+                    if (typeof stream.destroy === "function") {
+                        stream.destroy(reason instanceof Error ? reason : undefined);
+                    }
                 } catch (_) {
-                    // The stream is already settled.
+                    // Cancellation is best-effort.
                 }
-            }
+                return undefined;
+            },
         },
-        cancel(reason) {
-            closed = true;
-            cancelled = true;
-            removeListeners();
-            try {
-                if (iterator && typeof iterator.return === "function") {
-                    return Promise.resolve(iterator.return()).then(
-                        function cancelled() {},
-                        function cancelledWithError() {},
-                    );
-                }
-                if (typeof stream.destroy === "function") {
-                    stream.destroy(reason instanceof Error ? reason : undefined);
-                }
-            } catch (_) {
-                // Cancellation is best-effort.
-            }
-            return undefined;
-        },
-    }, { highWaterMark: stream.readableHighWaterMark || getDefaultHighWaterMark(false) });
+        { highWaterMark: stream.readableHighWaterMark || getDefaultHighWaterMark(false) }
+    );
 }
 
 function readableFromWeb(webStream, options) {
@@ -2632,7 +2648,7 @@ function readableFromWeb(webStream, options) {
                 function cancelFailed() {
                     release();
                     callback(error);
-                },
+                }
             );
         },
     });
@@ -2664,7 +2680,7 @@ function readableFromWeb(webStream, options) {
                 reading = false;
                 release();
                 if (!stream.destroyed) stream.destroy(error);
-            },
+            }
         );
     }
 
@@ -2733,7 +2749,7 @@ function writableFromWeb(webStream, options) {
                 },
                 function writeFailed(error) {
                     callback(error);
-                },
+                }
             );
         },
         final(callback) {
@@ -2743,7 +2759,7 @@ function writableFromWeb(webStream, options) {
                 },
                 function closeFailed(error) {
                     callback(error);
-                },
+                }
             );
         },
         destroy(error, callback) {
@@ -2753,7 +2769,7 @@ function writableFromWeb(webStream, options) {
                 },
                 function abortFailed() {
                     callback(error);
-                },
+                }
             );
         },
     });
@@ -2803,7 +2819,7 @@ function duplexFromWeb(pair, options) {
                 },
                 function writeFailed(error) {
                     callback(error);
-                },
+                }
             );
         },
         final(callback) {
@@ -2813,7 +2829,7 @@ function duplexFromWeb(pair, options) {
                 },
                 function closeFailed(error) {
                     callback(error);
-                },
+                }
             );
         },
         destroy(error, callback) {
@@ -2851,7 +2867,7 @@ function duplexFromWeb(pair, options) {
             function failed(error) {
                 reading = false;
                 if (!stream.destroyed) stream.destroy(error);
-            },
+            }
         );
     }
 
@@ -2875,9 +2891,8 @@ function addAbortSignal(signal, stream, options) {
     if (!stream || (typeof stream.on !== "function" && typeof stream.destroy !== "function")) {
         throw invalidArgType("stream", "Stream", stream);
     }
-    const errorFactory = options && typeof options.error === "function"
-        ? options.error
-        : abortError;
+    const errorFactory =
+        options && typeof options.error === "function" ? options.error : abortError;
     if (signal.aborted) {
         stream.destroy(errorFactory());
         return stream;
@@ -2979,7 +2994,12 @@ function createDuplexFromSources(readable, writable, options) {
             if (pending === 0) callback(error);
         }
         for (const source of [readable, writable]) {
-            if (!source || source === duplex || typeof source.destroy !== "function" || source.destroyed) {
+            if (
+                !source ||
+                source === duplex ||
+                typeof source.destroy !== "function" ||
+                source.destroyed
+            ) {
                 continue;
             }
             pending += 1;
@@ -3024,7 +3044,11 @@ function isNodeWritable(value) {
 function duplexFrom(source, options) {
     if (source instanceof Duplex) return source;
     if (source === null || source === undefined) {
-        throw invalidArgType("source", "Stream, Iterable, AsyncIterable, or ReadableWritablePair", source);
+        throw invalidArgType(
+            "source",
+            "Stream, Iterable, AsyncIterable, or ReadableWritablePair",
+            source
+        );
     }
 
     if (isWebReadable(source) || isWebWritable(source)) {
@@ -3037,18 +3061,27 @@ function duplexFrom(source, options) {
             return duplex;
         }
         return markWritableEnded(
-            createDuplexFromSources(readableFromWeb(source, options), null, options),
+            createDuplexFromSources(readableFromWeb(source, options), null, options)
         );
     }
 
-    if (source && typeof source === "object" &&
-        source.readable !== undefined && source.writable !== undefined &&
-        typeof source.readable !== "boolean" && typeof source.writable !== "boolean") {
+    if (
+        source &&
+        typeof source === "object" &&
+        source.readable !== undefined &&
+        source.writable !== undefined &&
+        typeof source.readable !== "boolean" &&
+        typeof source.writable !== "boolean"
+    ) {
         if (isWebReadable(source.readable) || isWebWritable(source.writable)) {
             return duplexFromWeb(source, options);
         }
         if (isNodeReadable(source.readable) || isNodeWritable(source.writable)) {
-            return createDuplexFromSources(source.readable || null, source.writable || null, options);
+            return createDuplexFromSources(
+                source.readable || null,
+                source.writable || null,
+                options
+            );
         }
     }
 
@@ -3061,30 +3094,41 @@ function duplexFrom(source, options) {
         return duplex;
     }
 
-    if (typeof source === "string" || isBuffer(source) ||
+    if (
+        typeof source === "string" ||
+        isBuffer(source) ||
         typeof source[Symbol.asyncIterator] === "function" ||
-        typeof source[Symbol.iterator] === "function") {
+        typeof source[Symbol.iterator] === "function"
+    ) {
         return markWritableEnded(
-            createDuplexFromSources(readableFrom(source, options), null, options),
+            createDuplexFromSources(readableFrom(source, options), null, options)
         );
     }
 
-    throw invalidArgType("source", "Stream, Iterable, AsyncIterable, or ReadableWritablePair", source);
+    throw invalidArgType(
+        "source",
+        "Stream, Iterable, AsyncIterable, or ReadableWritablePair",
+        source
+    );
 }
 
 function compose(...args) {
     let options;
     while (args.length > 0 && args[args.length - 1] === undefined) args.pop();
-    if (args.length > 0 && args[args.length - 1] &&
+    if (
+        args.length > 0 &&
+        args[args.length - 1] &&
         typeof args[args.length - 1] === "object" &&
-        !args[args.length - 1].pipe && !args[args.length - 1].write) {
+        !args[args.length - 1].pipe &&
+        !args[args.length - 1].write
+    ) {
         options = args.pop();
     }
     if (args.length === 0) {
         throw streamError(
             "ERR_MISSING_ARGS",
-            "The \"streams\" argument must contain at least one stream",
-            TypeError,
+            'The "streams" argument must contain at least one stream',
+            TypeError
         );
     }
     if (args.length === 1) return duplexFrom(args[0], options);

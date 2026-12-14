@@ -24,12 +24,13 @@ if (typeof BufferCtor !== "function") {
 const RECV_BUFFER_SIZE = 64 * 1024;
 const VALID_TYPES = new Set(["udp4", "udp6"]);
 
-const isIP = netModule && typeof netModule.isIP === "function"
-    ? netModule.isIP
-    : function isIPFallback(value) {
-        if (typeof value !== "string") return 0;
-        return /^[0-9.]+$/.test(value) || value.includes(":") ? 1 : 0;
-    };
+const isIP =
+    netModule && typeof netModule.isIP === "function"
+        ? netModule.isIP
+        : function isIPFallback(value) {
+              if (typeof value !== "string") return 0;
+              return /^[0-9.]+$/.test(value) || value.includes(":") ? 1 : 0;
+          };
 
 function dgramError(code, message) {
     const error = new Error(message);
@@ -39,9 +40,10 @@ function dgramError(code, message) {
 
 function nodeError(info) {
     if (info instanceof Error) return info;
-    const message = info && typeof info.message === "string" && info.message
-        ? info.message
-        : "socket operation failed";
+    const message =
+        info && typeof info.message === "string" && info.message
+            ? info.message
+            : "socket operation failed";
     const error = new Error(message);
     if (info && typeof info === "object") {
         if (typeof info.code === "string") error.code = info.code;
@@ -55,9 +57,15 @@ function nodeError(info) {
 
 function nativeCall(fn, args, onResolve, onReject) {
     try {
-        fn.apply(native, args.concat([onResolve, function (info) {
-            onReject(nodeError(info));
-        }]));
+        fn.apply(
+            native,
+            args.concat([
+                onResolve,
+                function (info) {
+                    onReject(nodeError(info));
+                },
+            ])
+        );
     } catch (error) {
         onReject(error);
     }
@@ -90,9 +98,7 @@ function alreadyConnected() {
 }
 
 function badType() {
-    const error = new TypeError(
-        "Bad socket type specified. Valid types are: udp4, udp6",
-    );
+    const error = new TypeError("Bad socket type specified. Valid types are: udp4, udp6");
     error.code = "ERR_SOCKET_BAD_TYPE";
     return error;
 }
@@ -100,7 +106,7 @@ function badType() {
 function badPort(value, allowZero) {
     const lower = allowZero ? ">= 0" : "> 0";
     const error = new RangeError(
-        "Port should be " + lower + " and < 65536. Received type number (" + value + ").",
+        "Port should be " + lower + " and < 65536. Received type number (" + value + ")."
     );
     error.code = "ERR_SOCKET_BAD_PORT";
     return error;
@@ -119,7 +125,7 @@ function invalidArgType(name, expected, actual) {
         received += " (" + String(actual) + ")";
     }
     const error = new TypeError(
-        "The \"" + name + "\" argument must be of type " + expected + ". Received " + received,
+        'The "' + name + '" argument must be of type ' + expected + ". Received " + received
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -127,7 +133,7 @@ function invalidArgType(name, expected, actual) {
 
 function invalidArgValue(name, value, reason) {
     const error = new TypeError(
-        "The property '" + name + "' " + reason + ". Received '" + String(value) + "'",
+        "The property '" + name + "' " + reason + ". Received '" + String(value) + "'"
     );
     error.code = "ERR_INVALID_ARG_VALUE";
     return error;
@@ -221,7 +227,7 @@ function toBuffer(message) {
         return BufferCtor.from(message.buffer, message.byteOffset, message.byteLength);
     }
     throw new TypeError(
-        "The \"msg\" argument must be a string, Buffer, TypedArray, DataView, or ArrayBuffer",
+        'The "msg" argument must be a string, Buffer, TypedArray, DataView, or ArrayBuffer'
     );
 }
 
@@ -230,10 +236,10 @@ function slicePayload(payload, offset, length) {
     const start = offset === undefined ? 0 : offset;
     const count = length === undefined ? size - start : length;
     if (!Number.isInteger(start) || start < 0 || start > size) {
-        throw dgramError("ERR_BUFFER_OUT_OF_BOUNDS", "\"offset\" is outside of buffer bounds");
+        throw dgramError("ERR_BUFFER_OUT_OF_BOUNDS", '"offset" is outside of buffer bounds');
     }
     if (!Number.isInteger(count) || count < 0 || start + count > size) {
-        throw dgramError("ERR_BUFFER_OUT_OF_BOUNDS", "\"length\" is outside of buffer bounds");
+        throw dgramError("ERR_BUFFER_OUT_OF_BOUNDS", '"length" is outside of buffer bounds');
     }
     return payload.subarray(start, start + count);
 }
@@ -250,7 +256,7 @@ function parseBindArgs(args) {
         const options = values[0];
         if (options.fd !== undefined) {
             throw unsupported(
-                "Binding a dgram socket to an existing file descriptor is not implemented",
+                "Binding a dgram socket to an existing file descriptor is not implemented"
             );
         }
         port = options.port;
@@ -346,20 +352,20 @@ class Socket extends EventEmitter {
         const type = normalizeType(options.type);
         if (options.lookup !== undefined) {
             throw unsupported(
-                    "The dgram 'lookup' option is not implemented; nanojs uses the system resolver",
-                    "ERR_NANOJS_UNSUPPORTED",
+                "The dgram 'lookup' option is not implemented; nanojs uses the system resolver",
+                "ERR_NANOJS_UNSUPPORTED"
             );
         }
         if (options.signal !== undefined) {
             throw unsupported(
-                    "The dgram 'signal' option is not implemented",
-                    "ERR_NANOJS_UNSUPPORTED",
+                "The dgram 'signal' option is not implemented",
+                "ERR_NANOJS_UNSUPPORTED"
             );
         }
         if (options.receiveBlockList !== undefined || options.sendBlockList !== undefined) {
             throw unsupported(
-                    "The dgram 'receiveBlockList' and 'sendBlockList' options are not implemented",
-                    "ERR_NANOJS_UNSUPPORTED",
+                "The dgram 'receiveBlockList' and 'sendBlockList' options are not implemented",
+                "ERR_NANOJS_UNSUPPORTED"
             );
         }
         if (callback !== undefined && typeof callback !== "function") {
@@ -373,7 +379,7 @@ class Socket extends EventEmitter {
             Boolean(options.reuseAddr),
             Boolean(options.ipv6Only),
             recvBufferSize,
-            sendBufferSize,
+            sendBufferSize
         );
 
         this.type = type;
@@ -408,7 +414,13 @@ class Socket extends EventEmitter {
         if (this._bound) return Promise.resolve();
         if (this._closed) return Promise.reject(notRunning());
         if (this._bindPromise !== null) return this._bindPromise;
-        return internalBindInternal.call(this, internalWildcardAddress.call(this), 0, undefined, false);
+        return internalBindInternal.call(
+            this,
+            internalWildcardAddress.call(this),
+            0,
+            undefined,
+            false
+        );
     }
 
     _bindInternal(address, port, callback, emitError) {
@@ -531,9 +543,10 @@ class Socket extends EventEmitter {
         }
         if (this._bound || this._binding) throw alreadyBound();
 
-        const port = options.port === undefined || options.port === null
-            ? 0
-            : normalizeBindPort(options.port);
+        const port =
+            options.port === undefined || options.port === null
+                ? 0
+                : normalizeBindPort(options.port);
         let address = options.address;
         if (address === undefined || address === null || address === "") {
             address = internalWildcardAddress.call(this);
@@ -545,7 +558,7 @@ class Socket extends EventEmitter {
                 throw invalidArgValue(
                     "options.address",
                     address,
-                    "must be a numeric IP address; bindSync does not perform DNS resolution",
+                    "must be a numeric IP address; bindSync does not perform DNS resolution"
                 );
             }
         }
@@ -615,21 +628,25 @@ class Socket extends EventEmitter {
         let address = null;
         if (parsed.port !== undefined) {
             port = normalizeSendPort(parsed.port);
-            address = parsed.address === undefined || parsed.address === null
-                ? internalDefaultAddress.call(this)
-                : String(parsed.address);
+            address =
+                parsed.address === undefined || parsed.address === null
+                    ? internalDefaultAddress.call(this)
+                    : String(parsed.address);
         }
 
         const callback = parsed.callback;
-        internalSendAsync.call(this, data, address, port).then((count) => {
-            if (typeof callback === "function") callback(null, count);
-        }, (error) => {
-            if (typeof callback === "function") {
-                callback(error);
-            } else {
-                this.emit("error", error);
+        internalSendAsync.call(this, data, address, port).then(
+            (count) => {
+                if (typeof callback === "function") callback(null, count);
+            },
+            (error) => {
+                if (typeof callback === "function") {
+                    callback(error);
+                } else {
+                    this.emit("error", error);
+                }
             }
-        });
+        );
         return undefined;
     }
 
@@ -645,12 +662,7 @@ class Socket extends EventEmitter {
         await internalEnsureBound.call(this);
         const id = this.__handleId;
         if (id === null || this._closed) throw notRunning();
-        return await nativePromise(native._send, [
-            id,
-            data,
-            address,
-            port === null ? 0 : port,
-        ]);
+        return await nativePromise(native._send, [id, data, address, port === null ? 0 : port]);
     }
 
     connect() {
@@ -659,33 +671,36 @@ class Socket extends EventEmitter {
         if (this._connected || this._connecting) throw alreadyConnected();
         this._connecting = true;
         const callback = parsed.callback;
-        internalConnectAsync.call(this, parsed.address, parsed.port).then((remote) => {
-            this._connecting = false;
-            if (this._closed) return;
-            this._connected = true;
-            this._remote = {
-                address: remote.address,
-                family: remote.family,
-                port: remote.port,
-            };
-            if (remote.localAddress !== undefined) {
-                this._address = {
-                    address: remote.localAddress,
-                    family: remote.localFamily,
-                    port: remote.localPort,
+        internalConnectAsync.call(this, parsed.address, parsed.port).then(
+            (remote) => {
+                this._connecting = false;
+                if (this._closed) return;
+                this._connected = true;
+                this._remote = {
+                    address: remote.address,
+                    family: remote.family,
+                    port: remote.port,
                 };
+                if (remote.localAddress !== undefined) {
+                    this._address = {
+                        address: remote.localAddress,
+                        family: remote.localFamily,
+                        port: remote.localPort,
+                    };
+                }
+                this.emit("connect");
+                if (typeof callback === "function") callback();
+            },
+            (error) => {
+                this._connecting = false;
+                if (this._closed) return;
+                if (typeof callback === "function") {
+                    callback(error);
+                } else {
+                    this.emit("error", error);
+                }
             }
-            this.emit("connect");
-            if (typeof callback === "function") callback();
-        }, (error) => {
-            this._connecting = false;
-            if (this._closed) return;
-            if (typeof callback === "function") {
-                callback(error);
-            } else {
-                this.emit("error", error);
-            }
-        });
+        );
         return undefined;
     }
 
@@ -704,7 +719,7 @@ class Socket extends EventEmitter {
                 throw invalidArgValue(
                     "address",
                     remoteAddress,
-                    "must be a numeric IP address; connectSync does not perform DNS resolution",
+                    "must be a numeric IP address; connectSync does not perform DNS resolution"
                 );
             }
         }
@@ -718,11 +733,7 @@ class Socket extends EventEmitter {
         this._connecting = true;
         let remote;
         try {
-            remote = syncNative(native._connectSync, [
-                this.__handleId,
-                remoteAddress,
-                remotePort,
-            ]);
+            remote = syncNative(native._connectSync, [this.__handleId, remoteAddress, remotePort]);
         } catch (error) {
             this._connecting = false;
             throw error;
@@ -889,7 +900,8 @@ class Socket extends EventEmitter {
             throw invalidArgType("groupAddress", "string", groupAddress);
         }
         if (
-            interfaceAddress !== undefined && interfaceAddress !== null &&
+            interfaceAddress !== undefined &&
+            interfaceAddress !== null &&
             typeof interfaceAddress !== "string"
         ) {
             throw invalidArgType("interfaceAddress", "string", interfaceAddress);
@@ -898,9 +910,7 @@ class Socket extends EventEmitter {
             this.__handleId,
             sourceAddress,
             groupAddress,
-            interfaceAddress === undefined || interfaceAddress === null
-                ? null
-                : interfaceAddress,
+            interfaceAddress === undefined || interfaceAddress === null ? null : interfaceAddress,
         ]);
         adoptLazyLocalAddress(this, local);
         return undefined;
@@ -915,7 +925,8 @@ class Socket extends EventEmitter {
             throw invalidArgType("groupAddress", "string", groupAddress);
         }
         if (
-            interfaceAddress !== undefined && interfaceAddress !== null &&
+            interfaceAddress !== undefined &&
+            interfaceAddress !== null &&
             typeof interfaceAddress !== "string"
         ) {
             throw invalidArgType("interfaceAddress", "string", interfaceAddress);
@@ -924,9 +935,7 @@ class Socket extends EventEmitter {
             this.__handleId,
             sourceAddress,
             groupAddress,
-            interfaceAddress === undefined || interfaceAddress === null
-                ? null
-                : interfaceAddress,
+            interfaceAddress === undefined || interfaceAddress === null ? null : interfaceAddress,
         ]);
         adoptLazyLocalAddress(this, local);
         return undefined;
@@ -951,7 +960,7 @@ class Socket extends EventEmitter {
         if (!this._bound) {
             throw dgramError(
                 "ERR_SOCKET_BUFFER_SIZE",
-                "Could not get or set buffer size: EBADF (bad file descriptor)",
+                "Could not get or set buffer size: EBADF (bad file descriptor)"
             );
         }
     }
@@ -1071,9 +1080,7 @@ Object.defineProperty(Socket.prototype, "_handle", {
         }
         const id = typeof value === "number" ? value : value._id;
         this.__handleId = id;
-        this.__handleView = typeof value === "number"
-            ? new UdpHandle(id, this.type)
-            : value;
+        this.__handleView = typeof value === "number" ? new UdpHandle(id, this.type) : value;
     },
 });
 
@@ -1181,7 +1188,7 @@ function _createSocketHandle(address, port, addressType, fd, flags) {
     if (fd !== undefined && fd !== null && !(typeof fd === "number" && fd === -1)) {
         throw unsupported(
             "Opening a dgram handle from an existing file descriptor is not implemented",
-            "ERR_NANOJS_UNSUPPORTED",
+            "ERR_NANOJS_UNSUPPORTED"
         );
     }
 
@@ -1191,15 +1198,17 @@ function _createSocketHandle(address, port, addressType, fd, flags) {
         Boolean(handleFlags & 4),
         Boolean(handleFlags & 1),
         0,
-        0,
+        0
     );
-    const wantsBind = Boolean(port) || (address !== undefined && address !== null && address !== "");
+    const wantsBind =
+        Boolean(port) || (address !== undefined && address !== null && address !== "");
     if (!wantsBind) return new UdpHandle(id, addressType);
 
     try {
-        const bindAddress = address === undefined || address === null || address === ""
-            ? wildcardAddress(addressType)
-            : String(address);
+        const bindAddress =
+            address === undefined || address === null || address === ""
+                ? wildcardAddress(addressType)
+                : String(address);
         syncNative(native._bindSync, [id, bindAddress, Number(port) || 0]);
         return new UdpHandle(id, addressType);
     } catch (error) {
@@ -1212,7 +1221,7 @@ function _createSocketHandle(address, port, addressType, fd, flags) {
 const deprecatedCreateSocketHandle = deprecate(
     _createSocketHandle,
     "dgram._createSocketHandle() is deprecated",
-    "DEP0112",
+    "DEP0112"
 );
 Object.defineProperty(deprecatedCreateSocketHandle, "length", {
     value: _createSocketHandle.length,

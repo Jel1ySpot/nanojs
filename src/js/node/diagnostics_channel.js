@@ -37,8 +37,7 @@ function describeReceived(value) {
 
 function invalidArgType(name, expected, value) {
     const error = new TypeError(
-        "The \"" + name + "\" argument must be " + expected +
-        ". Received " + describeReceived(value),
+        'The "' + name + '" argument must be ' + expected + ". Received " + describeReceived(value)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -46,8 +45,7 @@ function invalidArgType(name, expected, value) {
 
 function invalidArgTypeProperty(name, expected, value) {
     const error = new TypeError(
-        "The \"" + name + "\" property must be " + expected +
-        ". Received " + describeReceived(value),
+        'The "' + name + '" property must be ' + expected + ". Received " + describeReceived(value)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -65,8 +63,7 @@ function validateFunction(value, name) {
 // observable behavior: the current publish/runStores continues, and the error
 // surfaces as an uncaught job after the current turn.
 function rethrowAsync(error) {
-    if (typeof process !== "undefined" && process &&
-        typeof process.nextTick === "function") {
+    if (typeof process !== "undefined" && process && typeof process.nextTick === "function") {
         process.nextTick(function throwScheduledError() {
             throw error;
         });
@@ -192,8 +189,7 @@ class Channel {
         // Node performs Object.getPrototypeOf without an object check; this
         // propagates the same TypeError for null and undefined.
         const prototype = Object.getPrototypeOf(instance);
-        return prototype === Channel.prototype ||
-            prototype === ActiveChannel.prototype;
+        return prototype === Channel.prototype || prototype === ActiveChannel.prototype;
     }
 
     subscribe(subscription) {
@@ -219,8 +215,7 @@ class Channel {
         return false;
     }
 
-    publish() {
-    }
+    publish() {}
 
     runStores(data, fn, thisArg, ...args) {
         return Reflect.apply(fn, thisArg, args);
@@ -252,13 +247,7 @@ function hasSubscribers(name) {
     return target.hasSubscribers;
 }
 
-const traceEvents = [
-    "start",
-    "end",
-    "asyncStart",
-    "asyncEnd",
-    "error",
-];
+const traceEvents = ["start", "end", "asyncStart", "asyncEnd", "error"];
 
 function assertChannel(value, name) {
     // `instanceof` intentionally routes through Channel[Symbol.hasInstance],
@@ -282,7 +271,7 @@ function tracingChannelFrom(nameOrChannels, eventName) {
     throw invalidArgType(
         "nameOrChannels",
         "of type string or an instance of TracingChannel or Object",
-        nameOrChannels,
+        nameOrChannels
     );
 }
 
@@ -311,11 +300,13 @@ class TracingChannel {
     }
 
     get hasSubscribers() {
-        return this.start?.hasSubscribers ||
+        return (
+            this.start?.hasSubscribers ||
             this.end?.hasSubscribers ||
             this.asyncStart?.hasSubscribers ||
             this.asyncEnd?.hasSubscribers ||
-            this.error?.hasSubscribers;
+            this.error?.hasSubscribers
+        );
     }
 
     subscribe(handlers) {

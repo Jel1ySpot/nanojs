@@ -41,7 +41,7 @@ its temporary bundles and working directories.
 ## Check feature combinations
 
 ```sh
-cargo fmt --check
+./scripts/format.sh --check
 cargo test
 cargo test --no-default-features
 cargo check --no-default-features
@@ -67,7 +67,7 @@ Or, using the repository devShell from a checkout named `nanojs`:
 
 ```sh
 nix develop path:./nix --command bash -c '
-  CARGO_TARGET_DIR=/tmp/nanojs-target cargo fmt --check &&
+  ./scripts/format.sh --check &&
   CARGO_TARGET_DIR=/tmp/nanojs-target cargo test &&
   CARGO_TARGET_DIR=/tmp/nanojs-target cargo test --no-default-features &&
   NANOJS=/tmp/nanojs-target/debug/nanojs ESBUILD=esbuild bash tests/esbuild_acceptance.sh

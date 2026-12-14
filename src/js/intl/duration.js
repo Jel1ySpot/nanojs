@@ -21,7 +21,7 @@ function install() {
         // The core bootstrap installs NumberFormat/ListFormat/DateTimeFormat
         // before DurationFormat; reaching this point is an integration bug.
         throw new Error(
-            "Intl.DurationFormat requires Intl.NumberFormat, Intl.ListFormat and Intl.DateTimeFormat",
+            "Intl.DurationFormat requires Intl.NumberFormat, Intl.ListFormat and Intl.DateTimeFormat"
         );
     }
 
@@ -32,16 +32,86 @@ function install() {
     // internal "prevStyle" update position (hours, minutes, seconds,
     // milliseconds and microseconds; nanoseconds does not participate).
     var ROWS = [
-        { field: "years", unit: "years", nfUnit: "year", styles: ["long", "short", "narrow"], digital: "short", step: false },
-        { field: "months", unit: "months", nfUnit: "month", styles: ["long", "short", "narrow"], digital: "short", step: false },
-        { field: "weeks", unit: "weeks", nfUnit: "week", styles: ["long", "short", "narrow"], digital: "short", step: false },
-        { field: "days", unit: "days", nfUnit: "day", styles: ["long", "short", "narrow"], digital: "short", step: false },
-        { field: "hours", unit: "hours", nfUnit: "hour", styles: ["long", "short", "narrow", "numeric", "2-digit"], digital: "numeric", step: true },
-        { field: "minutes", unit: "minutes", nfUnit: "minute", styles: ["long", "short", "narrow", "numeric", "2-digit"], digital: "numeric", step: true },
-        { field: "seconds", unit: "seconds", nfUnit: "second", styles: ["long", "short", "narrow", "numeric", "2-digit"], digital: "numeric", step: true },
-        { field: "milliseconds", unit: "milliseconds", nfUnit: "millisecond", styles: ["long", "short", "narrow", "numeric"], digital: "numeric", step: true },
-        { field: "microseconds", unit: "microseconds", nfUnit: "microsecond", styles: ["long", "short", "narrow", "numeric"], digital: "numeric", step: true },
-        { field: "nanoseconds", unit: "nanoseconds", nfUnit: "nanosecond", styles: ["long", "short", "narrow", "numeric"], digital: "numeric", step: false },
+        {
+            field: "years",
+            unit: "years",
+            nfUnit: "year",
+            styles: ["long", "short", "narrow"],
+            digital: "short",
+            step: false,
+        },
+        {
+            field: "months",
+            unit: "months",
+            nfUnit: "month",
+            styles: ["long", "short", "narrow"],
+            digital: "short",
+            step: false,
+        },
+        {
+            field: "weeks",
+            unit: "weeks",
+            nfUnit: "week",
+            styles: ["long", "short", "narrow"],
+            digital: "short",
+            step: false,
+        },
+        {
+            field: "days",
+            unit: "days",
+            nfUnit: "day",
+            styles: ["long", "short", "narrow"],
+            digital: "short",
+            step: false,
+        },
+        {
+            field: "hours",
+            unit: "hours",
+            nfUnit: "hour",
+            styles: ["long", "short", "narrow", "numeric", "2-digit"],
+            digital: "numeric",
+            step: true,
+        },
+        {
+            field: "minutes",
+            unit: "minutes",
+            nfUnit: "minute",
+            styles: ["long", "short", "narrow", "numeric", "2-digit"],
+            digital: "numeric",
+            step: true,
+        },
+        {
+            field: "seconds",
+            unit: "seconds",
+            nfUnit: "second",
+            styles: ["long", "short", "narrow", "numeric", "2-digit"],
+            digital: "numeric",
+            step: true,
+        },
+        {
+            field: "milliseconds",
+            unit: "milliseconds",
+            nfUnit: "millisecond",
+            styles: ["long", "short", "narrow", "numeric"],
+            digital: "numeric",
+            step: true,
+        },
+        {
+            field: "microseconds",
+            unit: "microseconds",
+            nfUnit: "microsecond",
+            styles: ["long", "short", "narrow", "numeric"],
+            digital: "numeric",
+            step: true,
+        },
+        {
+            field: "nanoseconds",
+            unit: "nanoseconds",
+            nfUnit: "nanosecond",
+            styles: ["long", "short", "narrow", "numeric"],
+            digital: "numeric",
+            step: false,
+        },
     ];
 
     // Indexes into state.units for the fixed unit table above.
@@ -214,9 +284,7 @@ function install() {
                 }
             }
             if (allowed === false) {
-                throw new RangeError(
-                    "Invalid value " + value + " for option " + property,
-                );
+                throw new RangeError("Invalid value " + value + " for option " + property);
             }
         }
         return value;
@@ -244,9 +312,7 @@ function install() {
         }
         var number = +value;
         if (number !== number || number < minimum || number > maximum) {
-            throw new RangeError(
-                "Invalid value " + number + " for option " + property,
-            );
+            throw new RangeError("Invalid value " + number + " for option " + property);
         }
         var result = Math.floor(number);
         return result === 0 ? 0 : result;
@@ -268,13 +334,13 @@ function install() {
             options,
             "localeMatcher",
             ["lookup", "best fit"],
-            "best fit",
+            "best fit"
         );
         var numberingSystem = numberingSystemOption(options);
         var resolution = C.resolve(
             requestedLocales,
             { localeMatcher: localeMatcher },
-            "DurationFormat",
+            "DurationFormat"
         );
         var dataLocale = resolution.dataLocale || stripExtensions(resolution.locale);
         var value = effectiveNumberingSystem(dataLocale, undefined);
@@ -374,12 +440,12 @@ function install() {
     function validateUnitStyle(unit, style, display, previousStyle) {
         if (display === "always" && style === "fractional") {
             throw new RangeError(
-                "Unit " + unit + " cannot use display \"always\" with fractional style",
+                "Unit " + unit + ' cannot use display "always" with fractional style'
             );
         }
         if (previousStyle === "fractional" && style !== "fractional") {
             throw new RangeError(
-                "Unit " + unit + " must use fractional style after a fractional unit",
+                "Unit " + unit + " must use fractional style after a fractional unit"
             );
         }
         if (
@@ -388,9 +454,7 @@ function install() {
             style !== "numeric" &&
             style !== "2-digit"
         ) {
-            throw new RangeError(
-                "Unit " + unit + " must use a numeric style after a numeric unit",
-            );
+            throw new RangeError("Unit " + unit + " must use a numeric style after a numeric unit");
         }
     }
 
@@ -404,11 +468,7 @@ function install() {
         if (style === undefined) {
             if (baseStyle === "digital") {
                 style = row.digital;
-                if (
-                    row.field !== "hours" &&
-                    row.field !== "minutes" &&
-                    row.field !== "seconds"
-                ) {
+                if (row.field !== "hours" && row.field !== "minutes" && row.field !== "seconds") {
                     displayDefault = "auto";
                 }
             } else if (
@@ -433,7 +493,7 @@ function install() {
             options,
             row.unit + "Display",
             ["auto", "always"],
-            displayDefault,
+            displayDefault
         );
         validateUnitStyle(row.field, style, display, previousStyle);
         if (
@@ -449,12 +509,7 @@ function install() {
         var requestedLocales = C.canonicalLocales(locales);
         var options = optionsObject(options);
         var resolved = resolveLocale(requestedLocales, options);
-        var style = stringOption(
-            options,
-            "style",
-            ["long", "short", "narrow", "digital"],
-            "short",
-        );
+        var style = stringOption(options, "style", ["long", "short", "narrow", "digital"], "short");
         var separator = timeSeparator(resolved.locale, resolved.numberingSystem);
         var units = [];
         var previousStyle = "";
@@ -466,13 +521,7 @@ function install() {
                 previousStyle = unitOptions.style;
             }
         }
-        var fractionalDigits = numberOption(
-            options,
-            "fractionalDigits",
-            0,
-            9,
-            undefined,
-        );
+        var fractionalDigits = numberOption(options, "fractionalDigits", 0, 9, undefined);
         return {
             locale: resolved.locale,
             numberingSystem: resolved.numberingSystem,
@@ -538,10 +587,7 @@ function install() {
             BigInt(record.milliseconds) * MILLION +
             BigInt(record.microseconds) * THOUSAND +
             BigInt(record.nanoseconds);
-        if (
-            normalized >= MAX_NORMALIZED_NANOSECONDS ||
-            normalized <= -MAX_NORMALIZED_NANOSECONDS
-        ) {
+        if (normalized >= MAX_NORMALIZED_NANOSECONDS || normalized <= -MAX_NORMALIZED_NANOSECONDS) {
             throw new RangeError("Duration is too large");
         }
     }
@@ -643,7 +689,7 @@ function install() {
             state,
             value,
             integerOptions(state.units[UNIT_INDEX.hours].style, signDisplayed),
-            "hour",
+            "hour"
         );
     }
 
@@ -657,7 +703,7 @@ function install() {
             state,
             value,
             integerOptions(state.units[UNIT_INDEX.minutes].style, signDisplayed),
-            "minute",
+            "minute"
         );
         for (var index = 0; index < formatted.length; index++) {
             append(parts, formatted[index]);
@@ -724,11 +770,7 @@ function install() {
         var minutesValue = record.minutes;
         var secondsValue = record.seconds;
         var secondsFraction = 0n;
-        if (
-            record.milliseconds !== 0 ||
-            record.microseconds !== 0 ||
-            record.nanoseconds !== 0
-        ) {
+        if (record.milliseconds !== 0 || record.microseconds !== 0 || record.nanoseconds !== 0) {
             // In a numeric run seconds style is numeric/2-digit, which forces
             // milliseconds (and therefore the smaller units) to "fractional".
             secondsFraction =
@@ -738,8 +780,7 @@ function install() {
         }
         var hoursFormatted =
             firstNumericUnit === "hours" &&
-            (hoursValue !== 0 ||
-                units[UNIT_INDEX.hours].display === "always");
+            (hoursValue !== 0 || units[UNIT_INDEX.hours].display === "always");
         var secondsFormatted =
             secondsValue !== 0 ||
             secondsFraction !== 0n ||
@@ -748,10 +789,7 @@ function install() {
         if (firstNumericUnit === "hours" || firstNumericUnit === "minutes") {
             if (hoursFormatted && secondsFormatted) {
                 minutesFormatted = true;
-            } else if (
-                minutesValue !== 0 ||
-                units[UNIT_INDEX.minutes].display === "always"
-            ) {
+            } else if (minutesValue !== 0 || units[UNIT_INDEX.minutes].display === "always") {
                 minutesFormatted = true;
             }
         }
@@ -771,12 +809,7 @@ function install() {
             if (signDisplayed && minutes === 0 && sign === -1) {
                 minutes = -0;
             }
-            var minutesParts = formatNumericMinutes(
-                state,
-                minutes,
-                hoursFormatted,
-                signDisplayed,
-            );
+            var minutesParts = formatNumericMinutes(state, minutes, hoursFormatted, signDisplayed);
             for (var index = 0; index < minutesParts.length; index++) {
                 append(result, minutesParts[index]);
             }
@@ -787,7 +820,7 @@ function install() {
             if (secondsFraction !== 0n) {
                 seconds = decimalFromScaled(
                     BigInt(secondsValue) * BILLION + secondsFraction,
-                    BILLION,
+                    BILLION
                 );
             } else {
                 seconds = secondsValue;
@@ -796,7 +829,7 @@ function install() {
                 state,
                 seconds,
                 minutesFormatted,
-                signDisplayed,
+                signDisplayed
             );
             for (var index = 0; index < secondsParts.length; index++) {
                 append(result, secondsParts[index]);
@@ -834,12 +867,7 @@ function install() {
             var unitOptions = state.units[index];
             var value = record[row.field];
             if (unitOptions.style === "numeric" || unitOptions.style === "2-digit") {
-                var numericParts = formatNumericUnits(
-                    state,
-                    record,
-                    row.field,
-                    signDisplayed,
-                );
+                var numericParts = formatNumericUnits(state, record, row.field, signDisplayed);
                 if (numericParts.length !== 0) {
                     append(partitions, numericParts);
                 }
@@ -852,8 +880,7 @@ function install() {
                 fraction = fractionalAddition(state, record, row.field);
                 numericUnitFound = true;
             }
-            var displayed =
-                fraction === null ? value !== 0 : fraction.scaled !== 0n;
+            var displayed = fraction === null ? value !== 0 : fraction.scaled !== 0n;
             if (unitOptions.display !== "always" && displayed === false) {
                 continue;
             }
@@ -879,7 +906,7 @@ function install() {
                 row,
                 unitOptions,
                 needsFraction,
-                showSign,
+                showSign
             );
             append(partitions, parts);
         }
@@ -1006,7 +1033,7 @@ function install() {
                 defineData(
                     options,
                     row.unit,
-                    unitOptions.style === "fractional" ? "numeric" : unitOptions.style,
+                    unitOptions.style === "fractional" ? "numeric" : unitOptions.style
                 );
                 defineData(options, row.unit + "Display", unitOptions.display);
             }
@@ -1034,7 +1061,8 @@ function install() {
         if (newTarget === undefined) {
             throw new TypeError("Constructor Intl.DurationFormat requires 'new'");
         }
-        var prototype = newTarget === DurationFormat ? DurationFormat.prototype : newTarget.prototype;
+        var prototype =
+            newTarget === DurationFormat ? DurationFormat.prototype : newTarget.prototype;
         var locales = arguments.length > 0 ? arguments[0] : undefined;
         var options = arguments.length > 1 ? arguments[1] : undefined;
         var state = initialize(locales, options);

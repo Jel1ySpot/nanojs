@@ -52,8 +52,7 @@ bool ascii_alpha(std::string_view value) {
 
 bool ascii_alphanum(std::string_view value) {
     for (char unit : value) {
-        bool alnum = (unit >= 'a' && unit <= 'z') ||
-                     (unit >= 'A' && unit <= 'Z') ||
+        bool alnum = (unit >= 'a' && unit <= 'z') || (unit >= 'A' && unit <= 'Z') ||
                      (unit >= '0' && unit <= '9');
         if (!alnum) {
             return false;
@@ -71,23 +70,18 @@ bool ascii_digit(std::string_view value) {
     return true;
 }
 
-bool size_between(std::string_view value, std::size_t minimum,
-                  std::size_t maximum) {
+bool size_between(std::string_view value, std::size_t minimum, std::size_t maximum) {
     return value.size() >= minimum && value.size() <= maximum;
 }
 
 bool is_language_subtag(std::string_view value) {
-    return (size_between(value, 2, 3) || size_between(value, 5, 8)) &&
-           ascii_alpha(value);
+    return (size_between(value, 2, 3) || size_between(value, 5, 8)) && ascii_alpha(value);
 }
 
-bool is_script_subtag(std::string_view value) {
-    return value.size() == 4 && ascii_alpha(value);
-}
+bool is_script_subtag(std::string_view value) { return value.size() == 4 && ascii_alpha(value); }
 
 bool is_region_subtag(std::string_view value) {
-    return (value.size() == 2 && ascii_alpha(value)) ||
-           (value.size() == 3 && ascii_digit(value));
+    return (value.size() == 2 && ascii_alpha(value)) || (value.size() == 3 && ascii_digit(value));
 }
 
 bool is_variant_subtag(std::string_view value) {
@@ -232,8 +226,7 @@ std::string json_value(const icu::UnicodeString& value) {
     return out;
 }
 
-std::string json_parts(const std::vector<std::pair<std::string_view,
-                                                    icu::UnicodeString>>& parts) {
+std::string json_parts(const std::vector<std::pair<std::string_view, icu::UnicodeString>>& parts) {
     std::string out = "{\"parts\":[";
     for (std::size_t index = 0; index < parts.size(); ++index) {
         if (index != 0) {
@@ -255,16 +248,14 @@ bool valid_numbering_system(std::string_view value) {
     }
     UErrorCode status = U_ZERO_ERROR;
     std::unique_ptr<icu::NumberingSystem> system(
-        icu::NumberingSystem::createInstanceByName(std::string(value).c_str(),
-                                                   status));
+        icu::NumberingSystem::createInstanceByName(std::string(value).c_str(), status));
     return U_SUCCESS(status) && system != nullptr && !system->isAlgorithmic();
 }
 
 std::string numbering_system_name(const icu::NumberFormat& format) {
     if (format.getDynamicClassID() == icu::DecimalFormat::getStaticClassID()) {
         const auto& decimal = static_cast<const icu::DecimalFormat&>(format);
-        const icu::DecimalFormatSymbols* symbols =
-            decimal.getDecimalFormatSymbols();
+        const icu::DecimalFormatSymbols* symbols = decimal.getDecimalFormatSymbols();
         if (symbols != nullptr) {
             const char* name = symbols->getNumberingSystemName();
             if (name != nullptr && name[0] != '\0') {
@@ -315,15 +306,14 @@ URelativeDateTimeUnit relative_unit(std::string_view unit) {
     return UDAT_REL_UNIT_YEAR;
 }
 
-std::unique_ptr<RelativeFormatter> make_relative_formatter(
-    std::string_view locale_tag, std::string_view explicit_numbering_system,
-    std::string_view style, bool need_numbering_system, UErrorCode& status) {
+std::unique_ptr<RelativeFormatter>
+make_relative_formatter(std::string_view locale_tag, std::string_view explicit_numbering_system,
+                        std::string_view style, bool need_numbering_system, UErrorCode& status) {
     icu::Locale locale = parse_locale(locale_tag, status);
     if (U_FAILURE(status)) {
         return nullptr;
     }
-    if (!explicit_numbering_system.empty() &&
-        valid_numbering_system(explicit_numbering_system)) {
+    if (!explicit_numbering_system.empty() && valid_numbering_system(explicit_numbering_system)) {
         std::string value(explicit_numbering_system);
         locale.setUnicodeKeywordValue("nu", value.c_str(), status);
         if (U_FAILURE(status)) {
@@ -345,16 +335,13 @@ std::unique_ptr<RelativeFormatter> make_relative_formatter(
         if (U_FAILURE(remove_status)) {
             return nullptr;
         }
-        number_format.reset(
-            icu::NumberFormat::createInstance(locale, UNUM_DECIMAL, status));
+        number_format.reset(icu::NumberFormat::createInstance(locale, UNUM_DECIMAL, status));
         if (U_FAILURE(status)) {
             return nullptr;
         }
     }
-    if (number_format->getDynamicClassID() ==
-        icu::DecimalFormat::getStaticClassID()) {
-        static_cast<icu::DecimalFormat*>(number_format.get())
-            ->setMinimumGroupingDigits(-2);
+    if (number_format->getDynamicClassID() == icu::DecimalFormat::getStaticClassID()) {
+        static_cast<icu::DecimalFormat*>(number_format.get())->setMinimumGroupingDigits(-2);
     }
 
     auto result = std::make_unique<RelativeFormatter>();
@@ -362,20 +349,18 @@ std::unique_ptr<RelativeFormatter> make_relative_formatter(
         result->numbering_system = numbering_system_name(*number_format);
     }
     result->formatter = std::make_unique<icu::RelativeDateTimeFormatter>(
-        locale, number_format.release(), relative_style(style),
-        UDISPCTX_CAPITALIZATION_NONE, status);
+        locale, number_format.release(), relative_style(style), UDISPCTX_CAPITALIZATION_NONE,
+        status);
     if (U_FAILURE(status) || result->formatter == nullptr) {
         return nullptr;
     }
     if (need_numbering_system) {
-        result->numbering_system =
-            numbering_system_name(result->formatter->getNumberFormat());
+        result->numbering_system = numbering_system_name(result->formatter->getNumberFormat());
     }
     return result;
 }
 
-std::string number_field_type(int32_t field, const icu::UnicodeString& text,
-                              int32_t start) {
+std::string number_field_type(int32_t field, const icu::UnicodeString& text, int32_t start) {
     switch (static_cast<UNumberFormatFields>(field)) {
     case UNUM_INTEGER_FIELD:
         if (start < text.length()) {
@@ -384,8 +369,7 @@ std::string number_field_type(int32_t field, const icu::UnicodeString& text,
                 return "infinity";
             }
             if (start + 3 <= text.length() &&
-                text.compare(start, 3, icu::UnicodeString("INF", -1,
-                                                          US_INV)) == 0) {
+                text.compare(start, 3, icu::UnicodeString("INF", -1, US_INV)) == 0) {
                 return "infinity";
             }
         }
@@ -428,8 +412,7 @@ bool parse_number(std::string_view text, double& value) {
     }
     const char* begin = text.data();
     const char* end = begin + text.size();
-    const auto result =
-        std::from_chars(begin, end, value, std::chars_format::general);
+    const auto result = std::from_chars(begin, end, value, std::chars_format::general);
     return result.ec == std::errc() && result.ptr == end;
 }
 
@@ -479,8 +462,7 @@ std::string list_format(std::string_view op, const Args& args) {
     }
 
     icu::FormattedList formatted = formatter->formatStringsToValue(
-        items.empty() ? nullptr : items.data(),
-        static_cast<int32_t>(items.size()), status);
+        items.empty() ? nullptr : items.data(), static_cast<int32_t>(items.size()), status);
     if (U_FAILURE(status)) {
         return error("TypeError", kIcuError);
     }
@@ -506,8 +488,7 @@ std::string list_format(std::string_view op, const Args& args) {
             return error("TypeError", kIcuError);
         }
         parts.emplace_back(type_name,
-                           text.tempSubStringBetween(position.getStart(),
-                                                     position.getLimit()));
+                           text.tempSubStringBetween(position.getStart(), position.getLimit()));
     }
     if (U_FAILURE(status)) {
         return error("TypeError", kIcuError);
@@ -521,8 +502,7 @@ std::string relative_time(std::string_view op, const Args& args) {
             return error("TypeError", kInvalidArgument);
         }
         UErrorCode status = U_ZERO_ERROR;
-        auto formatter = make_relative_formatter(args[0], args[1], "long",
-                                                 true, status);
+        auto formatter = make_relative_formatter(args[0], args[1], "long", true, status);
         if (!formatter) {
             return error("RangeError", kIcuError);
         }
@@ -540,9 +520,8 @@ std::string relative_time(std::string_view op, const Args& args) {
         return error("TypeError", kInvalidArgument);
     }
     std::string unit(args[5]);
-    bool valid_unit = unit == "second" || unit == "minute" || unit == "hour" ||
-                      unit == "day" || unit == "week" || unit == "month" ||
-                      unit == "quarter" || unit == "year";
+    bool valid_unit = unit == "second" || unit == "minute" || unit == "hour" || unit == "day" ||
+                      unit == "week" || unit == "month" || unit == "quarter" || unit == "year";
     if (!valid_unit) {
         return error("RangeError", kInvalidUnit);
     }
@@ -552,17 +531,14 @@ std::string relative_time(std::string_view op, const Args& args) {
 
     UErrorCode status = U_ZERO_ERROR;
     bool numeric = args[2] != "auto";
-    auto formatter =
-        make_relative_formatter(args[0], args[3], args[1], false, status);
+    auto formatter = make_relative_formatter(args[0], args[3], args[1], false, status);
     if (!formatter) {
         return error("RangeError", kIcuError);
     }
 
     icu::FormattedRelativeDateTime formatted =
-        numeric ? formatter->formatter->formatNumericToValue(
-                      value, relative_unit(unit), status)
-                : formatter->formatter->formatToValue(
-                      value, relative_unit(unit), status);
+        numeric ? formatter->formatter->formatNumericToValue(value, relative_unit(unit), status)
+                : formatter->formatter->formatToValue(value, relative_unit(unit), status);
     if (U_FAILURE(status)) {
         return error("TypeError", kIcuError);
     }
@@ -579,8 +555,8 @@ std::string relative_time(std::string_view op, const Args& args) {
 
     std::string out = "{\"parts\":[";
     std::size_t count = 0;
-    auto append_part = [&](std::string_view type_name, int32_t start,
-                           int32_t limit, bool with_unit) {
+    auto append_part = [&](std::string_view type_name, int32_t start, int32_t limit,
+                           bool with_unit) {
         if (count != 0) {
             out.push_back(',');
         }
@@ -614,13 +590,10 @@ std::string relative_time(std::string_view op, const Args& args) {
         if (field == UNUM_INTEGER_FIELD) {
             for (const auto& group : groups) {
                 if (group.first > start) {
-                    append_part(
-                        number_field_type(UNUM_INTEGER_FIELD, text, start),
-                        start, group.first, true);
-                    append_part(
-                        number_field_type(UNUM_GROUPING_SEPARATOR_FIELD, text,
-                                          group.first),
-                        group.first, group.second, true);
+                    append_part(number_field_type(UNUM_INTEGER_FIELD, text, start), start,
+                                group.first, true);
+                    append_part(number_field_type(UNUM_GROUPING_SEPARATOR_FIELD, text, group.first),
+                                group.first, group.second, true);
                     start = group.second;
                 }
             }
@@ -638,9 +611,8 @@ std::string relative_time(std::string_view op, const Args& args) {
     return out;
 }
 
-std::unique_ptr<icu::LocaleDisplayNames> make_display_names(
-    const icu::Locale& locale, std::string_view style, bool fallback,
-    bool dialect) {
+std::unique_ptr<icu::LocaleDisplayNames>
+make_display_names(const icu::Locale& locale, std::string_view style, bool fallback, bool dialect) {
     UDisplayContext contexts[4] = {
         style == "long" ? UDISPCTX_LENGTH_FULL : UDISPCTX_LENGTH_SHORT,
         dialect ? UDISPCTX_DIALECT_NAMES : UDISPCTX_STANDARD_NAMES,
@@ -738,8 +710,7 @@ std::string display_name_of(const Args& args) {
     bool has_value = false;
 
     if (type == "language") {
-        if (!starts_with_unicode_language_id(code_bytes) ||
-            has_duplicate_variants(code_bytes)) {
+        if (!starts_with_unicode_language_id(code_bytes) || has_duplicate_variants(code_bytes)) {
             return error("RangeError", kInvalidArgument);
         }
         icu::Locale parsed;
@@ -832,8 +803,7 @@ std::string display_name_of(const Args& args) {
         if (U_FAILURE(status) || generator == nullptr) {
             return error("RangeError", kIcuError);
         }
-        value = generator->getFieldDisplayName(field,
-                                               date_time_width(style));
+        value = generator->getFieldDisplayName(field, date_time_width(style));
         has_value = !value.isBogus();
     } else {
         return error("RangeError", kInvalidArgument);

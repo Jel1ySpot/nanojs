@@ -10,9 +10,10 @@ if (!njs || !njs.net) {
 const native = njs.net;
 function nodeError(info) {
     if (info instanceof Error) return info;
-    const message = info && typeof info.message === "string" && info.message
-        ? info.message
-        : "socket operation failed";
+    const message =
+        info && typeof info.message === "string" && info.message
+            ? info.message
+            : "socket operation failed";
     const error = new Error(message);
     if (info && typeof info === "object") {
         if (typeof info.code === "string") error.code = info.code;
@@ -26,9 +27,15 @@ function nodeError(info) {
 
 function nativeCall(fn, args, onResolve, onReject) {
     try {
-        fn.apply(native, args.concat([onResolve, function (info) {
-            onReject(nodeError(info));
-        }]));
+        fn.apply(
+            native,
+            args.concat([
+                onResolve,
+                function (info) {
+                    onReject(nodeError(info));
+                },
+            ])
+        );
     } catch (error) {
         onReject(error);
     }
@@ -60,7 +67,10 @@ function normalizeBacklog(value) {
     if (value === undefined || value === null) return 511;
     const backlog = Number(value);
     if (!Number.isInteger(backlog) || backlog < 0) {
-        throw invalidArgument("The backlog must be a non-negative integer", "ERR_INVALID_ARG_VALUE");
+        throw invalidArgument(
+            "The backlog must be a non-negative integer",
+            "ERR_INVALID_ARG_VALUE"
+        );
     }
     return backlog;
 }
@@ -69,10 +79,7 @@ function normalizeFamily(value) {
     if (value === undefined || value === null || value === 0 || value === "0") return 0;
     const family = Number(value);
     if (family !== 4 && family !== 6) {
-        throw invalidArgument(
-            "The option 'family' must be 0, 4, or 6",
-            "ERR_INVALID_ARG_VALUE",
-        );
+        throw invalidArgument("The option 'family' must be 0, 4, or 6", "ERR_INVALID_ARG_VALUE");
     }
     return family;
 }
@@ -106,7 +113,7 @@ function normalizeConnectArgs(args) {
         if (typeof options.path !== "string" || options.path.length === 0) {
             throw invalidArgument(
                 "The option 'path' must be a non-empty string",
-                "ERR_INVALID_ARG_VALUE",
+                "ERR_INVALID_ARG_VALUE"
             );
         }
         return { options: options, callback: callback };
@@ -115,9 +122,10 @@ function normalizeConnectArgs(args) {
         throw invalidArgument("The 'options.port' property is required", "ERR_MISSING_ARGS");
     }
     options.port = normalizePort(options.port, "options.port");
-    options.host = options.host === undefined || options.host === null || options.host === ""
-        ? "localhost"
-        : String(options.host);
+    options.host =
+        options.host === undefined || options.host === null || options.host === ""
+            ? "localhost"
+            : String(options.host);
     options.family = normalizeFamily(options.family);
     options.localPort = normalizeLocalPort(options.localPort);
     if (options.localAddress !== undefined && options.localAddress !== null) {
@@ -154,7 +162,7 @@ function normalizeListenArgs(args) {
         if (typeof options.path !== "string" || options.path.length === 0) {
             throw invalidArgument(
                 "The option 'path' must be a non-empty string",
-                "ERR_INVALID_ARG_VALUE",
+                "ERR_INVALID_ARG_VALUE"
             );
         }
         return { options: options, callback: callback };
@@ -163,9 +171,10 @@ function normalizeListenArgs(args) {
         throw invalidArgument("The 'options.port' property is required", "ERR_MISSING_ARGS");
     }
     options.port = normalizePort(options.port, "options.port");
-    options.host = options.host === undefined || options.host === null || options.host === ""
-        ? "127.0.0.1"
-        : String(options.host);
+    options.host =
+        options.host === undefined || options.host === null || options.host === ""
+            ? "127.0.0.1"
+            : String(options.host);
     options.backlog = normalizeBacklog(options.backlog);
     return { options: options, callback: callback };
 }
@@ -173,16 +182,17 @@ function normalizeListenArgs(args) {
 function toBuffer(chunk, encoding) {
     if (chunk instanceof BufferCtor) return chunk;
     if (typeof chunk === "string") {
-        return BufferCtor.from(chunk, typeof encoding === "string" && encoding !== "buffer"
-            ? encoding
-            : "utf8");
+        return BufferCtor.from(
+            chunk,
+            typeof encoding === "string" && encoding !== "buffer" ? encoding : "utf8"
+        );
     }
     if (chunk instanceof ArrayBuffer) return BufferCtor.from(chunk);
     if (ArrayBuffer.isView(chunk)) {
         return BufferCtor.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     }
     throw new TypeError(
-        "The 'chunk' argument must be a string, Buffer, TypedArray, DataView, or ArrayBuffer",
+        "The 'chunk' argument must be a string, Buffer, TypedArray, DataView, or ArrayBuffer"
     );
 }
 
@@ -327,14 +337,19 @@ class Socket extends Duplex {
             this._njsUnix = true;
             nativeCall(native._connectPath, [id, options.path], connected, failed);
         } else {
-            nativeCall(native._connect, [
-                id,
-                options.host,
-                options.port,
-                options.family || 0,
-                options.localAddress === undefined ? null : options.localAddress,
-                options.localPort || 0,
-            ], connected, failed);
+            nativeCall(
+                native._connect,
+                [
+                    id,
+                    options.host,
+                    options.port,
+                    options.family || 0,
+                    options.localAddress === undefined ? null : options.localAddress,
+                    options.localPort || 0,
+                ],
+                connected,
+                failed
+            );
         }
         if (!this._njsRefed) native._setRef(id, false);
         return this;
@@ -366,28 +381,31 @@ class Socket extends Duplex {
         if (this._njsReadPending) return;
 
         const id = this._handle;
-        const limit = Number.isFinite(size) && size > 0
-            ? Math.min(Math.trunc(size), 65536)
-            : 65536;
+        const limit = Number.isFinite(size) && size > 0 ? Math.min(Math.trunc(size), 65536) : 65536;
         this._njsReadPending = true;
 
-        nativeCall(native._read, [id, limit], (result) => {
-            this._njsReadPending = false;
-            if (this._njsIsDestroyed() || this._handle !== id) return;
-            this._njsTouch();
-            if (result.eof) {
-                this._njsEOF = true;
-                this.push(null);
-                return;
+        nativeCall(
+            native._read,
+            [id, limit],
+            (result) => {
+                this._njsReadPending = false;
+                if (this._njsIsDestroyed() || this._handle !== id) return;
+                this._njsTouch();
+                if (result.eof) {
+                    this._njsEOF = true;
+                    this.push(null);
+                    return;
+                }
+                const data = BufferCtor.from(result.data);
+                this.bytesRead += data.length;
+                this.push(data);
+            },
+            (error) => {
+                this._njsReadPending = false;
+                if (this._njsIsDestroyed() || this._handle !== id) return;
+                this.destroy(error);
             }
-            const data = BufferCtor.from(result.data);
-            this.bytesRead += data.length;
-            this.push(data);
-        }, (error) => {
-            this._njsReadPending = false;
-            if (this._njsIsDestroyed() || this._handle !== id) return;
-            this.destroy(error);
-        });
+        );
     }
 
     _njsWrite(chunk, encoding, callback) {
@@ -410,22 +428,27 @@ class Socket extends Duplex {
         }
 
         const id = this._handle;
-        nativeCall(native._write, [id, data], () => {
-            if (this._njsIsDestroyed()) {
+        nativeCall(
+            native._write,
+            [id, data],
+            () => {
+                if (this._njsIsDestroyed()) {
+                    callback();
+                    return;
+                }
+                this._njsTouch();
+                this.bytesWritten += data.length;
+                this._bytesDispatched = (this._bytesDispatched || 0) + data.length;
                 callback();
-                return;
+            },
+            (error) => {
+                if (this._njsIsDestroyed() && error.code === "ERR_SOCKET_CLOSED") {
+                    callback();
+                    return;
+                }
+                callback(error);
             }
-            this._njsTouch();
-            this.bytesWritten += data.length;
-            this._bytesDispatched = (this._bytesDispatched || 0) + data.length;
-            callback();
-        }, (error) => {
-            if (this._njsIsDestroyed() && error.code === "ERR_SOCKET_CLOSED") {
-                callback();
-                return;
-            }
-            callback(error);
-        });
+        );
     }
 
     _njsFinal(callback) {
@@ -525,7 +548,7 @@ class Socket extends Duplex {
         if (!Number.isFinite(value) || value < 0) {
             throw invalidArgument(
                 "The argument 'msecs' must be a non-negative number",
-                "ERR_OUT_OF_RANGE",
+                "ERR_OUT_OF_RANGE"
             );
         }
         this.timeout = value;
@@ -539,7 +562,7 @@ class Socket extends Duplex {
         if (!Number.isFinite(delay) || delay < 0) {
             throw invalidArgument(
                 "The argument 'initialDelay' must be a non-negative number",
-                "ERR_OUT_OF_RANGE",
+                "ERR_OUT_OF_RANGE"
             );
         }
         this._njsKeepAlive = { enable: Boolean(enable), delay: delay };
@@ -643,13 +666,14 @@ class Server extends EventEmitter {
                 if (this._closing) this._finishClose();
                 return;
             }
-            this._address = typeof info === "string"
-                ? info
-                : {
-                    address: info.address,
-                    family: info.family,
-                    port: info.port,
-                };
+            this._address =
+                typeof info === "string"
+                    ? info
+                    : {
+                          address: info.address,
+                          family: info.family,
+                          port: info.port,
+                      };
             this.listening = true;
             this.emit("listening");
             if (typeof parsed.callback === "function") parsed.callback();
@@ -671,11 +695,19 @@ class Server extends EventEmitter {
             this.emit("error", error);
         };
         if (options.path !== undefined) {
-            nativeCall(native._bindPath, [id, options.path, options.backlog || 0], bound, bindFailed);
+            nativeCall(
+                native._bindPath,
+                [id, options.path, options.backlog || 0],
+                bound,
+                bindFailed
+            );
         } else {
-            nativeCall(native._bind, [
-                id, options.host, options.port, options.backlog,
-            ], bound, bindFailed);
+            nativeCall(
+                native._bind,
+                [id, options.host, options.port, options.backlog],
+                bound,
+                bindFailed
+            );
         }
         if (!this._njsRefed) native._setRef(id, false);
         return this;
@@ -854,8 +886,10 @@ function parseIPv6(value) {
         const lastColon = text.lastIndexOf(":");
         const ipv4 = parseIPv4(text.slice(lastColon + 1));
         if (ipv4 === null) return null;
-        text = text.slice(0, lastColon + 1) +
-            ((ipv4 >>> 16) & 0xffff).toString(16) + ":" +
+        text =
+            text.slice(0, lastColon + 1) +
+            ((ipv4 >>> 16) & 0xffff).toString(16) +
+            ":" +
             (ipv4 & 0xffff).toString(16);
     }
     const halves = text.split("::");
@@ -882,10 +916,7 @@ function parseIPv6(value) {
 function normalizeBlockType(type) {
     if (type === undefined || type === null || type === "ipv4") return 4;
     if (type === "ipv6") return 6;
-    throw invalidArgument(
-        "The argument 'type' must be 'ipv4' or 'ipv6'",
-        "ERR_INVALID_ARG_VALUE",
-    );
+    throw invalidArgument("The argument 'type' must be 'ipv4' or 'ipv6'", "ERR_INVALID_ARG_VALUE");
 }
 
 class BlockList {
@@ -922,8 +953,7 @@ class BlockList {
 
     addRange(start, end, type) {
         const family = normalizeBlockType(type);
-        const label = "Range: IPv" + family + " " + start + "-" +
-            (end === undefined ? start : end);
+        const label = "Range: IPv" + family + " " + start + "-" + (end === undefined ? start : end);
         if (family === 4) {
             const from = parseIPv4(start);
             const to = end === undefined ? from : parseIPv4(end);
@@ -946,7 +976,7 @@ class BlockList {
         if (!Number.isInteger(prefix) || prefix < 0 || prefix > bits) {
             throw invalidArgument(
                 "The argument 'prefix' must be an integer between 0 and " + bits,
-                "ERR_OUT_OF_RANGE",
+                "ERR_OUT_OF_RANGE"
             );
         }
         return this.addCIDR(net + "/" + prefix, type);
@@ -970,14 +1000,14 @@ class BlockList {
             if (base === null) {
                 throw invalidArgument("Invalid IPv4 address: " + address, "ERR_INVALID_ARG_VALUE");
             }
-            const mask = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+            const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
             const start = (base & mask) >>> 0;
             const end = (start | (~mask >>> 0)) >>> 0;
             return this._add(
                 BigInt(start),
                 BigInt(end),
                 4,
-                "Subnet: IPv4 " + address + "/" + prefix,
+                "Subnet: IPv4 " + address + "/" + prefix
             );
         }
         const base = parseIPv6(address);
@@ -1006,15 +1036,20 @@ class BlockList {
         const value = family === 4 ? parseIPv4(address) : parseIPv6(address);
         if (value === null) return this;
         const target = BigInt(value);
-        return this._remove((rule) => rule.family === family && rule.start === target && rule.end === target);
+        return this._remove(
+            (rule) => rule.family === family && rule.start === target && rule.end === target
+        );
     }
 
     removeRange(start, end, type) {
         const family = normalizeBlockType(type);
         const from = family === 4 ? parseIPv4(start) : parseIPv6(start);
-        const to = end === undefined ? from : (family === 4 ? parseIPv4(end) : parseIPv6(end));
+        const to = end === undefined ? from : family === 4 ? parseIPv4(end) : parseIPv6(end);
         if (from === null || to === null) return this;
-        return this._remove((rule) => rule.family === family && rule.start === BigInt(from) && rule.end === BigInt(to));
+        return this._remove(
+            (rule) =>
+                rule.family === family && rule.start === BigInt(from) && rule.end === BigInt(to)
+        );
     }
 
     removeSubnet(net, prefix, type) {
@@ -1034,7 +1069,7 @@ class BlockList {
         if (family === 4) {
             const base = parseIPv4(address);
             if (base === null) return this;
-            const mask = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+            const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
             start = BigInt((base & mask) >>> 0);
             end = BigInt(((base & mask) | (~mask >>> 0)) >>> 0);
         } else {
@@ -1045,7 +1080,9 @@ class BlockList {
             start = base & mask;
             end = start | ((1n << hostBits) - 1n);
         }
-        return this._remove((rule) => rule.family === family && rule.start === start && rule.end === end);
+        return this._remove(
+            (rule) => rule.family === family && rule.start === start && rule.end === end
+        );
     }
 
     check(address, type) {
@@ -1053,7 +1090,9 @@ class BlockList {
         const value = family === 4 ? parseIPv4(address) : parseIPv6(address);
         if (value === null) return false;
         const target = BigInt(value);
-        return this._rules.some((rule) => family === rule.family && target >= rule.start && target <= rule.end);
+        return this._rules.some(
+            (rule) => family === rule.family && target >= rule.start && target <= rule.end
+        );
     }
 
     clear() {
@@ -1076,11 +1115,7 @@ class BlockList {
             }
             const range = /^Range: (IPv4|IPv6) (.+)-(.+)$/.exec(label);
             if (range) {
-                this.addRange(
-                    range[2],
-                    range[3],
-                    range[1] === "IPv6" ? "ipv6" : "ipv4",
-                );
+                this.addRange(range[2], range[3], range[1] === "IPv6" ? "ipv6" : "ipv4");
                 continue;
             }
             const subnet = /^Subnet: (IPv4|IPv6) (.+)\/(\d+)$/.exec(label);
@@ -1088,7 +1123,7 @@ class BlockList {
                 this.addSubnet(
                     subnet[2],
                     Number(subnet[3]),
-                    subnet[1] === "IPv6" ? "ipv6" : "ipv4",
+                    subnet[1] === "IPv6" ? "ipv6" : "ipv4"
                 );
             }
         }
@@ -1109,9 +1144,12 @@ class SocketAddress {
         options = options && typeof options === "object" ? options : {};
         this.address = options.address === undefined ? "0.0.0.0" : String(options.address);
         this.port = options.port === undefined ? 0 : normalizePort(options.port, "options.port");
-        this.family = options.family === undefined
-            ? (this.address.includes(":") ? "ipv6" : "ipv4")
-            : String(options.family);
+        this.family =
+            options.family === undefined
+                ? this.address.includes(":")
+                    ? "ipv6"
+                    : "ipv4"
+                : String(options.family);
         this.flowlabel = options.flowlabel === undefined ? 0 : Number(options.flowlabel);
     }
 
@@ -1147,7 +1185,7 @@ function setDefaultAutoSelectFamilyAttemptTimeout(value) {
     if (!Number.isInteger(number) || number < 1) {
         throw invalidArgument(
             "The argument 'value' must be a positive integer",
-            "ERR_OUT_OF_RANGE",
+            "ERR_OUT_OF_RANGE"
         );
     }
     defaultAutoSelectFamilyAttemptTimeout = number;
@@ -1207,9 +1245,11 @@ Object.defineProperty(Socket.prototype, "pending", {
     configurable: true,
     enumerable: true,
     get() {
-        return this._njsPendingWrite !== null ||
+        return (
+            this._njsPendingWrite !== null ||
             this._njsPendingFinal !== null ||
-            this._njsReadPending === true;
+            this._njsReadPending === true
+        );
     },
 });
 Socket.prototype._unrefTimer = function _unrefTimer() {
@@ -1301,7 +1341,7 @@ Server.prototype.getConnections = function getConnections(callback) {
     if (typeof callback !== "function") {
         throw invalidArgument(
             'The "callback" argument must be of type function',
-            "ERR_INVALID_ARG_TYPE",
+            "ERR_INVALID_ARG_TYPE"
         );
     }
     queueMicrotask(() => callback(null, this._connections.size));

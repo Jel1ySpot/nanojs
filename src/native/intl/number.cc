@@ -59,6 +59,7 @@
 namespace njs_intl {
 namespace {
 
+using icu::ConstrainedFieldPosition;
 using icu::CurrencyUnit;
 using icu::Formattable;
 using icu::Locale;
@@ -67,7 +68,6 @@ using icu::NumberingSystem;
 using icu::PluralRules;
 using icu::StringEnumeration;
 using icu::UnicodeString;
-using icu::ConstrainedFieldPosition;
 using icu::number::FormattedNumber;
 using icu::number::FormattedNumberRange;
 using icu::number::LocalizedNumberFormatter;
@@ -112,27 +112,39 @@ Locale locale_from(std::string_view tag, UErrorCode& status) {
 }
 
 UNumberFormatRoundingMode rounding_mode_from(std::string_view value) {
-    if (value == "ceil") return UNUM_ROUND_CEILING;
-    if (value == "floor") return UNUM_ROUND_FLOOR;
-    if (value == "expand") return UNUM_ROUND_UP;
-    if (value == "trunc") return UNUM_ROUND_DOWN;
-    if (value == "halfCeil") return UNUM_ROUND_HALF_CEILING;
-    if (value == "halfFloor") return UNUM_ROUND_HALF_FLOOR;
-    if (value == "halfTrunc") return UNUM_ROUND_HALFDOWN;
-    if (value == "halfEven") return UNUM_ROUND_HALFEVEN;
+    if (value == "ceil")
+        return UNUM_ROUND_CEILING;
+    if (value == "floor")
+        return UNUM_ROUND_FLOOR;
+    if (value == "expand")
+        return UNUM_ROUND_UP;
+    if (value == "trunc")
+        return UNUM_ROUND_DOWN;
+    if (value == "halfCeil")
+        return UNUM_ROUND_HALF_CEILING;
+    if (value == "halfFloor")
+        return UNUM_ROUND_HALF_FLOOR;
+    if (value == "halfTrunc")
+        return UNUM_ROUND_HALFDOWN;
+    if (value == "halfEven")
+        return UNUM_ROUND_HALFEVEN;
     return UNUM_ROUND_HALFUP;
 }
 
 UNumberGroupingStrategy grouping_from(std::string_view value) {
-    if (value == "false" || value == "off") return UNUM_GROUPING_OFF;
-    if (value == "min2") return UNUM_GROUPING_MIN2;
-    if (value == "always") return UNUM_GROUPING_ON_ALIGNED;
+    if (value == "false" || value == "off")
+        return UNUM_GROUPING_OFF;
+    if (value == "min2")
+        return UNUM_GROUPING_MIN2;
+    if (value == "always")
+        return UNUM_GROUPING_ON_ALIGNED;
     return UNUM_GROUPING_AUTO;
 }
 
 UNumberSignDisplay sign_from(std::string_view sign, std::string_view currency_sign) {
     const bool accounting = currency_sign == "accounting";
-    if (sign == "never") return UNUM_SIGN_NEVER;
+    if (sign == "never")
+        return UNUM_SIGN_NEVER;
     if (sign == "always") {
         return accounting ? UNUM_SIGN_ACCOUNTING_ALWAYS : UNUM_SIGN_ALWAYS;
     }
@@ -146,31 +158,36 @@ UNumberSignDisplay sign_from(std::string_view sign, std::string_view currency_si
 }
 
 UNumberUnitWidth currency_width_from(std::string_view value) {
-    if (value == "code") return UNUM_UNIT_WIDTH_ISO_CODE;
-    if (value == "name") return UNUM_UNIT_WIDTH_FULL_NAME;
-    if (value == "narrowSymbol") return UNUM_UNIT_WIDTH_NARROW;
+    if (value == "code")
+        return UNUM_UNIT_WIDTH_ISO_CODE;
+    if (value == "name")
+        return UNUM_UNIT_WIDTH_FULL_NAME;
+    if (value == "narrowSymbol")
+        return UNUM_UNIT_WIDTH_NARROW;
     return UNUM_UNIT_WIDTH_SHORT;
 }
 
 UNumberUnitWidth unit_width_from(std::string_view value) {
-    if (value == "long") return UNUM_UNIT_WIDTH_FULL_NAME;
-    if (value == "narrow") return UNUM_UNIT_WIDTH_NARROW;
+    if (value == "long")
+        return UNUM_UNIT_WIDTH_FULL_NAME;
+    if (value == "narrow")
+        return UNUM_UNIT_WIDTH_NARROW;
     return UNUM_UNIT_WIDTH_SHORT;
 }
 
 const std::set<std::string>& sanctioned_simple_units() {
     static const std::set<std::string>* units = new std::set<std::string>({
-        "acre",         "bit",          "byte",       "celsius",
-        "centimeter",   "day",          "degree",     "fahrenheit",
-        "fluid-ounce",  "foot",         "gallon",     "gigabit",
-        "gigabyte",     "gram",         "hectare",    "hour",
-        "inch",         "kilobit",      "kilobyte",   "kilogram",
-        "kilometer",    "liter",        "megabit",    "megabyte",
-        "meter",        "microsecond",  "mile",       "mile-scandinavian",
-        "millimeter",   "milliliter",   "millisecond", "minute",
-        "month",        "nanosecond",   "ounce",      "percent",
-        "petabyte",     "pound",        "second",     "stone",
-        "terabit",      "terabyte",     "week",       "yard",
+        "acre",        "bit",         "byte",        "celsius",
+        "centimeter",  "day",         "degree",      "fahrenheit",
+        "fluid-ounce", "foot",        "gallon",      "gigabit",
+        "gigabyte",    "gram",        "hectare",     "hour",
+        "inch",        "kilobit",     "kilobyte",    "kilogram",
+        "kilometer",   "liter",       "megabit",     "megabyte",
+        "meter",       "microsecond", "mile",        "mile-scandinavian",
+        "millimeter",  "milliliter",  "millisecond", "minute",
+        "month",       "nanosecond",  "ounce",       "percent",
+        "petabyte",    "pound",       "second",      "stone",
+        "terabit",     "terabyte",    "week",        "yard",
         "year",
     });
     return *units;
@@ -210,8 +227,8 @@ const std::map<std::string, MeasureUnit>& unit_map() {
     return *map;
 }
 
-bool split_unit(std::string_view identifier, MeasureUnit& numerator,
-                MeasureUnit& denominator, UErrorCode& status) {
+bool split_unit(std::string_view identifier, MeasureUnit& numerator, MeasureUnit& denominator,
+                UErrorCode& status) {
     const auto& map = unit_map();
     denominator = MeasureUnit();
     auto direct = map.find(std::string(identifier));
@@ -268,37 +285,49 @@ NumberOptions read_number_options(const Args& args, std::size_t base) {
     options.locale = std::string(argument(args, base + 0));
     options.numbering_system = std::string(argument(args, base + 1));
     std::string style(argument(args, base + 2));
-    if (!style.empty()) options.style = style;
+    if (!style.empty())
+        options.style = style;
     options.currency = std::string(argument(args, base + 3));
     std::string currency_display(argument(args, base + 4));
-    if (!currency_display.empty()) options.currency_display = currency_display;
+    if (!currency_display.empty())
+        options.currency_display = currency_display;
     std::string currency_sign(argument(args, base + 5));
-    if (!currency_sign.empty()) options.currency_sign = currency_sign;
+    if (!currency_sign.empty())
+        options.currency_sign = currency_sign;
     options.unit = std::string(argument(args, base + 6));
     std::string unit_display(argument(args, base + 7));
-    if (!unit_display.empty()) options.unit_display = unit_display;
+    if (!unit_display.empty())
+        options.unit_display = unit_display;
     std::string notation(argument(args, base + 8));
-    if (!notation.empty()) options.notation = notation;
+    if (!notation.empty())
+        options.notation = notation;
     std::string compact_display(argument(args, base + 9));
-    if (!compact_display.empty()) options.compact_display = compact_display;
+    if (!compact_display.empty())
+        options.compact_display = compact_display;
     std::string grouping(argument(args, base + 10));
-    if (!grouping.empty()) options.use_grouping = grouping;
+    if (!grouping.empty())
+        options.use_grouping = grouping;
     options.minimum_integer_digits = to_int(argument(args, base + 11), 1);
     std::string rounding_type(argument(args, base + 12));
-    if (!rounding_type.empty()) options.rounding_type = rounding_type[0];
+    if (!rounding_type.empty())
+        options.rounding_type = rounding_type[0];
     options.minimum_fraction_digits = to_int(argument(args, base + 13), 0);
     options.maximum_fraction_digits = to_int(argument(args, base + 14), 3);
     options.minimum_significant_digits = to_int(argument(args, base + 15), 0);
     options.maximum_significant_digits = to_int(argument(args, base + 16), 0);
     std::string rounding_mode(argument(args, base + 17));
-    if (!rounding_mode.empty()) options.rounding_mode = rounding_mode;
+    if (!rounding_mode.empty())
+        options.rounding_mode = rounding_mode;
     options.rounding_increment = to_int(argument(args, base + 18), 1);
     std::string priority(argument(args, base + 19));
-    if (!priority.empty()) options.rounding_priority = priority;
+    if (!priority.empty())
+        options.rounding_priority = priority;
     std::string trailing_zero(argument(args, base + 20));
-    if (!trailing_zero.empty()) options.trailing_zero = trailing_zero;
+    if (!trailing_zero.empty())
+        options.trailing_zero = trailing_zero;
     std::string sign_display(argument(args, base + 21));
-    if (!sign_display.empty()) options.sign_display = sign_display;
+    if (!sign_display.empty())
+        options.sign_display = sign_display;
     return options;
 }
 
@@ -322,31 +351,36 @@ SelectOptions read_select_options(const Args& args, std::size_t base) {
     SelectOptions options;
     options.locale = std::string(argument(args, base + 0));
     std::string type(argument(args, base + 1));
-    if (!type.empty()) options.type = type;
+    if (!type.empty())
+        options.type = type;
     std::string notation(argument(args, base + 2));
-    if (!notation.empty()) options.notation = notation;
+    if (!notation.empty())
+        options.notation = notation;
     std::string compact_display(argument(args, base + 3));
-    if (!compact_display.empty()) options.compact_display = compact_display;
+    if (!compact_display.empty())
+        options.compact_display = compact_display;
     options.minimum_integer_digits = to_int(argument(args, base + 4), 1);
     std::string rounding_type(argument(args, base + 5));
-    if (!rounding_type.empty()) options.rounding_type = rounding_type[0];
+    if (!rounding_type.empty())
+        options.rounding_type = rounding_type[0];
     options.minimum_fraction_digits = to_int(argument(args, base + 6), 0);
     options.maximum_fraction_digits = to_int(argument(args, base + 7), 3);
     options.minimum_significant_digits = to_int(argument(args, base + 8), 0);
     options.maximum_significant_digits = to_int(argument(args, base + 9), 0);
     std::string rounding_mode(argument(args, base + 10));
-    if (!rounding_mode.empty()) options.rounding_mode = rounding_mode;
+    if (!rounding_mode.empty())
+        options.rounding_mode = rounding_mode;
     options.rounding_increment = to_int(argument(args, base + 11), 1);
     std::string trailing_zero(argument(args, base + 12));
-    if (!trailing_zero.empty()) options.trailing_zero = trailing_zero;
+    if (!trailing_zero.empty())
+        options.trailing_zero = trailing_zero;
     return options;
 }
 
 Precision make_precision(char rounding_type, std::int32_t minimum_fraction_digits,
                          std::int32_t maximum_fraction_digits,
                          std::int32_t minimum_significant_digits,
-                         std::int32_t maximum_significant_digits,
-                         std::int32_t rounding_increment,
+                         std::int32_t maximum_significant_digits, std::int32_t rounding_increment,
                          std::string_view trailing_zero) {
     Precision precision = Precision::unlimited();
     switch (rounding_type) {
@@ -355,28 +389,23 @@ Precision make_precision(char rounding_type, std::int32_t minimum_fraction_digit
                                                        maximum_significant_digits);
         break;
     case 'f':
-        precision = Precision::minMaxFraction(minimum_fraction_digits,
-                                              maximum_fraction_digits);
+        precision = Precision::minMaxFraction(minimum_fraction_digits, maximum_fraction_digits);
         break;
     case 'm':
     case 'l':
-        precision = Precision::minMaxFraction(minimum_fraction_digits,
-                                              maximum_fraction_digits)
-                        .withSignificantDigits(
-                            minimum_significant_digits,
-                            maximum_significant_digits,
-                            rounding_type == 'm' ? UNUM_ROUNDING_PRIORITY_RELAXED
-                                                 : UNUM_ROUNDING_PRIORITY_STRICT);
+        precision =
+            Precision::minMaxFraction(minimum_fraction_digits, maximum_fraction_digits)
+                .withSignificantDigits(minimum_significant_digits, maximum_significant_digits,
+                                       rounding_type == 'm' ? UNUM_ROUNDING_PRIORITY_RELAXED
+                                                            : UNUM_ROUNDING_PRIORITY_STRICT);
         break;
     default:
-        precision = Precision::minMaxFraction(minimum_fraction_digits,
-                                              maximum_fraction_digits);
+        precision = Precision::minMaxFraction(minimum_fraction_digits, maximum_fraction_digits);
         break;
     }
     if (rounding_increment != 1) {
-        precision = Precision::incrementExact(
-                        static_cast<std::uint64_t>(rounding_increment),
-                        static_cast<std::int16_t>(-maximum_fraction_digits))
+        precision = Precision::incrementExact(static_cast<std::uint64_t>(rounding_increment),
+                                              static_cast<std::int16_t>(-maximum_fraction_digits))
                         .withMinFraction(minimum_fraction_digits);
     }
     if (trailing_zero == "stripIfInteger") {
@@ -385,8 +414,7 @@ Precision make_precision(char rounding_type, std::int32_t minimum_fraction_digit
     return precision;
 }
 
-LocalizedNumberFormatter build_formatter(const NumberOptions& options,
-                                         UErrorCode& status) {
+LocalizedNumberFormatter build_formatter(const NumberOptions& options, UErrorCode& status) {
     Locale locale = locale_from(options.locale, status);
     if (U_FAILURE(status)) {
         return NumberFormatter::withLocale(locale);
@@ -400,8 +428,7 @@ LocalizedNumberFormatter build_formatter(const NumberOptions& options,
     if (!options.numbering_system.empty()) {
         UErrorCode ns_status = U_ZERO_ERROR;
         NumberingSystem* numbering_system =
-            NumberingSystem::createInstanceByName(options.numbering_system.c_str(),
-                                                  ns_status);
+            NumberingSystem::createInstanceByName(options.numbering_system.c_str(), ns_status);
         if (U_SUCCESS(ns_status) && numbering_system != nullptr) {
             // Always override the locale's default numbering system (for
             // example ar-EG-u-nu-latn must not keep Arabic-Indic digits).
@@ -442,10 +469,9 @@ LocalizedNumberFormatter build_formatter(const NumberOptions& options,
     }
 
     settings = settings.precision(make_precision(
-        options.rounding_type, options.minimum_fraction_digits,
-        options.maximum_fraction_digits, options.minimum_significant_digits,
-        options.maximum_significant_digits, options.rounding_increment,
-        options.trailing_zero));
+        options.rounding_type, options.minimum_fraction_digits, options.maximum_fraction_digits,
+        options.minimum_significant_digits, options.maximum_significant_digits,
+        options.rounding_increment, options.trailing_zero));
 
     if (options.notation == "scientific") {
         settings = settings.notation(icu::number::Notation::scientific());
@@ -469,8 +495,7 @@ LocalizedNumberFormatter build_formatter(const NumberOptions& options,
     return settings.locale(locale);
 }
 
-LocalizedNumberFormatter build_select_formatter(const SelectOptions& options,
-                                                UErrorCode& status) {
+LocalizedNumberFormatter build_select_formatter(const SelectOptions& options, UErrorCode& status) {
     Locale locale = locale_from(options.locale, status);
     if (U_FAILURE(status)) {
         return NumberFormatter::withLocale(locale);
@@ -482,10 +507,9 @@ LocalizedNumberFormatter build_select_formatter(const SelectOptions& options,
             icu::number::IntegerWidth::zeroFillTo(options.minimum_integer_digits));
     }
     settings = settings.precision(make_precision(
-        options.rounding_type, options.minimum_fraction_digits,
-        options.maximum_fraction_digits, options.minimum_significant_digits,
-        options.maximum_significant_digits, options.rounding_increment,
-        options.trailing_zero));
+        options.rounding_type, options.minimum_fraction_digits, options.maximum_fraction_digits,
+        options.minimum_significant_digits, options.maximum_significant_digits,
+        options.rounding_increment, options.trailing_zero));
     if (options.notation == "scientific") {
         settings = settings.notation(icu::number::Notation::scientific());
     } else if (options.notation == "engineering") {
@@ -526,8 +550,8 @@ bool format_value(const LocalizedNumberFormatter& formatter, std::string_view ki
     return U_SUCCESS(status);
 }
 
-bool format_range_value(std::string_view kind, std::string_view text,
-                        Formattable& out, UErrorCode& status) {
+bool format_range_value(std::string_view kind, std::string_view text, Formattable& out,
+                        UErrorCode& status) {
     if (kind == "n") {
         out = Formattable(parse_double(text));
         return true;
@@ -547,8 +571,10 @@ struct Span {
 };
 
 bool span_before(const Span& left, const Span& right) {
-    if (left.begin != right.begin) return left.begin < right.begin;
-    if (left.end != right.end) return left.end > right.end;
+    if (left.begin != right.begin)
+        return left.begin < right.begin;
+    if (left.end != right.end)
+        return left.end > right.end;
     return left.field < right.field;
 }
 
@@ -562,8 +588,7 @@ std::vector<Span> flatten_regions(std::vector<Span> regions) {
     std::vector<Span> parts;
     std::int32_t climber = 0;
     while (climber < entire_size) {
-        std::int32_t next_begin = iterator < regions.size() ? regions[iterator].begin
-                                                             : entire_size;
+        std::int32_t next_begin = iterator < regions.size() ? regions[iterator].begin : entire_size;
         if (climber < next_begin) {
             while (top.end < next_begin) {
                 if (climber < top.end) {
@@ -592,7 +617,8 @@ struct RangeSourceTracker {
     std::int32_t limit[2] = {0, 0};
 
     void add(int32_t field, int32_t begin, int32_t end) {
-        if (field < 0 || field > 1) return;
+        if (field < 0 || field > 1)
+            return;
         present[field] = true;
         start[field] = begin;
         limit[field] = end;
@@ -604,21 +630,24 @@ struct RangeSourceTracker {
     }
 
     const char* source(int32_t begin, int32_t end) const {
-        if (contains(0, begin, end)) return "startRange";
-        if (contains(1, begin, end)) return "endRange";
+        if (contains(0, begin, end))
+            return "startRange";
+        if (contains(1, begin, end))
+            return "endRange";
         return "shared";
     }
 };
 
-const char* field_type(std::int32_t field, const UnicodeString& text,
-                       std::int32_t begin, std::int32_t end, bool unit_style,
-                       bool is_nan) {
+const char* field_type(std::int32_t field, const UnicodeString& text, std::int32_t begin,
+                       std::int32_t end, bool unit_style, bool is_nan) {
     switch (static_cast<UNumberFormatFields>(field)) {
     case UNUM_INTEGER_FIELD:
-        if (is_nan) return "nan";
+        if (is_nan)
+            return "nan";
         if (begin >= 0 && begin < text.length()) {
             UChar32 first = text.char32At(begin);
-            if (first == 0x221E) return "infinity";
+            if (first == 0x221E)
+                return "infinity";
         }
         if (end - begin == 3 && text.tempSubStringBetween(begin, end) == "INF") {
             return "infinity";
@@ -635,9 +664,7 @@ const char* field_type(std::int32_t field, const UnicodeString& text,
     case UNUM_PERCENT_FIELD:
         return unit_style ? "unit" : "percentSign";
     case UNUM_SIGN_FIELD:
-        return begin < text.length() && text.charAt(begin) == '+'
-                   ? "plusSign"
-                   : "minusSign";
+        return begin < text.length() && text.charAt(begin) == '+' ? "plusSign" : "minusSign";
     case UNUM_EXPONENT_SYMBOL_FIELD:
         return "exponentSeparator";
     case UNUM_EXPONENT_SIGN_FIELD:
@@ -657,9 +684,8 @@ const char* field_type(std::int32_t field, const UnicodeString& text,
     }
 }
 
-bool append_parts(std::string& out, const icu::FormattedValue& formatted,
-                  bool unit_style, bool is_nan, bool output_source,
-                  RangeSourceTracker* tracker) {
+bool append_parts(std::string& out, const icu::FormattedValue& formatted, bool unit_style,
+                  bool is_nan, bool output_source, RangeSourceTracker* tracker) {
     UErrorCode status = U_ZERO_ERROR;
     UnicodeString text = formatted.toString(status);
     if (U_FAILURE(status)) {
@@ -676,8 +702,7 @@ bool append_parts(std::string& out, const icu::FormattedValue& formatted,
                 tracker->add(field, position.getStart(), position.getLimit());
             }
         } else {
-            regions.push_back(
-                Span{field, position.getStart(), position.getLimit()});
+            regions.push_back(Span{field, position.getStart(), position.getLimit()});
         }
     }
     if (U_FAILURE(status)) {
@@ -687,12 +712,12 @@ bool append_parts(std::string& out, const icu::FormattedValue& formatted,
     out.push_back('[');
     bool first = true;
     for (const Span& part : parts) {
-        if (!first) out.push_back(',');
+        if (!first)
+            out.push_back(',');
         first = false;
         const char* type = "literal";
         if (part.field != -1) {
-            type = field_type(part.field, text, part.begin, part.end, unit_style,
-                              is_nan);
+            type = field_type(part.field, text, part.begin, part.end, unit_style, is_nan);
         }
         out += "{\"t\":";
         out += quote(type);
@@ -700,9 +725,7 @@ bool append_parts(std::string& out, const icu::FormattedValue& formatted,
         out += quote16(text.tempSubStringBetween(part.begin, part.end));
         if (output_source) {
             out += ",\"src\":";
-            out += quote(tracker != nullptr
-                             ? tracker->source(part.begin, part.end)
-                             : "shared");
+            out += quote(tracker != nullptr ? tracker->source(part.begin, part.end) : "shared");
         }
         out.push_back('}');
     }
@@ -710,9 +733,8 @@ bool append_parts(std::string& out, const icu::FormattedValue& formatted,
     return true;
 }
 
-std::string format_result(const icu::FormattedValue& formatted, bool unit_style,
-                          bool is_nan, bool output_source,
-                          RangeSourceTracker* tracker) {
+std::string format_result(const icu::FormattedValue& formatted, bool unit_style, bool is_nan,
+                          bool output_source, RangeSourceTracker* tracker) {
     UErrorCode status = U_ZERO_ERROR;
     UnicodeString text = formatted.toString(status);
     if (U_FAILURE(status)) {
@@ -745,8 +767,8 @@ std::string op_format(const Args& args) {
     if (!format_value(formatter, kind, text, formatted, status)) {
         return error("TypeError", "ICU error while formatting the number");
     }
-    return format_result(formatted, options.style == "unit",
-                         is_nan_kind(kind, text), false, nullptr);
+    return format_result(formatted, options.style == "unit", is_nan_kind(kind, text), false,
+                         nullptr);
 }
 
 std::string op_range(const Args& args) {
@@ -779,8 +801,7 @@ std::string op_range(const Args& args) {
         return error("TypeError", "ICU error while formatting the number range");
     }
     status = U_ZERO_ERROR;
-    FormattedNumberRange formatted =
-        range_formatter.formatFormattableRange(first, second, status);
+    FormattedNumberRange formatted = range_formatter.formatFormattableRange(first, second, status);
     if (U_FAILURE(status)) {
         return error("TypeError", "ICU error while formatting the number range");
     }
@@ -850,9 +871,7 @@ std::string op_select_range(const Args& args) {
         return error("RangeError", "Incorrect locale information provided");
     }
     LocalizedNumberRangeFormatter range_formatter =
-        NumberRangeFormatter::with()
-            .numberFormatterBoth(formatter.withoutLocale())
-            .locale(locale);
+        NumberRangeFormatter::with().numberFormatterBoth(formatter.withoutLocale()).locale(locale);
     Formattable first;
     Formattable second;
     if (!format_range_value(kind1, text1, first, status) ||
@@ -861,8 +880,7 @@ std::string op_select_range(const Args& args) {
         return error("TypeError", "ICU error while selecting plural category");
     }
     status = U_ZERO_ERROR;
-    FormattedNumberRange range =
-        range_formatter.formatFormattableRange(first, second, status);
+    FormattedNumberRange range = range_formatter.formatFormattableRange(first, second, status);
     if (U_FAILURE(status)) {
         delete rules;
         return error("TypeError", "ICU error while selecting plural category");
@@ -887,8 +905,7 @@ std::string op_categories(const Args& args) {
     if (U_FAILURE(status)) {
         return error("RangeError", "Incorrect locale information provided");
     }
-    UPluralType plural_type =
-        type == "ordinal" ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
+    UPluralType plural_type = type == "ordinal" ? UPLURAL_TYPE_ORDINAL : UPLURAL_TYPE_CARDINAL;
     PluralRules* rules = PluralRules::forLocale(locale, plural_type, status);
     if (U_FAILURE(status) || rules == nullptr) {
         delete rules;
@@ -913,15 +930,15 @@ std::string op_categories(const Args& args) {
     }
     delete keywords;
     delete rules;
-    static const char* const order[] = {"zero", "one", "two",
-                                        "few",  "many", "other"};
+    static const char* const order[] = {"zero", "one", "two", "few", "many", "other"};
     std::string out = "{\"categories\":[";
     bool first = true;
     for (const char* category : order) {
         if (available.find(category) == available.end()) {
             continue;
         }
-        if (!first) out.push_back(',');
+        if (!first)
+            out.push_back(',');
         first = false;
         out += quote(category);
     }
@@ -929,20 +946,17 @@ std::string op_categories(const Args& args) {
     return out;
 }
 
-
 const std::set<std::string>& plural_rules_locales() {
     static const std::set<std::string>* locales = [] {
         auto* result = new std::set<std::string>();
         UErrorCode status = U_ZERO_ERROR;
-        std::unique_ptr<StringEnumeration> enumeration(
-            PluralRules::getAvailableLocales(status));
+        std::unique_ptr<StringEnumeration> enumeration(PluralRules::getAvailableLocales(status));
         if (U_FAILURE(status) || enumeration == nullptr) {
             return result;
         }
         status = U_ZERO_ERROR;
         const char* locale = nullptr;
-        while ((locale = enumeration->next(nullptr, status)) != nullptr &&
-               U_SUCCESS(status)) {
+        while ((locale = enumeration->next(nullptr, status)) != nullptr && U_SUCCESS(status)) {
             std::string tag(locale);
             std::replace(tag.begin(), tag.end(), '_', '-');
             result->insert(tag);
@@ -973,8 +987,7 @@ std::string op_currency_digits(const Args& args) {
     const std::string_view currency = argument(args, 0);
     UErrorCode status = U_ZERO_ERROR;
     UnicodeString code = UnicodeString::fromUTF8(std::string(currency));
-    std::uint32_t digits =
-        ucurr_getDefaultFractionDigits(code.getBuffer(), &status);
+    std::uint32_t digits = ucurr_getDefaultFractionDigits(code.getBuffer(), &status);
     if (U_FAILURE(status)) {
         digits = 2;
     }
@@ -989,8 +1002,7 @@ bool valid_numbering_system(const std::string& value) {
         return false;
     }
     UErrorCode status = U_ZERO_ERROR;
-    NumberingSystem* system =
-        NumberingSystem::createInstanceByName(value.c_str(), status);
+    NumberingSystem* system = NumberingSystem::createInstanceByName(value.c_str(), status);
     bool ok = U_SUCCESS(status) && system != nullptr && !system->isAlgorithmic();
     delete system;
     return ok;
@@ -1035,15 +1047,24 @@ std::string op_numbering_system(const Args& args) {
 
 std::string number(std::string_view op, const Args& args) {
     try {
-        if (op == "format") return op_format(args);
-        if (op == "range") return op_range(args);
-        if (op == "select") return op_select(args);
-        if (op == "selectRange") return op_select_range(args);
-        if (op == "categories") return op_categories(args);
-        if (op == "currencyDigits") return op_currency_digits(args);
-        if (op == "numberingSystem") return op_numbering_system(args);
-        if (op == "pluralLocale") return op_plural_locale(args);
-        if (op == "numberingSystemValid") return op_numbering_system_valid(args);
+        if (op == "format")
+            return op_format(args);
+        if (op == "range")
+            return op_range(args);
+        if (op == "select")
+            return op_select(args);
+        if (op == "selectRange")
+            return op_select_range(args);
+        if (op == "categories")
+            return op_categories(args);
+        if (op == "currencyDigits")
+            return op_currency_digits(args);
+        if (op == "numberingSystem")
+            return op_numbering_system(args);
+        if (op == "pluralLocale")
+            return op_plural_locale(args);
+        if (op == "numberingSystemValid")
+            return op_numbering_system_valid(args);
         return error("Error", "unknown intl number operation");
     } catch (...) {
         return error("Error", "internal error in the intl number backend");

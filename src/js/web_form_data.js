@@ -44,8 +44,12 @@ function toUSVString(value) {
 function requireArguments(count, required, method) {
     if (count < required) {
         throw new TypeError(
-            "FormData." + method + " requires at least " + required + " argument" +
-                (required === 1 ? "" : "s"),
+            "FormData." +
+                method +
+                " requires at least " +
+                required +
+                " argument" +
+                (required === 1 ? "" : "s")
         );
     }
 }
@@ -155,25 +159,29 @@ function encodeFormData(formData) {
             const file = entry.value;
             const filename = file instanceof FileClass ? file.name : "blob";
             const contentType = file.type || "application/octet-stream";
-            chunks.push(codec.encodeString(
-                "Content-Disposition: form-data; name=\"" +
-                    escapeMultipartName(entry.name) +
-                    "\"; filename=\"" +
-                    escapeMultipartName(filename) +
-                    "\"\r\n" +
-                    "Content-Type: " +
-                    contentType +
-                    "\r\n\r\n",
-                "utf8",
-            ));
+            chunks.push(
+                codec.encodeString(
+                    'Content-Disposition: form-data; name="' +
+                        escapeMultipartName(entry.name) +
+                        '"; filename="' +
+                        escapeMultipartName(filename) +
+                        '"\r\n' +
+                        "Content-Type: " +
+                        contentType +
+                        "\r\n\r\n",
+                    "utf8"
+                )
+            );
             chunks.push(file._bytes, CRLF);
         } else {
-            chunks.push(codec.encodeString(
-                "Content-Disposition: form-data; name=\"" +
-                    escapeMultipartName(entry.name) +
-                    "\"\r\n\r\n",
-                "utf8",
-            ));
+            chunks.push(
+                codec.encodeString(
+                    'Content-Disposition: form-data; name="' +
+                        escapeMultipartName(entry.name) +
+                        '"\r\n\r\n',
+                    "utf8"
+                )
+            );
             chunks.push(codec.encodeString(normalizeLineBreaks(entry.value), "utf8"), CRLF);
         }
     }
@@ -188,7 +196,7 @@ class FormData {
     constructor(form = undefined) {
         if (arguments.length > 0 && form !== undefined) {
             throw new TypeError(
-                "nanojs:FormData(HTMLFormElement) is not supported in a non-DOM runtime",
+                "nanojs:FormData(HTMLFormElement) is not supported in a non-DOM runtime"
             );
         }
         Object.defineProperty(this, "_entries", {

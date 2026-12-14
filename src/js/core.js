@@ -136,7 +136,7 @@ function globTypeError(name, value) {
     const type = value === null ? "null" : typeof value;
     const suffix = type === "number" || type === "boolean" ? " (" + String(value) + ")" : "";
     const error = new TypeError(
-        'The "' + name + '" argument must be of type string. Received type ' + type + suffix,
+        'The "' + name + '" argument must be of type string. Received type ' + type + suffix
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -381,21 +381,24 @@ function compileGlobRange(text, start) {
         const character = text[index];
         const extglob = globExtglobAt(text, index);
         if (extglob) {
-            const inner = "(?:" + splitGlobAlternatives(extglob.body)
-                .map((part) => compileGlobRange(part, 0))
-                .join("|") + ")";
+            const inner =
+                "(?:" +
+                splitGlobAlternatives(extglob.body)
+                    .map((part) => compileGlobRange(part, 0))
+                    .join("|") +
+                ")";
             if (extglob.kind === "!") {
                 const rest = compileGlobRange(text, extglob.end + 1);
                 const guard = index === 0 ? "(?!\\.)" : "";
-                output += "(?!(?:" + inner + "(?:" + rest + ")$))" +
-                    guard + "[^/]*?" + rest;
+                output += "(?!(?:" + inner + "(?:" + rest + ")$))" + guard + "[^/]*?" + rest;
                 return output;
             }
-            const quantifier = extglob.kind === "@"
-                ? ""
-                : extglob.kind === "?"
-                    ? "?"
-                    : extglob.kind === "+"
+            const quantifier =
+                extglob.kind === "@"
+                    ? ""
+                    : extglob.kind === "?"
+                      ? "?"
+                      : extglob.kind === "+"
                         ? "+"
                         : "*";
             output += inner + quantifier;
@@ -511,7 +514,8 @@ function matchGlobSegments(file, pattern, nocase, dot) {
         if (memo.has(key)) return memo.get(key);
         let result;
         if (patternIndex === pattern.length) {
-            result = fileIndex === file.length ||
+            result =
+                fileIndex === file.length ||
                 (fileIndex === file.length - 1 && file[fileIndex] === "");
         } else if (pattern[patternIndex] === "**") {
             const trailing = patternIndex === pattern.length - 1;
@@ -535,7 +539,8 @@ function matchGlobSegments(file, pattern, nocase, dot) {
         } else if (fileIndex >= file.length) {
             result = false;
         } else {
-            result = globSegmentMatches(file[fileIndex], pattern[patternIndex], nocase, dot) &&
+            result =
+                globSegmentMatches(file[fileIndex], pattern[patternIndex], nocase, dot) &&
                 match(fileIndex + 1, patternIndex + 1);
         }
         memo.set(key, result);
@@ -557,12 +562,14 @@ function matchesGlobPath(path, pattern, windows) {
     const normalizedPath = windows ? path.replace(/\\/g, "/") : path;
     const nocase = hostGlobNocase();
     for (const expanded of expandGlobBraces(normalizedPattern)) {
-        if (matchGlobSegments(
-            globSegments(normalizedPath, windows),
-            globSegments(expanded, windows),
-            nocase,
-            false,
-        )) {
+        if (
+            matchGlobSegments(
+                globSegments(normalizedPath, windows),
+                globSegments(expanded, windows),
+                nocase,
+                false
+            )
+        ) {
             return true;
         }
     }
@@ -633,12 +640,15 @@ function cjsIsFile(path) {
 
 function cjsResolveDefault(specifier, fromDirectory) {
     // Bare package names must not match siblings or the running bundle itself.
-    const relative = specifier === "." || specifier === ".." ||
-        specifier.startsWith("./") || specifier.startsWith("../");
+    const relative =
+        specifier === "." ||
+        specifier === ".." ||
+        specifier.startsWith("./") ||
+        specifier.startsWith("../");
     if (!relative && !isAbsolute(specifier)) {
         throw cjsError(
             "Cannot find module '" + specifier + "' from '" + fromDirectory + "'",
-            "MODULE_NOT_FOUND",
+            "MODULE_NOT_FOUND"
         );
     }
     const base = isAbsolute(specifier)
@@ -659,7 +669,7 @@ function cjsResolveDefault(specifier, fromDirectory) {
     throw cjsError(
         "Cannot find module '" + specifier + "' from '" + fromDirectory + "'",
         "MODULE_NOT_FOUND",
-        base,
+        base
     );
 }
 
@@ -668,11 +678,7 @@ function cjsResolve(specifier, fromDirectory, parentFilename) {
     // CommonJS loader. The hook bridge falls back to `cjsResolveDefault`, so a
     // passing hook never re-enters this wrapper.
     if (typeof cjsHooks.resolve === "function") {
-        const hooked = cjsHooks.resolve(
-            specifier,
-            fromDirectory,
-            parentFilename,
-        );
+        const hooked = cjsHooks.resolve(specifier, fromDirectory, parentFilename);
         if (typeof hooked === "string" && hooked.length > 0) return hooked;
     }
     return cjsResolveDefault(specifier, fromDirectory);
@@ -692,7 +698,7 @@ function cjsRead(filename) {
                 filename +
                 "': reading files requires the std-api feature",
             "ERR_NANOJS_UNAVAILABLE",
-            filename,
+            filename
         );
     }
     return fs.readTextFileSync(filename);
@@ -721,7 +727,7 @@ function cjsMakeRequire(filename, dirname) {
             throw cjsError(
                 "Unsupported Node built-in module '" + specifier + "'",
                 "ERR_UNSUPPORTED_BUILTIN",
-                specifier,
+                specifier
             );
         }
         const resolved = cjsResolve(specifier, dirname, filename);
@@ -753,14 +759,17 @@ function cjsEvaluate(module, source, parent) {
     try {
         // Function bodies reject hashbangs. Preserve line and column offsets.
         if (typeof source === "string" && source.startsWith("#!")) source = "//" + source.slice(2);
-        const wrapper = typeof source === "function" ? source : new Function(
-            "exports",
-            "require",
-            "module",
-            "__filename",
-            "__dirname",
-            source + "\n//# sourceURL=" + module.filename,
-        );
+        const wrapper =
+            typeof source === "function"
+                ? source
+                : new Function(
+                      "exports",
+                      "require",
+                      "module",
+                      "__filename",
+                      "__dirname",
+                      source + "\n//# sourceURL=" + module.filename
+                  );
         wrapper.call(module.exports, module.exports, require, module, module.filename, dirname);
         module.loaded = true;
         return module.exports;
@@ -781,7 +790,7 @@ function cjsEvaluate(module, source, parent) {
         throw cjsError(
             "[CJS " + module.filename + "] " + String(error),
             "ERR_NANOJS_CJS_THROW",
-            module.filename,
+            module.filename
         );
     }
 }
@@ -810,13 +819,12 @@ function cjsModuleRecord(filename, parentFilename, exports, loaded) {
 function cjsLoadResolved(filename, parentFilename) {
     if (cjsCache[filename]) return cjsCache[filename].exports;
     let ext = extnamePath(filename);
-    const hooked = typeof cjsHooks.load === "function"
-        ? cjsHooks.load(filename)
-        : undefined;
+    const hooked = typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined;
     if (hooked && typeof hooked.format === "string") ext = "." + hooked.format;
-    const hookedSource = hooked && hooked.source !== undefined && hooked.source !== null
-        ? String(hooked.source)
-        : undefined;
+    const hookedSource =
+        hooked && hooked.source !== undefined && hooked.source !== null
+            ? String(hooked.source)
+            : undefined;
     if (ext === ".json") {
         const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
         let exports;
@@ -826,7 +834,7 @@ function cjsLoadResolved(filename, parentFilename) {
             throw cjsError(
                 "Invalid JSON in '" + filename + "': " + error.message,
                 "ERR_INVALID_JSON",
-                filename,
+                filename
             );
         }
         const module = cjsModuleRecord(filename, parentFilename, exports, true);
@@ -837,7 +845,7 @@ function cjsLoadResolved(filename, parentFilename) {
         throw cjsError(
             "Cannot require() an ES module: '" + filename + "'",
             "ERR_REQUIRE_ESM",
-            filename,
+            filename
         );
     }
     const module = cjsModuleRecord(filename, parentFilename, {}, false);
@@ -851,8 +859,7 @@ function cjsExecuteEntry(source, filename) {
     if (cjsCache[filename] && cjsCache[filename].loaded) {
         return cjsCache[filename].exports;
     }
-    const module = cjsCache[filename] ||
-        cjsModuleRecord(filename, null, {}, false);
+    const module = cjsCache[filename] || cjsModuleRecord(filename, null, {}, false);
     cjsCache[filename] = module;
     cjsMain = module;
     return cjsEvaluate(module, source, null);

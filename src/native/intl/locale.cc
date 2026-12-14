@@ -174,8 +174,7 @@ const Available& available() {
     return value;
 }
 
-std::string resolve_json(std::string_view matcher, const Args& args,
-                         std::size_t first_locale) {
+std::string resolve_json(std::string_view matcher, const Args& args, std::size_t first_locale) {
     // Node 24 resolves both `lookup` and `best fit` with the ECMA lookup
     // algorithm over the ICU legacy-alias locale set; V8's implementation
     // returns the same locale for the two matchers in practice.
@@ -204,8 +203,7 @@ std::string resolve_json(std::string_view matcher, const Args& args,
     return out;
 }
 
-template <typename Enum>
-std::vector<std::string> collect(Enum* enumeration, UErrorCode& status) {
+template <typename Enum> std::vector<std::string> collect(Enum* enumeration, UErrorCode& status) {
     std::vector<std::string> result;
     if (enumeration == nullptr) {
         return result;
@@ -238,19 +236,14 @@ std::vector<std::string> keyword_values(const char* key, const Locale& locale,
     return collect(values, status);
 }
 
-std::string canonical_calendar(const std::string& value) {
-    return canonical_type("ca", value);
-}
+std::string canonical_calendar(const std::string& value) { return canonical_type("ca", value); }
 
-std::string canonical_collation(const std::string& value) {
-    return canonical_type("co", value);
-}
+std::string canonical_collation(const std::string& value) { return canonical_type("co", value); }
 
 std::string values_json(std::string_view key) {
     std::vector<std::string> values;
     if (key == "calendar") {
-        for (const std::string& value :
-             keyword_values("calendar", Locale::getRoot(), false)) {
+        for (const std::string& value : keyword_values("calendar", Locale::getRoot(), false)) {
             const std::string canonical = canonical_calendar(value);
             // ECMA-402's era-monthcode required set does not include the
             // coarse `islamic` / `islamic-rgsa` identifiers; DateTimeFormat
@@ -265,8 +258,7 @@ std::string values_json(std::string_view key) {
         int32_t count = 0;
         const Locale* locales = Locale::getAvailableLocales(count);
         for (int32_t index = 0; index < count; ++index) {
-            for (const std::string& value :
-                 keyword_values("collation", locales[index], true)) {
+            for (const std::string& value : keyword_values("collation", locales[index], true)) {
                 if (value == "standard" || value == "search") {
                     continue;
                 }
@@ -309,14 +301,12 @@ std::string values_json(std::string_view key) {
     } else if (key == "timeZone") {
         UErrorCode status = U_ZERO_ERROR;
         UEnumeration* enumeration =
-            ucal_openTimeZoneIDEnumeration(UCAL_ZONE_TYPE_CANONICAL, nullptr, nullptr,
-                                           &status);
+            ucal_openTimeZoneIDEnumeration(UCAL_ZONE_TYPE_CANONICAL, nullptr, nullptr, &status);
         const char* zone = nullptr;
         bool has_utc = false;
         while (enumeration != nullptr &&
                (zone = uenum_next(enumeration, nullptr, &status)) != nullptr) {
-            if (std::strncmp(zone, "SystemV/", 8) == 0 ||
-                std::strcmp(zone, "Etc/UTC") == 0 ||
+            if (std::strncmp(zone, "SystemV/", 8) == 0 || std::strcmp(zone, "Etc/UTC") == 0 ||
                 std::strcmp(zone, "Etc/GMT") == 0) {
                 continue;
             }
@@ -332,17 +322,17 @@ std::string values_json(std::string_view key) {
             values.push_back("UTC");
         }
     } else if (key == "unit") {
-        values = {"acre",       "bit",        "byte",       "celsius",
-                  "centimeter", "day",        "degree",     "fahrenheit",
-                  "fluid-ounce", "foot",      "gallon",     "gigabit",
-                  "gigabyte",   "gram",       "hectare",    "hour",
-                  "inch",       "kilobit",    "kilobyte",   "kilogram",
-                  "kilometer",  "liter",      "megabit",    "megabyte",
-                  "meter",      "microsecond", "mile",      "mile-scandinavian",
-                  "milliliter", "millimeter", "millisecond", "minute",
-                  "month",      "nanosecond", "ounce",      "percent",
-                  "petabyte",   "pound",      "second",     "stone",
-                  "terabit",    "terabyte",   "week",       "yard",
+        values = {"acre",        "bit",         "byte",        "celsius",
+                  "centimeter",  "day",         "degree",      "fahrenheit",
+                  "fluid-ounce", "foot",        "gallon",      "gigabit",
+                  "gigabyte",    "gram",        "hectare",     "hour",
+                  "inch",        "kilobit",     "kilobyte",    "kilogram",
+                  "kilometer",   "liter",       "megabit",     "megabyte",
+                  "meter",       "microsecond", "mile",        "mile-scandinavian",
+                  "milliliter",  "millimeter",  "millisecond", "minute",
+                  "month",       "nanosecond",  "ounce",       "percent",
+                  "petabyte",    "pound",       "second",      "stone",
+                  "terabit",     "terabyte",    "week",        "yard",
                   "year"};
     } else {
         return error("RangeError", "Invalid key : " + std::string(key));
@@ -363,23 +353,21 @@ std::string localized_values(std::string_view op, const Args& args) {
         return error("RangeError", "Incorrect locale information provided");
     }
 
-    if (op == "calendar" || op == "collations" || op == "hourCycles" ||
-        op == "numberingSystems") {
-        const char* keyword = op == "calendar" ? "ca"
+    if (op == "calendar" || op == "collations" || op == "hourCycles" || op == "numberingSystems") {
+        const char* keyword = op == "calendar"     ? "ca"
                               : op == "collations" ? "co"
                               : op == "hourCycles" ? "hc"
                                                    : "nu";
         UErrorCode local = U_ZERO_ERROR;
-        std::string explicit_value =
-            locale.getUnicodeKeywordValue<std::string>(keyword, local);
+        std::string explicit_value = locale.getUnicodeKeywordValue<std::string>(keyword, local);
         if (U_SUCCESS(local) && !explicit_value.empty()) {
             if (op == "calendar") {
                 explicit_value = canonical_calendar(explicit_value);
             } else if (op == "collations") {
                 explicit_value = canonical_collation(explicit_value);
             } else if (op == "hourCycles") {
-                if (explicit_value == "h11" || explicit_value == "h12" ||
-                    explicit_value == "h23" || explicit_value == "h24") {
+                if (explicit_value == "h11" || explicit_value == "h12" || explicit_value == "h23" ||
+                    explicit_value == "h24") {
                     return string_array({explicit_value});
                 }
             }
@@ -389,16 +377,14 @@ std::string localized_values(std::string_view op, const Args& args) {
 
     if (op == "calendar") {
         std::vector<std::string> values;
-        for (const std::string& value :
-             keyword_values("calendar", locale, true)) {
+        for (const std::string& value : keyword_values("calendar", locale, true)) {
             values.push_back(canonical_calendar(value));
         }
         return string_array(values);
     }
     if (op == "collations") {
         std::vector<std::string> values;
-        for (const std::string& value :
-             keyword_values("collation", locale, true)) {
+        for (const std::string& value : keyword_values("collation", locale, true)) {
             if (value == "standard" || value == "search") {
                 continue;
             }
@@ -462,19 +448,16 @@ std::string localized_values(std::string_view op, const Args& args) {
         }
         UScriptCode codes[1] = {USCRIPT_INVALID_CODE};
         int32_t count = uscript_getCode(script.c_str(), codes, 1, &script_status);
-        if (U_FAILURE(script_status) || count <= 0 ||
-            codes[0] == USCRIPT_INVALID_CODE) {
+        if (U_FAILURE(script_status) || count <= 0 || codes[0] == USCRIPT_INVALID_CODE) {
             return "{}";
         }
         const UScriptCode code = codes[0];
-        if (code == USCRIPT_COMMON || code == USCRIPT_INHERITED ||
-            code == USCRIPT_UNKNOWN || code == USCRIPT_UNWRITTEN_LANGUAGES ||
-            code == USCRIPT_BRAILLE) {
+        if (code == USCRIPT_COMMON || code == USCRIPT_INHERITED || code == USCRIPT_UNKNOWN ||
+            code == USCRIPT_UNWRITTEN_LANGUAGES || code == USCRIPT_BRAILLE) {
             return "{}";
         }
         const char* direction =
-            (code == USCRIPT_ARABIC_NASTALIQ || uscript_isRightToLeft(code)) ? "rtl"
-                                                                             : "ltr";
+            (code == USCRIPT_ARABIC_NASTALIQ || uscript_isRightToLeft(code)) ? "rtl" : "ltr";
         std::string out = "{\"direction\":";
         out += quote(direction);
         out += '}';
@@ -491,13 +474,11 @@ std::string localized_values(std::string_view op, const Args& args) {
         for (int32_t day = 1; day <= 7; ++day) {
             UErrorCode day_status = U_ZERO_ERROR;
             int32_t type =
-                calendar->getDayOfWeekType(static_cast<UCalendarDaysOfWeek>(day),
-                                           day_status);
+                calendar->getDayOfWeekType(static_cast<UCalendarDaysOfWeek>(day), day_status);
             if (U_FAILURE(day_status)) {
                 continue;
             }
-            if (type == UCAL_WEEKEND || type == UCAL_WEEKEND_ONSET ||
-                type == UCAL_WEEKEND_CEASE) {
+            if (type == UCAL_WEEKEND || type == UCAL_WEEKEND_ONSET || type == UCAL_WEEKEND_CEASE) {
                 // ICU numbers Sunday=1; ECMA uses ISO Monday=1, Sunday=7.
                 int32_t iso = ((day + 5) % 7) + 1;
                 weekend.push_back(iso);
@@ -518,8 +499,8 @@ std::string localized_values(std::string_view op, const Args& args) {
             return "null";
         }
         UErrorCode local = U_ZERO_ERROR;
-        UEnumeration* enumeration = ucal_openTimeZoneIDEnumeration(
-            UCAL_ZONE_TYPE_CANONICAL, region.c_str(), nullptr, &local);
+        UEnumeration* enumeration = ucal_openTimeZoneIDEnumeration(UCAL_ZONE_TYPE_CANONICAL,
+                                                                   region.c_str(), nullptr, &local);
         std::vector<std::string> zones;
         const char* zone = nullptr;
         while (enumeration != nullptr &&
@@ -615,10 +596,9 @@ std::string locale(std::string_view op, const Args& args) {
             return error("TypeError", "Intl type canonicalization requires a key and value");
         }
         const char* mapped =
-            uloc_toUnicodeLocaleType(std::string(args[0]).c_str(),
-                                     std::string(args[1]).c_str());
+            uloc_toUnicodeLocaleType(std::string(args[0]).c_str(), std::string(args[1]).c_str());
         return quote(mapped == nullptr || *mapped == '\0' ? std::string(args[1])
-                                                           : std::string(mapped));
+                                                          : std::string(mapped));
     }
     if (op == "toLower" || op == "toUpper") {
         return case_map(op, args);

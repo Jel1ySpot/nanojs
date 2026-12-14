@@ -14,14 +14,9 @@ if (typeof Buffer !== "function" || !codec) {
 const MAX_SAFE = 9007199254740991;
 
 function invalidArgType(name, expected, actual) {
-    const shown = actual === null
-        ? "null"
-        : typeof actual === "bigint"
-            ? "bigint"
-            : typeof actual;
+    const shown = actual === null ? "null" : typeof actual === "bigint" ? "bigint" : typeof actual;
     const error = new TypeError(
-        "The \"" + name + "\" argument must be " + expected +
-            ". Received type " + shown,
+        'The "' + name + '" argument must be ' + expected + ". Received type " + shown
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -29,8 +24,12 @@ function invalidArgType(name, expected, actual) {
 
 function outOfRange(name, range, value) {
     const error = new RangeError(
-        "The value of \"" + name + "\" is out of range. It must be " + range +
-            ". Received " + String(value),
+        'The value of "' +
+            name +
+            '" is out of range. It must be ' +
+            range +
+            ". Received " +
+            String(value)
     );
     error.code = "ERR_OUT_OF_RANGE";
     return error;
@@ -46,11 +45,7 @@ function checkOffset(offset, byteLength, length, name) {
     }
     const max = length - byteLength;
     if (offset < 0 || offset > max) {
-        throw outOfRange(
-            name,
-            ">= 0 and <= " + (max < 0 ? 0 : max),
-            offset,
-        );
+        throw outOfRange(name, ">= 0 and <= " + (max < 0 ? 0 : max), offset);
     }
 }
 
@@ -74,11 +69,7 @@ function checkInteger(value, name, min, max) {
         throw outOfRange(name, "an integer", value);
     }
     if (value < min || value > max) {
-        throw outOfRange(
-            name,
-            ">= " + String(min) + " and <= " + String(max),
-            value,
-        );
+        throw outOfRange(name, ">= " + String(min) + " and <= " + String(max), value);
     }
 }
 
@@ -87,11 +78,7 @@ function checkBigIntValue(value, name, min, max, minText, maxText) {
         throw new TypeError("Cannot mix BigInt and other types, use explicit conversions");
     }
     if (value < min || value > max) {
-        throw outOfRange(
-            name,
-            ">= " + minText + " and <= " + maxText,
-            value + "n",
-        );
+        throw outOfRange(name, ">= " + minText + " and <= " + maxText, value + "n");
     }
 }
 
@@ -160,7 +147,7 @@ function writeInt(buffer, value, offset, byteLength, littleEndian) {
         value < 0 ? value + limit * 2 : value,
         offset,
         byteLength,
-        littleEndian,
+        littleEndian
     );
 }
 
@@ -191,17 +178,10 @@ function writeBigInt64(buffer, value, offset, littleEndian, signed) {
             -0x8000000000000000n,
             0x7fffffffffffffffn,
             "-2n ** 63n",
-            "2n ** 63n - 1n",
+            "2n ** 63n - 1n"
         );
     } else {
-        checkBigIntValue(
-            value,
-            "value",
-            0n,
-            0xffffffffffffffffn,
-            "0n",
-            "2n ** 64n - 1n",
-        );
+        checkBigIntValue(value, "value", 0n, 0xffffffffffffffffn, "0n", "2n ** 64n - 1n");
     }
     const encoded = value < 0n ? value + 0x10000000000000000n : value;
     if (littleEndian) {
@@ -210,9 +190,7 @@ function writeBigInt64(buffer, value, offset, littleEndian, signed) {
         }
     } else {
         for (let index = offset; index < offset + 8; index += 1) {
-            buffer[index] = Number(
-                (encoded >> BigInt((offset + 7 - index) * 8)) & 0xffn,
-            );
+            buffer[index] = Number((encoded >> BigInt((offset + 7 - index) * 8)) & 0xffn);
         }
     }
     return offset + 8;
@@ -220,9 +198,7 @@ function writeBigInt64(buffer, value, offset, littleEndian, signed) {
 
 function swap(buffer, width, bits) {
     if (buffer.length % width !== 0) {
-        const error = new RangeError(
-            "Buffer size must be a multiple of " + bits + "-bits",
-        );
+        const error = new RangeError("Buffer size must be a multiple of " + bits + "-bits");
         error.code = "ERR_INVALID_BUFFER_SIZE";
         throw error;
     }
@@ -323,7 +299,7 @@ function indexOf(value, byteOffset, encoding) {
         return searchBytes(
             this,
             new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
-            start,
+            start
         );
     }
     throw invalidArgType("value", "of type string, Buffer, or number", value);
@@ -349,7 +325,7 @@ function lastIndexOf(value, byteOffset, encoding) {
         return searchBytesLast(
             this,
             new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
-            start,
+            start
         );
     }
     throw invalidArgType("value", "of type string, Buffer, or number", value);
@@ -381,9 +357,7 @@ Buffer.allocUnsafeSlow = function allocUnsafeSlow(size) {
 
 function SlowBuffer(size) {
     const numeric = Number(size);
-    const length = Number.isFinite(numeric)
-        ? Math.max(0, Math.trunc(numeric))
-        : 0;
+    const length = Number.isFinite(numeric) ? Math.max(0, Math.trunc(numeric)) : 0;
     return Buffer.allocUnsafe(length);
 }
 SlowBuffer.prototype = Buffer.prototype;
@@ -650,7 +624,7 @@ function indexOutOfRange() {
 }
 
 function bufferOutOfBounds(name) {
-    const error = new RangeError("\"" + name + "\" is outside of buffer bounds");
+    const error = new RangeError('"' + name + '" is outside of buffer bounds');
     error.code = "ERR_BUFFER_OUT_OF_BOUNDS";
     return error;
 }
@@ -718,9 +692,7 @@ for (const name of Object.keys(WRITE_ENCODINGS)) {
 
 Buffer.prototype.inspect = function inspect() {
     const configured = Number(bufferModule.INSPECT_MAX_BYTES);
-    const limit = Number.isFinite(configured) && configured >= 0
-        ? Math.trunc(configured)
-        : 50;
+    const limit = Number.isFinite(configured) && configured >= 0 ? Math.trunc(configured) : 50;
     const shown = Math.min(this.length, limit);
     let output = "<Buffer ";
     for (let index = 0; index < shown; index += 1) {
@@ -729,8 +701,7 @@ Buffer.prototype.inspect = function inspect() {
     }
     if (this.length > shown) {
         const remaining = this.length - shown;
-        output += " ... " + remaining + " more byte" +
-            (remaining === 1 ? "" : "s");
+        output += " ... " + remaining + " more byte" + (remaining === 1 ? "" : "s");
     }
     output += ">";
     return output;
@@ -762,8 +733,7 @@ function receivedDescription(value) {
     if (value === null) return "null";
     const type = typeof value;
     if (type === "string") return "type string ('" + value + "')";
-    if (type === "number" || type === "boolean" || type === "bigint" ||
-            type === "symbol") {
+    if (type === "number" || type === "boolean" || type === "bigint" || type === "symbol") {
         return "type " + type + " (" + String(value) + ")";
     }
     const constructor = value && value.constructor;
@@ -773,8 +743,8 @@ function receivedDescription(value) {
 
 function typedArrayArgumentError(value) {
     const error = new TypeError(
-        "The \"view\" argument must be an instance of TypedArray. Received " +
-            receivedDescription(value),
+        'The "view" argument must be an instance of TypedArray. Received ' +
+            receivedDescription(value)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -785,9 +755,8 @@ Buffer.copyBytesFrom = function copyBytesFrom(view, offset, length) {
         throw typedArrayArgumentError(view);
     }
     const start = offset === undefined ? 0 : validateCount(offset, "offset");
-    const count = length === undefined
-        ? Math.max(0, view.length - start)
-        : validateCount(length, "length");
+    const count =
+        length === undefined ? Math.max(0, view.length - start) : validateCount(length, "length");
     const available = Math.max(0, view.length - start);
     const elements = Math.min(count, available);
     const byteLength = elements * view.BYTES_PER_ELEMENT;
@@ -796,7 +765,7 @@ Buffer.copyBytesFrom = function copyBytesFrom(view, offset, length) {
         const bytes = new Uint8Array(
             view.buffer,
             view.byteOffset + start * view.BYTES_PER_ELEMENT,
-            byteLength,
+            byteLength
         );
         output.set(bytes);
     }
@@ -817,8 +786,9 @@ function byteInput(input) {
         return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     }
     const error = new TypeError(
-        "The \"input\" argument must be an instance of ArrayBuffer, Buffer, " +
-            "or TypedArray. Received " + receivedDescription(input),
+        'The "input" argument must be an instance of ArrayBuffer, Buffer, ' +
+            "or TypedArray. Received " +
+            receivedDescription(input)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     throw error;
@@ -874,25 +844,25 @@ bufferModule.isAscii = asciiBytes;
 bufferModule.isUtf8 = utf8Bytes;
 
 function transcodeArgumentError() {
-    const error = new Error(
-        "Unable to transcode Buffer [U_ILLEGAL_ARGUMENT_ERROR]",
-    );
+    const error = new Error("Unable to transcode Buffer [U_ILLEGAL_ARGUMENT_ERROR]");
     error.code = "U_ILLEGAL_ARGUMENT_ERROR";
     return error;
 }
 
 function invalidCharacterError() {
-    const error = new Error(
-        "Unable to transcode Buffer [U_INVALID_CHAR_FOUND]",
-    );
+    const error = new Error("Unable to transcode Buffer [U_INVALID_CHAR_FOUND]");
     error.code = "U_INVALID_CHAR_FOUND";
     return error;
 }
 
 function transcodeEncoding(label) {
     const normalized = label === undefined ? "utf8" : codec.normalizeEncoding(label);
-    if (normalized === "utf8" || normalized === "utf16le" ||
-            normalized === "latin1" || normalized === "ascii") {
+    if (
+        normalized === "utf8" ||
+        normalized === "utf16le" ||
+        normalized === "latin1" ||
+        normalized === "ascii"
+    ) {
         return normalized;
     }
     throw transcodeArgumentError();
@@ -938,10 +908,12 @@ function decodeUtf8Units(bytes) {
             }
         }
         if (valid) {
-            if ((remaining === 2 && codepoint < 0x800) ||
-                    (remaining === 3 && codepoint < 0x10000) ||
-                    (codepoint >= 0xd800 && codepoint <= 0xdfff) ||
-                    codepoint > 0x10ffff) {
+            if (
+                (remaining === 2 && codepoint < 0x800) ||
+                (remaining === 3 && codepoint < 0x10000) ||
+                (codepoint >= 0xd800 && codepoint <= 0xdfff) ||
+                codepoint > 0x10ffff
+            ) {
                 valid = false;
             }
         }
@@ -970,9 +942,7 @@ function decodeUtf16Units(bytes) {
     for (let index = 0; index < length; index += 2) {
         const unit = bytes[index] | (bytes[index + 1] << 8);
         if (unit >= 0xd800 && unit <= 0xdbff) {
-            const next = index + 3 < bytes.length
-                ? bytes[index + 2] | (bytes[index + 3] << 8)
-                : -1;
+            const next = index + 3 < bytes.length ? bytes[index + 2] | (bytes[index + 3] << 8) : -1;
             if (next >= 0xdc00 && next <= 0xdfff) {
                 units.push(unit, next);
                 index += 2;
@@ -1032,10 +1002,7 @@ function encodeUtf8Units(units) {
         if (unit >= 0xd800 && unit <= 0xdbff) {
             const next = units[index + 1];
             if (next >= 0xdc00 && next <= 0xdfff) {
-                appendUtf8(
-                    output,
-                    0x10000 + ((unit - 0xd800) << 10) + (next - 0xdc00),
-                );
+                appendUtf8(output, 0x10000 + ((unit - 0xd800) << 10) + (next - 0xdc00));
                 index += 1;
             } else {
                 appendUtf8(output, 0xfffd);
@@ -1081,9 +1048,10 @@ function transcodeBuffer(source, fromEnc, toEnc) {
     else decoded = decodeAsciiUnits(source);
 
     if (to === "utf8") {
-        if (from === "utf16le" &&
-                (decoded.invalid ||
-                    (decoded.trailing && decoded.units.length === 0))) {
+        if (
+            from === "utf16le" &&
+            (decoded.invalid || (decoded.trailing && decoded.units.length === 0))
+        ) {
             throw invalidCharacterError();
         }
         return Buffer.from(encodeUtf8Units(decoded.units));
@@ -1092,9 +1060,7 @@ function transcodeBuffer(source, fromEnc, toEnc) {
         if (from === "utf8" && decoded.invalid) {
             throw invalidCharacterError();
         }
-        const output = Buffer.allocUnsafe(
-            decoded.units.length * 2 + (decoded.trailing ? 2 : 0),
-        );
+        const output = Buffer.allocUnsafe(decoded.units.length * 2 + (decoded.trailing ? 2 : 0));
         let offset = 0;
         for (const unit of decoded.units) {
             output[offset] = unit & 0xff;
@@ -1107,24 +1073,20 @@ function transcodeBuffer(source, fromEnc, toEnc) {
         }
         return output;
     }
-    return Buffer.from(
-        encodeSingleByteUnits(decoded.units, to === "ascii" ? 0x7f : 0xff),
-    );
+    return Buffer.from(encodeSingleByteUnits(decoded.units, to === "ascii" ? 0x7f : 0xff));
 }
 
 bufferModule.transcode = function transcode(source, fromEnc, toEnc) {
     if (!(source instanceof Uint8Array)) {
-        throw invalidArgType(
-            "source",
-            "an instance of Buffer or Uint8Array",
-            source,
-        );
+        throw invalidArgType("source", "an instance of Buffer or Uint8Array", source);
     }
     try {
         return transcodeBuffer(source, fromEnc, toEnc);
     } catch (error) {
-        if (error && (error.code === "U_ILLEGAL_ARGUMENT_ERROR" ||
-                error.code === "U_INVALID_CHAR_FOUND")) {
+        if (
+            error &&
+            (error.code === "U_ILLEGAL_ARGUMENT_ERROR" || error.code === "U_INVALID_CHAR_FOUND")
+        ) {
             throw error;
         }
         throw transcodeArgumentError();

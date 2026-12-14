@@ -11,8 +11,19 @@ const native = njs.dns;
 const DEFAULT_TIMEOUT = 5000;
 const DEFAULT_TRIES = 4;
 const SUPPORTED_TYPES = new Set([
-    "A", "AAAA", "ANY", "CAA", "CNAME", "MX", "NAPTR", "NS", "PTR", "SOA",
-    "SRV", "TLSA", "TXT",
+    "A",
+    "AAAA",
+    "ANY",
+    "CAA",
+    "CNAME",
+    "MX",
+    "NAPTR",
+    "NS",
+    "PTR",
+    "SOA",
+    "SRV",
+    "TLSA",
+    "TXT",
 ]);
 
 const DNS_ERROR_CONSTANTS = Object.freeze({
@@ -46,15 +57,21 @@ let defaultResultOrder = "verbatim";
 
 function invalidArgType(name, expected, value) {
     const error = new TypeError(
-        "The \"" + name + "\" argument must be of type " + expected +
-        ". Received " + (value === null ? "null" : typeof value),
+        'The "' +
+            name +
+            '" argument must be of type ' +
+            expected +
+            ". Received " +
+            (value === null ? "null" : typeof value)
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
 }
 
 function invalidArgValue(name, value) {
-    const error = new TypeError("The argument '" + name + "' is invalid. Received " + String(value));
+    const error = new TypeError(
+        "The argument '" + name + "' is invalid. Received " + String(value)
+    );
     error.code = "ERR_INVALID_ARG_VALUE";
     return error;
 }
@@ -67,9 +84,10 @@ function cancelledError() {
 
 function dnsError(info) {
     if (info instanceof Error) return info;
-    const message = info && typeof info.message === "string" && info.message
-        ? info.message
-        : "DNS operation failed";
+    const message =
+        info && typeof info.message === "string" && info.message
+            ? info.message
+            : "DNS operation failed";
     const error = new Error(message);
     if (info && typeof info === "object") {
         if (typeof info.code === "string") error.code = info.code;
@@ -86,10 +104,15 @@ function dnsError(info) {
 function nativePromise(method, args) {
     return new Promise(function (resolve, reject) {
         try {
-            native[method].apply(native, args.concat([
-                resolve,
-                function (info) { reject(dnsError(info)); },
-            ]));
+            native[method].apply(
+                native,
+                args.concat([
+                    resolve,
+                    function (info) {
+                        reject(dnsError(info));
+                    },
+                ])
+            );
         } catch (error) {
             reject(error);
         }
@@ -208,15 +231,21 @@ function lookup(hostname, options, callback) {
             if (Array.isArray(result)) callback(null, result);
             else callback(null, result.address, result.family);
         },
-        function (error) { callback(error); },
+        function (error) {
+            callback(error);
+        }
     );
 }
 
 function lookupService(address, port, callback) {
     requireCallback(callback);
     lookupServiceInternal(address, port).then(
-        function (result) { callback(null, result.hostname, result.service); },
-        function (error) { callback(error); },
+        function (result) {
+            callback(null, result.hostname, result.service);
+        },
+        function (error) {
+            callback(error);
+        }
     );
 }
 
@@ -264,8 +293,10 @@ function expandIPv6(value) {
         const ipv4 = text.slice(lastColon + 1);
         if (!isIPv4(ipv4)) throw invalidArgValue("ip", value);
         const octets = ipv4.split(".").map(Number);
-        text = text.slice(0, lastColon + 1) +
-            ((octets[0] << 8) | octets[1]).toString(16) + ":" +
+        text =
+            text.slice(0, lastColon + 1) +
+            ((octets[0] << 8) | octets[1]).toString(16) +
+            ":" +
             ((octets[2] << 8) | octets[3]).toString(16);
     }
     const halves = text.split("::");
@@ -373,7 +404,7 @@ class ResolverBase {
                     } else {
                         reject(error);
                     }
-                },
+                }
             );
         });
     }
@@ -400,8 +431,12 @@ class Resolver extends ResolverBase {
         requireCallback(callback);
         const type = normalizeRrtype(rrtype);
         this._query(hostname, type).then(
-            function (value) { callback(null, type === "SOA" ? (value[0] || null) : value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, type === "SOA" ? value[0] || null : value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
@@ -413,8 +448,12 @@ class Resolver extends ResolverBase {
         requireCallback(callback);
         rejectTtlOption(options);
         this._query(hostname, "A").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
@@ -426,104 +465,156 @@ class Resolver extends ResolverBase {
         requireCallback(callback);
         rejectTtlOption(options);
         this._query(hostname, "AAAA").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveCaa(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "CAA").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveCname(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "CNAME").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveMx(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "MX").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveNs(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "NS").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolvePtr(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "PTR").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveSoa(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "SOA").then(
-            function (value) { callback(null, value[0] || null); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value[0] || null);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveSrv(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "SRV").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveTxt(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "TXT").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveAny(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "ANY").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveNaptr(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "NAPTR").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     resolveTlsa(hostname, callback) {
         requireCallback(callback);
         this._query(hostname, "TLSA").then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 
     reverse(ip, callback) {
         requireCallback(callback);
         this._reverse(ip).then(
-            function (value) { callback(null, value); },
-            function (error) { callback(error); },
+            function (value) {
+                callback(null, value);
+            },
+            function (error) {
+                callback(error);
+            }
         );
     }
 }
@@ -532,7 +623,7 @@ class PromiseResolver extends ResolverBase {
     async resolve(hostname, rrtype) {
         const type = normalizeRrtype(rrtype);
         const records = await this._query(hostname, type);
-        return type === "SOA" ? (records[0] || null) : records;
+        return type === "SOA" ? records[0] || null : records;
     }
 
     async resolve4(hostname, options) {
@@ -545,21 +636,43 @@ class PromiseResolver extends ResolverBase {
         return this._query(hostname, "AAAA");
     }
 
-    async resolveCaa(hostname) { return this._query(hostname, "CAA"); }
-    async resolveCname(hostname) { return this._query(hostname, "CNAME"); }
-    async resolveMx(hostname) { return this._query(hostname, "MX"); }
-    async resolveNs(hostname) { return this._query(hostname, "NS"); }
-    async resolvePtr(hostname) { return this._query(hostname, "PTR"); }
+    async resolveCaa(hostname) {
+        return this._query(hostname, "CAA");
+    }
+    async resolveCname(hostname) {
+        return this._query(hostname, "CNAME");
+    }
+    async resolveMx(hostname) {
+        return this._query(hostname, "MX");
+    }
+    async resolveNs(hostname) {
+        return this._query(hostname, "NS");
+    }
+    async resolvePtr(hostname) {
+        return this._query(hostname, "PTR");
+    }
     async resolveSoa(hostname) {
         const records = await this._query(hostname, "SOA");
         return records[0] || null;
     }
-    async resolveSrv(hostname) { return this._query(hostname, "SRV"); }
-    async resolveTxt(hostname) { return this._query(hostname, "TXT"); }
-    async resolveAny(hostname) { return this._query(hostname, "ANY"); }
-    async resolveNaptr(hostname) { return this._query(hostname, "NAPTR"); }
-    async resolveTlsa(hostname) { return this._query(hostname, "TLSA"); }
-    async reverse(ip) { return this._reverse(ip); }
+    async resolveSrv(hostname) {
+        return this._query(hostname, "SRV");
+    }
+    async resolveTxt(hostname) {
+        return this._query(hostname, "TXT");
+    }
+    async resolveAny(hostname) {
+        return this._query(hostname, "ANY");
+    }
+    async resolveNaptr(hostname) {
+        return this._query(hostname, "NAPTR");
+    }
+    async resolveTlsa(hostname) {
+        return this._query(hostname, "TLSA");
+    }
+    async reverse(ip) {
+        return this._reverse(ip);
+    }
 }
 
 const defaultResolver = new Resolver();
@@ -594,7 +707,7 @@ const promises = {
     resolve(hostname, rrtype) {
         const type = normalizeRrtype(rrtype);
         return defaultResolver._query(hostname, type).then(function (records) {
-            return type === "SOA" ? (records[0] || null) : records;
+            return type === "SOA" ? records[0] || null : records;
         });
     },
     resolve4(hostname, options) {
@@ -605,24 +718,48 @@ const promises = {
         rejectTtlOption(options);
         return defaultResolver._query(hostname, "AAAA");
     },
-    resolveCaa(hostname) { return defaultResolver._query(hostname, "CAA"); },
-    resolveCname(hostname) { return defaultResolver._query(hostname, "CNAME"); },
-    resolveMx(hostname) { return defaultResolver._query(hostname, "MX"); },
-    resolveNs(hostname) { return defaultResolver._query(hostname, "NS"); },
-    resolvePtr(hostname) { return defaultResolver._query(hostname, "PTR"); },
+    resolveCaa(hostname) {
+        return defaultResolver._query(hostname, "CAA");
+    },
+    resolveCname(hostname) {
+        return defaultResolver._query(hostname, "CNAME");
+    },
+    resolveMx(hostname) {
+        return defaultResolver._query(hostname, "MX");
+    },
+    resolveNs(hostname) {
+        return defaultResolver._query(hostname, "NS");
+    },
+    resolvePtr(hostname) {
+        return defaultResolver._query(hostname, "PTR");
+    },
     resolveSoa(hostname) {
         return defaultResolver._query(hostname, "SOA").then(function (records) {
             return records[0] || null;
         });
     },
-    resolveSrv(hostname) { return defaultResolver._query(hostname, "SRV"); },
-    resolveTxt(hostname) { return defaultResolver._query(hostname, "TXT"); },
-    resolveAny(hostname) { return defaultResolver._query(hostname, "ANY"); },
-    resolveNaptr(hostname) { return defaultResolver._query(hostname, "NAPTR"); },
-    resolveTlsa(hostname) { return defaultResolver._query(hostname, "TLSA"); },
-    reverse(ip) { return defaultResolver._reverse(ip); },
+    resolveSrv(hostname) {
+        return defaultResolver._query(hostname, "SRV");
+    },
+    resolveTxt(hostname) {
+        return defaultResolver._query(hostname, "TXT");
+    },
+    resolveAny(hostname) {
+        return defaultResolver._query(hostname, "ANY");
+    },
+    resolveNaptr(hostname) {
+        return defaultResolver._query(hostname, "NAPTR");
+    },
+    resolveTlsa(hostname) {
+        return defaultResolver._query(hostname, "TLSA");
+    },
+    reverse(ip) {
+        return defaultResolver._reverse(ip);
+    },
     getServers: defaultResolver.getServers.bind(defaultResolver),
-    setServers(list) { defaultResolver.setServers(list); },
+    setServers(list) {
+        defaultResolver.setServers(list);
+    },
     getDefaultResultOrder,
     setDefaultResultOrder,
 };

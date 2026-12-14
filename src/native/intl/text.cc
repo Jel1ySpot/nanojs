@@ -63,8 +63,7 @@ std::string canonical_collation(std::string_view raw) {
 }
 
 bool is_default_collation(std::string_view value) {
-    return value.empty() || value == "standard" || value == "search" ||
-           value == "default";
+    return value.empty() || value == "standard" || value == "search" || value == "default";
 }
 
 // Unicode `unicode_locale_type` accepted by the Collator `collation` option in
@@ -81,13 +80,11 @@ bool is_well_formed_collation(std::string_view value) {
     return true;
 }
 
-std::vector<std::string> collation_values_for_locale(
-    const std::string& locale) {
+std::vector<std::string> collation_values_for_locale(const std::string& locale) {
     std::vector<std::string> result;
     UErrorCode status = U_ZERO_ERROR;
     UEnumeration* values =
-        ucol_getKeywordValuesForLocale("collation", locale.c_str(), false,
-                                       &status);
+        ucol_getKeywordValuesForLocale("collation", locale.c_str(), false, &status);
     if (U_FAILURE(status) || values == nullptr) {
         if (values != nullptr) {
             uenum_close(values);
@@ -100,13 +97,12 @@ std::vector<std::string> collation_values_for_locale(
         if (U_FAILURE(status) || value == nullptr) {
             break;
         }
-        std::string canonical = canonical_collation(
-            std::string_view(value, static_cast<std::size_t>(length)));
+        std::string canonical =
+            canonical_collation(std::string_view(value, static_cast<std::size_t>(length)));
         if (is_default_collation(canonical)) {
             continue;
         }
-        if (std::find(result.begin(), result.end(), canonical) ==
-            result.end()) {
+        if (std::find(result.begin(), result.end(), canonical) == result.end()) {
             result.push_back(std::move(canonical));
         }
     }
@@ -114,16 +110,13 @@ std::vector<std::string> collation_values_for_locale(
     return result;
 }
 
-bool locale_supports_collation(const std::string& locale,
-                               const std::string& collation) {
+bool locale_supports_collation(const std::string& locale, const std::string& collation) {
     std::vector<std::string> values = collation_values_for_locale(locale);
     return std::find(values.begin(), values.end(), collation) != values.end();
 }
 
-std::string icu_locale_tag(const std::string& base,
-                           std::string_view collation,
-                           std::string_view case_first,
-                           std::string_view numeric) {
+std::string icu_locale_tag(const std::string& base, std::string_view collation,
+                           std::string_view case_first, std::string_view numeric) {
     std::vector<std::string> keys;
     if (!collation.empty()) {
         keys.push_back("co-" + std::string(collation));
@@ -152,8 +145,7 @@ std::string icu_locale_tag(const std::string& base,
 
 std::string actual_collation(const UCollator* collator) {
     UErrorCode status = U_ZERO_ERROR;
-    const char* locale =
-        ucol_getLocaleByType(collator, ULOC_ACTUAL_LOCALE, &status);
+    const char* locale = ucol_getLocaleByType(collator, ULOC_ACTUAL_LOCALE, &status);
     if (U_FAILURE(status) || locale == nullptr) {
         return "default";
     }
@@ -189,9 +181,7 @@ UColAttributeValue sensitivity_value(std::string_view sensitivity) {
     return UCOL_TERTIARY;
 }
 
-bool sensitivity_uses_case_level(std::string_view sensitivity) {
-    return sensitivity == "case";
-}
+bool sensitivity_uses_case_level(std::string_view sensitivity) { return sensitivity == "case"; }
 
 UColAttributeValue case_first_value(std::string_view value) {
     if (value == "upper") {
@@ -222,8 +212,8 @@ struct CollatorCacheKey {
 
     bool operator==(const CollatorCacheKey& other) const {
         return locale == other.locale && sensitivity == other.sensitivity &&
-               ignore_punctuation == other.ignore_punctuation &&
-               numeric == other.numeric && case_first == other.case_first;
+               ignore_punctuation == other.ignore_punctuation && numeric == other.numeric &&
+               case_first == other.case_first;
     }
 };
 
@@ -231,8 +221,8 @@ struct CollatorCacheKeyHash {
     std::size_t operator()(const CollatorCacheKey& key) const {
         std::size_t hash = std::hash<std::string>{}(key.locale);
         auto mix = [&hash](const std::string& value) {
-            hash ^= std::hash<std::string>{}(value) + 0x9e3779b97f4a7c15ULL +
-                    (hash << 6) + (hash >> 2);
+            hash ^=
+                std::hash<std::string>{}(value) + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2);
         };
         mix(key.sensitivity);
         mix(key.ignore_punctuation);
@@ -246,9 +236,8 @@ constexpr std::size_t kCollatorCacheLimit = 64;
 
 std::string collator_cache_key_string(const CollatorCacheKey& key) {
     std::string out;
-    out.reserve(key.locale.size() + key.sensitivity.size() +
-                key.ignore_punctuation.size() + key.numeric.size() +
-                key.case_first.size() + 8);
+    out.reserve(key.locale.size() + key.sensitivity.size() + key.ignore_punctuation.size() +
+                key.numeric.size() + key.case_first.size() + 8);
     out += key.locale;
     out.push_back('\x1f');
     out += key.sensitivity;
@@ -264,27 +253,22 @@ std::string collator_cache_key_string(const CollatorCacheKey& key) {
 std::shared_ptr<icu::Collator> make_collator(const std::string& locale_tag,
                                              std::string_view sensitivity,
                                              std::string_view ignore_punctuation,
-                                             std::string_view numeric,
-                                             std::string_view case_first,
+                                             std::string_view numeric, std::string_view case_first,
                                              UErrorCode& status) {
     icu::Locale locale = parse_locale(locale_tag, status);
     if (U_FAILURE(status)) {
         return nullptr;
     }
-    std::unique_ptr<icu::Collator> collator(
-        icu::Collator::createInstance(locale, status));
+    std::unique_ptr<icu::Collator> collator(icu::Collator::createInstance(locale, status));
     if (U_FAILURE(status) || collator == nullptr) {
         return nullptr;
     }
-    collator->setAttribute(UCOL_STRENGTH, sensitivity_value(sensitivity),
-                           status);
+    collator->setAttribute(UCOL_STRENGTH, sensitivity_value(sensitivity), status);
     if (U_FAILURE(status)) {
         return nullptr;
     }
     collator->setAttribute(UCOL_CASE_LEVEL,
-                           sensitivity_uses_case_level(sensitivity) ? UCOL_ON
-                                                                   : UCOL_OFF,
-                           status);
+                           sensitivity_uses_case_level(sensitivity) ? UCOL_ON : UCOL_OFF, status);
     if (U_FAILURE(status)) {
         return nullptr;
     }
@@ -294,20 +278,16 @@ std::shared_ptr<icu::Collator> make_collator(const std::string& locale_tag,
     if (U_FAILURE(status)) {
         return nullptr;
     }
-    collator->setAttribute(UCOL_CASE_FIRST, case_first_value(case_first),
-                           status);
+    collator->setAttribute(UCOL_CASE_FIRST, case_first_value(case_first), status);
     if (U_FAILURE(status)) {
         return nullptr;
     }
-    collator->setAttribute(
-        UCOL_NUMERIC_COLLATION,
-        numeric == "true" ? UCOL_ON : UCOL_OFF, status);
+    collator->setAttribute(UCOL_NUMERIC_COLLATION, numeric == "true" ? UCOL_ON : UCOL_OFF, status);
     if (U_FAILURE(status)) {
         return nullptr;
     }
     collator->setAttribute(UCOL_ALTERNATE_HANDLING,
-                           ignore_punctuation == "true" ? UCOL_SHIFTED
-                                                        : UCOL_NON_IGNORABLE,
+                           ignore_punctuation == "true" ? UCOL_SHIFTED : UCOL_NON_IGNORABLE,
                            status);
     if (U_FAILURE(status)) {
         return nullptr;
@@ -315,11 +295,10 @@ std::shared_ptr<icu::Collator> make_collator(const std::string& locale_tag,
     return std::shared_ptr<icu::Collator>(collator.release());
 }
 
-std::shared_ptr<icu::Collator> cached_collator(
-    const CollatorCacheKey& key, const std::string& locale_tag,
-    std::string_view sensitivity, std::string_view ignore_punctuation,
-    std::string_view numeric, std::string_view case_first,
-    UErrorCode& status) {
+std::shared_ptr<icu::Collator>
+cached_collator(const CollatorCacheKey& key, const std::string& locale_tag,
+                std::string_view sensitivity, std::string_view ignore_punctuation,
+                std::string_view numeric, std::string_view case_first, UErrorCode& status) {
     // A per-thread cache avoids publishing ICU collator state across QuickJS
     // worker threads; callers always run on the context-owning thread.
     static thread_local std::unordered_map<
@@ -332,8 +311,7 @@ std::shared_ptr<icu::Collator> cached_collator(
         return found->second.second;
     }
     std::shared_ptr<icu::Collator> collator =
-        make_collator(locale_tag, sensitivity, ignore_punctuation, numeric,
-                      case_first, status);
+        make_collator(locale_tag, sensitivity, ignore_punctuation, numeric, case_first, status);
     if (U_FAILURE(status) || collator == nullptr) {
         return nullptr;
     }
@@ -344,8 +322,7 @@ std::shared_ptr<icu::Collator> cached_collator(
     return collator;
 }
 
-bool is_state(std::string_view value,
-              std::initializer_list<std::string_view> allowed) {
+bool is_state(std::string_view value, std::initializer_list<std::string_view> allowed) {
     for (std::string_view candidate : allowed) {
         if (value == candidate) {
             return true;
@@ -358,11 +335,9 @@ bool is_state(std::string_view value,
 // the actual collation used by ICU.  When `usage` is "search", ICU's search
 // collation is selected internally and no locale extension is reported,
 // matching V8/Node.
-std::string resolve_collation(const std::string& locale,
-                              std::string_view usage,
+std::string resolve_collation(const std::string& locale, std::string_view usage,
                               std::string_view extension_collation,
-                              std::string_view explicit_collation,
-                              bool has_explicit_collation) {
+                              std::string_view explicit_collation, bool has_explicit_collation) {
     if (usage == "search") {
         return std::string();
     }
@@ -406,50 +381,40 @@ std::string text_resolve(const Args& args) {
 
     if (!is_state(usage, {"sort", "search"}) ||
         !is_state(extension_numeric, {"none", "true", "false"}) ||
-        !is_state(extension_case_first,
-                  {"none", "upper", "lower", "false"}) ||
+        !is_state(extension_case_first, {"none", "upper", "lower", "false"}) ||
         !is_state(explicit_numeric, {"none", "true", "false"}) ||
-        !is_state(explicit_case_first,
-                  {"none", "upper", "lower", "false"}) ||
+        !is_state(explicit_case_first, {"none", "upper", "lower", "false"}) ||
         !is_state(explicit_ignore_punctuation, {"none", "true", "false"})) {
         return error("TypeError", "invalid Intl text resolve arguments");
     }
-    if (has_explicit_collation &&
-        !is_well_formed_collation(explicit_collation)) {
-        return error("RangeError",
-                     "Invalid collation : " + explicit_collation);
+    if (has_explicit_collation && !is_well_formed_collation(explicit_collation)) {
+        return error("RangeError", "Invalid collation : " + explicit_collation);
     }
 
-    const std::string selected =
-        resolve_collation(base, usage, extension_collation, explicit_collation,
-                          has_explicit_collation);
-    const std::string internal_collation =
-        usage == "search" ? std::string("search") : selected;
+    const std::string selected = resolve_collation(base, usage, extension_collation,
+                                                   explicit_collation, has_explicit_collation);
+    const std::string internal_collation = usage == "search" ? std::string("search") : selected;
     const std::string locale_tag =
-        icu_locale_tag(base, internal_collation, extension_case_first,
-                       extension_numeric);
+        icu_locale_tag(base, internal_collation, extension_case_first, extension_numeric);
 
     UErrorCode status = U_ZERO_ERROR;
     icu::Locale locale = parse_locale(locale_tag, status);
     if (U_FAILURE(status)) {
         return error("RangeError", "Incorrect locale information provided");
     }
-    std::unique_ptr<icu::Collator> collator(
-        icu::Collator::createInstance(locale, status));
+    std::unique_ptr<icu::Collator> collator(icu::Collator::createInstance(locale, status));
     if (U_FAILURE(status) || collator == nullptr) {
         return error("Error", "Unable to create collator");
     }
     if (explicit_numeric != "none") {
-        collator->setAttribute(
-            UCOL_NUMERIC_COLLATION,
-            explicit_numeric == "true" ? UCOL_ON : UCOL_OFF, status);
+        collator->setAttribute(UCOL_NUMERIC_COLLATION,
+                               explicit_numeric == "true" ? UCOL_ON : UCOL_OFF, status);
         if (U_FAILURE(status)) {
             return error("Error", "Unable to configure collator");
         }
     }
     if (explicit_case_first != "none") {
-        collator->setAttribute(UCOL_CASE_FIRST,
-                               case_first_value(explicit_case_first), status);
+        collator->setAttribute(UCOL_CASE_FIRST, case_first_value(explicit_case_first), status);
         if (U_FAILURE(status)) {
             return error("Error", "Unable to configure collator");
         }
@@ -457,32 +422,26 @@ std::string text_resolve(const Args& args) {
     if (explicit_ignore_punctuation != "none") {
         collator->setAttribute(
             UCOL_ALTERNATE_HANDLING,
-            explicit_ignore_punctuation == "true" ? UCOL_SHIFTED
-                                                  : UCOL_NON_IGNORABLE,
-            status);
+            explicit_ignore_punctuation == "true" ? UCOL_SHIFTED : UCOL_NON_IGNORABLE, status);
         if (U_FAILURE(status)) {
             return error("Error", "Unable to configure collator");
         }
     }
 
-    const bool numeric = collator->getAttribute(UCOL_NUMERIC_COLLATION, status) ==
-                         UCOL_ON;
+    const bool numeric = collator->getAttribute(UCOL_NUMERIC_COLLATION, status) == UCOL_ON;
     if (U_FAILURE(status)) {
         return error("Error", "Unable to query collator");
     }
-    const std::string case_first =
-        case_first_name(collator->getAttribute(UCOL_CASE_FIRST, status));
+    const std::string case_first = case_first_name(collator->getAttribute(UCOL_CASE_FIRST, status));
     if (U_FAILURE(status)) {
         return error("Error", "Unable to query collator");
     }
     const bool ignore_punctuation =
-        collator->getAttribute(UCOL_ALTERNATE_HANDLING, status) ==
-        UCOL_SHIFTED;
+        collator->getAttribute(UCOL_ALTERNATE_HANDLING, status) == UCOL_SHIFTED;
     if (U_FAILURE(status)) {
         return error("Error", "Unable to query collator");
     }
-    const std::string collation =
-        actual_collation(collator->toUCollator());
+    const std::string collation = actual_collation(collator->toUCollator());
 
     std::string out = object_start();
     std::size_t count = 0;
@@ -492,8 +451,7 @@ std::string text_resolve(const Args& args) {
     object_field(out, count, "collation", quote(collation));
     object_field(out, count, "numeric", bool_value(numeric));
     object_field(out, count, "caseFirst", quote(case_first));
-    object_field(out, count, "ignorePunctuation",
-                 bool_value(ignore_punctuation));
+    object_field(out, count, "ignorePunctuation", bool_value(ignore_punctuation));
     out.push_back('}');
     return out;
 }
@@ -514,8 +472,7 @@ std::string text_collate(const Args& args) {
 
     if (!is_state(usage, {"sort", "search"}) ||
         !is_state(sensitivity, {"base", "accent", "case", "variant"}) ||
-        !is_state(ignore_punctuation, {"true", "false"}) ||
-        !is_state(numeric, {"true", "false"}) ||
+        !is_state(ignore_punctuation, {"true", "false"}) || !is_state(numeric, {"true", "false"}) ||
         !is_state(case_first, {"upper", "lower", "false"}) ||
         !is_state(extension_numeric, {"none", "true", "false"}) ||
         !is_state(extension_case_first, {"none", "upper", "lower", "false"})) {
@@ -525,23 +482,19 @@ std::string text_collate(const Args& args) {
     const std::string internal_collation =
         usage == "search" ? std::string("search") : selected_collation;
     const std::string locale_tag =
-        icu_locale_tag(base, internal_collation, extension_case_first,
-                       extension_numeric);
+        icu_locale_tag(base, internal_collation, extension_case_first, extension_numeric);
 
-    CollatorCacheKey key{locale_tag, sensitivity, ignore_punctuation, numeric,
-                         case_first};
+    CollatorCacheKey key{locale_tag, sensitivity, ignore_punctuation, numeric, case_first};
     UErrorCode status = U_ZERO_ERROR;
-    std::shared_ptr<icu::Collator> collator =
-        cached_collator(key, locale_tag, sensitivity, ignore_punctuation, numeric,
-                        case_first, status);
+    std::shared_ptr<icu::Collator> collator = cached_collator(
+        key, locale_tag, sensitivity, ignore_punctuation, numeric, case_first, status);
     if (U_FAILURE(status) || collator == nullptr) {
         return error("Error", "Unable to create collator");
     }
 
     const icu::UnicodeString left = from_hex(args[9]);
     const icu::UnicodeString right = from_hex(args[10]);
-    icu::Collator::EComparisonResult result =
-        collator->compare(left, right);
+    icu::Collator::EComparisonResult result = collator->compare(left, right);
     int value = 0;
     if (result == icu::Collator::LESS) {
         value = -1;
@@ -571,11 +524,9 @@ std::string text_segment(const Args& args) {
     if (granularity == "word") {
         iterator.reset(icu::BreakIterator::createWordInstance(locale, status));
     } else if (granularity == "sentence") {
-        iterator.reset(
-            icu::BreakIterator::createSentenceInstance(locale, status));
+        iterator.reset(icu::BreakIterator::createSentenceInstance(locale, status));
     } else {
-        iterator.reset(
-            icu::BreakIterator::createCharacterInstance(locale, status));
+        iterator.reset(icu::BreakIterator::createCharacterInstance(locale, status));
     }
     if (U_FAILURE(status) || iterator == nullptr) {
         return error("Error", "Unable to create break iterator");
@@ -586,8 +537,7 @@ std::string text_segment(const Args& args) {
     }
 
     std::vector<int32_t> boundaries;
-    for (int32_t boundary = iterator->first();
-         boundary != icu::BreakIterator::DONE;
+    for (int32_t boundary = iterator->first(); boundary != icu::BreakIterator::DONE;
          boundary = iterator->next()) {
         boundaries.push_back(boundary);
     }
@@ -637,8 +587,7 @@ std::string text(std::string_view op, const Args& args) {
     if (op == "segment") {
         return text_segment(args);
     }
-    return error("Error",
-                 "unknown Intl text operation: " + std::string(op));
+    return error("Error", "unknown Intl text operation: " + std::string(op));
 }
 
 } // namespace njs_intl

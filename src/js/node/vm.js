@@ -12,31 +12,32 @@ const contextHandles = new WeakMap();
 // Realms created with DONT_CONTEXTIFY already are their own sandbox, so no
 // property synchronization between two objects is needed.
 const bareContexts = new WeakSet();
-const finalizer = typeof FinalizationRegistry === "function"
-    ? new FinalizationRegistry((handle) => {
-        try {
-            native.destroyContext(handle);
-        } catch (_) {
-            // The runtime may already be tearing down.
-        }
-    })
-    : null;
+const finalizer =
+    typeof FinalizationRegistry === "function"
+        ? new FinalizationRegistry((handle) => {
+              try {
+                  native.destroyContext(handle);
+              } catch (_) {
+                  // The runtime may already be tearing down.
+              }
+          })
+        : null;
 let nextModuleNumber = 0;
-const moduleFinalizer = typeof FinalizationRegistry === "function"
-    ? new FinalizationRegistry((handle) => {
-        try {
-            native.freeModule(handle);
-        } catch (_) {
-            // The runtime may already be tearing down.
-        }
-    })
-    : null;
+const moduleFinalizer =
+    typeof FinalizationRegistry === "function"
+        ? new FinalizationRegistry((handle) => {
+              try {
+                  native.freeModule(handle);
+              } catch (_) {
+                  // The runtime may already be tearing down.
+              }
+          })
+        : null;
 
 function invalidArgType(name, expected, actual) {
     const type = actual === null ? "null" : typeof actual;
     const error = new TypeError(
-        "The \"" + name + "\" argument must be of type " + expected +
-        ". Received " + type,
+        'The "' + name + '" argument must be of type ' + expected + ". Received " + type
     );
     error.code = "ERR_INVALID_ARG_TYPE";
     return error;
@@ -44,7 +45,7 @@ function invalidArgType(name, expected, actual) {
 
 function invalidArgValue(name, value, reason) {
     const error = new TypeError(
-        "The argument '" + name + "' " + reason + ". Received " + String(value),
+        "The argument '" + name + "' " + reason + ". Received " + String(value)
     );
     error.code = "ERR_INVALID_ARG_VALUE";
     return error;
@@ -52,8 +53,12 @@ function invalidArgValue(name, value, reason) {
 
 function outOfRange(name, range, value) {
     const error = new RangeError(
-        "The value of \"" + name + "\" is out of range. It must be " + range +
-        ". Received " + String(value),
+        'The value of "' +
+            name +
+            '" is out of range. It must be ' +
+            range +
+            ". Received " +
+            String(value)
     );
     error.code = "ERR_OUT_OF_RANGE";
     return error;
@@ -89,7 +94,11 @@ function normalizeOptions(options) {
             throw invalidArgType("options.filename", "string", options.filename);
         }
         if (options.filename.includes("\0")) {
-            throw invalidArgValue("options.filename", options.filename, "must not contain null bytes");
+            throw invalidArgValue(
+                "options.filename",
+                options.filename,
+                "must not contain null bytes"
+            );
         }
         normalized.filename = options.filename;
     }
@@ -155,8 +164,11 @@ function createContext(contextObject, _options) {
 }
 
 function isContext(value) {
-    return value !== null && (typeof value === "object" || typeof value === "function") &&
-        contextHandles.has(value);
+    return (
+        value !== null &&
+        (typeof value === "object" || typeof value === "function") &&
+        contextHandles.has(value)
+    );
 }
 
 function handleFor(contextObject) {
@@ -164,7 +176,7 @@ function handleFor(contextObject) {
     const handle = contextHandles.get(contextObject);
     if (handle === undefined) {
         const error = new TypeError(
-            "The \"contextifiedObject\" argument must be an instance of vm.Context",
+            'The "contextifiedObject" argument must be an instance of vm.Context'
         );
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
@@ -180,7 +192,7 @@ function runCodeInContext(code, handle, options) {
         filename,
         options.lineOffset === undefined ? 0 : options.lineOffset,
         options.columnOffset === undefined ? 0 : options.columnOffset,
-        options.timeout === undefined ? 0 : options.timeout,
+        options.timeout === undefined ? 0 : options.timeout
     );
 }
 
@@ -222,7 +234,7 @@ function runInThisContext(code, options) {
         normalized.filename === undefined ? DEFAULT_FILENAME : normalized.filename,
         normalized.lineOffset === undefined ? 0 : normalized.lineOffset,
         normalized.columnOffset === undefined ? 0 : normalized.columnOffset,
-        normalized.timeout === undefined ? 0 : normalized.timeout,
+        normalized.timeout === undefined ? 0 : normalized.timeout
     );
 }
 
@@ -231,16 +243,15 @@ class Script {
         checkCode(code);
         this._code = code;
         this._options = normalizeOptions(options);
-        const filename = this._options.filename === undefined
-            ? DEFAULT_FILENAME
-            : this._options.filename;
+        const filename =
+            this._options.filename === undefined ? DEFAULT_FILENAME : this._options.filename;
         // Node validates syntax when the Script is constructed.  QuickJS
         // compiles the source in the main realm without running it.
         native.validateSource(
             code,
             filename,
             this._options.lineOffset === undefined ? 0 : this._options.lineOffset,
-            this._options.columnOffset === undefined ? 0 : this._options.columnOffset,
+            this._options.columnOffset === undefined ? 0 : this._options.columnOffset
         );
     }
 
@@ -248,7 +259,7 @@ class Script {
         return runInContext(
             this._code,
             contextObject,
-            mergeOptions(this._options, normalizeOptions(options)),
+            mergeOptions(this._options, normalizeOptions(options))
         );
     }
 
@@ -256,15 +267,12 @@ class Script {
         return runInNewContext(
             this._code,
             contextObject,
-            mergeOptions(this._options, normalizeOptions(options)),
+            mergeOptions(this._options, normalizeOptions(options))
         );
     }
 
     runInThisContext(options) {
-        return runInThisContext(
-            this._code,
-            mergeOptions(this._options, normalizeOptions(options)),
-        );
+        return runInThisContext(this._code, mergeOptions(this._options, normalizeOptions(options)));
     }
 
     get [Symbol.toStringTag]() {
@@ -283,25 +291,24 @@ function moduleStatusError(expected) {
 }
 
 function moduleNotModuleError() {
-    return moduleError(
-        "ERR_VM_MODULE_NOT_MODULE",
-        "Provided module is not an instance of Module",
-    );
+    return moduleError("ERR_VM_MODULE_NOT_MODULE", "Provided module is not an instance of Module");
 }
 
 function moduleDifferentContextError() {
     return moduleError(
         "ERR_VM_MODULE_DIFFERENT_CONTEXT",
-        "Linked modules must use the same context",
+        "Linked modules must use the same context"
     );
 }
 
 function isInterruptError(error) {
-    return error !== null &&
+    return (
+        error !== null &&
         typeof error === "object" &&
         error.name === "InternalError" &&
         typeof error.message === "string" &&
-        error.message.toLowerCase().includes("interrupt");
+        error.message.toLowerCase().includes("interrupt")
+    );
 }
 
 function moduleTimeoutError(timeout) {
@@ -324,7 +331,7 @@ function normalizeModuleOptions(options) {
             throw invalidArgValue(
                 "options.identifier",
                 options.identifier,
-                "must not contain null bytes",
+                "must not contain null bytes"
             );
         }
         normalized.identifier = options.identifier;
@@ -332,9 +339,11 @@ function normalizeModuleOptions(options) {
     if (options.context !== undefined) {
         if (!isContext(options.context)) {
             const error = new TypeError(
-                "The \"options.context\" property must be an vm.Context. " +
-                "Received an instance of " +
-                (options.context === null ? "null" : options.context.constructor?.name || "Object"),
+                'The "options.context" property must be an vm.Context. ' +
+                    "Received an instance of " +
+                    (options.context === null
+                        ? "null"
+                        : options.context.constructor?.name || "Object")
             );
             error.code = "ERR_INVALID_ARG_TYPE";
             throw error;
@@ -350,13 +359,13 @@ function normalizeModuleOptions(options) {
     if (options.importModuleDynamically !== undefined) {
         throw moduleError(
             "ERR_VM_MODULE_UNSUPPORTED_OPTION",
-            "options.importModuleDynamically is not supported by nanojs vm.SourceTextModule",
+            "options.importModuleDynamically is not supported by nanojs vm.SourceTextModule"
         );
     }
     if (options.initializeImportMeta !== undefined) {
         throw moduleError(
             "ERR_VM_MODULE_UNSUPPORTED_OPTION",
-            "options.initializeImportMeta is not supported by nanojs vm.SourceTextModule",
+            "options.initializeImportMeta is not supported by nanojs vm.SourceTextModule"
         );
     }
     // cachedData and produceCachedData are accepted for call-site
@@ -403,9 +412,10 @@ class SourceTextModule {
     constructor(code, options) {
         checkCode(code);
         const normalized = normalizeModuleOptions(options);
-        const identifier = normalized.identifier === undefined
-            ? "vm:module(" + (nextModuleNumber++) + ")"
-            : normalized.identifier;
+        const identifier =
+            normalized.identifier === undefined
+                ? "vm:module(" + nextModuleNumber++ + ")"
+                : normalized.identifier;
         let contextObject = null;
         let contextHandle = 0;
         if (normalized.context !== undefined) {
@@ -417,7 +427,7 @@ class SourceTextModule {
             code,
             identifier,
             normalized.lineOffset === undefined ? 0 : normalized.lineOffset,
-            normalized.columnOffset === undefined ? 0 : normalized.columnOffset,
+            normalized.columnOffset === undefined ? 0 : normalized.columnOffset
         );
         this._handle = handle;
         this._identifier = identifier;
@@ -470,10 +480,7 @@ class SourceTextModule {
             throw invalidArgType("linker", "function", linker);
         }
         if (this._status === "linked") {
-            throw moduleError(
-                "ERR_VM_MODULE_ALREADY_LINKED",
-                "Module has already been linked",
-            );
+            throw moduleError("ERR_VM_MODULE_ALREADY_LINKED", "Module has already been linked");
         }
         if (this._status !== "unlinked") {
             throw moduleStatusError("must be unlinked");
@@ -492,15 +499,17 @@ class SourceTextModule {
         const visit = async (module) => {
             if (seen.has(module)) return;
             seen.add(module);
-            if (module._status === "linked" ||
+            if (
+                module._status === "linked" ||
                 module._status === "evaluated" ||
-                module._status === "linking") {
+                module._status === "linking"
+            ) {
                 return;
             }
             if (module._status === "errored") {
                 throw moduleError(
                     "ERR_VM_MODULE_LINK_FAILURE",
-                    "linked module has previously failed",
+                    "linked module has previously failed"
                 );
             }
             if (module._status !== "unlinked") {
@@ -536,7 +545,7 @@ class SourceTextModule {
                 if (dependency._status === "errored") {
                     const error = moduleError(
                         "ERR_VM_MODULE_LINK_FAILURE",
-                        "request for '" + specifier + "' resolved to an errored module",
+                        "request for '" + specifier + "' resolved to an errored module"
                     );
                     error.cause = dependency._error;
                     fail(module, error);
@@ -565,14 +574,14 @@ class SourceTextModule {
             for (const module of newlyLinked) {
                 native.setModuleDependencies(
                     module._handle,
-                    module._pendingDeps.map((dependency) => dependency._handle),
+                    module._pendingDeps.map((dependency) => dependency._handle)
                 );
                 module._deps = module._pendingDeps;
                 module._pendingDeps = null;
             }
             native.finishLink(
                 this._handle,
-                newlyLinked.map((module) => module._handle),
+                newlyLinked.map((module) => module._handle)
             );
         } catch (error) {
             for (const module of newlyLinked) {
@@ -626,7 +635,7 @@ class SourceTextModule {
         try {
             raw = native.evaluateModule(
                 this._handle,
-                normalized.timeout === undefined ? 0 : normalized.timeout,
+                normalized.timeout === undefined ? 0 : normalized.timeout
             );
         } catch (error) {
             this._finishEvaluation(graph, error);
@@ -644,7 +653,7 @@ class SourceTextModule {
                 }
                 this._finishEvaluation(graph, failure);
                 throw failure;
-            },
+            }
         );
         this._evaluatePromise = promise;
         return promise;
@@ -673,9 +682,13 @@ class SourceTextModule {
                 if (status === 5 && !hasException) {
                     module._status = "evaluated";
                     module._error = undefined;
-                } else if (module._status === "evaluating" ||
-                           module._status === "linked" ||
-                           status === 3 || status === 4 || status === 5) {
+                } else if (
+                    module._status === "evaluating" ||
+                    module._status === "linked" ||
+                    status === 3 ||
+                    status === 4 ||
+                    status === 5
+                ) {
                     module._status = "errored";
                     module._error = error;
                 }
@@ -740,7 +753,7 @@ function compileFunction(code, params, options) {
                 throw invalidArgType(
                     "options.contextExtensions",
                     "objects with a string name",
-                    extension,
+                    extension
                 );
             }
             contextExtensions.push(extension);
@@ -793,17 +806,13 @@ function measureMemory(options) {
     if (options && options.execution !== undefined) {
         const execution = options.execution;
         if (execution !== "default" && execution !== "eager") {
-            throw invalidArgValue(
-                "options.execution",
-                execution,
-                "must be 'default' or 'eager'",
-            );
+            throw invalidArgValue("options.execution", execution, "must be 'default' or 'eager'");
         }
     }
     if (!heap || typeof heap.statistics !== "function") {
         throw moduleError(
             "ERR_NANOJS_UNSUPPORTED",
-            "vm.measureMemory requires the native heap statistics bridge",
+            "vm.measureMemory requires the native heap statistics bridge"
         );
     }
     const stats = heap.statistics();

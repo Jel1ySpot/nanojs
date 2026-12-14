@@ -53,29 +53,61 @@ class AssertionError extends Error {
 function defaultAssertionMessage(actual, expected, operator) {
     switch (operator) {
         case "strictEqual":
-            return "Expected values to be strictly equal:\n\n" +
-                inspectImpl(actual) + " !== " + inspectImpl(expected);
+            return (
+                "Expected values to be strictly equal:\n\n" +
+                inspectImpl(actual) +
+                " !== " +
+                inspectImpl(expected)
+            );
         case "notStrictEqual":
-            return "Expected values to be strictly not equal:\n\n" +
-                inspectImpl(actual) + " === " + inspectImpl(expected);
+            return (
+                "Expected values to be strictly not equal:\n\n" +
+                inspectImpl(actual) +
+                " === " +
+                inspectImpl(expected)
+            );
         case "deepStrictEqual":
-            return "Expected values to be strictly deep-equal:\n\n" +
-                inspectImpl(actual) + " !== " + inspectImpl(expected);
+            return (
+                "Expected values to be strictly deep-equal:\n\n" +
+                inspectImpl(actual) +
+                " !== " +
+                inspectImpl(expected)
+            );
         case "partialDeepStrictEqual":
-            return "Expected values to be partially and strictly deep-equal:\n\n" +
-                inspectImpl(actual) + " !== " + inspectImpl(expected);
+            return (
+                "Expected values to be partially and strictly deep-equal:\n\n" +
+                inspectImpl(actual) +
+                " !== " +
+                inspectImpl(expected)
+            );
         case "notDeepStrictEqual":
-            return "Expected values to be strictly not deep-equal:\n\n" +
-                inspectImpl(actual) + " === " + inspectImpl(expected);
+            return (
+                "Expected values to be strictly not deep-equal:\n\n" +
+                inspectImpl(actual) +
+                " === " +
+                inspectImpl(expected)
+            );
         case "deepEqual":
-            return "Expected values to be loosely deep-equal:\n\n" +
-                inspectImpl(actual) + " != " + inspectImpl(expected);
+            return (
+                "Expected values to be loosely deep-equal:\n\n" +
+                inspectImpl(actual) +
+                " != " +
+                inspectImpl(expected)
+            );
         case "notDeepEqual":
-            return "Expected values to be loosely not deep-equal:\n\n" +
-                inspectImpl(actual) + " == " + inspectImpl(expected);
+            return (
+                "Expected values to be loosely not deep-equal:\n\n" +
+                inspectImpl(actual) +
+                " == " +
+                inspectImpl(expected)
+            );
         case "notEqual":
-            return "Expected values to be not equal:\n\n" +
-                inspectImpl(actual) + " == " + inspectImpl(expected);
+            return (
+                "Expected values to be not equal:\n\n" +
+                inspectImpl(actual) +
+                " == " +
+                inspectImpl(expected)
+            );
         case "throws":
             return "Missing expected exception.";
         case "doesNotThrow":
@@ -121,13 +153,15 @@ function notStrictEqual(actual, expected, message) {
 }
 
 function equal(actual, expected, message) {
-    if (actual != expected) { // eslint-disable-line eqeqeq
+    if (actual != expected) {
+        // eslint-disable-line eqeqeq
         throw assertionError(actual, expected, "==", message);
     }
 }
 
 function notEqual(actual, expected, message) {
-    if (actual == expected) { // eslint-disable-line eqeqeq
+    if (actual == expected) {
+        // eslint-disable-line eqeqeq
         throw assertionError(actual, expected, "!=", message);
     }
 }
@@ -165,8 +199,10 @@ function notDeepEqual(actual, expected, message) {
 }
 
 function isErrorConstructor(value) {
-    return typeof value === "function" &&
-        (value === Error || (value.prototype && value.prototype instanceof Error));
+    return (
+        typeof value === "function" &&
+        (value === Error || (value.prototype && value.prototype instanceof Error))
+    );
 }
 
 function validateExpected(error, expected, message) {
@@ -174,17 +210,27 @@ function validateExpected(error, expected, message) {
     if (expected instanceof RegExp) {
         const text = error && error.message !== undefined ? String(error.message) : String(error);
         if (!expected.test(text)) {
-            throw assertionError(text, expected, "throws", message ||
-                "The error message \"" + text + "\" does not match " + String(expected));
+            throw assertionError(
+                text,
+                expected,
+                "throws",
+                message || 'The error message "' + text + '" does not match ' + String(expected)
+            );
         }
         return error;
     }
     if (typeof expected === "function") {
         if (isErrorConstructor(expected)) {
             if (!(error instanceof expected)) {
-                throw assertionError(error, expected, "throws", message ||
-                    "The error is expected to be an instance of \"" +
-                        (expected.name || "Error") + "\"");
+                throw assertionError(
+                    error,
+                    expected,
+                    "throws",
+                    message ||
+                        'The error is expected to be an instance of "' +
+                            (expected.name || "Error") +
+                            '"'
+                );
             }
             return error;
         }
@@ -192,12 +238,22 @@ function validateExpected(error, expected, message) {
         try {
             matched = expected(error);
         } catch (validationError) {
-            throw assertionError(error, expected, "throws", message ||
-                "The validation function threw: " + String(validationError && validationError.message));
+            throw assertionError(
+                error,
+                expected,
+                "throws",
+                message ||
+                    "The validation function threw: " +
+                        String(validationError && validationError.message)
+            );
         }
         if (!matched) {
-            throw assertionError(error, expected, "throws", message ||
-                "The validation function returned a falsy value");
+            throw assertionError(
+                error,
+                expected,
+                "throws",
+                message || "The validation function returned a falsy value"
+            );
         }
         return error;
     }
@@ -205,39 +261,55 @@ function validateExpected(error, expected, message) {
         if (error instanceof Error) {
             if (expected instanceof Error) {
                 if (error.name !== expected.name || error.message !== expected.message) {
-                    throw assertionError(error, expected, "throws", message ||
-                        "Expected error name/message to match");
+                    throw assertionError(
+                        error,
+                        expected,
+                        "throws",
+                        message || "Expected error name/message to match"
+                    );
                 }
             }
             for (const key of Object.keys(expected)) {
                 if (expected[key] instanceof RegExp && key === "message") {
                     if (!expected[key].test(String(error.message))) {
-                        throw assertionError(error, expected, "throws", message ||
-                            "The error property \"" + key + "\" does not match");
+                        throw assertionError(
+                            error,
+                            expected,
+                            "throws",
+                            message || 'The error property "' + key + '" does not match'
+                        );
                     }
                     continue;
                 }
                 if (!isDeepStrictEqual(error[key], expected[key])) {
-                    throw assertionError(error, expected, "throws", message ||
-                        "The error property \"" + key + "\" does not match");
+                    throw assertionError(
+                        error,
+                        expected,
+                        "throws",
+                        message || 'The error property "' + key + '" does not match'
+                    );
                 }
             }
             return error;
         }
         for (const key of Object.keys(expected)) {
             if (!error || !isDeepStrictEqual(error[key], expected[key])) {
-                throw assertionError(error, expected, "throws", message ||
-                    "The thrown value does not match the expected properties");
+                throw assertionError(
+                    error,
+                    expected,
+                    "throws",
+                    message || "The thrown value does not match the expected properties"
+                );
             }
         }
         return error;
     }
-    throw new TypeError("The \"expected\" argument must be a RegExp, function, object, or Error");
+    throw new TypeError('The "expected" argument must be a RegExp, function, object, or Error');
 }
 
 function throws(fn, expected, message) {
     if (typeof fn !== "function") {
-        const error = new TypeError("The \"fn\" argument must be of type function");
+        const error = new TypeError('The "fn" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -261,7 +333,7 @@ function throws(fn, expected, message) {
 
 function doesNotThrow(fn, expected, message) {
     if (typeof fn !== "function") {
-        const error = new TypeError("The \"fn\" argument must be of type function");
+        const error = new TypeError('The "fn" argument must be of type function');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -285,8 +357,12 @@ function doesNotThrow(fn, expected, message) {
                 throw thrown;
             }
         }
-        throw assertionError(thrown, undefined, "doesNotThrow", message ||
-            "Got unwanted exception: " + inspectImpl(thrown));
+        throw assertionError(
+            thrown,
+            undefined,
+            "doesNotThrow",
+            message || "Got unwanted exception: " + inspectImpl(thrown)
+        );
     }
 }
 
@@ -305,7 +381,7 @@ async function rejects(promiseFn, expected, message) {
         }
     }
     if (!promise || typeof promise.then !== "function") {
-        const error = new TypeError("The \"promiseFn\" argument must return a Promise");
+        const error = new TypeError('The "promiseFn" argument must return a Promise');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -335,12 +411,16 @@ async function doesNotReject(promiseFn, expected, message) {
                     throw error;
                 }
             }
-            throw assertionError(error, undefined, "doesNotReject", message ||
-                "Got unwanted rejection: " + inspectImpl(error));
+            throw assertionError(
+                error,
+                undefined,
+                "doesNotReject",
+                message || "Got unwanted rejection: " + inspectImpl(error)
+            );
         }
     }
     if (!promise || typeof promise.then !== "function") {
-        const error = new TypeError("The \"promiseFn\" argument must return a Promise");
+        const error = new TypeError('The "promiseFn" argument must return a Promise');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
@@ -354,40 +434,56 @@ async function doesNotReject(promiseFn, expected, message) {
                 throw error;
             }
         }
-        throw assertionError(error, undefined, "doesNotReject", message ||
-            "Got unwanted rejection: " + inspectImpl(error));
+        throw assertionError(
+            error,
+            undefined,
+            "doesNotReject",
+            message || "Got unwanted rejection: " + inspectImpl(error)
+        );
     }
 }
 
 function ifError(value) {
     if (value !== null && value !== undefined) {
         if (value instanceof Error) throw value;
-        throw assertionError(value, null, "ifError",
-            "ifError got unwanted exception: " + inspectImpl(value));
+        throw assertionError(
+            value,
+            null,
+            "ifError",
+            "ifError got unwanted exception: " + inspectImpl(value)
+        );
     }
 }
 
 function match(string, regexp, message) {
     if (!(regexp instanceof RegExp)) {
-        const error = new TypeError("The \"regexp\" argument must be a RegExp");
+        const error = new TypeError('The "regexp" argument must be a RegExp');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (!regexp.test(String(string))) {
-        throw assertionError(string, regexp, "match", message ||
-            "The input did not match the regular expression " + String(regexp));
+        throw assertionError(
+            string,
+            regexp,
+            "match",
+            message || "The input did not match the regular expression " + String(regexp)
+        );
     }
 }
 
 function doesNotMatch(string, regexp, message) {
     if (!(regexp instanceof RegExp)) {
-        const error = new TypeError("The \"regexp\" argument must be a RegExp");
+        const error = new TypeError('The "regexp" argument must be a RegExp');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
     if (regexp.test(String(string))) {
-        throw assertionError(string, regexp, "doesNotMatch", message ||
-            "The input matched the regular expression " + String(regexp));
+        throw assertionError(
+            string,
+            regexp,
+            "doesNotMatch",
+            message || "The input matched the regular expression " + String(regexp)
+        );
     }
 }
 
@@ -403,7 +499,9 @@ function Assert(options) {
     if (options.diff !== undefined && options.diff !== "simple" && options.diff !== "full") {
         const error = new TypeError(
             "The argument 'options.diff' must be one of: 'simple', 'full'. Received '" +
-                String(options.diff) + "'");
+                String(options.diff) +
+                "'"
+        );
         error.code = "ERR_INVALID_ARG_VALUE";
         throw error;
     }
@@ -457,8 +555,7 @@ const callTrackerState = new WeakMap();
 function getTrackedContext(tracker, tracked) {
     const state = callTrackerState.get(tracker);
     if (!state || !state.tracked.has(tracked)) {
-        const error = new TypeError(
-            "The argument 'tracked' is not a tracked function");
+        const error = new TypeError("The argument 'tracked' is not a tracked function");
         error.code = "ERR_INVALID_ARG_VALUE";
         throw error;
     }
@@ -483,8 +580,7 @@ class CallTracker {
     }
 
     getCalls(tracked) {
-        return Object.freeze(Array.prototype.slice.call(
-            getTrackedContext(this, tracked).calls));
+        return Object.freeze(Array.prototype.slice.call(getTrackedContext(this, tracked).calls));
     }
 
     calls(fn, expected = 1) {
@@ -499,10 +595,11 @@ class CallTracker {
         } else if (fn === undefined) {
             fn = function () {};
         }
-        if (!Number.isInteger(expected) || expected < 1 || expected > 0xFFFFFFFF) {
+        if (!Number.isInteger(expected) || expected < 1 || expected > 0xffffffff) {
             const error = new RangeError(
                 'The value of "expected" is out of range. It must be >= 1 && <= 4294967295. Received ' +
-                    String(expected));
+                    String(expected)
+            );
             error.code = "ERR_OUT_OF_RANGE";
             throw error;
         }
@@ -514,10 +611,12 @@ class CallTracker {
         };
         const tracked = new Proxy(fn, {
             apply(target, thisArg, argList) {
-                context.calls.push(Object.freeze({
-                    thisArg,
-                    arguments: Object.freeze(Array.prototype.slice.call(argList)),
-                }));
+                context.calls.push(
+                    Object.freeze({
+                        thisArg,
+                        arguments: Object.freeze(Array.prototype.slice.call(argList)),
+                    })
+                );
                 return Reflect.apply(target, thisArg, argList);
             },
         });
@@ -534,9 +633,16 @@ class CallTracker {
             const delta = context.calls.length - context.expected;
             if (delta !== 0) {
                 errors.push({
-                    message: "Expected the " + context.name + " function to be " +
-                        "executed " + context.expected + " time(s) but was " +
-                        "executed " + context.calls.length + " time(s).",
+                    message:
+                        "Expected the " +
+                        context.name +
+                        " function to be " +
+                        "executed " +
+                        context.expected +
+                        " time(s) but was " +
+                        "executed " +
+                        context.calls.length +
+                        " time(s).",
                     actual: context.calls.length,
                     expected: context.expected,
                     operator: context.name,
@@ -550,9 +656,10 @@ class CallTracker {
     verify() {
         const errors = this.report();
         if (errors.length === 0) return;
-        const message = errors.length === 1
-            ? errors[0].message
-            : "Functions were not called the expected number of times";
+        const message =
+            errors.length === 1
+                ? errors[0].message
+                : "Functions were not called the expected number of times";
         throw new AssertionError({ message, details: errors });
     }
 }

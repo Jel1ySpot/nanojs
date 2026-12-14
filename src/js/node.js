@@ -41,7 +41,11 @@ class Buffer extends Uint8Array {
             super(value);
         } else if (value === undefined || value === null) {
             super(0);
-        } else if (typeof value === "object" && value.type === "Buffer" && Array.isArray(value.data)) {
+        } else if (
+            typeof value === "object" &&
+            value.type === "Buffer" &&
+            Array.isArray(value.data)
+        ) {
             super(value.data);
         } else {
             super(value);
@@ -65,7 +69,12 @@ class Buffer extends Uint8Array {
         if (Array.isArray(value)) {
             return new Buffer(value);
         }
-        if (typeof value === "object" && value !== null && value.type === "Buffer" && Array.isArray(value.data)) {
+        if (
+            typeof value === "object" &&
+            value !== null &&
+            value.type === "Buffer" &&
+            Array.isArray(value.data)
+        ) {
             return new Buffer(value.data);
         }
         throw new TypeError("Buffer.from expects a string, array, ArrayBuffer, or view");
@@ -154,7 +163,10 @@ class Buffer extends Uint8Array {
 
     copy(target, targetStart = 0, sourceStart = 0, sourceEnd = this.length) {
         const start = Math.max(0, Number(sourceStart) || 0);
-        const end = Math.min(this.length, sourceEnd === undefined ? this.length : Number(sourceEnd));
+        const end = Math.min(
+            this.length,
+            sourceEnd === undefined ? this.length : Number(sourceEnd)
+        );
         const destination = Math.max(0, Number(targetStart) || 0);
         if (end <= start) return 0;
         const count = Math.min(end - start, target.length - destination);
@@ -165,14 +177,18 @@ class Buffer extends Uint8Array {
 
     fill(value, start = 0, end = this.length, encoding = "utf8") {
         start = Math.max(0, Math.trunc(Number(start) || 0));
-        end = Math.min(this.length, end === undefined ? this.length : Math.max(0, Math.trunc(Number(end))));
+        end = Math.min(
+            this.length,
+            end === undefined ? this.length : Math.max(0, Math.trunc(Number(end)))
+        );
         if (end <= start) return this;
         if (typeof value === "number") {
             for (let index = start; index < end; index += 1) this[index] = value & 0xff;
         } else {
-            const bytes = typeof value === "string"
-                ? codec.encodeString(value, encoding)
-                : codec.bytesFrom(value);
+            const bytes =
+                typeof value === "string"
+                    ? codec.encodeString(value, encoding)
+                    : codec.bytesFrom(value);
             if (bytes.length === 0) return this;
             let source = 0;
             for (let index = start; index < end; index += 1) {
@@ -193,7 +209,7 @@ class Buffer extends Uint8Array {
         const count = Math.min(
             length === undefined ? bytes.length : Number(length),
             bytes.length,
-            this.length - start,
+            this.length - start
         );
         for (let index = 0; index < count; index += 1) this[start + index] = bytes[index];
         return Math.max(0, count);
@@ -213,10 +229,22 @@ class Buffer extends Uint8Array {
         return (this[offset] << 8) | this[offset + 1];
     }
     readUInt32LE(offset = 0) {
-        return (this[offset] | (this[offset + 1] << 8) | (this[offset + 2] << 16) | (this[offset + 3] << 24)) >>> 0;
+        return (
+            (this[offset] |
+                (this[offset + 1] << 8) |
+                (this[offset + 2] << 16) |
+                (this[offset + 3] << 24)) >>>
+            0
+        );
     }
     readUInt32BE(offset = 0) {
-        return ((this[offset] << 24) | (this[offset + 1] << 16) | (this[offset + 2] << 8) | this[offset + 3]) >>> 0;
+        return (
+            ((this[offset] << 24) |
+                (this[offset + 1] << 16) |
+                (this[offset + 2] << 8) |
+                this[offset + 3]) >>>
+            0
+        );
     }
     writeUInt8(value, offset = 0) {
         this[offset] = value & 0xff;
@@ -257,12 +285,23 @@ globalThis.Buffer = Buffer;
 // Share the exitCode accessor and public primitives with std-api. Private
 // operations stay on njs.process and never become Node exports.
 const process = new (class process extends EventEmitter {
-    get [Symbol.toStringTag]() { return "process"; }
+    get [Symbol.toStringTag]() {
+        return "process";
+    }
 })();
 Object.defineProperty(process, "_captureRejections", { enumerable: false });
 for (const key of [
-    "argv", "execArgv", "env", "cwd", "chdir", "exit", "exitCode", "nextTick",
-    "stdout", "stderr", "_kill",
+    "argv",
+    "execArgv",
+    "env",
+    "cwd",
+    "chdir",
+    "exit",
+    "exitCode",
+    "nextTick",
+    "stdout",
+    "stderr",
+    "_kill",
 ]) {
     Object.defineProperty(process, key, Object.getOwnPropertyDescriptor(njs.process, key));
 }
@@ -292,7 +331,11 @@ function optionEncoding(options, fallback) {
     if (typeof options === "string") {
         return options === "buffer" ? "buffer" : codec.normalizeEncoding(options);
     }
-    if (typeof options === "object" && options.encoding !== undefined && options.encoding !== null) {
+    if (
+        typeof options === "object" &&
+        options.encoding !== undefined &&
+        options.encoding !== null
+    ) {
         return options.encoding === "buffer" ? "buffer" : codec.normalizeEncoding(options.encoding);
     }
     return fallback;
@@ -391,27 +434,31 @@ function readFileSync(file, options) {
 function copyMode(mode) {
     if (mode == null) return 0;
     if (typeof mode !== "number") {
-        throw Object.assign(new TypeError("mode must be a number"), { code: "ERR_INVALID_ARG_TYPE" });
+        throw Object.assign(new TypeError("mode must be a number"), {
+            code: "ERR_INVALID_ARG_TYPE",
+        });
     }
     mode = Math.trunc(mode);
     if (!(mode >= 0 && mode <= 7)) {
-        throw Object.assign(new RangeError("mode must be between 0 and 7"), { code: "ERR_OUT_OF_RANGE" });
+        throw Object.assign(new RangeError("mode must be between 0 and 7"), {
+            code: "ERR_OUT_OF_RANGE",
+        });
     }
     return mode;
 }
 
 function writeFileSync(file, data, options) {
     const encoding = optionEncoding(options, "utf8");
-    const bytes = typeof data === "string"
-        ? codec.encodeString(data, encoding)
-        : codec.bytesFrom(data);
+    const bytes =
+        typeof data === "string" ? codec.encodeString(data, encoding) : codec.bytesFrom(data);
     if (options?.flag !== undefined || options?.mode !== undefined) {
         const fd = fs.openSync(file, options.flag ?? "w", options.mode);
         try {
             let offset = 0;
             while (offset < bytes.length) {
                 const count = fs.writeSync(fd, bytes, offset, bytes.length - offset);
-                if (!count) throw Object.assign(new Error("write returned zero bytes"), { code: "EIO" });
+                if (!count)
+                    throw Object.assign(new Error("write returned zero bytes"), { code: "EIO" });
                 offset += count;
             }
         } finally {
@@ -424,9 +471,8 @@ function writeFileSync(file, data, options) {
 
 function appendFileSync(file, data, options) {
     const encoding = optionEncoding(options, "utf8");
-    const bytes = typeof data === "string"
-        ? codec.encodeString(data, encoding)
-        : codec.bytesFrom(data);
+    const bytes =
+        typeof data === "string" ? codec.encodeString(data, encoding) : codec.bytesFrom(data);
     nfs.appendFileSync(toPath(file), bytes);
 }
 
@@ -516,21 +562,23 @@ if (hasAsyncFs) {
     }
     async function writeFile(file, data, options) {
         const encoding = optionEncoding(options, "utf8");
-        const bytes = typeof data === "string"
-            ? codec.encodeString(data, encoding)
-            : codec.bytesFrom(data);
+        const bytes =
+            typeof data === "string" ? codec.encodeString(data, encoding) : codec.bytesFrom(data);
         if (options?.flag !== undefined || options?.mode !== undefined) {
             const handle = await promises.open(file, options.flag ?? "w", options.mode);
-            try { await handle.writeFile(bytes); } finally { await handle.close(); }
+            try {
+                await handle.writeFile(bytes);
+            } finally {
+                await handle.close();
+            }
             return;
         }
         await nfs.writeFile(toPath(file), bytes);
     }
     async function appendFile(file, data, options) {
         const encoding = optionEncoding(options, "utf8");
-        const bytes = typeof data === "string"
-            ? codec.encodeString(data, encoding)
-            : codec.bytesFrom(data);
+        const bytes =
+            typeof data === "string" ? codec.encodeString(data, encoding) : codec.bytesFrom(data);
         await nfs.appendFile(toPath(file), bytes);
     }
     async function mkdir(file, options) {
@@ -601,12 +649,12 @@ function createRequireError(code, message) {
 function fileUrlToPath(href) {
     const result = nativeFileUrlToPath(String(href));
     if (!result || result.ok !== true) {
-        const code = result && typeof result.code === "string"
-            ? result.code
-            : "ERR_INVALID_ARG_VALUE";
-        const message = result && typeof result.message === "string"
-            ? result.message
-            : "filename must be a file URL";
+        const code =
+            result && typeof result.code === "string" ? result.code : "ERR_INVALID_ARG_VALUE";
+        const message =
+            result && typeof result.message === "string"
+                ? result.message
+                : "filename must be a file URL";
         throw createRequireError(code, message);
     }
     return result.path;
@@ -624,7 +672,7 @@ function createRequire(filename) {
         } else {
             throw createRequireError(
                 "ERR_INVALID_ARG_VALUE",
-                "The argument 'filename' must be an absolute path or a file URL",
+                "The argument 'filename' must be an absolute path or a file URL"
             );
         }
     } else if (filename instanceof URL) {
@@ -632,13 +680,13 @@ function createRequire(filename) {
     } else {
         throw createRequireError(
             "ERR_INVALID_ARG_TYPE",
-            "The argument 'filename' must be a string or URL",
+            "The argument 'filename' must be a string or URL"
         );
     }
     if (target.includes("\0")) {
         throw createRequireError(
             "ERR_INVALID_ARG_VALUE",
-            "The argument 'filename' must not contain null bytes",
+            "The argument 'filename' must not contain null bytes"
         );
     }
     if (target.endsWith("/")) target += ".nanojs-createRequire.js";

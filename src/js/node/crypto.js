@@ -49,7 +49,7 @@ function invalidArgType(name, expected, actual) {
     return codeError(
         TypeError,
         "ERR_INVALID_ARG_TYPE",
-        'The "' + name + '" argument must be ' + expected + ". Received " + describe(actual),
+        'The "' + name + '" argument must be ' + expected + ". Received " + describe(actual)
     );
 }
 
@@ -57,8 +57,12 @@ function outOfRange(name, range, value) {
     return codeError(
         RangeError,
         "ERR_OUT_OF_RANGE",
-        'The value of "' + name + '" is out of range. It must be ' + range +
-            ". Received " + String(value),
+        'The value of "' +
+            name +
+            '" is out of range. It must be ' +
+            range +
+            ". Received " +
+            String(value)
     );
 }
 
@@ -92,7 +96,7 @@ function updateBytes(data, inputEncoding, argumentName) {
     throw invalidArgType(
         argumentName,
         "of type string or an instance of Buffer, TypedArray, or DataView",
-        data,
+        data
     );
 }
 
@@ -123,9 +127,8 @@ function bytesToBigInt(bytes) {
 function bigIntToBytes(value, length) {
     let hex = value.toString(16);
     if (hex.length % 2 !== 0) hex = "0" + hex;
-    let bytes = hex.length === 0 || value === 0n
-        ? new Uint8Array(0)
-        : codec.encodeString(hex, "hex");
+    let bytes =
+        hex.length === 0 || value === 0n ? new Uint8Array(0) : codec.encodeString(hex, "hex");
     if (length === undefined) return bytes;
     if (bytes.byteLength > length) {
         bytes = bytes.subarray(bytes.byteLength - length);
@@ -193,7 +196,6 @@ class HashBase {
             return buffer;
         }
     }
-
 }
 
 class Hash extends HashBase {
@@ -273,7 +275,7 @@ function hmacHandleFrom(algorithm, key, options) {
         throw invalidArgType(
             "key",
             "of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey",
-            key,
+            key
         );
     }
     return native.hmacCreate(canonical, bytes);
@@ -322,11 +324,7 @@ function fillRange(view, offset, size) {
 function randomFillSync(buffer, offset, size) {
     const view = bufferView(buffer);
     if (view === null) {
-        throw invalidArgType(
-            "buf",
-            "an instance of ArrayBuffer or ArrayBufferView",
-            buffer,
-        );
+        throw invalidArgType("buf", "an instance of ArrayBuffer or ArrayBufferView", buffer);
     }
     const [start, count] = fillRange(view, offset, size);
     if (count > 0) {
@@ -352,11 +350,7 @@ function randomFill(buffer, offset, size, callback) {
     }
     const view = bufferView(buffer);
     if (view === null) {
-        throw invalidArgType(
-            "buf",
-            "an instance of ArrayBuffer or ArrayBufferView",
-            buffer,
-        );
+        throw invalidArgType("buf", "an instance of ArrayBuffer or ArrayBufferView", buffer);
     }
     const [rangeStart, rangeCount] = fillRange(view, start, count);
     defer(() => {
@@ -424,7 +418,7 @@ function deriveBytes(value, name) {
     throw invalidArgType(
         name,
         "of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-        value,
+        value
     );
 }
 
@@ -472,16 +466,23 @@ function pbkdf2(password, salt, iterations, keylen, digest, callback) {
     const length = checkKeylen(keylen);
     const algorithm = checkDigest(digest);
     if (typeof native.pbkdf2Async === "function") {
-        native.pbkdf2Async(passwordBytes, saltBytes, iterationCount, length, algorithm,
+        native.pbkdf2Async(
+            passwordBytes,
+            saltBytes,
+            iterationCount,
+            length,
+            algorithm,
             (bytes) => callback(null, toBuffer(bytes)),
-            (error) => callback(error));
+            (error) => callback(error)
+        );
         return undefined;
     }
     defer(() => {
         try {
-            callback(null, toBuffer(native.pbkdf2(
-                passwordBytes, saltBytes, iterationCount, length, algorithm,
-            )));
+            callback(
+                null,
+                toBuffer(native.pbkdf2(passwordBytes, saltBytes, iterationCount, length, algorithm))
+            );
         } catch (error) {
             callback(error);
         }
@@ -522,16 +523,23 @@ function hkdf(digest, ikm, salt, info, keylen, callback) {
     const infoBytes = deriveBytes(info, "info");
     const length = checkHkdfLength(algorithm, checkKeylen(keylen));
     if (typeof native.hkdfAsync === "function") {
-        native.hkdfAsync(algorithm, ikmBytes, saltBytes, infoBytes, length,
+        native.hkdfAsync(
+            algorithm,
+            ikmBytes,
+            saltBytes,
+            infoBytes,
+            length,
             (bytes) => callback(null, toArrayBuffer(bytes)),
-            (error) => callback(error));
+            (error) => callback(error)
+        );
         return undefined;
     }
     defer(() => {
         try {
-            callback(null, toArrayBuffer(native.hkdf(
-                algorithm, ikmBytes, saltBytes, infoBytes, length,
-            )));
+            callback(
+                null,
+                toArrayBuffer(native.hkdf(algorithm, ikmBytes, saltBytes, infoBytes, length))
+            );
         } catch (error) {
             callback(error);
         }
@@ -606,28 +614,28 @@ function normalizeScryptOptions(options) {
         throw codeError(
             TypeError,
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: N must be a power of two greater than 1",
+            "Invalid scrypt params: N must be a power of two greater than 1"
         );
     }
     if (typeof r !== "number" || !Number.isInteger(r) || r < 1) {
         throw codeError(
             TypeError,
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: r must be a positive integer",
+            "Invalid scrypt params: r must be a positive integer"
         );
     }
     if (typeof p !== "number" || !Number.isInteger(p) || p < 1) {
         throw codeError(
             TypeError,
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: p must be a positive integer",
+            "Invalid scrypt params: p must be a positive integer"
         );
     }
     if (typeof maxmem !== "number" || !Number.isInteger(maxmem) || maxmem < 0) {
         throw codeError(
             TypeError,
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: maxmem must be a non-negative integer",
+            "Invalid scrypt params: maxmem must be a non-negative integer"
         );
     }
     return { N, r, p, maxmem };
@@ -638,15 +646,9 @@ function scryptSync(password, salt, keylen, options) {
     const saltBytes = deriveBytes(salt, "salt");
     const length = checkDerivedLength(keylen, "keylen");
     const opts = normalizeScryptOptions(options);
-    return toBuffer(native.scrypt(
-        passwordBytes,
-        saltBytes,
-        length,
-        opts.N,
-        opts.r,
-        opts.p,
-        opts.maxmem,
-    ));
+    return toBuffer(
+        native.scrypt(passwordBytes, saltBytes, length, opts.N, opts.r, opts.p, opts.maxmem)
+    );
 }
 
 function scrypt(password, salt, keylen, options, callback) {
@@ -673,21 +675,26 @@ function scrypt(password, salt, keylen, options, callback) {
             normalized.p,
             normalized.maxmem,
             (bytes) => done(null, toBuffer(bytes)),
-            (error) => done(error),
+            (error) => done(error)
         );
         return undefined;
     }
     defer(() => {
         try {
-            done(null, toBuffer(native.scrypt(
-                passwordBytes,
-                saltBytes,
-                length,
-                normalized.N,
-                normalized.r,
-                normalized.p,
-                normalized.maxmem,
-            )));
+            done(
+                null,
+                toBuffer(
+                    native.scrypt(
+                        passwordBytes,
+                        saltBytes,
+                        length,
+                        normalized.N,
+                        normalized.r,
+                        normalized.p,
+                        normalized.maxmem
+                    )
+                )
+            );
         } catch (error) {
             done(error);
         }
@@ -705,28 +712,30 @@ function argon2Options(algorithm, parameters) {
             TypeError,
             "ERR_INVALID_ARG_VALUE",
             "The argument 'algorithm' must be one of: 'argon2d', 'argon2i', 'argon2id'. Received '" +
-                algorithm + "'",
+                algorithm +
+                "'"
         );
     }
     if (parameters === null || typeof parameters !== "object") {
         throw invalidArgType("parameters", "of type object", parameters);
     }
-    const message = typeof parameters.message === "string"
-        ? codec.encodeString(parameters.message, "utf8")
-        : deriveBytes(parameters.message, "message");
+    const message =
+        typeof parameters.message === "string"
+            ? codec.encodeString(parameters.message, "utf8")
+            : deriveBytes(parameters.message, "message");
     const nonce = bufferView(parameters.nonce);
     if (nonce === null) {
         throw invalidArgType(
             "parameters.nonce",
             "an instance of Buffer, TypedArray, or DataView",
-            parameters.nonce,
+            parameters.nonce
         );
     }
     if (nonce.byteLength < 8) {
         throw codeError(
             RangeError,
             "ERR_OUT_OF_RANGE",
-            "The value of \"parameters.nonce\" is out of range. It must be >= 8 bytes",
+            'The value of "parameters.nonce" is out of range. It must be >= 8 bytes'
         );
     }
     const check = (value, label, minimum) => {
@@ -734,7 +743,7 @@ function argon2Options(algorithm, parameters) {
             throw codeError(
                 RangeError,
                 "ERR_OUT_OF_RANGE",
-                "The value of \"parameters." + label + "\" is out of range. It must be >= " + minimum,
+                'The value of "parameters.' + label + '" is out of range. It must be >= ' + minimum
             );
         }
         return value;
@@ -742,29 +751,23 @@ function argon2Options(algorithm, parameters) {
     const parallelism = check(
         parameters.parallelism === undefined ? 1 : parameters.parallelism,
         "parallelism",
-        1,
+        1
     );
     const tagLength = check(
         parameters.tagLength === undefined ? 32 : parameters.tagLength,
         "tagLength",
-        4,
+        4
     );
-    const memory = check(
-        parameters.memory === undefined ? 65536 : parameters.memory,
-        "memory",
-        8,
-    );
-    const passes = check(
-        parameters.passes === undefined ? 3 : parameters.passes,
-        "passes",
-        1,
-    );
-    const secret = parameters.secret === undefined
-        ? new Uint8Array(0)
-        : deriveBytes(parameters.secret, "parameters.secret");
-    const associatedData = parameters.associatedData === undefined
-        ? new Uint8Array(0)
-        : deriveBytes(parameters.associatedData, "parameters.associatedData");
+    const memory = check(parameters.memory === undefined ? 65536 : parameters.memory, "memory", 8);
+    const passes = check(parameters.passes === undefined ? 3 : parameters.passes, "passes", 1);
+    const secret =
+        parameters.secret === undefined
+            ? new Uint8Array(0)
+            : deriveBytes(parameters.secret, "parameters.secret");
+    const associatedData =
+        parameters.associatedData === undefined
+            ? new Uint8Array(0)
+            : deriveBytes(parameters.associatedData, "parameters.associatedData");
     return {
         name,
         message,
@@ -780,17 +783,19 @@ function argon2Options(algorithm, parameters) {
 
 function argon2Sync(algorithm, parameters) {
     const opts = argon2Options(algorithm, parameters);
-    return toBuffer(native.argon2(
-        opts.name,
-        opts.message,
-        opts.nonce,
-        opts.parallelism,
-        opts.tagLength,
-        opts.memory,
-        opts.passes,
-        opts.secret,
-        opts.associatedData,
-    ));
+    return toBuffer(
+        native.argon2(
+            opts.name,
+            opts.message,
+            opts.nonce,
+            opts.parallelism,
+            opts.tagLength,
+            opts.memory,
+            opts.passes,
+            opts.secret,
+            opts.associatedData
+        )
+    );
 }
 
 function argon2(algorithm, parameters, callback) {
@@ -810,23 +815,28 @@ function argon2(algorithm, parameters, callback) {
             opts.secret,
             opts.associatedData,
             (bytes) => callback(null, toBuffer(bytes)),
-            (error) => callback(error),
+            (error) => callback(error)
         );
         return undefined;
     }
     defer(() => {
         try {
-            callback(null, toBuffer(native.argon2(
-                opts.name,
-                opts.message,
-                opts.nonce,
-                opts.parallelism,
-                opts.tagLength,
-                opts.memory,
-                opts.passes,
-                opts.secret,
-                opts.associatedData,
-            )));
+            callback(
+                null,
+                toBuffer(
+                    native.argon2(
+                        opts.name,
+                        opts.message,
+                        opts.nonce,
+                        opts.parallelism,
+                        opts.tagLength,
+                        opts.memory,
+                        opts.passes,
+                        opts.secret,
+                        opts.associatedData
+                    )
+                )
+            );
         } catch (error) {
             callback(error);
         }
@@ -855,7 +865,7 @@ function candidateBytes(candidate) {
         throw invalidArgType(
             "candidate",
             "of type bigint or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-            candidate,
+            candidate
         );
     }
     return view;
@@ -883,7 +893,7 @@ function checkPrime(candidate, options, callback) {
             bytes,
             checks,
             (value) => done(null, value),
-            (error) => done(error),
+            (error) => done(error)
         );
         return undefined;
     }
@@ -908,7 +918,7 @@ function primeOptionBytes(value, name) {
     throw invalidArgType(
         name,
         "of type bigint, number, or an instance of Buffer, TypedArray, or DataView",
-        value,
+        value
     );
 }
 
@@ -962,10 +972,8 @@ function generatePrime(size, options, callback) {
         throw codeError(Error, "ERR_OSSL_BN_BITS_TOO_SMALL", "bits too small");
     }
     const normalized = generatePrimeOptions(opts);
-    const finish = (bytes) => done(
-        null,
-        normalized.bigint ? bytesToBigInt(bytes) : toArrayBuffer(new Uint8Array(bytes)),
-    );
+    const finish = (bytes) =>
+        done(null, normalized.bigint ? bytesToBigInt(bytes) : toArrayBuffer(new Uint8Array(bytes)));
     if (typeof native.generatePrimeAsync === "function") {
         native.generatePrimeAsync(
             size,
@@ -974,19 +982,21 @@ function generatePrime(size, options, callback) {
             normalized.rem,
             normalized.checks,
             finish,
-            done,
+            done
         );
         return undefined;
     }
     defer(() => {
         try {
-            finish(native.generatePrime(
-                size,
-                normalized.safe,
-                normalized.add,
-                normalized.rem,
-                normalized.checks,
-            ));
+            finish(
+                native.generatePrime(
+                    size,
+                    normalized.safe,
+                    normalized.add,
+                    normalized.rem,
+                    normalized.checks
+                )
+            );
         } catch (error) {
             done(error);
         }
@@ -1031,7 +1041,7 @@ function normalizeKey(algorithm, key) {
         throw invalidArgType(
             "key",
             "of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, or KeyObject",
-            key,
+            key
         );
     }
     if (bytes.byteLength !== GCM_ALGORITHMS[algorithm]) {
@@ -1051,7 +1061,7 @@ function normalizeIv(iv) {
         throw invalidArgType(
             "iv",
             "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-            iv,
+            iv
         );
     }
     // ring implements GCM with its native 96-bit nonce length. Node can derive
@@ -1061,7 +1071,7 @@ function normalizeIv(iv) {
         throw codeError(
             RangeError,
             "ERR_CRYPTO_INVALID_IV",
-            "Invalid initialization vector: AES-GCM requires a 12-byte IV",
+            "Invalid initialization vector: AES-GCM requires a 12-byte IV"
         );
     }
     return new Uint8Array(bytes);
@@ -1077,7 +1087,7 @@ function checkAuthTagLength(options) {
         throw codeError(
             RangeError,
             "ERR_CRYPTO_INVALID_AUTH_TAG",
-            "Invalid authentication tag length: " + String(options.authTagLength),
+            "Invalid authentication tag length: " + String(options.authTagLength)
         );
     }
 }
@@ -1089,7 +1099,7 @@ function cipherUpdateBytes(data, inputEncoding) {
     throw invalidArgType(
         "data",
         "of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-        data,
+        data
     );
 }
 
@@ -1133,7 +1143,7 @@ class Cipheriv {
             throw invalidArgType(
                 "aad",
                 "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-                aad,
+                aad
             );
         }
         this._aad = new Uint8Array(view);
@@ -1155,7 +1165,7 @@ class Cipheriv {
             this._key,
             this._iv,
             this._aad,
-            plaintext,
+            plaintext
         );
         this._tag = toBuffer(result.tag);
         return outputChunk(result.ciphertext, outputEncoding);
@@ -1166,7 +1176,7 @@ class Cipheriv {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "Attempting to get an authentication tag before finalizing",
+                "Attempting to get an authentication tag before finalizing"
             );
         }
         return this._tag;
@@ -1203,7 +1213,7 @@ class Decipheriv {
             throw invalidArgType(
                 "aad",
                 "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-                aad,
+                aad
             );
         }
         this._aad = new Uint8Array(view);
@@ -1219,14 +1229,14 @@ class Decipheriv {
             throw invalidArgType(
                 "tag",
                 "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-                tag,
+                tag
             );
         }
         if (view.byteLength !== AUTH_TAG_LENGTH) {
             throw codeError(
                 RangeError,
                 "ERR_CRYPTO_INVALID_AUTH_TAG",
-                "Invalid authentication tag length",
+                "Invalid authentication tag length"
             );
         }
         this._tag = new Uint8Array(view);
@@ -1246,7 +1256,7 @@ class Decipheriv {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "Unable to authenticate data without a tag",
+                "Unable to authenticate data without a tag"
             );
         }
         const ciphertext = concatChunks(this._chunks);
@@ -1256,7 +1266,7 @@ class Decipheriv {
             this._iv,
             this._aad,
             ciphertext,
-            this._tag,
+            this._tag
         );
         return outputChunk(plaintext, outputEncoding);
     }
@@ -1305,7 +1315,7 @@ function timingSafeEqual(left, right) {
         throw invalidArgType(
             "buf1",
             "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-            left,
+            left
         );
     }
     const rightBytes = bufferView(right);
@@ -1313,14 +1323,14 @@ function timingSafeEqual(left, right) {
         throw invalidArgType(
             "buf2",
             "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-            right,
+            right
         );
     }
     if (leftBytes.byteLength !== rightBytes.byteLength) {
         throw codeError(
             RangeError,
             "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH",
-            "Input buffers must have the same byte length",
+            "Input buffers must have the same byte length"
         );
     }
     return native.timingSafeEqual(leftBytes, rightBytes);
@@ -1329,7 +1339,6 @@ function timingSafeEqual(left, right) {
 // ---------------------------------------------------------------------------
 // Key objects and asymmetric signatures
 // ---------------------------------------------------------------------------
-
 
 function unsupported(message) {
     return codeError(Error, "ERR_NANOJS_UNSUPPORTED", message);
@@ -1341,7 +1350,7 @@ function keyStateOf(key) {
         throw invalidArgType(
             "key",
             "an instance of KeyObject, a string, or an object with a key property",
-            key,
+            key
         );
     }
     return state;
@@ -1358,12 +1367,18 @@ function pemEncode(label, bytes) {
 
 function pemLabelFor(type) {
     switch (type) {
-        case "pkcs8": return "PRIVATE KEY";
-        case "pkcs1_private": return "RSA PRIVATE KEY";
-        case "sec1": return "EC PRIVATE KEY";
-        case "spki": return "PUBLIC KEY";
-        case "pkcs1_public": return "RSA PUBLIC KEY";
-        default: return null;
+        case "pkcs8":
+            return "PRIVATE KEY";
+        case "pkcs1_private":
+            return "RSA PRIVATE KEY";
+        case "sec1":
+            return "EC PRIVATE KEY";
+        case "spki":
+            return "PUBLIC KEY";
+        case "pkcs1_public":
+            return "RSA PUBLIC KEY";
+        default:
+            return null;
     }
 }
 
@@ -1371,8 +1386,15 @@ function decodePem(text) {
     if (typeof text !== "string") {
         throw invalidArgType("key", "of type string", text);
     }
-    if (text.indexOf("ENCRYPTED PRIVATE KEY") !== -1 || text.indexOf("Proc-Type: 4,ENCRYPTED") !== -1) {
-        throw codeError(Error, "ERR_CRYPTO_ENCRYPTED_KEY", "Encrypted private keys are not supported");
+    if (
+        text.indexOf("ENCRYPTED PRIVATE KEY") !== -1 ||
+        text.indexOf("Proc-Type: 4,ENCRYPTED") !== -1
+    ) {
+        throw codeError(
+            Error,
+            "ERR_CRYPTO_ENCRYPTED_KEY",
+            "Encrypted private keys are not supported"
+        );
     }
     const match = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/.exec(text);
     if (!match) {
@@ -1402,9 +1424,17 @@ function decodePem(text) {
         case "RSA PUBLIC KEY":
             return { der, type: "pkcs1", private: false };
         case "ENCRYPTED PRIVATE KEY":
-            throw codeError(Error, "ERR_CRYPTO_ENCRYPTED_KEY", "Encrypted private keys are not supported");
+            throw codeError(
+                Error,
+                "ERR_CRYPTO_ENCRYPTED_KEY",
+                "Encrypted private keys are not supported"
+            );
         default:
-            throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "Unsupported key type: " + match[1]);
+            throw codeError(
+                Error,
+                "ERR_CRYPTO_INVALID_KEYTYPE",
+                "Unsupported key type: " + match[1]
+            );
     }
 }
 
@@ -1429,41 +1459,54 @@ function decodeKeyInput(input, wantPrivate) {
         throw invalidArgType(
             "key",
             "of type string or an instance of Buffer, ArrayBuffer, KeyObject, or an object with a key property",
-            input,
+            input
         );
     }
     if (input.passphrase !== undefined || input.cipher !== undefined) {
-        throw codeError(Error, "ERR_CRYPTO_ENCRYPTED_KEY", "Encrypted private keys are not supported");
+        throw codeError(
+            Error,
+            "ERR_CRYPTO_ENCRYPTED_KEY",
+            "Encrypted private keys are not supported"
+        );
     }
     const value = input.key;
     if (typeof value === "string") {
         const decoded = decodePem(value);
         if (input.type !== undefined && String(input.type) !== decoded.type) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "The key type does not match its encoding");
+            throw codeError(
+                Error,
+                "ERR_CRYPTO_INVALID_KEYTYPE",
+                "The key type does not match its encoding"
+            );
         }
         return decoded;
     }
     if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
         const valueText = BufferClass.from(bufferView(value)).toString("latin1");
-        if (valueText.indexOf("-----BEGIN ") !== -1 &&
-            (input.format === undefined || String(input.format) === "pem")) {
+        if (
+            valueText.indexOf("-----BEGIN ") !== -1 &&
+            (input.format === undefined || String(input.format) === "pem")
+        ) {
             const decoded = decodePem(valueText);
             if (input.type !== undefined && String(input.type) !== decoded.type) {
                 throw codeError(
                     Error,
                     "ERR_CRYPTO_INVALID_KEYTYPE",
-                    "The key type does not match its encoding",
+                    "The key type does not match its encoding"
                 );
             }
             return decoded;
         }
         const format = input.format === undefined ? "der" : String(input.format);
         if (format !== "der") {
-            throw codeError(Error, "ERR_INVALID_ARG_VALUE", "The property 'options.format' is invalid. Received '" + format + "'");
+            throw codeError(
+                Error,
+                "ERR_INVALID_ARG_VALUE",
+                "The property 'options.format' is invalid. Received '" + format + "'"
+            );
         }
-        const type = input.type === undefined
-            ? (wantPrivate ? "pkcs8" : "spki")
-            : String(input.type);
+        const type =
+            input.type === undefined ? (wantPrivate ? "pkcs8" : "spki") : String(input.type);
         return {
             der: new Uint8Array(bufferView(value)),
             type,
@@ -1473,7 +1516,7 @@ function decodeKeyInput(input, wantPrivate) {
     throw invalidArgType(
         "key",
         "a string, Buffer, ArrayBuffer, KeyObject, or an object with a key property",
-        input,
+        input
     );
 }
 
@@ -1549,7 +1592,11 @@ class KeyObject {
         }
         if (cryptoState.type === "secret") {
             if (!cryptoState.raw) {
-                throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "The CryptoKey has no secret material");
+                throw codeError(
+                    Error,
+                    "ERR_CRYPTO_INVALID_KEYTYPE",
+                    "The CryptoKey has no secret material"
+                );
             }
             return createSecretKey(new Uint8Array(cryptoState.raw));
         }
@@ -1589,11 +1636,12 @@ class KeyObject {
     export(options) {
         const state = keyStateOf(this);
         if (state.type === "secret") {
-            const format = options === undefined || options === null
-                ? "buffer"
-                : options.format === undefined
+            const format =
+                options === undefined || options === null
                     ? "buffer"
-                    : String(options.format);
+                    : options.format === undefined
+                      ? "buffer"
+                      : String(options.format);
             if (format === "jwk") {
                 return { kty: "oct", k: b64url(state.secret) };
             }
@@ -1601,7 +1649,9 @@ class KeyObject {
                 throw codeError(
                     TypeError,
                     "ERR_INVALID_ARG_VALUE",
-                    "The property 'options.format' must be one of: undefined, 'buffer', 'jwk'. Received '" + format + "'",
+                    "The property 'options.format' must be one of: undefined, 'buffer', 'jwk'. Received '" +
+                        format +
+                        "'"
                 );
             }
             return toBuffer(new Uint8Array(state.secret));
@@ -1617,7 +1667,7 @@ class KeyObject {
             throw codeError(
                 TypeError,
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'options.format' is invalid. Received '" + format + "'",
+                "The property 'options.format' is invalid. Received '" + format + "'"
             );
         }
         if (options.cipher !== undefined || options.passphrase !== undefined) {
@@ -1641,7 +1691,9 @@ class KeyObject {
                 throw codeError(
                     Error,
                     "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS",
-                    "The selected key encoding " + type + " is not compatible with this private key.",
+                    "The selected key encoding " +
+                        type +
+                        " is not compatible with this private key."
                 );
             }
         } else {
@@ -1655,7 +1707,7 @@ class KeyObject {
                 throw codeError(
                     Error,
                     "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS",
-                    "The selected key encoding " + type + " is not compatible with this public key.",
+                    "The selected key encoding " + type + " is not compatible with this public key."
                 );
             }
         }
@@ -1679,8 +1731,10 @@ class KeyObject {
             }
             return difference === 0;
         }
-        const leftDer = left.type === "private" ? left.handle.exportPkcs8() : left.handle.exportSpki();
-        const rightDer = right.type === "private" ? right.handle.exportPkcs8() : right.handle.exportSpki();
+        const leftDer =
+            left.type === "private" ? left.handle.exportPkcs8() : left.handle.exportSpki();
+        const rightDer =
+            right.type === "private" ? right.handle.exportPkcs8() : right.handle.exportSpki();
         const a = new Uint8Array(leftDer);
         const b = new Uint8Array(rightDer);
         if (a.byteLength !== b.byteLength) return false;
@@ -1705,7 +1759,7 @@ function createSecretKey(key, encoding) {
             throw invalidArgType(
                 "key",
                 "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-                key,
+                key
             );
         }
         bytes = view;
@@ -1726,7 +1780,7 @@ function generateKeySync(type, options) {
         throw codeError(
             TypeError,
             "ERR_INVALID_ARG_VALUE",
-            "The argument 'type' must be a supported key type. Received '" + type + "'",
+            "The argument 'type' must be a supported key type. Received '" + type + "'"
         );
     }
     const length = options.length;
@@ -1744,7 +1798,7 @@ function generateKeySync(type, options) {
             TypeError,
             "ERR_INVALID_ARG_VALUE",
             "The property 'options.length' must be one of: 128, 192, 256. Received " +
-                String(length),
+                String(length)
         );
     }
     return createSecretKey(toBuffer(native.randomBytes(length / 8)));
@@ -1780,14 +1834,14 @@ function createMac(algorithm, key, options) {
         throw codeError(
             TypeError,
             "ERR_INVALID_ARG_VALUE",
-            "The argument 'algorithm' must be 'hmac' in this build",
+            "The argument 'algorithm' must be 'hmac' in this build"
         );
     }
     if (options === null || typeof options !== "object" || typeof options.digest !== "string") {
         throw codeError(
             TypeError,
             "ERR_INVALID_ARG_VALUE",
-            "The property 'options.digest' is required for HMAC",
+            "The property 'options.digest' is required for HMAC"
         );
     }
     return createHmac(options.digest, key, options);
@@ -1799,7 +1853,7 @@ function createPrivateKey(key) {
             throw codeError(
                 TypeError,
                 "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
-                "Invalid key object type public, expected private.",
+                "Invalid key object type public, expected private."
             );
         }
         return key;
@@ -1809,7 +1863,11 @@ function createPrivateKey(key) {
     }
     const decoded = decodeKeyInput(key, true);
     if (!decoded.private) {
-        throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "Invalid key type: expected a private key");
+        throw codeError(
+            Error,
+            "ERR_CRYPTO_INVALID_KEYTYPE",
+            "Invalid key type: expected a private key"
+        );
     }
     let handle;
     if (decoded.type === "pkcs8") {
@@ -1819,7 +1877,11 @@ function createPrivateKey(key) {
     } else if (decoded.type === "sec1") {
         handle = native.privateFromSec1(decoded.der, null);
     } else {
-        throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "Unsupported private key encoding: " + decoded.type);
+        throw codeError(
+            Error,
+            "ERR_CRYPTO_INVALID_KEYTYPE",
+            "Unsupported private key encoding: " + decoded.type
+        );
     }
     return makeKeyObject("private", handle);
 }
@@ -1842,7 +1904,11 @@ function createPublicKey(key) {
     } else if (decoded.type === "pkcs1") {
         handle = native.publicFromPkcs1(decoded.der);
     } else {
-        throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "Unsupported public key encoding: " + decoded.type);
+        throw codeError(
+            Error,
+            "ERR_CRYPTO_INVALID_KEYTYPE",
+            "Unsupported public key encoding: " + decoded.type
+        );
     }
     return makeKeyObject("public", handle);
 }
@@ -1854,7 +1920,7 @@ function signatureData(data, name) {
         throw invalidArgType(
             name,
             "of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-            data,
+            data
         );
     }
     return view;
@@ -1898,11 +1964,9 @@ function sign(algorithm, data, key, callback) {
     const bytes = signatureData(data, "data");
     const handle = keyStateOf(privateKey).handle;
     const signature = toBuffer(
-        new Uint8Array(handle.sign(
-            algorithm === undefined ? null : algorithm,
-            bytes,
-            options.dsaEncoding,
-        )),
+        new Uint8Array(
+            handle.sign(algorithm === undefined ? null : algorithm, bytes, options.dsaEncoding)
+        )
     );
     if (callback !== undefined) {
         defer(() => callback(null, signature));
@@ -1926,14 +1990,14 @@ function verify(algorithm, data, key, signature, callback) {
         throw invalidArgType(
             "signature",
             "an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-            signature,
+            signature
         );
     }
     const result = keyStateOf(publicKey).handle.verify(
         algorithm === undefined ? null : algorithm,
         bytes,
         new Uint8Array(signatureBytes),
-        options.dsaEncoding,
+        options.dsaEncoding
     );
     if (callback !== undefined) {
         defer(() => callback(null, result));
@@ -1973,16 +2037,17 @@ class Sign {
         }
         this._finalized = true;
         const privateKey = createPrivateKey(key);
-        const dsaEncoding = this._options.dsaEncoding === undefined
-            ? "der"
-            : String(this._options.dsaEncoding);
-        const signature = toBuffer(new Uint8Array(
-            keyStateOf(privateKey).handle.sign(
-                this._algorithm,
-                concatChunks(this._chunks),
-                dsaEncoding,
-            ),
-        ));
+        const dsaEncoding =
+            this._options.dsaEncoding === undefined ? "der" : String(this._options.dsaEncoding);
+        const signature = toBuffer(
+            new Uint8Array(
+                keyStateOf(privateKey).handle.sign(
+                    this._algorithm,
+                    concatChunks(this._chunks),
+                    dsaEncoding
+                )
+            )
+        );
         return outputString(signature, outputEncoding);
     }
 }
@@ -2019,17 +2084,16 @@ class Verify {
             throw invalidArgType(
                 "signature",
                 "of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-                signature,
+                signature
             );
         }
-        const dsaEncoding = this._options.dsaEncoding === undefined
-            ? "der"
-            : String(this._options.dsaEncoding);
+        const dsaEncoding =
+            this._options.dsaEncoding === undefined ? "der" : String(this._options.dsaEncoding);
         return keyStateOf(publicKey).handle.verify(
             this._algorithm,
             concatChunks(this._chunks),
             new Uint8Array(signatureBytes),
-            dsaEncoding,
+            dsaEncoding
         );
     }
 }
@@ -2049,11 +2113,15 @@ function createVerify(algorithm, options) {
 }
 
 function nodeCurve(options) {
-    const namedCurve = options && options.namedCurve !== undefined
-        ? String(options.namedCurve)
-        : "prime256v1";
+    const namedCurve =
+        options && options.namedCurve !== undefined ? String(options.namedCurve) : "prime256v1";
     const normalized = namedCurve.toLowerCase();
-    if (normalized === "prime256v1" || normalized === "secp256r1" || normalized === "p-256" || normalized === "p256") {
+    if (
+        normalized === "prime256v1" ||
+        normalized === "secp256r1" ||
+        normalized === "p-256" ||
+        normalized === "p256"
+    ) {
         return { kind: "p256", name: "prime256v1" };
     }
     if (normalized === "secp384r1" || normalized === "p-384" || normalized === "p384") {
@@ -2067,16 +2135,15 @@ function encodeKeyOutput(keyObject, encoding, isPrivate) {
         throw invalidArgType(
             isPrivate ? "privateKeyEncoding" : "publicKeyEncoding",
             "of type object",
-            encoding,
+            encoding
         );
     }
     if (encoding.cipher !== undefined || encoding.passphrase !== undefined) {
         throw unsupported("Encrypted private key export is not supported");
     }
     const format = encoding.format === undefined ? "pem" : String(encoding.format);
-    const type = encoding.type === undefined
-        ? (isPrivate ? "pkcs8" : "spki")
-        : String(encoding.type);
+    const type =
+        encoding.type === undefined ? (isPrivate ? "pkcs8" : "spki") : String(encoding.type);
     return keyObject.export({ format, type });
 }
 
@@ -2091,8 +2158,15 @@ function generateKeyPairSync(type, options) {
         kind = "ed25519";
     } else if (typeName === "ec" || typeName === "ecdsa") {
         kind = nodeCurve(opts).kind;
-    } else if (typeName === "rsa" || typeName === "rsa-pss" || typeName === "dsa" || typeName === "dh"
-        || typeName === "x25519" || typeName === "x448" || typeName === "ed448") {
+    } else if (
+        typeName === "rsa" ||
+        typeName === "rsa-pss" ||
+        typeName === "dsa" ||
+        typeName === "dh" ||
+        typeName === "x25519" ||
+        typeName === "x448" ||
+        typeName === "ed448"
+    ) {
         throw unsupported("Key generation for " + typeName + " is not supported by this build");
     } else {
         throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "Invalid key type: " + type);
@@ -2102,12 +2176,14 @@ function generateKeyPairSync(type, options) {
     const publicKey = makeKeyObject("public", publicHandle);
     const privateKey = makeKeyObject("private", privateHandle);
     return {
-        publicKey: opts.publicKeyEncoding === undefined
-            ? publicKey
-            : encodeKeyOutput(publicKey, opts.publicKeyEncoding, false),
-        privateKey: opts.privateKeyEncoding === undefined
-            ? privateKey
-            : encodeKeyOutput(privateKey, opts.privateKeyEncoding, true),
+        publicKey:
+            opts.publicKeyEncoding === undefined
+                ? publicKey
+                : encodeKeyOutput(publicKey, opts.publicKeyEncoding, false),
+        privateKey:
+            opts.privateKeyEncoding === undefined
+                ? privateKey
+                : encodeKeyOutput(privateKey, opts.privateKeyEncoding, true),
     };
 }
 
@@ -2135,12 +2211,54 @@ function getCurves() {
 }
 
 const CIPHER_INFO = {
-    "aes-128-gcm": { mode: "gcm", name: "id-aes128-gcm", nid: 895, blockSize: 1, ivLength: 12, keyLength: 16 },
-    "aes128-gcm": { mode: "gcm", name: "id-aes128-gcm", nid: 895, blockSize: 1, ivLength: 12, keyLength: 16 },
-    "id-aes128-gcm": { mode: "gcm", name: "id-aes128-gcm", nid: 895, blockSize: 1, ivLength: 12, keyLength: 16 },
-    "aes-256-gcm": { mode: "gcm", name: "id-aes256-gcm", nid: 901, blockSize: 1, ivLength: 12, keyLength: 32 },
-    "aes256-gcm": { mode: "gcm", name: "id-aes256-gcm", nid: 901, blockSize: 1, ivLength: 12, keyLength: 32 },
-    "id-aes256-gcm": { mode: "gcm", name: "id-aes256-gcm", nid: 901, blockSize: 1, ivLength: 12, keyLength: 32 },
+    "aes-128-gcm": {
+        mode: "gcm",
+        name: "id-aes128-gcm",
+        nid: 895,
+        blockSize: 1,
+        ivLength: 12,
+        keyLength: 16,
+    },
+    "aes128-gcm": {
+        mode: "gcm",
+        name: "id-aes128-gcm",
+        nid: 895,
+        blockSize: 1,
+        ivLength: 12,
+        keyLength: 16,
+    },
+    "id-aes128-gcm": {
+        mode: "gcm",
+        name: "id-aes128-gcm",
+        nid: 895,
+        blockSize: 1,
+        ivLength: 12,
+        keyLength: 16,
+    },
+    "aes-256-gcm": {
+        mode: "gcm",
+        name: "id-aes256-gcm",
+        nid: 901,
+        blockSize: 1,
+        ivLength: 12,
+        keyLength: 32,
+    },
+    "aes256-gcm": {
+        mode: "gcm",
+        name: "id-aes256-gcm",
+        nid: 901,
+        blockSize: 1,
+        ivLength: 12,
+        keyLength: 32,
+    },
+    "id-aes256-gcm": {
+        mode: "gcm",
+        name: "id-aes256-gcm",
+        nid: 901,
+        blockSize: 1,
+        ivLength: 12,
+        keyLength: 32,
+    },
 };
 
 function getCipherInfo(nameOrNid, options) {
@@ -2196,7 +2314,7 @@ function setFips(value) {
         throw codeError(
             Error,
             "ERR_CRYPTO_FIPS_UNAVAILABLE",
-            "FIPS mode is not available in this build",
+            "FIPS mode is not available in this build"
         );
     }
 }
@@ -2205,11 +2323,7 @@ function setEngine(id) {
     if (typeof id !== "string") {
         throw invalidArgType("id", "of type string", id);
     }
-    throw codeError(
-        Error,
-        "ERR_CRYPTO_ENGINE_UNKNOWN",
-        'Engine "' + id + '" was not found',
-    );
+    throw codeError(Error, "ERR_CRYPTO_ENGINE_UNKNOWN", 'Engine "' + id + '" was not found');
 }
 
 // ---------------------------------------------------------------------------
@@ -2223,7 +2337,7 @@ function keyBytesFor(value, encoding, name) {
         throw invalidArgType(
             name,
             "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-            value,
+            value
         );
     }
     return view;
@@ -2273,7 +2387,7 @@ class DiffieHellman {
             throw codeError(
                 TypeError,
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'format' must be 'buffer'",
+                "The property 'format' must be 'buffer'"
             );
         }
         const byteLength = dhPrivateKeySize(bitLength(this._prime));
@@ -2293,33 +2407,34 @@ class DiffieHellman {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "No private key - did you forget to generate one?",
+                "No private key - did you forget to generate one?"
             );
         }
-        const peerBytes = otherPublicKey === undefined
-            ? null
-            : typeof otherPublicKey === "string"
-                ? codec.encodeString(otherPublicKey, inputEncoding)
-                : bufferView(otherPublicKey);
+        const peerBytes =
+            otherPublicKey === undefined
+                ? null
+                : typeof otherPublicKey === "string"
+                  ? codec.encodeString(otherPublicKey, inputEncoding)
+                  : bufferView(otherPublicKey);
         if (otherPublicKey === undefined) {
             if (this._peerPublicKey === null) {
                 throw invalidArgType(
                     "otherPublicKey",
                     "an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-                    otherPublicKey,
+                    otherPublicKey
                 );
             }
             const secret = modPow(this._peerPublicKey, this._privateKey, this._prime);
             return encodeOutput(
                 bigIntToBytes(secret, dhPrivateKeySize(bitLength(this._prime))),
-                typeof inputEncoding === "string" ? inputEncoding : outputEncoding,
+                typeof inputEncoding === "string" ? inputEncoding : outputEncoding
             );
         }
         if (peerBytes === null) {
             throw invalidArgType(
                 "otherPublicKey",
                 "of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-                otherPublicKey,
+                otherPublicKey
             );
         }
         const peer = bytesToBigInt(peerBytes);
@@ -2327,13 +2442,13 @@ class DiffieHellman {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_OPERATION_FAILED",
-                "Failed to compute the shared secret",
+                "Failed to compute the shared secret"
             );
         }
         const secret = modPow(peer, this._privateKey, this._prime);
         return encodeOutput(
             bigIntToBytes(secret, dhPrivateKeySize(bitLength(this._prime))),
-            outputEncoding,
+            outputEncoding
         );
     }
 
@@ -2350,12 +2465,12 @@ class DiffieHellman {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "No public key - did you forget to generate one?",
+                "No public key - did you forget to generate one?"
             );
         }
         return encodeOutput(
             bigIntToBytes(this._publicKey, dhPrivateKeySize(bitLength(this._prime))),
-            encoding,
+            encoding
         );
     }
 
@@ -2364,12 +2479,12 @@ class DiffieHellman {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "No private key - did you forget to generate one?",
+                "No private key - did you forget to generate one?"
             );
         }
         return encodeOutput(
             bigIntToBytes(this._privateKey, dhPrivateKeySize(bitLength(this._prime))),
-            encoding,
+            encoding
         );
     }
 }
@@ -2381,11 +2496,7 @@ class DiffieHellmanGroup extends DiffieHellman {
         }
         const group = groups[name.toLowerCase()];
         if (!group) {
-            throw codeError(
-                Error,
-                "ERR_CRYPTO_UNKNOWN_DH_GROUP",
-                "Unknown DH group",
-            );
+            throw codeError(Error, "ERR_CRYPTO_UNKNOWN_DH_GROUP", "Unknown DH group");
         }
         super(BigInt("0x" + group.prime), BigInt("0x" + group.generator));
     }
@@ -2397,11 +2508,7 @@ function createDiffieHellman(sizeOrKey, keyEncodingOrGenerator, generatorEncodin
     const privateKey = undefined;
     if (typeof sizeOrKey === "number") {
         if (!Number.isInteger(sizeOrKey) || sizeOrKey < 2) {
-            throw codeError(
-                TypeError,
-                "ERR_INVALID_ARG_VALUE",
-                "Invalid DH parameters",
-            );
+            throw codeError(TypeError, "ERR_INVALID_ARG_VALUE", "Invalid DH parameters");
         }
         const generated = native.generatePrime(sizeOrKey, false, undefined, undefined, 1);
         prime = bytesToBigInt(generated);
@@ -2422,7 +2529,7 @@ function createDiffieHellman(sizeOrKey, keyEncodingOrGenerator, generatorEncodin
         if (generatorValue !== undefined) {
             if (typeof generatorValue === "string") {
                 generator = bytesToBigInt(
-                    codec.encodeString(generatorValue, generatorValueEncoding),
+                    codec.encodeString(generatorValue, generatorValueEncoding)
                 );
             } else {
                 generator = toBigIntValue(generatorValue, "generator");
@@ -2456,18 +2563,18 @@ function validCurveName(name) {
         throw invalidArgType("curve", "of type string", name);
     }
     const normalized = name.toLowerCase();
-    if (normalized === "prime256v1" || normalized === "secp256r1" ||
-        normalized === "p-256" || normalized === "p256") {
+    if (
+        normalized === "prime256v1" ||
+        normalized === "secp256r1" ||
+        normalized === "p-256" ||
+        normalized === "p256"
+    ) {
         return "prime256v1";
     }
     if (normalized === "secp384r1" || normalized === "p-384" || normalized === "p384") {
         return "secp384r1";
     }
-    throw codeError(
-        Error,
-        "ERR_CRYPTO_INVALID_CURVE",
-        "Invalid EC curve name",
-    );
+    throw codeError(Error, "ERR_CRYPTO_INVALID_CURVE", "Invalid EC curve name");
 }
 
 function ecdhFormat(value) {
@@ -2477,7 +2584,7 @@ function ecdhFormat(value) {
         throw codeError(
             TypeError,
             "ERR_CRYPTO_ECDH_INVALID_FORMAT",
-            "Invalid ECDH format: " + format,
+            "Invalid ECDH format: " + format
         );
     }
     return format;
@@ -2498,7 +2605,7 @@ class ECDH {
             nativeName,
             input,
             normalizedFormat === "compressed",
-            normalizedFormat === "hybrid",
+            normalizedFormat === "hybrid"
         );
         if (outputEncoding === undefined || outputEncoding === null) {
             return toBuffer(new Uint8Array(converted));
@@ -2511,7 +2618,7 @@ class ECDH {
             throw codeError(
                 TypeError,
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'format' must be 'buffer'",
+                "The property 'format' must be 'buffer'"
             );
         }
         this._privateKey = new Uint8Array(native.ecdhGenerate(this._curve));
@@ -2536,7 +2643,7 @@ class ECDH {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "No private key - did you forget to generate one?",
+                "No private key - did you forget to generate one?"
             );
         }
         return encodeOutput(this._privateKey, encoding);
@@ -2547,7 +2654,7 @@ class ECDH {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "No public key - did you forget to generate one?",
+                "No public key - did you forget to generate one?"
             );
         }
         const normalizedFormat = ecdhFormat(format);
@@ -2555,7 +2662,7 @@ class ECDH {
             this._curve,
             this._publicKey,
             normalizedFormat === "compressed",
-            normalizedFormat === "hybrid",
+            normalizedFormat === "hybrid"
         );
         return encodeOutput(new Uint8Array(converted), encoding);
     }
@@ -2565,17 +2672,18 @@ class ECDH {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "No private key - did you forget to generate one?",
+                "No private key - did you forget to generate one?"
             );
         }
-        const peer = otherPublicKey === undefined
-            ? this._publicKey
-            : new Uint8Array(keyBytesFor(otherPublicKey, inputEncoding, "otherPublicKey"));
+        const peer =
+            otherPublicKey === undefined
+                ? this._publicKey
+                : new Uint8Array(keyBytesFor(otherPublicKey, inputEncoding, "otherPublicKey"));
         if (peer === null) {
             throw codeError(
                 Error,
                 "ERR_CRYPTO_INVALID_STATE",
-                "No public key - did you forget to generate one?",
+                "No public key - did you forget to generate one?"
             );
         }
         const secret = native.ecdhCompute(this._curve, this._privateKey, peer);
@@ -2594,8 +2702,7 @@ function createECDH(curve) {
 function rsaKeyAndOptions(key, wantPrivate, options, defaultPadding) {
     let keyValue = key;
     let merged = options;
-    if (key !== null && typeof key === "object" && !(key instanceof KeyObject) &&
-        "key" in key) {
+    if (key !== null && typeof key === "object" && !(key instanceof KeyObject) && "key" in key) {
         merged = Object.assign({}, key, options);
         keyValue = key.key;
     }
@@ -2618,7 +2725,7 @@ function rsaOptions(options, defaultPadding) {
             throw invalidArgType(
                 "options.oaepLabel",
                 "an instance of Buffer, TypedArray, or DataView",
-                opts.oaepLabel,
+                opts.oaepLabel
             );
         }
         oaepLabel = new Uint8Array(view);
@@ -2645,10 +2752,7 @@ function mgf1(seed, length, algorithm) {
         counterBytes[1] = (counter >>> 16) & 0xff;
         counterBytes[2] = (counter >>> 8) & 0xff;
         counterBytes[3] = counter & 0xff;
-        const digest = createHash(algorithm)
-            .update(seed)
-            .update(counterBytes)
-            .digest();
+        const digest = createHash(algorithm).update(seed).update(counterBytes).digest();
         const take = Math.min(digest.byteLength, length - offset);
         output.set(digest.subarray(0, take), offset);
         offset += take;
@@ -2665,7 +2769,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
         throw invalidArgType(
             "buffer",
             "an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-            message,
+            message
         );
     }
     let block;
@@ -2674,7 +2778,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
             throw codeError(
                 Error,
                 "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
-                "data too large for key size",
+                "data too large for key size"
             );
         }
         block = new Uint8Array(k);
@@ -2686,7 +2790,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
             throw codeError(
                 Error,
                 "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
-                "data too large for key size",
+                "data too large for key size"
             );
         }
         const labelHash = createHash(options.oaepHash).update(options.oaepLabel).digest();
@@ -2714,7 +2818,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
             throw codeError(
                 Error,
                 "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
-                "data too large for key size",
+                "data too large for key size"
             );
         }
         block = new Uint8Array(k);
@@ -2728,11 +2832,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
         block[2 + paddingLength] = 0;
         block.set(messageBytes, k - messageBytes.byteLength);
     } else {
-        throw codeError(
-            Error,
-            "ERR_CRYPTO_INVALID_PADDING",
-            "Invalid padding: " + padding,
-        );
+        throw codeError(Error, "ERR_CRYPTO_INVALID_PADDING", "Invalid padding: " + padding);
     }
     const value = modPow(bytesToBigInt(block), e, n);
     return toBuffer(bigIntToBytes(value, k));
@@ -2746,14 +2846,14 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
         throw invalidArgType(
             "buffer",
             "an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-            ciphertext,
+            ciphertext
         );
     }
     if (cipherBytes.byteLength !== k) {
         throw codeError(
             Error,
             "ERR_OSSL_RSA_DATA_LEN_NOT_EQUAL_TO_MOD_LEN",
-            "data length is not equal to the modulus length",
+            "data length is not equal to the modulus length"
         );
     }
     if (privateOperation && d === null) {
@@ -2762,7 +2862,7 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
     const value = modPow(
         bytesToBigInt(cipherBytes),
         privateOperation ? d : rsaComponents(keyObject).e,
-        n,
+        n
     );
     const block = bigIntToBytes(value, k);
     if (padding === 3) {
@@ -2797,11 +2897,7 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
             break;
         }
         if (!valid || separator === -1) {
-            throw codeError(
-                Error,
-                "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
-                "oaep decoding error",
-            );
+            throw codeError(Error, "ERR_OSSL_RSA_OAEP_DECODING_ERROR", "oaep decoding error");
         }
         return toBuffer(dataBlock.subarray(separator + 1));
     }
@@ -2811,19 +2907,11 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
         while (index < block.byteLength && block[index] !== 0) index += 1;
         valid = valid && index > 8 && index < block.byteLength;
         if (!valid) {
-            throw codeError(
-                Error,
-                "ERR_OSSL_BAD_DECRYPT",
-                "bad decrypt",
-            );
+            throw codeError(Error, "ERR_OSSL_BAD_DECRYPT", "bad decrypt");
         }
         return toBuffer(block.subarray(index + 1));
     }
-    throw codeError(
-        Error,
-        "ERR_CRYPTO_INVALID_PADDING",
-        "Invalid padding: " + padding,
-    );
+    throw codeError(Error, "ERR_CRYPTO_INVALID_PADDING", "Invalid padding: " + padding);
 }
 
 function publicEncrypt(key, buffer, options) {
@@ -2838,7 +2926,7 @@ function privateDecrypt(key, buffer, options) {
         resolved.keyObject,
         resolved.options.padding,
         resolved.options,
-        true,
+        true
     );
 }
 
@@ -2853,7 +2941,7 @@ function privateEncrypt(key, buffer, options) {
         throw invalidArgType(
             "buffer",
             "an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-            buffer,
+            buffer
         );
     }
     if (opts.padding !== 1 && opts.padding !== 2) {
@@ -2863,7 +2951,7 @@ function privateEncrypt(key, buffer, options) {
         throw codeError(
             Error,
             "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
-            "data too large for key size",
+            "data too large for key size"
         );
     }
     const block = new Uint8Array(k);
@@ -2887,14 +2975,14 @@ function publicDecrypt(key, buffer, options) {
         throw invalidArgType(
             "buffer",
             "an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-            buffer,
+            buffer
         );
     }
     if (cipherBytes.byteLength !== k) {
         throw codeError(
             Error,
             "ERR_OSSL_RSA_DATA_LEN_NOT_EQUAL_TO_MOD_LEN",
-            "data length is not equal to the modulus length",
+            "data length is not equal to the modulus length"
         );
     }
     if (opts.padding !== 1 && opts.padding !== 2) {
@@ -2927,14 +3015,14 @@ function diffieHellman(options) {
         throw codeError(
             TypeError,
             "ERR_CRYPTO_INVALID_KEYTYPE",
-            "Invalid key object type; expected a private and a public key",
+            "Invalid key object type; expected a private and a public key"
         );
     }
     if (privateKey.asymmetricKeyType !== "ec" || publicKey.asymmetricKeyType !== "ec") {
         throw codeError(
             Error,
             "ERR_CRYPTO_INVALID_KEYTYPE",
-            "Only EC key objects are supported by this build",
+            "Only EC key objects are supported by this build"
         );
     }
     const curve = validCurveName(keyStateOf(privateKey).details.namedCurve);
@@ -2942,7 +3030,7 @@ function diffieHellman(options) {
         throw codeError(
             Error,
             "ERR_CRYPTO_INVALID_KEYTYPE",
-            "The private and public keys use different curves",
+            "The private and public keys use different curves"
         );
     }
     const privateJwk = keyJwk(keyStateOf(privateKey));
@@ -3081,7 +3169,8 @@ function decodeDirectoryString(bytes, node) {
         case 0x1c: {
             let text = "";
             for (let index = 0; index + 3 < content.byteLength; index += 4) {
-                const code = (content[index] * 0x1000000) +
+                const code =
+                    content[index] * 0x1000000 +
                     (content[index + 1] << 16) +
                     (content[index + 2] << 8) +
                     content[index + 3];
@@ -3148,16 +3237,37 @@ function parseAsn1Time(bytes, node) {
 }
 
 const MONTH_LABELS = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
 ];
 
 function formatCertificateTime(date) {
     const day = String(date.getUTCDate()).padStart(2, " ");
     const pad = (value) => String(value).padStart(2, "0");
-    return MONTH_LABELS[date.getUTCMonth()] + " " + day + " " +
-        pad(date.getUTCHours()) + ":" + pad(date.getUTCMinutes()) + ":" +
-        pad(date.getUTCSeconds()) + " " + date.getUTCFullYear() + " GMT";
+    return (
+        MONTH_LABELS[date.getUTCMonth()] +
+        " " +
+        day +
+        " " +
+        pad(date.getUTCHours()) +
+        ":" +
+        pad(date.getUTCMinutes()) +
+        ":" +
+        pad(date.getUTCSeconds()) +
+        " " +
+        date.getUTCFullYear() +
+        " GMT"
+    );
 }
 
 function fingerprintOf(algorithm, bytes) {
@@ -3290,8 +3400,9 @@ function parseCertificateExtensions(bytes, extensionsNode) {
             parsed.subjectAltName = names.join(", ");
         } else if (oid === "2.5.29.37") {
             const sequenceNode = derRead(value, 0);
-            parsed.keyUsage = derChildren(value, sequenceNode.contentStart, sequenceNode.end)
-                .map((node) => decodeOidContent(derContent(value, node)));
+            parsed.keyUsage = derChildren(value, sequenceNode.contentStart, sequenceNode.end).map(
+                (node) => decodeOidContent(derContent(value, node))
+            );
         } else if (oid === "2.5.29.19") {
             const sequenceNode = derRead(value, 0);
             for (const child of derChildren(value, sequenceNode.contentStart, sequenceNode.end)) {
@@ -3308,11 +3419,12 @@ function parseCertificateExtensions(bytes, extensionsNode) {
                 const method = decodeOidContent(derContent(value, fields[0]));
                 const location = derContent(value, fields[1]);
                 if (fields[1].tag === 0x86) {
-                    const label = method === "1.3.6.1.5.5.7.48.1"
-                        ? "OCSP - URI:"
-                        : method === "1.3.6.1.5.5.7.48.2"
-                            ? "CA Issuers - URI:"
-                            : method + " - URI:";
+                    const label =
+                        method === "1.3.6.1.5.5.7.48.1"
+                            ? "OCSP - URI:"
+                            : method === "1.3.6.1.5.5.7.48.2"
+                              ? "CA Issuers - URI:"
+                              : method + " - URI:";
                     entries.push(label + BufferClass.from(location).toString("utf8"));
                 }
             }
@@ -3335,7 +3447,7 @@ function parseCertificateInput(input) {
             throw codeError(
                 TypeError,
                 "ERR_INVALID_ARG_TYPE",
-                "The \"buffer\" argument must be a certificate string or an instance of Buffer, TypedArray, or DataView",
+                'The "buffer" argument must be a certificate string or an instance of Buffer, TypedArray, or DataView'
             );
         }
         let body = "";
@@ -3351,7 +3463,7 @@ function parseCertificateInput(input) {
             throw invalidArgType(
                 "buffer",
                 "of type string or an instance of Buffer, TypedArray, or DataView",
-                input,
+                input
             );
         }
         bytes = new Uint8Array(view);
@@ -3370,19 +3482,20 @@ class X509Certificate {
                 throw invalidArgType(
                     "buffer",
                     "of type string or an instance of Buffer, TypedArray, or DataView",
-                    input,
+                    input
                 );
             }
             const text = BufferClass.from(view).toString("latin1");
-            bytes = text.indexOf("-----BEGIN CERTIFICATE-----") !== -1
-                ? parseCertificateInput(text).raw
-                : view;
+            bytes =
+                text.indexOf("-----BEGIN CERTIFICATE-----") !== -1
+                    ? parseCertificateInput(text).raw
+                    : view;
         }
         if (bytes === null || bytes === undefined) {
             throw invalidArgType(
                 "buffer",
                 "of type string or an instance of Buffer, TypedArray, or DataView",
-                input,
+                input
             );
         }
         this._raw = new Uint8Array(bytes);
@@ -3404,7 +3517,7 @@ class X509Certificate {
         const algorithmParts = derChildren(
             bytes,
             certificateParts[1].contentStart,
-            certificateParts[1].end,
+            certificateParts[1].end
         );
         const signatureOid = decodeOidContent(derContent(bytes, algorithmParts[0]));
         this._signature = SIGNATURE_ALGORITHMS[signatureOid] || {
@@ -3625,18 +3738,11 @@ class X509Certificate {
 
     verify(key) {
         try {
-            const publicKey = key === undefined
-                ? this.publicKey
-                : createPublicKey(key);
+            const publicKey = key === undefined ? this.publicKey : createPublicKey(key);
             if (this._signature.hash === null) {
                 return verify(null, this._tbs, publicKey, this._signatureBytes);
             }
-            return verify(
-                this._signature.hash,
-                this._tbs,
-                publicKey,
-                this._signatureBytes,
-            );
+            return verify(this._signature.hash, this._tbs, publicKey, this._signatureBytes);
         } catch (_) {
             return false;
         }
@@ -3721,7 +3827,7 @@ class Certificate {
                 parsed.signatureAlgorithm.hash,
                 parsed.signed,
                 publicKey,
-                parsed.signature,
+                parsed.signature
             );
         } catch (_) {
             return false;
@@ -3907,19 +4013,25 @@ Object.defineProperties(crypto, {
         configurable: true,
         enumerable: false,
         get: () => legacyRandomBytes,
-        set: (value) => { legacyRandomBytes = value; },
+        set: (value) => {
+            legacyRandomBytes = value;
+        },
     },
     pseudoRandomBytes: {
         configurable: true,
         enumerable: false,
         get: () => legacyRandomBytes,
-        set: (value) => { legacyRandomBytes = value; },
+        set: (value) => {
+            legacyRandomBytes = value;
+        },
     },
     rng: {
         configurable: true,
         enumerable: false,
         get: () => legacyRandomBytes,
-        set: (value) => { legacyRandomBytes = value; },
+        set: (value) => {
+            legacyRandomBytes = value;
+        },
     },
     fips: {
         configurable: false,

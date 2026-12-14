@@ -43,7 +43,15 @@ function inspect(value, depth, seen) {
     try {
         if (ArrayBuffer.isView(value)) {
             const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-            return value.constructor.name + "(" + bytes.length + ") [ " + Array.from(bytes.slice(0, 64)).join(", ") + (bytes.length > 64 ? ", ..." : "") + " ]";
+            return (
+                value.constructor.name +
+                "(" +
+                bytes.length +
+                ") [ " +
+                Array.from(bytes.slice(0, 64)).join(", ") +
+                (bytes.length > 64 ? ", ..." : "") +
+                " ]"
+            );
         }
         if (value instanceof ArrayBuffer) {
             return "ArrayBuffer(" + value.byteLength + ")";
@@ -54,12 +62,20 @@ function inspect(value, depth, seen) {
         if (value instanceof Map) {
             const entries = [];
             for (const [key, item] of value) {
-                entries.push(inspect(key, depth + 1, seen) + " => " + inspect(item, depth + 1, seen));
+                entries.push(
+                    inspect(key, depth + 1, seen) + " => " + inspect(item, depth + 1, seen)
+                );
             }
             return "Map(" + value.size + ") { " + entries.join(", ") + " }";
         }
         if (value instanceof Set) {
-            return "Set(" + value.size + ") { " + Array.from(value, (item) => inspect(item, depth + 1, seen)).join(", ") + " }";
+            return (
+                "Set(" +
+                value.size +
+                ") { " +
+                Array.from(value, (item) => inspect(item, depth + 1, seen)).join(", ") +
+                " }"
+            );
         }
         const keys = Object.keys(value);
         const rendered = keys.map((key) => key + ": " + inspect(value[key], depth + 1, seen));
@@ -70,7 +86,10 @@ function inspect(value, depth, seen) {
 }
 
 function writeLine(writer, args) {
-    writer(args.map((value) => (typeof value === "string" ? value : inspect(value, 0))).join(" ") + "\n");
+    writer(
+        args.map((value) => (typeof value === "string" ? value : inspect(value, 0))).join(" ") +
+            "\n"
+    );
 }
 
 const consoleObject = {};
@@ -98,7 +117,10 @@ consoleObject.timeEnd = (label = "default") => {
 consoleObject.timeLog = (label = "default", ...args) => {
     const key = String(label);
     if (!timers.has(key)) return;
-    writeLine(writeStdout, [key + ": " + (__njs_perf_now() - timers.get(key)).toFixed(3) + "ms", ...args]);
+    writeLine(writeStdout, [
+        key + ": " + (__njs_perf_now() - timers.get(key)).toFixed(3) + "ms",
+        ...args,
+    ]);
 };
 globalThis.console = consoleObject;
 
@@ -204,7 +226,8 @@ class Headers {
         }
         if (Array.isArray(init)) {
             for (const pair of init) {
-                if (!pair || pair.length !== 2) throw new TypeError("Headers expects name/value pairs");
+                if (!pair || pair.length !== 2)
+                    throw new TypeError("Headers expects name/value pairs");
                 this.append(pair[0], pair[1]);
             }
             return;
@@ -309,7 +332,7 @@ function isReadableStreamBody(value) {
         value &&
         typeof value === "object" &&
         typeof value.getReader === "function" &&
-        typeof value.tee === "function",
+        typeof value.tee === "function"
     );
 }
 
@@ -349,7 +372,10 @@ function multipartFormData(bytes, boundary) {
         if (headerEnd < 0) break;
         const headerBytes = bytes.subarray(cursor, cursor + headerEnd);
         const contentStart = cursor + headerEnd + 4;
-        const next = findBytes(bytes.subarray(contentStart), codec.encodeString("\r\n--" + boundary, "utf8"));
+        const next = findBytes(
+            bytes.subarray(contentStart),
+            codec.encodeString("\r\n--" + boundary, "utf8")
+        );
         if (next < 0) break;
         const content = bytes.subarray(contentStart, contentStart + next);
         const headerText = codec.decodeBytes(headerBytes, "utf8");
@@ -418,15 +444,16 @@ const BODY_LOCKED = "Response body is locked";
 
 const supportsWeakRef = typeof WeakRef === "function";
 
-const bodyFinalizer = typeof FinalizationRegistry === "function"
-    ? new FinalizationRegistry((handle) => {
-        try {
-            __njs_fetch_cancel(handle);
-        } catch (_) {
-            // The context is already gone.
-        }
-    })
-    : null;
+const bodyFinalizer =
+    typeof FinalizationRegistry === "function"
+        ? new FinalizationRegistry((handle) => {
+              try {
+                  __njs_fetch_cancel(handle);
+              } catch (_) {
+                  // The context is already gone.
+              }
+          })
+        : null;
 
 function readFetchChunk(handle) {
     return new Promise((resolve, reject) => {
@@ -478,61 +505,64 @@ async function readAllBytes(stream, signal) {
 function wrapBody(source) {
     let reader = null;
     let finished = false;
-    return new ReadableStream({
-        type: "bytes",
-        async pull(controller) {
-            if (finished) return;
-            try {
-                if (!reader) reader = source.getReader();
-                for (;;) {
-                    const result = await reader.read();
-                    if (finished) return;
-                    if (result.done) {
-                        finished = true;
-                        try {
-                            reader.releaseLock();
-                        } catch (_) {
-                            // Ignore a reader that was already released.
-                        }
-                        reader = null;
-                        controller.close();
-                        return;
-                    }
-                    if (result.value && result.value.byteLength > 0) {
-                        controller.enqueue(result.value);
-                        return;
-                    }
-                }
-            } catch (error) {
+    return new ReadableStream(
+        {
+            type: "bytes",
+            async pull(controller) {
                 if (finished) return;
-                finished = true;
                 try {
-                    if (reader) reader.releaseLock();
-                } catch (_) {
-                    // Ignore a reader that was already released.
-                }
-                reader = null;
-                controller.error(error);
-            }
-        },
-        cancel(reason) {
-            if (finished) return;
-            finished = true;
-            try {
-                if (!reader) reader = source.getReader();
-                return reader.cancel(reason).finally(() => {
+                    if (!reader) reader = source.getReader();
+                    for (;;) {
+                        const result = await reader.read();
+                        if (finished) return;
+                        if (result.done) {
+                            finished = true;
+                            try {
+                                reader.releaseLock();
+                            } catch (_) {
+                                // Ignore a reader that was already released.
+                            }
+                            reader = null;
+                            controller.close();
+                            return;
+                        }
+                        if (result.value && result.value.byteLength > 0) {
+                            controller.enqueue(result.value);
+                            return;
+                        }
+                    }
+                } catch (error) {
+                    if (finished) return;
+                    finished = true;
                     try {
                         if (reader) reader.releaseLock();
                     } catch (_) {
                         // Ignore a reader that was already released.
                     }
                     reader = null;
-                });
-            } catch (_) {
-                return undefined;
-            }
+                    controller.error(error);
+                }
+            },
+            cancel(reason) {
+                if (finished) return;
+                finished = true;
+                try {
+                    if (!reader) reader = source.getReader();
+                    return reader.cancel(reason).finally(() => {
+                        try {
+                            if (reader) reader.releaseLock();
+                        } catch (_) {
+                            // Ignore a reader that was already released.
+                        }
+                        reader = null;
+                    });
+                } catch (_) {
+                    return undefined;
+                }
+            },
         },
-    }, { highWaterMark: 0, type: "bytes" });
+        { highWaterMark: 0, type: "bytes" }
+    );
 }
 
 // Split a raw body stream without eagerly pulling from it. The standard
@@ -592,98 +622,105 @@ function lazyTee(source) {
             fail(error);
             return;
         }
-        active.read().then((result) => {
-            reading = false;
-            if (sourceCancelled) return;
-            if (result.done) {
-                sourceDone = true;
-                try {
-                    active.releaseLock();
-                } catch (_) {
-                    // Ignore a reader that was already released.
-                }
-                reader = null;
-                for (const branch of branches) {
-                    if (branch.cancelled || branch.closed) continue;
-                    if (branch.waiting) {
-                        branch.waiting = false;
-                        branch.closed = true;
-                        try {
-                            branch.controller.close();
-                        } catch (_) {
-                            // The branch was already closed.
+        active.read().then(
+            (result) => {
+                reading = false;
+                if (sourceCancelled) return;
+                if (result.done) {
+                    sourceDone = true;
+                    try {
+                        active.releaseLock();
+                    } catch (_) {
+                        // Ignore a reader that was already released.
+                    }
+                    reader = null;
+                    for (const branch of branches) {
+                        if (branch.cancelled || branch.closed) continue;
+                        if (branch.waiting) {
+                            branch.waiting = false;
+                            branch.closed = true;
+                            try {
+                                branch.controller.close();
+                            } catch (_) {
+                                // The branch was already closed.
+                            }
                         }
                     }
+                    return;
                 }
-                return;
-            }
-            const value = result.value;
-            for (const branch of branches) {
-                if (branch.cancelled || branch.closed) continue;
-                // Byte streams detach an enqueued ArrayBuffer, so each branch
-                // must receive its own copy of the chunk.
-                const chunk = value && typeof value.slice === "function" ? value.slice() : value;
-                if (branch.waiting) {
-                    branch.waiting = false;
-                    try {
-                        branch.controller.enqueue(chunk);
-                    } catch (_) {
-                        branch.closed = true;
+                const value = result.value;
+                for (const branch of branches) {
+                    if (branch.cancelled || branch.closed) continue;
+                    // Byte streams detach an enqueued ArrayBuffer, so each branch
+                    // must receive its own copy of the chunk.
+                    const chunk =
+                        value && typeof value.slice === "function" ? value.slice() : value;
+                    if (branch.waiting) {
+                        branch.waiting = false;
+                        try {
+                            branch.controller.enqueue(chunk);
+                        } catch (_) {
+                            branch.closed = true;
+                        }
+                    } else {
+                        branch.queue.push(chunk);
                     }
-                } else {
-                    branch.queue.push(chunk);
                 }
+            },
+            (error) => {
+                reading = false;
+                if (!sourceCancelled) fail(error);
             }
-        }, (error) => {
-            reading = false;
-            if (!sourceCancelled) fail(error);
-        });
+        );
     }
 
     function makeBranch(branch) {
-        return new ReadableStream({
-            type: "bytes",
-            pull(controller) {
-                if (branch.cancelled || branch.closed) return;
-                branch.controller = controller;
-                if (branch.queue.length > 0) {
-                    branch.waiting = false;
-                    const value = branch.queue.shift();
-                    controller.enqueue(value);
-                    if (branch.queue.length === 0 && sourceDone) {
+        return new ReadableStream(
+            {
+                type: "bytes",
+                pull(controller) {
+                    if (branch.cancelled || branch.closed) return;
+                    branch.controller = controller;
+                    if (branch.queue.length > 0) {
+                        branch.waiting = false;
+                        const value = branch.queue.shift();
+                        controller.enqueue(value);
+                        if (branch.queue.length === 0 && sourceDone) {
+                            branch.closed = true;
+                            controller.close();
+                        }
+                        return;
+                    }
+                    if (sourceError !== null) {
+                        branch.closed = true;
+                        controller.error(sourceError);
+                        return;
+                    }
+                    if (sourceDone) {
                         branch.closed = true;
                         controller.close();
+                        return;
                     }
-                    return;
-                }
-                if (sourceError !== null) {
-                    branch.closed = true;
-                    controller.error(sourceError);
-                    return;
-                }
-                if (sourceDone) {
-                    branch.closed = true;
-                    controller.close();
-                    return;
-                }
-                branch.waiting = true;
-                pump();
+                    branch.waiting = true;
+                    pump();
+                },
+                cancel(reason) {
+                    if (branch.cancelled) return;
+                    branch.cancelled = true;
+                    branch.waiting = false;
+                    branch.queue.length = 0;
+                    if (!branches.every((item) => item.cancelled)) return;
+                    sourceCancelled = true;
+                    try {
+                        if (reader) return reader.cancel(reason);
+                        return source.cancel(reason);
+                    } catch (_) {
+                        return undefined;
+                    }
+                },
             },
-            cancel(reason) {
-                if (branch.cancelled) return;
-                branch.cancelled = true;
-                branch.waiting = false;
-                branch.queue.length = 0;
-                if (!branches.every((item) => item.cancelled)) return;
-                sourceCancelled = true;
-                try {
-                    if (reader) return reader.cancel(reason);
-                    return source.cancel(reason);
-                } catch (_) {
-                    return undefined;
-                }
-            },
-        }, { highWaterMark: 0 });
+            { highWaterMark: 0 }
+        );
     }
 
     return [makeBranch(branches[0]), makeBranch(branches[1])];
@@ -765,18 +802,21 @@ function createFetchBody(payload, signal, abortRequest) {
         onAbort = () => state.abort();
     }
 
-    const stream = new ReadableStream({
-        type: "bytes",
-        start(value) {
-            state.controller = value;
+    const stream = new ReadableStream(
+        {
+            type: "bytes",
+            start(value) {
+                state.controller = value;
+            },
+            pull(value) {
+                return state.pull(value);
+            },
+            cancel() {
+                return state.cancel();
+            },
         },
-        pull(value) {
-            return state.pull(value);
-        },
-        cancel() {
-            return state.cancel();
-        },
-    }, { highWaterMark: 0, type: "bytes" });
+        { highWaterMark: 0, type: "bytes" }
+    );
 
     if (bodyFinalizer) bodyFinalizer.register(guard, handle, guard);
     if (signal) {
@@ -793,13 +833,16 @@ class Request {
         this._used = false;
         const original = input instanceof Request ? input : null;
         this.url = original ? original.url : new URL(String(input)).href;
-        this.method = init.method === undefined
-            ? original?.method ?? "GET"
-            : String(init.method).toUpperCase();
+        this.method =
+            init.method === undefined
+                ? (original?.method ?? "GET")
+                : String(init.method).toUpperCase();
         this.headers = new Headers(init.headers === undefined ? original?.headers : init.headers);
         this.signal = init.signal || original?.signal || new AbortSignal();
         this.redirect = init.redirect ?? original?.redirect ?? "follow";
-        const inheritBody = original && init.body == null &&
+        const inheritBody =
+            original &&
+            init.body == null &&
             (original._bytes !== null || original._stream !== null);
         let inferredContentType = null;
         if (init.body != null) {
@@ -815,8 +858,10 @@ class Request {
             throw new TypeError("Invalid redirect mode: " + this.redirect);
         }
         if (!HEADER_NAME.test(this.method)) throw new TypeError("Invalid method: " + this.method);
-        if ((this.method === "GET" || this.method === "HEAD") &&
-            (inheritBody || this._bytes !== null || this._stream !== null)) {
+        if (
+            (this.method === "GET" || this.method === "HEAD") &&
+            (inheritBody || this._bytes !== null || this._stream !== null)
+        ) {
             throw new TypeError("Request with GET/HEAD method cannot have body");
         }
         // Constructing from a Request transfers its body. Only clone() tees it.
@@ -836,17 +881,20 @@ class Request {
         if (this._stream) return this._stream;
         const bytes = this._bytes;
         const request = this;
-        this._stream = new ReadableStream({
-            type: "bytes",
-            pull(controller) {
-                if (request._used) {
-                    controller.error(new TypeError(BODY_CONSUMED));
-                    return;
-                }
-                if (bytes.byteLength) controller.enqueue(bytes);
-                controller.close();
+        this._stream = new ReadableStream(
+            {
+                type: "bytes",
+                pull(controller) {
+                    if (request._used) {
+                        controller.error(new TypeError(BODY_CONSUMED));
+                        return;
+                    }
+                    if (bytes.byteLength) controller.enqueue(bytes);
+                    controller.close();
+                },
             },
-        }, { highWaterMark: 0 });
+            { highWaterMark: 0 }
+        );
         return this._stream;
     }
 
@@ -913,9 +961,13 @@ class Response {
         if (!Number.isInteger(this.status) || this.status < 200 || this.status > 599) {
             throw new RangeError("Invalid response status");
         }
-        if ([204, 205, 304].includes(this.status) &&
-            (extracted.bytes !== null || extracted.stream !== null)) {
-            throw new TypeError("Response constructor: Invalid response status code " + this.status);
+        if (
+            [204, 205, 304].includes(this.status) &&
+            (extracted.bytes !== null || extracted.stream !== null)
+        ) {
+            throw new TypeError(
+                "Response constructor: Invalid response status code " + this.status
+            );
         }
         this.statusText = String(init.statusText || "");
         this.headers = new Headers(init.headers);
@@ -985,17 +1037,20 @@ class Response {
         if (this._bytes === null && this._stream === null) return null;
         if (this._stream) return this._stream;
         const response = this;
-        this._stream = new ReadableStream({
-            type: "bytes",
-            pull(controller) {
-                if (response._used) {
-                    controller.error(new TypeError(BODY_CONSUMED));
-                    return;
-                }
-                controller.enqueue(response._bytes);
-                controller.close();
+        this._stream = new ReadableStream(
+            {
+                type: "bytes",
+                pull(controller) {
+                    if (response._used) {
+                        controller.error(new TypeError(BODY_CONSUMED));
+                        return;
+                    }
+                    controller.enqueue(response._bytes);
+                    controller.close();
+                },
             },
-        }, { highWaterMark: 0 });
+            { highWaterMark: 0 }
+        );
         return this._stream;
     }
 
@@ -1114,9 +1169,10 @@ globalThis.fetch = async function fetch(input, init = {}) {
     const signal = request.signal;
     const tls = tlsOptions(init);
     if (signal.aborted) throw signal.reason;
-    const body = request._stream && request._bytes === null
-        ? await readAllBytes(request._stream, signal)
-        : request._bytes ?? undefined;
+    const body =
+        request._stream && request._bytes === null
+            ? await readAllBytes(request._stream, signal)
+            : (request._bytes ?? undefined);
     if (signal.aborted) throw signal.reason;
     return new Promise((resolve, reject) => {
         let cancel = null;
@@ -1129,11 +1185,9 @@ globalThis.fetch = async function fetch(input, init = {}) {
             cleanup();
             try {
                 if (payload && payload.bodyHandle) {
-                    resolve(Response.__fromFetch(
-                        payload,
-                        signal,
-                        () => __njs_abort_fetch(fetchId),
-                    ));
+                    resolve(
+                        Response.__fromFetch(payload, signal, () => __njs_abort_fetch(fetchId))
+                    );
                 } else {
                     resolve(Response.__fromFetch(payload));
                 }
@@ -1155,7 +1209,7 @@ globalThis.fetch = async function fetch(input, init = {}) {
             request.url,
             { headers: pairs, body, redirect: request.redirect, ...tls },
             settleResolve,
-            settleReject,
+            settleReject
         );
         cancel = () => __njs_abort_fetch(fetchId);
         if (signal) {
@@ -1172,6 +1226,6 @@ globalThis.fetch = async function fetch(input, init = {}) {
             if (signal && signal.aborted) throw signal.reason;
             if (error && error.name === "AbortError") throw error;
             throw new TypeError(error && error.message ? error.message : String(error));
-        },
+        }
     );
 };

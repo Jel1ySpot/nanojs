@@ -1,6 +1,7 @@
 //! Engine construction, bootstrap, and entry execution.
 
 pub mod bytecode;
+mod commonjs;
 #[cfg(feature = "async-io")]
 #[path = "loop.rs"]
 pub(crate) mod event_loop;
@@ -378,7 +379,8 @@ impl Engine {
 
 fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
     use internal::import;
-    import(ctx, "core.js")?;
+    let hooks: rquickjs::Object = import(ctx, "core.js")?.get("cjsHooks")?;
+    hooks.set("compile", Function::new(ctx.clone(), commonjs::compile)?)?;
     #[cfg(any(feature = "node", feature = "winter-tc"))]
     {
         ctx.globals()

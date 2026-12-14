@@ -100,6 +100,11 @@ esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm --outf
 nanojs service.mjs
 ```
 
+The [HTTP framework tests](docs/development.md#http-framework-tests) run
+bundled Hono, NestJS with Express, Express and Fastify services on both
+Node.js 24 and nanojs. See the [example apps](tests/frameworks/) for routes,
+JSON bodies and server startup.
+
 You can precompile the entry to QuickJS bytecode or package it with the
 current runtime as an executable. Choose one of the following ways to run it.
 

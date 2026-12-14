@@ -16,6 +16,30 @@ nanojs service.mjs
 
 For CommonJS, use `--format=cjs --outfile=service.cjs`. For a self-contained script, use `--format=iife --outfile=service.js`. Check for dynamic package imports, native addons and unsupported Node APIs before shipping.
 
+## Bundle an HTTP framework
+
+The [framework tests](../development/#http-framework-tests) cover Hono with
+`@hono/node-server`, NestJS with the Express adapter, Express and Fastify.
+Use the default nanojs features for these examples. CommonJS bundles can
+use `require()` for Node built-ins directly. For ESM bundles containing
+CommonJS dependencies, supply a local `require` with esbuild's banner option.
+
+```sh
+esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm \
+  --banner:js='import { createRequire as createBundleRequire } from "node:module"; const require = createBundleRequire(import.meta.url);' \
+  --outfile=service.mjs
+```
+
+The NestJS example enables `experimentalDecorators` in `tsconfig.json` and
+uses `@Inject` to identify the provider. Its HTTP-only bundle leaves the
+optional microservice, WebSocket, transformation and validation packages external.
+
+```sh
+esbuild src/main.ts --bundle --platform=node --target=es2022 --format=cjs \
+  --external:@nestjs/microservices --external:@nestjs/websockets \
+  --external:class-transformer --external:class-validator --outfile=service.cjs
+```
+
 ## Bundle http-server
 
 With `http-server@14.1.1` installed on the build machine, bundle its CLI as

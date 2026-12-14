@@ -882,6 +882,7 @@ typedef struct JSFunctionBytecode {
     JSContext *realm; /* function realm */
     JSValue *cpool; /* constant pool (self pointer) */
     JSAtom filename;
+    JSAtom eval_origin; /* runtime provenance for dynamically compiled code */
     int line_num;
     int col_num;
     int source_len;
@@ -22829,6 +22830,7 @@ typedef struct JSFunctionDef {
 
     /* pc2line table */
     JSAtom filename;
+    JSAtom eval_origin;
     int line_num;
     int col_num;
     DynBuf pc2line;
@@ -33446,6 +33448,7 @@ static JSFunctionDef *js_new_function_def(JSContext *ctx,
     if (parent) {
         list_add_tail(&fd->link, &parent->child_list);
         fd->is_strict_mode = parent->is_strict_mode;
+        fd->eval_origin = JS_DupAtom(ctx, parent->eval_origin);
         fd->parent_scope_level = parent->scope_level;
     }
 
@@ -33580,6 +33583,7 @@ static void js_free_function_def(JSContext *ctx, JSFunctionDef *fd)
         js_free(ctx, fd->scopes);
 
     JS_FreeAtom(ctx, fd->filename);
+    JS_FreeAtom(ctx, fd->eval_origin);
     dbuf_free(&fd->pc2line);
 
     js_free(ctx, fd->source);
@@ -37566,6 +37570,7 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
        JSFunctionBytecode structure, avoiding allocation overhead
      */
     b->filename = fd->filename;
+    b->eval_origin = fd->eval_origin;
     b->line_num = fd->line_num;
     b->col_num = fd->col_num;
 
@@ -37646,6 +37651,7 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
 
     JS_FreeAtomRT(rt, b->func_name);
     JS_FreeAtomRT(rt, b->filename);
+    JS_FreeAtomRT(rt, b->eval_origin);
     js_free_rt(rt, b->pc2line_buf);
     js_free_rt(rt, b->source);
 
@@ -38610,6 +38616,38 @@ JSValue JS_EvalFunction(JSContext *ctx, JSValue fun_obj)
 
 #ifndef QJS_DISABLE_PARSER
 
+/* Capture the compilation site once. Functions returned by eval or Function
+   can outlive the caller, so keep the location without retaining its frame. */
+static JSAtom js_eval_origin(JSContext *ctx)
+{
+    JSStackFrame *sf;
+    for (sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
+        JSFunctionBytecode *b = JS_GetFunctionBytecode(sf->cur_func);
+        const char *name, *file;
+        int line, col;
+        DynBuf buf;
+        JSAtom origin;
+
+        if (!b || !sf->cur_pc || !b->filename)
+            continue;
+        line = find_line_num(ctx, b, sf->cur_pc - b->byte_code_buf - 1, &col);
+        file = JS_AtomToCString(ctx, b->filename);
+        if (!file)
+            return JS_ATOM_NULL;
+        name = get_func_name(ctx, sf->cur_func);
+        js_dbuf_init(ctx, &buf);
+        dbuf_printf(&buf, "eval at %s (%s:%d:%d)",
+                    name && *name ? name : "<anonymous>", file, line, col);
+        JS_FreeCString(ctx, name);
+        JS_FreeCString(ctx, file);
+        origin = dbuf_error(&buf) ? JS_ATOM_NULL :
+            JS_NewAtomLen(ctx, (const char *)buf.buf, buf.size);
+        dbuf_free(&buf);
+        return origin;
+    }
+    return JS_NewAtom(ctx, "eval at <anonymous>");
+}
+
 /* 'input' must be zero terminated i.e. input[input_len] = '\0'. */
 /* `export_name` and `input` may be pure ASCII or UTF-8 encoded */
 #define NJS_EVAL_FLAG_SKIP_MODULE_RESOLVE (1 << 30)
@@ -38662,6 +38700,11 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
         goto fail1;
     s->cur_func = fd;
     fd->eval_type = eval_type;
+    if (eval_type == JS_EVAL_TYPE_DIRECT || eval_type == JS_EVAL_TYPE_INDIRECT) {
+        fd->eval_origin = js_eval_origin(ctx);
+        if (fd->eval_origin == JS_ATOM_NULL)
+            goto fail;
+    }
     fd->has_this_binding = (eval_type != JS_EVAL_TYPE_DIRECT);
     fd->backtrace_barrier = ((flags & JS_EVAL_FLAG_BACKTRACE_BARRIER) != 0);
     if (eval_type == JS_EVAL_TYPE_DIRECT) {
@@ -64072,6 +64115,18 @@ static JSValue js_callsite_isconstructor(JSContext *ctx, JSValueConst this_val, 
     return js_bool(csd->constructor);
 }
 
+static JSValue js_callsite_eval(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+{
+    JSCallSiteData *csd = JS_GetOpaque2(ctx, this_val, JS_CLASS_CALL_SITE);
+    JSFunctionBytecode *b;
+    if (!csd)
+        return JS_EXCEPTION;
+    b = JS_GetFunctionBytecode(csd->func);
+    if (!magic)
+        return js_bool(b && b->eval_origin);
+    return b && b->eval_origin ? JS_AtomToString(ctx, b->eval_origin) : JS_UNDEFINED;
+}
+
 static JSValue js_callsite_getnumber(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSCallSiteData *csd = JS_GetOpaque2(ctx, this_val, JS_CLASS_CALL_SITE);
@@ -64087,6 +64142,8 @@ static JSValue js_callsite_getnumber(JSContext *ctx, JSValueConst this_val, int 
 static const JSCFunctionListEntry js_callsite_proto_funcs[] = {
     JS_CFUNC_DEF("isNative", 0, js_callsite_isnative),
     JS_CFUNC_DEF("isConstructor", 0, js_callsite_isconstructor),
+    JS_CFUNC_MAGIC_DEF("isEval", 0, js_callsite_eval, 0),
+    JS_CFUNC_MAGIC_DEF("getEvalOrigin", 0, js_callsite_eval, 1),
     JS_CFUNC_MAGIC_DEF("getFileName", 0, js_callsite_getfield, offsetof(JSCallSiteData, filename)),
     JS_CFUNC_MAGIC_DEF("getFunction", 0, js_callsite_getfield, offsetof(JSCallSiteData, func)),
     JS_CFUNC_MAGIC_DEF("getFunctionName", 0, js_callsite_getfield, offsetof(JSCallSiteData, func_name)),

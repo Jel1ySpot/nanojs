@@ -628,16 +628,6 @@ fn module_dependency_names(
     Ok(names)
 }
 
-// Keep caller-supplied labels out of the engine's module cache and
-// private relative-import namespace, including runInThisContext scripts.
-fn vm_label(name: &str) -> std::borrow::Cow<'_, str> {
-    if name.starts_with("njs:internal/") || name.starts_with("njs:builtin:") {
-        format!("vm:{name}").into()
-    } else {
-        name.into()
-    }
-}
-
 fn indent_module_source(source: &str, column_offset: i32) -> String {
     if column_offset > 0 {
         let mut adjusted = String::with_capacity(source.len() + column_offset as usize);
@@ -663,8 +653,9 @@ fn compile_module<'js>(
     let source = indent_module_source(&source, column_offset);
     let source = CString::new(source)
         .map_err(|_| Exception::throw_type(&ctx, "source must not contain NUL bytes"))?;
-    let identifier = CString::new(vm_label(&identifier).as_bytes())
-        .map_err(|_| Exception::throw_type(&ctx, "identifier must not contain NUL bytes"))?;
+    let identifier =
+        CString::new(crate::engine::loader::script_label(&identifier, "vm").as_bytes())
+            .map_err(|_| Exception::throw_type(&ctx, "identifier must not contain NUL bytes"))?;
 
     let mut options = qjs::JSEvalOptions {
         version: qjs::JS_EVAL_OPTIONS_VERSION as i32,
@@ -1057,7 +1048,7 @@ fn raw_eval<'js>(
     };
     let source = CString::new(source)
         .map_err(|_| Exception::throw_type(ctx, "source must not contain NUL bytes"))?;
-    let filename = CString::new(vm_label(filename).as_bytes())
+    let filename = CString::new(crate::engine::loader::script_label(filename, "vm").as_bytes())
         .map_err(|_| Exception::throw_type(ctx, "filename must not contain NUL bytes"))?;
 
     let mut options = qjs::JSEvalOptions {

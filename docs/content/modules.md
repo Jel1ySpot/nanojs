@@ -40,6 +40,9 @@ POSIX implementation (`join`, `resolve`, `normalize`, `isAbsolute`, `relative`, 
 
 ### `node:buffer`, `buffer`
 
+The public methods on `Buffer` and `Buffer.prototype` are enumerable. Wrappers
+can copy static helpers such as `from`, `alloc` and `isBuffer` with `Object.assign`.
+
 `Buffer` (Uint8Array subclass), `SlowBuffer` (zero-filled), `Blob`, `File`, `constants`, `kMaxLength`, `kStringMaxLength`, `INSPECT_MAX_BYTES`, `atob`, `btoa`, `isAscii`, `isUtf8`, `resolveObjectURL`, `transcode`. Constructor/`from`/`of`/`alloc*`/`byteLength`/`concat`/`copyBytesFrom`/`isBuffer`/`isEncoding`/`compare`/`poolSize`, `offset`/`parent` and typed-array views (`slice`/`subarray`), encoding conversions and legacy `*Slice`/`*Write` helpers, `inspect`, integer/float/BigInt reads and writes, `readUIntLE/BE`, `swap16/32/64`, `indexOf`/`lastIndexOf`/`includes`; `allocUnsafe*` is zero-filled. `Blob` is the same class as the WinterTC `Blob` global when `winter-tc` is enabled; `File` extends it with `name` and `lastModified`, is exposed through the module, and is also the WinterTC `File` global when `winter-tc` is enabled. Object URLs are backed by a process-local registry shared with `URL.createObjectURL`/`revokeObjectURL`
 
 ### `node:assert`, `assert`, `node:assert/strict`, `assert/strict`
@@ -55,6 +58,9 @@ Digests/HMACs (`createHash`, `createHmac`, `hash`, and the deprecated `Hash`/`Hm
 `EventEmitter` subset (`on`/`once`/`off`/`emit`/`remove*`/`listeners`/`rawListeners`/`eventNames`/max-listener accessors), `EventEmitterAsyncResource` over `node:async_hooks`, `init`, `usingDomains`, and static `once`, `on`, `getEventListeners`, `listenerCount`, `getMaxListeners`, `setMaxListeners`, `addAbortListener`, `errorMonitor`, `captureRejections`/`captureRejectionSymbol`, CJS-only `kMaxEventTargetListeners`/`kMaxEventTargetListenersWarned`, and `events.on` with `signal`/`close` options. No diagnostic channel
 
 ### `node:stream`, `stream`, `node:stream/promises`, `stream/promises`
+
+`Duplex` instances satisfy both `instanceof Readable` and `instanceof Writable`.
+Subclasses use their own prototype chains for `instanceof` checks.
 
 Legacy `Stream` subclasses can assign `readable` and `writable`. Their event-based `pipe()` forwards data and handles drain, end, close, errors and `{ end: false }`.
 

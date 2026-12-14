@@ -20,18 +20,7 @@ pub fn compile(source: &str, format: Format) -> Result<Vec<u8>, EngineError> {
     let (mut input, flags) = match format {
         // Vendored NJS_EVAL_FLAG_SKIP_MODULE_RESOLVE, also used by vm.SourceTextModule.
         Format::Esm => (source.to_owned(), qjs::JS_EVAL_TYPE_MODULE | (1 << 30)),
-        Format::Cjs => {
-            let mut body = source.to_owned();
-            if body.starts_with("#!") {
-                body.replace_range(..2, "//");
-            }
-            (
-                format!(
-                    "(function(exports, require, module, __filename, __dirname){{\n{body}\n}})"
-                ),
-                qjs::JS_EVAL_TYPE_GLOBAL,
-            )
-        }
+        Format::Cjs => (super::commonjs::wrap(source), qjs::JS_EVAL_TYPE_GLOBAL),
     };
     input.push('\0');
     context.with(|ctx| {

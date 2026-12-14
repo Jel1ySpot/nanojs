@@ -12,6 +12,16 @@ use rquickjs::{Ctx, Error, Module, Result};
 
 use crate::builtins::Resolution;
 
+// Keep caller-supplied labels out of the engine's module cache and
+// private relative-import namespace.
+pub(crate) fn script_label<'a>(name: &'a str, kind: &str) -> std::borrow::Cow<'a, str> {
+    if name.starts_with("njs:internal/") || name.starts_with("njs:builtin:") {
+        format!("{kind}:{name}").into()
+    } else {
+        name.into()
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NanoResolver;
 

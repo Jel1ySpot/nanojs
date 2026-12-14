@@ -2253,20 +2253,12 @@ PassThrough.prototype._transform = function _transformPassThrough(chunk, encodin
     callback(null, chunk);
 };
 
-// Duplex has both directions without inheriting two constructor chains; make
-// `duplex instanceof Writable` and `duplex instanceof Readable` truthful.
-Object.defineProperty(Readable, Symbol.hasInstance, {
-    value(instance) {
-        if (!instance) return false;
-        if (instance._readableState) return true;
-        return Readable.prototype.isPrototypeOf(instance);
-    },
-});
+// Duplex inherits Readable. Only Writable itself needs the second brand check,
+// since subclasses inherit this hook and must still match their own prototype.
 Object.defineProperty(Writable, Symbol.hasInstance, {
     value(instance) {
-        if (!instance) return false;
-        if (instance._writableState) return true;
-        return Writable.prototype.isPrototypeOf(instance);
+        if (Function.prototype[Symbol.hasInstance].call(this, instance)) return true;
+        return this === Writable && instance?._writableState instanceof WritableState;
     },
 });
 

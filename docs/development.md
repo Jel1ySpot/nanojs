@@ -67,6 +67,32 @@ NANOJS_BYTECODE=0 cargo test
 NANOJS_BYTECODE=1 cargo test
 ```
 
+## HTTP framework tests
+
+From the repository root, use Node.js 24, npm and esbuild on the build machine.
+Install the locked dependencies in the test directory and run the default build.
+
+```sh
+cargo build --release
+npm ci --prefix tests/frameworks --ignore-scripts
+node tests/frameworks.mjs ./target/release/nanojs
+```
+
+The runner builds CommonJS and ESM bundles in a temporary directory. It starts
+each bundle under Node.js and nanojs on an ephemeral port on `127.0.0.1`.
+It checks route parameters, decoded queries, HEAD, malformed JSON, Unicode
+JSON round trips and missing routes. The fixtures use the following versions.
+
+| Framework | Coverage |
+| --- | --- |
+| Hono 5.0.2 | Fetch handler via `@hono/node-server` 2.1.11 and an error handler |
+| NestJS 12.6.3 | Express adapter, controller decorators and explicit provider injection |
+| Express 5.3.0 | Routing, JSON middleware and response helpers |
+| Fastify 5.12.9 | Async handlers and JSON Schema request validation |
+
+Set `ESBUILD` to select another esbuild binary. Omitting the nanojs argument
+selects `./target/debug/nanojs`.
+
 ## Build without Nix
 
 Use Rust 1.87 or newer, Cargo, a C/C++ toolchain, pkg-config, CMake, Perl

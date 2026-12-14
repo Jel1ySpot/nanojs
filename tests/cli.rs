@@ -3643,6 +3643,11 @@ try {
     await runInThisContext('import("./registry.js")', { filename: "njs:internal/test.js" });
 } catch { rejected = true; }
 check(rejected, "vm filename exposed internal imports");
+const cjs = new (require("node:module").Module)();
+cjs._compile('module.exports = import("./registry.js")', "njs:internal/test.cjs");
+rejected = false;
+try { await cjs.exports; } catch { rejected = true; }
+check(rejected, "CommonJS filename exposed internal imports");
 "#,
     );
     let output = run(&entry);
@@ -3773,6 +3778,18 @@ fn njc_relocatable_esm_and_executable() {
         "{}",
         stderr(&output)
     );
+}
+
+#[test]
+fn cjs_callsite_origins() {
+    let dir = TempDir::new("cjs-callsite");
+    let source = dir.write("main.cjs", include_str!("fixtures/cjs-callsite.cjs"));
+    let output = run(&source);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let compiled = njc_command(&dir, &["compile", "main.cjs"]);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    let output = run(&dir.path().join("main.njc"));
+    assert!(output.status.success(), "{}", stderr(&output));
 }
 
 #[cfg(feature = "node")]

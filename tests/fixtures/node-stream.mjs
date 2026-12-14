@@ -103,6 +103,14 @@ async function testExports() {
     const duplex = new PassThrough();
     assertTruthy(duplex instanceof Readable, "Duplex is Readable");
     assertTruthy(duplex instanceof Writable, "Duplex is Writable");
+    class Input extends Readable {}
+    class Output extends Writable {}
+    assertEqual(duplex instanceof Input, false, "unrelated readable subclass");
+    assertEqual(duplex instanceof Output, false, "unrelated writable subclass");
+    assertTruthy(new Input() instanceof Input, "own readable subclass");
+    assertTruthy(new Output() instanceof Output, "own writable subclass");
+    assertEqual({ _readableState: {} } instanceof Readable, false, "fake readable state");
+    assertEqual({ _writableState: {} } instanceof Writable, false, "fake writable state");
     assertTruthy(duplex instanceof Transform, "PassThrough is Transform");
 }
 

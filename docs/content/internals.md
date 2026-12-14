@@ -77,7 +77,11 @@ by `NJSAPP\0\0`. A packaged runtime forwards all arguments to its entry.
   percent-encoded `file:` URL for its own canonical path; built-in and
   `nanojs:runtime-info` facades do not.
 - **CommonJS.** The entry or `.cjs` file runs in a wrapper with
-  `exports`, `require`, `module`, `__filename`, and `__dirname`. Relative
+  `exports`, `require`, `module`, `__filename`, and `__dirname`. Source and
+  NJC entries share the wrapper in `src/engine/commonjs.rs`. Structured
+  stack frames identify the module by filename. For code compiled by
+  `eval` or the `Function` constructor, `isEval()` returns true and
+  `getEvalOrigin()` reports the compilation site. Relative
   requires use the real path as the cache key, so a symlink to a `.cjs` file
   shares its exports with ESM imports of that file. Circular dependencies
   return the partially populated exports object, JSON is parsed, and built-ins are
@@ -90,8 +94,8 @@ by `NJSAPP\0\0`. A packaged runtime forwards all arguments to its entry.
   once per context. Modules such as SQLite, crypto and HTTP load on demand.
   Bootstrap installs the globals, process streams and hooks needed before
   the application runs. Each VM context installs its own Intl graph.
-  Application imports cannot select `njs:internal/` modules. VM labels
-  beginning with `njs:internal/` or `njs:builtin:` get a `vm:` prefix.
+  Caller-supplied VM and CommonJS labels beginning with `njs:internal/`
+  or `njs:builtin:` get a `vm:` or `cjs:` prefix, respectively.
 - **Native bridge macros.** The bridge uses `rquickjs`'s actual `#[function]`
   and `#[module]` macros; `nanojs:runtime-info` is a real native module built
   with `#[module]` and `#[function]`.

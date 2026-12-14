@@ -361,7 +361,6 @@ function SlowBuffer(size) {
     return Buffer.allocUnsafe(length);
 }
 SlowBuffer.prototype = Buffer.prototype;
-Buffer.SlowBuffer = SlowBuffer;
 bufferModule.SlowBuffer = SlowBuffer;
 bufferModule.INSPECT_MAX_BYTES = 50;
 bufferModule.kMaxLength = 0x7fffffff;

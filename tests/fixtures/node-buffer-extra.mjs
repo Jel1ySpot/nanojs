@@ -23,6 +23,13 @@ function fail(message) {
 }
 
 assert.strictEqual(cjs.Buffer, Buffer);
+const copied = { ...Buffer };
+for (const key of ["from", "alloc", "allocUnsafe", "allocUnsafeSlow", "isBuffer", "isEncoding", "concat", "compare", "byteLength"]) {
+    assert.strictEqual(copied[key], Buffer[key], key);
+}
+assert.strictEqual(copied.isBuffer(copied.from("wrapped")), true);
+assert.strictEqual(Object.keys(Buffer.prototype).includes("toString"), true);
+assert.strictEqual(Object.keys(Buffer.prototype).includes("constructor"), false);
 assert.strictEqual(cjs.File, File);
 assert.strictEqual(cjs.Blob, Blob);
 assert.strictEqual(kStringMaxLength, cjs.constants.MAX_STRING_LENGTH);

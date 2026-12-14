@@ -757,19 +757,8 @@ function cjsEvaluate(module, source, parent) {
     module.require = require;
     module.parent = parent || null;
     try {
-        // Function bodies reject hashbangs. Preserve line and column offsets.
-        if (typeof source === "string" && source.startsWith("#!")) source = "//" + source.slice(2);
         const wrapper =
-            typeof source === "function"
-                ? source
-                : new Function(
-                      "exports",
-                      "require",
-                      "module",
-                      "__filename",
-                      "__dirname",
-                      source + "\n//# sourceURL=" + module.filename
-                  );
+            typeof source === "function" ? source : cjsHooks.compile(source, module.filename);
         wrapper.call(module.exports, module.exports, require, module, module.filename, dirname);
         module.loaded = true;
         return module.exports;

@@ -276,6 +276,15 @@ class Buffer extends Uint8Array {
     }
 }
 
+// Node installs Buffer methods by assignment. Consumers copy these enumerable
+// properties when wrapping the constructor or its prototype.
+for (const target of [Buffer, Buffer.prototype]) {
+    for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(target))) {
+        if (name !== "constructor" && typeof descriptor.value === "function") {
+            Object.defineProperty(target, name, { enumerable: true });
+        }
+    }
+}
 globalThis.Buffer = Buffer;
 
 // ---------------------------------------------------------------------------

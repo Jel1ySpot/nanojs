@@ -140,6 +140,17 @@ nix flake update path:./nix
 nix flake check path:./nix --all-systems
 ```
 
+## Releases
+
+Alpha releases are published through [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) via manual workflow dispatch (`workflow_dispatch`) on GitHub Actions or with the GitHub CLI:
+
+```sh
+gh workflow run release.yml --ref main
+gh workflow run release.yml --ref main -f draft=true
+```
+
+The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It builds release binaries for `linux-x86_64`, `linux-aarch64`, `darwin-aarch64`, and `darwin-x86_64`, bundles matching ICU shared libraries under `lib/` with relocatable `rpath` entries, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt` once every target passes.
+
 ## Documentation site
 
 Requires Node.js 24 for Astro. From the repository root:

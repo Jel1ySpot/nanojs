@@ -47,6 +47,8 @@ fn parse(
     mut args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<i32, String> {
     let mut output = None;
+    #[allow(unused_mut)]
+    let mut test_mode = false;
     let mut format = None;
     let mut entry = None;
     let mut parsing_options = true;
@@ -72,6 +74,29 @@ fn parse(
                     }
                     output = Some(PathBuf::from(args.next().ok_or("missing output path")?));
                     continue;
+                }
+                #[cfg(feature = "node")]
+                "--test" if command == Command::Run => {
+                    test_mode = true;
+                    continue;
+                }
+                #[cfg(feature = "node")]
+                "-e" | "--eval" if command == Command::Run && !test_mode => {
+                    let source = args
+                        .next()
+                        .ok_or("missing eval source")?
+                        .to_string_lossy()
+                        .into_owned();
+                    let options = EngineOptions {
+                        program,
+                        entry: "[eval]".into(),
+                        format: format.unwrap_or(Format::Cjs),
+                        args: args.map(|a| a.to_string_lossy().into_owned()).collect(),
+                    };
+                    return Engine::from_source(options, source)
+                        .and_then(Engine::run)
+                        .map(|o| o.exit_code)
+                        .map_err(|e| e.to_string());
                 }
                 "--test-update-snapshots" if command == Command::Run => {
                     std::env::set_var("NANOJS_TEST_UPDATE_SNAPSHOTS", "1");
@@ -105,6 +130,23 @@ fn parse(
         }
     }
     let entry = entry.ok_or("missing entry file (try --help)")?;
+    if test_mode {
+        if !matches!(
+            entry.extension().and_then(|e| e.to_str()),
+            Some("js" | "cjs" | "mjs")
+        ) {
+            return Err("--test requires a JavaScript source file".into());
+        }
+        if args.next().is_some() {
+            return Err("--test accepts one explicit file".into());
+        }
+        if format.is_none() && entry.extension().is_some_and(|e| e == "js") {
+            let text = std::fs::read_to_string(&entry).map_err(|e| e.to_string())?;
+            if nanojs::engine::is_commonjs(&text) {
+                format = Some(Format::Cjs);
+            }
+        }
+    }
     let compiled = entry.extension().is_some_and(|ext| ext == "njc");
     if compiled && format.is_some() {
         return Err("NJC format is stored in its header".into());
@@ -210,6 +252,8 @@ fn print_help() {
          Options:\n\
            -h, --help     Print this help\n\
            -V, --version  Print version\n\
+           -e, --eval     Evaluate source (node feature, CommonJS by default)\n\
+           --test         Run one test file (node feature)\n\
            --test-update-snapshots\n\
                           Update node:test snapshot files\n\
          \n\

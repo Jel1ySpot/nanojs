@@ -133,6 +133,7 @@ impl Shared {
 /// A single-threaded QuickJS engine. All JS values stay on the thread that
 /// constructed the engine.
 pub struct Engine {
+    source: Option<String>,
     options: EngineOptions,
     // Drop order matters: JS-owning context before the runtime, and the shared
     // state (which may retain Persistent callbacks) is explicitly cleared.
@@ -161,6 +162,19 @@ impl Engine {
         let mut options = options;
         options.entry = entry.clone();
 
+        Self::initialize(options, None)
+    }
+
+    /// Run source supplied by the caller with a virtual filename relative to cwd.
+    pub fn from_source(mut options: EngineOptions, source: String) -> Result<Self, EngineError> {
+        options.entry = std::env::current_dir()
+            .map_err(|e| EngineError::new(e.to_string()))?
+            .join(&options.entry);
+        Self::initialize(options, Some(source))
+    }
+
+    fn initialize(options: EngineOptions, source: Option<String>) -> Result<Self, EngineError> {
+        let entry = &options.entry;
         let runtime = Runtime::new().map_err(js_error)?;
         runtime.set_loader(loader::NanoResolver, loader::NanoLoader);
 
@@ -184,9 +198,14 @@ impl Engine {
         let context = Context::full(&runtime).map_err(js_error)?;
 
         let entry_display = entry.to_string_lossy().into_owned();
-        let shared = Rc::new(Shared::new(&options, entry_display, unhandled));
+        let mut shared = Shared::new(&options, entry_display, unhandled);
+        if source.is_some() {
+            shared.argv.remove(1);
+        }
+        let shared = Rc::new(shared);
 
         Ok(Self {
+            source,
             options,
             shared: Some(shared),
             context: Some(context),
@@ -274,19 +293,26 @@ impl Engine {
         }
     }
 
-    fn run_esm(&self, ctx: &Ctx, shared: &Rc<Shared>) -> Result<i32, EngineError> {
+    fn entry_source(&self) -> Result<String, EngineError> {
+        if let Some(source) = &self.source {
+            return Ok(source.clone());
+        }
         let source = std::fs::read(&self.options.entry).map_err(|error| {
             EngineError::new(format!(
                 "cannot read entry '{}': {error}",
                 self.options.entry.display()
             ))
         })?;
-        let source = String::from_utf8(source).map_err(|error| {
+        String::from_utf8(source).map_err(|error| {
             EngineError::new(format!(
                 "entry '{}' is not valid UTF-8: {error}",
                 self.options.entry.display()
             ))
-        })?;
+        })
+    }
+
+    fn run_esm(&self, ctx: &Ctx, shared: &Rc<Shared>) -> Result<i32, EngineError> {
+        let source = self.entry_source()?;
         let source = source.strip_prefix('\u{feff}').unwrap_or(&source);
         let name = self.options.entry.to_string_lossy().into_owned();
 
@@ -323,18 +349,7 @@ impl Engine {
     }
 
     fn run_cjs(&self, ctx: &Ctx, shared: &Rc<Shared>) -> Result<i32, EngineError> {
-        let source = std::fs::read(&self.options.entry).map_err(|error| {
-            EngineError::new(format!(
-                "cannot read entry '{}': {error}",
-                self.options.entry.display()
-            ))
-        })?;
-        let source = String::from_utf8(source).map_err(|error| {
-            EngineError::new(format!(
-                "entry '{}' is not valid UTF-8: {error}",
-                self.options.entry.display()
-            ))
-        })?;
+        let source = self.entry_source()?;
         let source = source
             .strip_prefix('\u{feff}')
             .unwrap_or(&source)
@@ -537,4 +552,9 @@ pub(crate) fn format_thrown(ctx: &Ctx, value: Value) -> String {
     }
     let _ = ctx;
     format!("{value:?}")
+}
+
+/// Detect CommonJS entry scripts with explicit require or exports syntax.
+pub fn is_commonjs(source: &str) -> bool {
+    commonjs::exports(source).0
 }

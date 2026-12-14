@@ -77,6 +77,8 @@ Shared WHATWG `URL`/`URLSearchParams` (identical to `winter-tc` globals when ena
 
 **Requires `async-io`.** TCP and Unix-domain `Socket`/`Server` (callable with or without `new`), `createConnection`/`connect`, `createServer`, `isIP`/`isIPv4`/`isIPv6`, `family`/`localAddress`/`localPort`, inactivity `timeout`, `setKeepAlive`, `setNoDelay`, `ref`/`unref`/`hasRef`, `BlockList`, `SocketAddress`, `Server.getConnections`, and `get/setDefaultAutoSelectFamily*`. `listen(callback)` binds an ephemeral port with `this === server`; invalid numeric ports throw `ERR_SOCKET_BAD_PORT`. `maxConnections`, abstract Unix sockets, and happy-eyeballs execution are not implemented.
 
+A connected socket starts reading even if the only listener is for `close`. This lets a peer finish an empty connection after `end()` is called during connection setup.
+
 ### `node:dgram`, `dgram`
 
 **Requires `async-io`.** UDP `udp4`/`udp6` sockets (`Socket`, `createSocket`, `bind`/`bindSync`, `connect`/`connectSync`, `send`/`sendto`, `close`, multicast membership/interface/TTL/loopback, broadcast, `address()`, `remoteAddress()`, `ref`/`unref`, and `message`/`listening`/`close`/`error` events). Source-specific multicast requires Linux; fd binding and cross-process handle transfer are unsupported.
@@ -110,6 +112,8 @@ Shared WHATWG `URL`/`URLSearchParams` (identical to `winter-tc` globals when ena
 **Requires `node` + `async-io`.** OS threads each running an isolated QuickJS runtime: `Worker`, `isMainThread`, `parentPort`, `workerData`, `threadId`, `threadName`, `argv`, `MessageChannel`/`MessagePort` (transferable), `terminate`, `BroadcastChannel` (cross-thread), `receiveMessageOnPort`, `postMessageToThread`, `getEnvironmentData`/`setEnvironmentData`, `markAsUncloneable`, `markAsUntransferable`/`isMarkedAsUntransferable`, `SHARE_ENV`, `resourceLimits`, and per-thread `locks`.
 
 Supports `{ eval: true }` (CommonJS source in memory) and automatic CJS detection for `.js` worker files. Structured cloning covers JSON-compatible values plus `MessagePort` transfer; `SharedArrayBuffer`/`ArrayBuffer` transfer, per-worker stdio/env routing, memory limits, and `moveMessagePortToContext` are not implemented.
+
+A new `MessagePort` starts unreferenced. The first `message` listener references it. Removing the last one releases the reference, including when a `once` listener fires.
 
 ### `node:test`
 

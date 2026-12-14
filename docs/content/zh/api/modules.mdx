@@ -77,6 +77,8 @@ POSIX 路径工具（`join`、`resolve`、`normalize`、`isAbsolute`、`relative
 
 **需要 `async-io`。** TCP 与 Unix 域套接字 `Socket`/`Server`（支持带或不带 `new` 调用）、`createConnection`/`connect`、`createServer`、`isIP`/`isIPv4`/`isIPv6`、`family`/`localAddress`/`localPort`、空闲 `timeout`、`setKeepAlive`、`setNoDelay`、`ref`/`unref`/`hasRef`、`BlockList`、`SocketAddress`、`Server.getConnections` 以及 `get/setDefaultAutoSelectFamily*`。`listen(callback)` 监听随机端口并以服务端作为 `this`；非法数字端口抛出 `ERR_SOCKET_BAD_PORT`。未实现 `maxConnections`、抽象 Unix 套接字与 happy-eyeballs 探测。
 
+套接字建立连接后即开始读取，即使只监听了 `close` 事件。在建立连接期间调用 `end()` 时，双方也能正常结束空连接。
+
 ### `node:dgram`, `dgram`
 
 **需要 `async-io`。** UDP `udp4`/`udp6` 套接字（`Socket`、`createSocket`、`bind`/`bindSync`、`connect`/`connectSync`、`send`/`sendto`、`close`、组播成员/网卡/TTL/回环、广播、`address()`、`remoteAddress()`、`ref`/`unref` 以及 `message`/`listening`/`close`/`error` 事件）。特定源组播（SSM）仅支持 Linux；不支持绑定已有 fd 或跨进程传递句柄。
@@ -110,6 +112,8 @@ POSIX 路径工具（`join`、`resolve`、`normalize`、`isAbsolute`、`relative
 **需要 `node` + `async-io`。** 每个 Worker 运行在独立 OS 线程和独立 QuickJS 实例中：`Worker`、`isMainThread`、`parentPort`、`workerData`、`threadId`、`threadName`、`argv`、`MessageChannel`/`MessagePort`（可转移）、`terminate`、跨线程 `BroadcastChannel`、`receiveMessageOnPort`、`postMessageToThread`、`getEnvironmentData`/`setEnvironmentData`、`markAsUncloneable`、`markAsUntransferable`/`isMarkedAsUntransferable`、`SHARE_ENV`、`resourceLimits` 以及线程内 `locks`。
 
 支持 `{ eval: true }`（内存执行 CommonJS 源码）与 `.js` Worker 文件的 CommonJS 自动识别。消息克隆覆盖 JSON 兼容值与 `MessagePort` 转移；未实现 `SharedArrayBuffer`/`ArrayBuffer` 转移、独立 stdio/env 重定向、Worker 内存限制与 `moveMessagePortToContext`。
+
+新建的 `MessagePort` 默认不阻止进程退出。添加第一个 `message` 监听器时，端口开始保持事件循环运行。移除最后一个监听器或触发最后一个 `once` 监听器后，端口释放引用。
 
 ### `node:test`
 

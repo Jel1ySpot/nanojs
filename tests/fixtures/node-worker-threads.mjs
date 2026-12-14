@@ -174,7 +174,7 @@ try {
     assertThrows(() => new Worker(42), "numeric worker filename");
     assertThrows(() => new Worker(basicChild, { name: 1 }), "non-string worker name");
     if (isNanojs) {
-        assertThrows(() => new Worker(basicChild, { eval: true }), "eval worker");
+        assertThrows(() => new Worker(new URL("file:///worker.js"), { eval: true }), "eval worker");
     }
 
     // ------------------------------------------------------------------

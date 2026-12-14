@@ -1,3 +1,4 @@
+import { callableConstructor, listenPort } from "./compat_helpers.js";
 import { Buffer } from "../node.js";
 import { Readable } from "./stream.js";
 import EventEmitter from "./events.js";
@@ -1620,14 +1621,11 @@ function createHttpModule(config) {
                     callback = args[2];
                 }
             }
-            port = Number(port);
-            if (!Number.isInteger(port) || port < 0 || port > 65535) {
-                throw codedError(
-                    "ERR_SOCKET_BAD_PORT",
-                    "Port should be >= 0 and < 65536. Received " + args[0],
-                    RangeError
-                );
+            if (typeof port === "function") {
+                callback = port;
+                port = 0;
             }
+            port = listenPort(port);
             if (this._listening || this._id !== 0) {
                 throw codedError(
                     "ERR_SERVER_ALREADY_LISTEN",
@@ -1660,10 +1658,13 @@ function createHttpModule(config) {
                         this._id = 0;
                         this._listening = false;
                         this._address = null;
+                        if (typeof callback === "function")
+                            this.removeListener("listening", callback);
                         this.emit("error", normalizeError(error));
                     }
                 );
             } catch (error) {
+                if (typeof callback === "function") this.removeListener("listening", callback);
                 this._id = 0;
                 throw error;
             }
@@ -1690,6 +1691,7 @@ function createHttpModule(config) {
                 return this;
             }
             this._closed = true;
+            this._listening = false;
             if (this._id !== 0) {
                 native.serverClose(this._id);
                 this._id = 0;
@@ -1819,7 +1821,7 @@ function createHttpModule(config) {
             this._address = null;
             this.emit("close");
             const callbacks = this._closeCallbacks.splice(0);
-            for (const fn of callbacks) queueMicrotask(() => fn());
+            for (const fn of callbacks) queueMicrotask(() => fn.call(this));
         }
     }
 
@@ -2146,12 +2148,12 @@ function createHttpModule(config) {
         : {
               STATUS_CODES: STATUS_CODES,
               METHODS: METHODS,
-              Agent: Agent,
+              Agent: callableConstructor(Agent),
               ClientRequest: ClientRequest,
               IncomingMessage: IncomingMessage,
               OutgoingMessage: OutgoingMessage,
               ServerResponse: ServerResponse,
-              Server: Server,
+              Server: callableConstructor(Server),
               request: request,
               get: get,
               createServer: createServer,

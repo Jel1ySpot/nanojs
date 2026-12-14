@@ -153,14 +153,26 @@ impl Loader for NanoLoader {
         })?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
 
-        if path.extension().and_then(|ext| ext.to_str()) == Some("cjs") {
-            let source = format!(
-                "const __njs_cjs = globalThis.__njs_load_cjs_entry({});\nexport default __njs_cjs;\n",
-                js_string(name)
-            );
-            return declare_file_module(ctx, name, source);
+        let ext = path.extension().and_then(|e| e.to_str());
+        if ext == Some("cjs")
+            || (cfg!(feature = "node")
+                && ext == Some("js")
+                && (text.contains("exports") || text.contains("require")))
+        {
+            let (common, names) = super::commonjs::exports(text);
+            if ext == Some("cjs") || common {
+                let mut source = format!(
+                    "const value=globalThis.__njs_load_cjs_entry({});export default value;\n",
+                    js_string(name)
+                );
+                for (i, key) in names.iter().enumerate() {
+                    source.push_str(&format!(
+                        "const v{i}=value?.[{key:?}];export {{v{i} as {key}}};\n"
+                    ));
+                }
+                return declare_file_module(ctx, name, source);
+            }
         }
-
         declare_file_module(ctx, name, text.to_string())
     }
 }

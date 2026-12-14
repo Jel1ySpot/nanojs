@@ -3819,3 +3819,196 @@ fn njc_commonjs_matches_source() {
         assert_eq!(stdout(&out), stdout(&expected));
     }
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn node_runtime_interop_and_lifecycle() {
+    let dir = TempDir::new("interop");
+    dir.write("helper.js", "const answer=42; module.exports = {answer};");
+    let entry = dir.write(
+        "main.mjs",
+        r#"
+import a from "node:assert/strict";
+import { createRequire } from "node:module";
+import helper, { answer } from "./helper.js";
+import { Worker } from "node:worker_threads";
+import net from "node:net";
+import http from "node:http";
+import { once } from "node:events";
+import { Readable } from "node:stream";
+import { brotliCompressSync, createBrotliDecompress } from "node:zlib";
+a.equal(answer, 42);
+a.equal(helper, createRequire(import.meta.url)("./helper.js"));
+for (const m of [net, http]) {
+    const s = m.Server();
+    a.ok(s instanceof m.Server);
+    a.throws(() => s.listen(-1), { code: "ERR_SOCKET_BAD_PORT" });
+    await new Promise((resolve, reject) => {
+        s.on("error", reject);
+        s.listen(function () {
+            a.equal(this, s);
+            a.ok(this.address().port);
+            s.close(resolve);
+        });
+    });
+}
+const w = new Worker("require('node:worker_threads').parentPort.postMessage(42)", { eval: true });
+const exit = once(w, "exit");
+a.equal((await once(w, "message"))[0], 42);
+a.equal((await exit)[0], 0);
+let finish;
+const r = new Readable({
+    read() {},
+    destroy(err, cb) {
+        finish = cb;
+    },
+});
+const closed = once(r, "close");
+r.destroy();
+a.ok(r.destroyed);
+a.equal(r.closed, false);
+finish();
+await closed;
+a.equal(r.closed, true);
+const d = createBrotliDecompress({ chunkSize: 1024, highWaterMark: 2048 });
+d.end(brotliCompressSync(Buffer.alloc(256 * 1024, 65)));
+await new Promise((resolve) => setImmediate(resolve));
+a.equal(d.readableLength, 2048);
+let n = 0;
+d.on("data", (chunk) => (n += chunk.length));
+await once(d, "end");
+a.equal(n, 256 * 1024);
+const limited = createBrotliDecompress({ chunkSize: 1024, maxOutputLength: 2048 });
+const failure = once(limited, "error");
+limited.resume();
+limited.end(brotliCompressSync(Buffer.alloc(8192)));
+a.equal((await failure)[0].code, "ERR_BUFFER_TOO_LARGE");
+process.stdout.write("complete");
+"#,
+    );
+    let output = run(&entry);
+    assert!(
+        output.status.success() && stdout(&output).contains("complete"),
+        "{} {}",
+        stdout(&output),
+        stderr(&output)
+    );
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn test_files_and_eval() {
+    let dir = TempDir::new("runner");
+    dir.write(
+        "case.cjs",
+        r#"
+const test = require("node:test");
+const assert = require("node:assert/strict");
+assert.throws(() => test({ timeout: -1 }), { code: "ERR_OUT_OF_RANGE" });
+assert.throws(() => test({ concurrency: "2" }), { code: "ERR_INVALID_ARG_TYPE" });
+let cleaned = false;
+test({ name: "sample", plan: 1 }, (t) => {
+    t.assert.equal(t.fullName, "sample");
+    t.after(() => {
+        cleaned = true;
+    });
+});
+test((t) => t.assert.ok(cleaned));
+test("poll", async (t) => {
+    t.assert.equal(await t.waitFor(() => 42), 42);
+    await t.assert.rejects(t.waitFor(() => new Promise(() => {}), {timeout: 5}), /timed out/);
+});
+test("parent", async (t) => {
+    const calls = [];
+    t.beforeEach((child) => calls.push(child.name));
+    t.afterEach((child) => calls.push(child.name));
+    await t.test("inner", (child) => child.skip());
+    t.assert.deepEqual(calls, ["inner", "inner"]);
+});
+"#,
+    );
+    dir.write("fail.js", "require('node:test')(t => t.plan(1));");
+    let main = dir.write(
+        "main.cjs",
+        r#"
+const { run } = require("node:test");
+const r = run({ files: [__dirname + "/case.cjs", __dirname + "/fail.js"] });
+r.on("test:pass", (e) => process.stdout.write("ok " + require("path").basename(e.file)));
+r.on("test:fail", (e) => process.stdout.write("failed " + require("path").basename(e.file)));
+r.resume();
+"#,
+    );
+    let pending = dir.write(
+        "pending.cjs",
+        "require('node:test')('pending',()=>new Promise(()=>{}));",
+    );
+    let unfinished = run(&pending);
+    assert_eq!(unfinished.status.code(), Some(1), "{}", stdout(&unfinished));
+    let out = run(&main);
+    assert!(
+        out.status.success() && stdout(&out) == "ok case.cjsfailed fail.js",
+        "{} {}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args([
+            "-e",
+            "process.stdout.write(require('path').basename(process.argv[1]))",
+            "/a/b",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out).trim(), "b");
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn worker_once_and_socket_fin_release_handles() {
+    let dir = TempDir::new("idle-handles");
+    let entry = dir.write(
+        "idle.mjs",
+        r#"
+import assert from "node:assert/strict";
+import { Worker, MessageChannel } from "node:worker_threads";
+import { createServer, connect } from "node:net";
+import { once } from "node:events";
+const guard = setTimeout(() => process.exit(2), 3000);
+const { port1, port2 } = new MessageChannel();
+const listener = () => {};
+assert.equal(port1.hasRef(), false);
+port1.on("message", listener);
+assert.equal(port1.hasRef(), true);
+port1.off("message", listener);
+assert.equal(port1.hasRef(), false);
+port1.close();
+port2.close();
+const w = new Worker(`
+    const { parentPort } = require("node:worker_threads");
+    parentPort.once("message", m => parentPort.postMessage(m));
+`, { eval: true });
+const reply = once(w, "message");
+const exit = once(w, "exit");
+w.postMessage(42);
+assert.equal((await reply)[0], 42);
+assert.equal((await exit)[0], 0);
+const server = createServer();
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const client = connect(server.address().port, "127.0.0.1");
+const closed = once(client, "close");
+client.end();
+await closed;
+await new Promise(resolve => server.close(resolve));
+clearTimeout(guard);
+process.stdout.write("done");
+"#,
+    );
+    let output = run(&entry);
+    assert!(
+        output.status.success() && stdout(&output) == "done",
+        "{} {}",
+        stdout(&output),
+        stderr(&output)
+    );
+}

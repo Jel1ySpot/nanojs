@@ -52,6 +52,7 @@ fn files() -> BTreeSet<&'static str> {
             "registry.js",
             "node/compat_buffer.js",
             "node/compat_module.js",
+            "node/compat_helpers.js",
             "node/platform_extra.js",
             "node/fs_copy.js",
             "node/key_object.js",

@@ -428,7 +428,7 @@ fn resolve_worker_path(ctx: &Ctx<'_>, filename: &str) -> Result<PathBuf> {
         return Err(throw_code(
             ctx,
             "ERR_WORKER_PATH",
-            "nanojs workers accept filesystem paths and file: URLs; data: and eval workers are not supported",
+            "nanojs workers accept filesystem paths and file: URLs; data: workers are not supported",
         ));
     } else {
         PathBuf::from(filename)
@@ -481,9 +481,12 @@ fn resolve_lexical(path: PathBuf) -> PathBuf {
 fn format_for(path: &std::path::Path) -> Format {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("cjs") => Format::Cjs,
-        // `.js` follows the nanojs CLI convention (ESM); `.cjs` is the
-        // explicit CommonJS form. Other extensions are executed as CommonJS,
-        // matching Node's default for unknown worker file types.
+        Some("js")
+            if std::fs::read_to_string(path)
+                .is_ok_and(|text| crate::engine::is_commonjs(&text)) =>
+        {
+            Format::Cjs
+        }
         Some("mjs") | Some("js") => Format::Esm,
         _ => Format::Cjs,
     }
@@ -496,9 +499,14 @@ fn create_worker<'js>(
     worker_data: Option<String>,
     name: Option<String>,
     argv: Vec<String>,
+    eval: Option<bool>,
 ) -> Result<f64> {
-    let entry = resolve_worker_path(&ctx, &filename)?;
-    let format = format_for(&entry);
+    let (entry, source) = if eval == Some(true) {
+        (PathBuf::from("[worker eval]"), Some(filename))
+    } else {
+        (resolve_worker_path(&ctx, &filename)?, None)
+    };
+
     let program = std::env::args()
         .next()
         .unwrap_or_else(|| "nanojs".to_string());
@@ -520,7 +528,7 @@ fn create_worker<'js>(
             worker_main(
                 id,
                 entry,
-                format,
+                source,
                 program,
                 argv,
                 worker_data,
@@ -561,7 +569,7 @@ fn create_worker<'js>(
 fn worker_main(
     id: u64,
     entry: PathBuf,
-    format: Format,
+    source: Option<String>,
     program: String,
     argv: Vec<String>,
     worker_data: Option<String>,
@@ -593,12 +601,17 @@ fn worker_main(
     let _ = event_tx.send_blocking(WorkerEvent::Online);
 
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let engine = Engine::new(EngineOptions {
+        let format = format_for(&entry);
+        let options = EngineOptions {
             entry,
             args: argv,
             format,
             program,
-        })
+        };
+        let engine = match source {
+            Some(code) => Engine::from_source(options, code),
+            None => Engine::new(options),
+        }
         .map_err(|error| error.message().to_string())?;
         engine
             .run()

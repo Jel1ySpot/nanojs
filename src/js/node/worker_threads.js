@@ -15,7 +15,7 @@ import { getBuiltin } from "../registry.js";
 //
 // BroadcastChannel, receiveMessageOnPort, environment data, transfer marks,
 // locks and postMessageToThread are layered on the same native channels.
-// Not provided: eval/data: workers, moveMessagePortToContext, per-worker
+// Not provided: data: workers, moveMessagePortToContext, per-worker
 // stdio/env routing, worker resource limits, SharedArrayBuffer/ArrayBuffer
 // transfer, and worker heap/CPU profiling. See README's worker_threads section.
 const { URL } = urlClasses;
@@ -245,7 +245,7 @@ class MessagePort extends EventEmitter {
         this._started = false;
         this._closed = false;
         this._detached = false;
-        this._refed = true;
+        this._refed = false;
         this._pumping = false;
         this._onmessage = null;
         this._onmessageerror = null;
@@ -304,10 +304,18 @@ class MessagePort extends EventEmitter {
         if (this._onmessageerror) this.on("messageerror", this._onmessageerror);
     }
 
+    // EventEmitter.once removes its wrapper before invoking the listener.
+    // Release the native wait then, so a final reply can finish the worker.
+    _startListening(type) {
+        if (type !== "message") return;
+        if (this.listenerCount(type) === 1) this.ref();
+        this.start();
+    }
+
     on(type, listener) {
-        const result = super.on(type, listener);
-        if (type === "message") this.start();
-        return result;
+        super.on(type, listener);
+        this._startListening(type);
+        return this;
     }
 
     addListener(type, listener) {
@@ -315,15 +323,20 @@ class MessagePort extends EventEmitter {
     }
 
     prependListener(type, listener) {
-        const result = super.prependListener(type, listener);
-        if (type === "message") this.start();
-        return result;
+        super.prependListener(type, listener);
+        this._startListening(type);
+        return this;
     }
 
-    once(type, listener) {
-        const result = super.once(type, listener);
-        if (type === "message") this.start();
-        return result;
+    removeListener(type, listener) {
+        const wasListening = type === "message" && this.listenerCount(type) > 0;
+        super.removeListener(type, listener);
+        if (wasListening && !this.listenerCount(type)) this.unref();
+        return this;
+    }
+
+    off(type, listener) {
+        return this.removeListener(type, listener);
     }
 
     get onmessage() {
@@ -427,9 +440,6 @@ function validateWorkerOptions(options) {
     if (typeof options !== "object") {
         throw typeError("ERR_INVALID_ARG_TYPE", 'The "options" argument must be an object');
     }
-    if (options.eval === true) {
-        throw unsupported("eval: true workers; write a worker module file instead");
-    }
     if (options.stdin === true) {
         throw unsupported("options.stdin");
     }
@@ -470,6 +480,7 @@ function validateWorkerOptions(options) {
         }
     }
     return {
+        eval: options.eval === true,
         workerData: options.workerData,
         name: options.name,
         argv,
@@ -490,7 +501,9 @@ class Worker extends EventEmitter {
         const data =
             config.workerData === undefined ? null : serializeValue(config.workerData, null);
         const target = isUrl ? filename.href : filename;
-        this._id = native.createWorker(target, data, config.name, config.argv);
+        if (isUrl && config.eval)
+            throw typeError("ERR_INVALID_ARG_VALUE", "eval requires source text");
+        this._id = native.createWorker(target, data, config.name, config.argv, !!config.eval);
         this._name = config.name || "";
         this._refed = true;
         this._exitCode = null;

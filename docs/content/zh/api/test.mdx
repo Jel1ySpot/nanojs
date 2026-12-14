@@ -44,9 +44,11 @@ describe("重试策略", () => {
 });
 ```
 
-- **钩子**：`before`、`after`、`beforeEach`、`afterEach`（以及单测试内的 `t.beforeEach`、`t.afterEach`、`t.after`）。被跳过的用例不执行钩子。
+- **钩子**：`before`、`after`、`beforeEach`、`afterEach`（以及单测试内的 `t.beforeEach`、`t.afterEach`、`t.after`）。静态跳过的用例不执行钩子。运行期间调用 `t.skip()` 仍会执行清理钩子。
 - **修饰符**：`skip`、`todo`、`only` 与 `expectFailure` 均适用于 `test` 与 `describe`。
 - **测试上下文**：`t.name`、`t.fullName`、`t.filePath`、`t.tags`、`t.diagnostic(msg)`、`t.skip()`、`t.todo()`、`t.plan(n)`、`t.waitFor(fn)`、`t.assert`、`t.mock`、`t.signal` 以及 `getTestContext()`。
+
+`t.waitFor(fn, { interval, timeout })` 会在抛出异常或 Promise 被拒绝后重试，返回首次成功的结果。等待中的 Promise 同样受超时限制。超时错误的 `cause` 保留最近一次失败的原因。
 
 ## Mock 与虚拟时钟
 

@@ -835,7 +835,11 @@ function makeStreamClass(codecName, operation, className) {
 
     const StreamClass = class extends Transform {
         constructor(options) {
-            super();
+            super({
+                highWaterMark: options?.highWaterMark,
+                readableHighWaterMark: options?.readableHighWaterMark,
+                writableHighWaterMark: options?.writableHighWaterMark,
+            });
             const resolved = resolveOptions(nativeCodec, operation, options);
             this._operation = operation;
             this._codec = nativeCodec;
@@ -917,6 +921,13 @@ function makeStreamClass(codecName, operation, className) {
                         const chunk = this._pendingChunks.shift();
                         if (!this.push(chunk)) return;
                         progressed = true;
+                    }
+                    if (!this.destroyed && this._native?.hasPendingOutput()) {
+                        this._enqueue(
+                            this._native.process(new Uint8Array(0), this._transformFlush)
+                        );
+                        progressed = true;
+                        continue;
                     }
                     const callback = this._transformCallback;
                     if (callback) {

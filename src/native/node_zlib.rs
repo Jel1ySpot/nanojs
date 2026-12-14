@@ -1074,6 +1074,8 @@ impl BrotliCompressState {
 struct BrotliDecompressState {
     state: BrotliDecoder,
     ended: bool,
+    // Retain the unread suffix while the JS readable is backpressured.
+    pending: Option<(Vec<u8>, usize)>,
 }
 
 impl BrotliDecompressState {
@@ -1085,6 +1087,7 @@ impl BrotliDecompressState {
                 HeapAlloc::default(),
             ),
             ended: false,
+            pending: None,
         }
     }
 
@@ -1098,9 +1101,13 @@ impl BrotliDecompressState {
         if self.ended {
             return Ok(());
         }
-        let mut available_in = input.len();
-        let mut input_offset = 0_usize;
-        loop {
+        let pending = self.pending.take();
+        let (input, mut input_offset) = match &pending {
+            Some((bytes, offset)) => (bytes.as_slice(), *offset),
+            None => (input, 0),
+        };
+        let mut available_in = input.len() - input_offset;
+        {
             let mut output = vec![0_u8; chunk_size];
             let mut available_out = output.len();
             let mut output_offset = 0_usize;
@@ -1127,6 +1134,11 @@ impl BrotliDecompressState {
                     if output_offset == 0 {
                         return Err(ZlibFailure::brotli("Decompression made no progress"));
                     }
+                    self.pending = Some(match pending {
+                        Some((bytes, _)) => (bytes, input_offset),
+                        None => (input[input_offset..].to_vec(), 0),
+                    });
+                    Ok(())
                 }
                 BrotliResult::NeedsMoreInput => {
                     return Ok(());
@@ -1771,6 +1783,11 @@ impl ZlibStream {
             .finish(flag)
             .map_err(|failure| throw_failure(&ctx, failure))?;
         chunks_array(&ctx, chunks)
+    }
+
+    #[qjs(rename = "hasPendingOutput")]
+    fn has_pending_output(&self) -> bool {
+        matches!(self.inner.as_ref().map(|s| &s.engine),Some(Engine::BrotliDecompress(d)) if d.pending.is_some())
     }
 
     #[qjs(rename = "bytesWritten")]

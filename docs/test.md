@@ -44,9 +44,11 @@ describe("retry policy", () => {
 });
 ```
 
-- **Hooks**: `before`, `after`, `beforeEach`, `afterEach` (and per-test `t.beforeEach`, `t.afterEach`, `t.after`). Skipped tests bypass hooks.
+- **Hooks**: `before`, `after`, `beforeEach`, `afterEach` (and per-test `t.beforeEach`, `t.afterEach`, `t.after`). Static skips bypass hooks. A runtime `t.skip()` still runs cleanup hooks.
 - **Modifiers**: `skip`, `todo`, `only`, and `expectFailure` work on both `test` and `describe`.
 - **Test context**: `t.name`, `t.fullName`, `t.filePath`, `t.tags`, `t.diagnostic(msg)`, `t.skip()`, `t.todo()`, `t.plan(n)`, `t.waitFor(fn)`, `t.assert`, `t.mock`, `t.signal`, and `getTestContext()`.
+
+`t.waitFor(fn, { interval, timeout })` retries after a thrown error or rejected promise. It returns the first successful result. The deadline also applies to pending promises. The last failure is available as `error.cause` on timeout.
 
 ## Mocks & virtual timers
 

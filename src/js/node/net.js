@@ -1,3 +1,4 @@
+import { callableConstructor, normalizePort, listenPort } from "./compat_helpers.js";
 import EventEmitter from "./events.js";
 import { Duplex } from "./stream.js";
 import { Buffer as BufferCtor } from "../node.js";
@@ -51,16 +52,6 @@ function invalidArgument(message, code) {
     const error = new TypeError(message);
     error.code = code;
     return error;
-}
-
-function normalizePort(value, name) {
-    const port = Number(value);
-    if (!Number.isInteger(port) || port < 0 || port > 65535) {
-        const error = new RangeError("The argument '" + name + "' must be >= 0 and <= 65535");
-        error.code = "ERR_SOCKET_BAD_PORT";
-        throw error;
-    }
-    return port;
 }
 
 function normalizeBacklog(value) {
@@ -138,6 +129,7 @@ function normalizeListenArgs(args) {
     let options;
     let callback;
     const first = args[0];
+    if (typeof first === "function") return normalizeListenArgs([0, first]);
     if (first !== null && typeof first === "object") {
         options = {};
         for (const key of Object.keys(first)) options[key] = first[key];
@@ -146,7 +138,7 @@ function normalizeListenArgs(args) {
         options = { path: first };
         if (typeof args[1] === "function") callback = args[1];
     } else {
-        options = { port: first };
+        options = { port: first ?? 0 };
         let index = 1;
         if (typeof args[index] === "string") {
             options.host = args[index];
@@ -170,7 +162,7 @@ function normalizeListenArgs(args) {
     if (options.port === undefined) {
         throw invalidArgument("The 'options.port' property is required", "ERR_MISSING_ARGS");
     }
-    options.port = normalizePort(options.port, "options.port");
+    options.port = listenPort(options.port);
     options.host =
         options.host === undefined || options.host === null || options.host === ""
             ? "127.0.0.1"
@@ -322,6 +314,9 @@ class Socket extends Duplex {
             this._njsFlushConnected();
             this.emit("connect");
             this.emit("ready");
+            // Observe EOF even when callers only listen for close. read(0)
+            // primes the readable side without consuming application bytes.
+            this.read(0);
         };
         const failed = (error) => {
             if (this._njsIsDestroyed() || this._handle !== id) return;
@@ -649,6 +644,7 @@ class Server extends EventEmitter {
             throw error;
         }
 
+        if (parsed.callback) this.once("listening", parsed.callback);
         const id = native._createServer();
         this._handle = id;
         this._binding = true;
@@ -658,6 +654,7 @@ class Server extends EventEmitter {
         const bound = (info) => {
             this._binding = false;
             if (this._handle !== id) {
+                if (parsed.callback) this.removeListener("listening", parsed.callback);
                 try {
                     native._closeServer(id);
                 } catch (_) {
@@ -676,10 +673,11 @@ class Server extends EventEmitter {
                       };
             this.listening = true;
             this.emit("listening");
-            if (typeof parsed.callback === "function") parsed.callback();
+
             this._acceptLoop = this._runAcceptLoop();
         };
         const bindFailed = (error) => {
+            if (parsed.callback) this.removeListener("listening", parsed.callback);
             const stale = this._handle !== id;
             this._binding = false;
             if (!stale) {
@@ -753,6 +751,7 @@ class Server extends EventEmitter {
                 this._maybeFinishClose();
             });
             this.emit("connection", socket);
+            socket.read(0);
         }
         this._maybeFinishClose();
     }
@@ -806,7 +805,7 @@ class Server extends EventEmitter {
         this._address = null;
         this.emit("close");
         const callbacks = this._closeCallbacks.splice(0);
-        for (const callback of callbacks) callback();
+        for (const callback of callbacks) callback.call(this);
     }
 
     address() {
@@ -1347,10 +1346,11 @@ Server.prototype.getConnections = function getConnections(callback) {
     queueMicrotask(() => callback(null, this._connections.size));
 };
 
+const publicSocket = callableConstructor(Socket);
 const net = {
-    Socket: Socket,
-    Server: Server,
-    Stream: Socket,
+    Socket: publicSocket,
+    Server: callableConstructor(Server),
+    Stream: publicSocket,
     BlockList: BlockList,
     SocketAddress: SocketAddress,
     BoundSocket: BoundSocket,

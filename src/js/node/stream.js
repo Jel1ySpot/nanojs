@@ -375,7 +375,6 @@ Stream.prototype.destroy = function destroy(error) {
 
     if (readableState) {
         readableState.destroyed = true;
-        readableState.closed = true;
         readableState.errored = error || null;
         readableState.flowing = false;
         readableState.buffer = [];
@@ -384,7 +383,6 @@ Stream.prototype.destroy = function destroy(error) {
     }
     if (writableState) {
         writableState.destroyed = true;
-        writableState.closed = true;
         writableState.errored = error || null;
         const inFlight = writableState.writing;
         const pending = writableState.buffer.splice(0);
@@ -403,6 +401,8 @@ Stream.prototype.destroy = function destroy(error) {
     const complete = (destroyError) => {
         if (finished) return;
         finished = true;
+        if (readableState) readableState.closed = true;
+        if (writableState) writableState.closed = true;
         const finalError = destroyError || error || null;
         if (finalError) {
             stream._destroyError = finalError;
@@ -457,7 +457,12 @@ function maybeAutoDestroy(stream) {
     const writeDone = !writableState || (writableState.finished && writableState.finishEmitted);
     if (readDone && writeDone) {
         const state = readableState || writableState;
-        if (state && state.autoDestroy !== false && !stream._destroyCalled) {
+        if (
+            state &&
+            readableState?.autoDestroy !== false &&
+            writableState?.autoDestroy !== false &&
+            !stream._destroyCalled
+        ) {
             stream.destroy();
         }
     }

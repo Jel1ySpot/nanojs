@@ -10,14 +10,18 @@ permissions:
 
 jobs:
   node-suite:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@v31
-      - run: nix develop path:./nix --command cargo build --release --locked
+      - name: Install Ubuntu build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
+      - run: cargo build --release --locked
       - run: python3 -m unittest discover -s tests/node-suite
       - run: python3 tests/node-suite/run.py
       - run: |

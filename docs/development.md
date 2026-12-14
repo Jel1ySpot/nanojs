@@ -113,7 +113,18 @@ behavioral failures. The result measures files under this harness, so a
 module's percentage depends on its upstream tests and feature checks.
 
 GitHub Actions runs the suite on pull requests, pushes to main and manual
-dispatches. The `node-suite` artifact contains the per-file JSON and summary.
+dispatches. The test job uses the Ubuntu 24.04 runner's Rust toolchain and
+installs native dependencies with apt. To reproduce that build on Ubuntu
+with Rust installed, run these commands in place of the Nix build above.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
+cargo build --release --locked
+```
+
+The `node-suite` artifact contains the per-file JSON and summary.
 Compatibility failures appear in the report. Infrastructure failures and
 incomplete runs fail the workflow. Main branch runs publish the same table
 to Pages and commit changed reports to main using the workflow token.

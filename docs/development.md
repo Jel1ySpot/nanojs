@@ -111,10 +111,10 @@ file-specific exclusions live in `tests/node-suite/ignore.json`. Each ignored
 file has one recorded reason. Error codes and missing exceptions count as
 behavioral failures. The result measures files under this harness, so a
 module's percentage depends on its upstream tests and feature checks.
-Each website bar shows passed, failed, ignored and skipped files as shares
-of all files in that row. Hover over, focus or tap a bar to see counts and
-percentages for outcomes with at least one file. The
-website, README and Actions summary also show the pass rate among tested files.
+Website bars show passed and failed files by default. Hover over, focus or
+tap a bar to reveal ignored and skipped files from the right. The expanded
+bar and tooltip show each nonzero outcome as a share of all files in the
+row. The pass rate always uses passed and failed files.
 
 The Node.js workflow runs on pull requests and pushes to main that change
 runtime sources, Cargo inputs, the vendored engine or Node.js tests, the

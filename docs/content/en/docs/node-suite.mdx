@@ -5,9 +5,10 @@ import summary from '../../../node-suite.json';
 
 Linux x64 · nanojs release with default features · {summary.files.toLocaleString('en-US')} files from
 [Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)
-in `parallel` and `sequential`. Each bar shows the share of all files in each outcome.
-Hover over or tap a bar for counts and percentages. The number next to each bar is the pass rate,
-passed ÷ (passed + failed). A dash means no files contributed to the rate.
+in `parallel` and `sequential`. Bars show passed and failed files.
+Hover over or tap a bar to reveal ignored and skipped files and see each
+outcome’s count and share of all files in the row. The pass rate stays
+fixed at passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 <NodeSuite />
 

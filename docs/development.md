@@ -112,7 +112,8 @@ file has one recorded reason. Error codes and missing exceptions count as
 behavioral failures. The result measures files under this harness, so a
 module's percentage depends on its upstream tests and feature checks.
 Each website bar shows passed, failed, ignored and skipped files as shares
-of all files in that row. Hover over a segment for its percentage. The
+of all files in that row. Hover over, focus or tap a bar to see counts and
+percentages for outcomes with at least one file. The
 website, README and Actions summary also show the pass rate among tested files.
 
 The Node.js workflow runs on pull requests and pushes to main that change

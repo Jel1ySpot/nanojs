@@ -1,5 +1,10 @@
 # nanojs 项目指引
 
+## 文档同步与写作
+
+- 每次更改后，核对 `README.md` 和 `docs/` 中的相关内容，在同一次变更中同步更新受影响的说明。验证涉及的命令、示例和链接，确保文档与当前实现一致。
+- 默认读者能准确理解定语所限定的范围。凡是能用定语说清的，直接写明适用范围，禁止再用 “not …” 或同类否定句补充限定。例如，写 “nanojs supports selected Node.js APIs” 即可。
+
 ## 目标与架构
 
 nanojs 是 Rust 实现的 JavaScript 运行时。目标是运行 esbuild 生成、无需安装 npm 运行时依赖的 ESM、CJS 和 IIFE bundle。以仓库明确支持的 Node 和 WinterTC API 为兼容范围。

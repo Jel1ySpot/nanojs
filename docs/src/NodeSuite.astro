@@ -1,0 +1,35 @@
+---
+import { results } from '../node-suite.json';
+---
+<table>
+  <thead>
+    <tr>
+      <th>Module</th><th>Pass rate</th><th>Passed</th><th>Failed</th><th>Ignored</th><th>Skipped</th>
+    </tr>
+  </thead>
+  <tbody>
+    {results.map(({ name, passed, failed, ignored, skipped, rate }) => (
+      <tr>
+        <th scope="row">{name === 'Total' ? <strong>{name}</strong> : <code>{name}</code>}</th>
+        <td class="rate">
+          {passed + failed ? (
+            <div class="track" role="meter" title={rate} aria-label={name + ' pass rate'}
+              aria-valuenow={passed} aria-valuemax={passed + failed} aria-valuetext={rate}>
+              <div style={{ width: rate }}></div>
+            </div>
+          ) : '—'}
+        </td>
+        <td>{passed}</td><td>{failed}</td><td>{ignored}</td><td>{skipped}</td>
+      </tr>
+    ))}
+  </tbody>
+</table>
+<style>
+  table { font-variant-numeric: tabular-nums }
+  th, td { padding: 7px 9px; white-space: nowrap }
+  tbody th { background: transparent; font-weight: 400 }
+  td { text-align: right }
+  .rate { width: 100%; text-align: left }
+  .track { min-width: 120px; height: 9px; border-radius: 5px; background: var(--line) }
+  .track > div { height: 100%; border-radius: inherit; background: var(--orange) }
+</style>

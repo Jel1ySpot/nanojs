@@ -1,0 +1,374 @@
+{
+  "files": 4746,
+  "results": [
+    {
+      "name": "Total",
+      "passed": 534,
+      "failed": 2335,
+      "ignored": 668,
+      "skipped": 1209,
+      "rate": "18.6%"
+    },
+    {
+      "name": "assert",
+      "passed": 5,
+      "failed": 10,
+      "ignored": 3,
+      "skipped": 1,
+      "rate": "33.3%"
+    },
+    {
+      "name": "async_hooks",
+      "passed": 9,
+      "failed": 32,
+      "ignored": 13,
+      "skipped": 2,
+      "rate": "22.0%"
+    },
+    {
+      "name": "buffer",
+      "passed": 12,
+      "failed": 35,
+      "ignored": 23,
+      "skipped": 0,
+      "rate": "25.5%"
+    },
+    {
+      "name": "child_process",
+      "passed": 10,
+      "failed": 92,
+      "ignored": 16,
+      "skipped": 2,
+      "rate": "9.8%"
+    },
+    {
+      "name": "cluster",
+      "passed": 0,
+      "failed": 85,
+      "ignored": 2,
+      "skipped": 1,
+      "rate": "0.0%"
+    },
+    {
+      "name": "console",
+      "passed": 7,
+      "failed": 13,
+      "ignored": 2,
+      "skipped": 0,
+      "rate": "35.0%"
+    },
+    {
+      "name": "constants",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 1,
+      "skipped": 0,
+      "rate": "\u2014"
+    },
+    {
+      "name": "crypto",
+      "passed": 0,
+      "failed": 1,
+      "ignored": 38,
+      "skipped": 179,
+      "rate": "0.0%"
+    },
+    {
+      "name": "dgram",
+      "passed": 21,
+      "failed": 45,
+      "ignored": 18,
+      "skipped": 0,
+      "rate": "31.8%"
+    },
+    {
+      "name": "diagnostics_channel",
+      "passed": 19,
+      "failed": 16,
+      "ignored": 5,
+      "skipped": 20,
+      "rate": "54.3%"
+    },
+    {
+      "name": "dns",
+      "passed": 5,
+      "failed": 15,
+      "ignored": 12,
+      "skipped": 0,
+      "rate": "25.0%"
+    },
+    {
+      "name": "domain",
+      "passed": 0,
+      "failed": 46,
+      "ignored": 3,
+      "skipped": 1,
+      "rate": "0.0%"
+    },
+    {
+      "name": "events",
+      "passed": 15,
+      "failed": 24,
+      "ignored": 8,
+      "skipped": 0,
+      "rate": "38.5%"
+    },
+    {
+      "name": "fs",
+      "passed": 64,
+      "failed": 273,
+      "ignored": 48,
+      "skipped": 9,
+      "rate": "19.0%"
+    },
+    {
+      "name": "http",
+      "passed": 56,
+      "failed": 327,
+      "ignored": 24,
+      "skipped": 6,
+      "rate": "14.6%"
+    },
+    {
+      "name": "http2",
+      "passed": 0,
+      "failed": 1,
+      "ignored": 40,
+      "skipped": 254,
+      "rate": "0.0%"
+    },
+    {
+      "name": "https",
+      "passed": 0,
+      "failed": 0,
+      "ignored": 2,
+      "skipped": 69,
+      "rate": "\u2014"
+    },
+    {
+      "name": "inspector",
+      "passed": 0,
+      "failed": 13,
+      "ignored": 18,
+      "skipped": 129,
+      "rate": "0.0%"
+    },
+    {
+      "name": "module",
+      "passed": 14,
+      "failed": 49,
+      "ignored": 12,
+      "skipped": 11,
+      "rate": "22.2%"
+    },
+    {
+      "name": "net",
+      "passed": 32,
+      "failed": 128,
+      "ignored": 11,
+      "skipped": 2,
+      "rate": "20.0%"
+    },
+    {
+      "name": "os",
+      "passed": 0,
+      "failed": 6,
+      "ignored": 2,
+      "skipped": 0,
+      "rate": "0.0%"
+    },
+    {
+      "name": "other",
+      "passed": 44,
+      "failed": 234,
+      "ignored": 152,
+      "skipped": 56,
+      "rate": "15.8%"
+    },
+    {
+      "name": "path",
+      "passed": 10,
+      "failed": 6,
+      "ignored": 0,
+      "skipped": 1,
+      "rate": "62.5%"
+    },
+    {
+      "name": "perf_hooks",
+      "passed": 4,
+      "failed": 27,
+      "ignored": 8,
+      "skipped": 0,
+      "rate": "12.9%"
+    },
+    {
+      "name": "process",
+      "passed": 29,
+      "failed": 105,
+      "ignored": 28,
+      "skipped": 21,
+      "rate": "21.6%"
+    },
+    {
+      "name": "querystring",
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "skipped": 0,
+      "rate": "100.0%"
+    },
+    {
+      "name": "quic",
+      "passed": 0,
+      "failed": 74,
+      "ignored": 5,
+      "skipped": 175,
+      "rate": "0.0%"
+    },
+    {
+      "name": "readline",
+      "passed": 6,
+      "failed": 9,
+      "ignored": 7,
+      "skipped": 0,
+      "rate": "40.0%"
+    },
+    {
+      "name": "repl",
+      "passed": 1,
+      "failed": 84,
+      "ignored": 16,
+      "skipped": 3,
+      "rate": "1.2%"
+    },
+    {
+      "name": "sqlite",
+      "passed": 0,
+      "failed": 1,
+      "ignored": 5,
+      "skipped": 14,
+      "rate": "0.0%"
+    },
+    {
+      "name": "stream",
+      "passed": 72,
+      "failed": 124,
+      "ignored": 16,
+      "skipped": 1,
+      "rate": "36.7%"
+    },
+    {
+      "name": "stream/iter",
+      "passed": 0,
+      "failed": 43,
+      "ignored": 0,
+      "skipped": 0,
+      "rate": "0.0%"
+    },
+    {
+      "name": "stream/web",
+      "passed": 7,
+      "failed": 20,
+      "ignored": 16,
+      "skipped": 0,
+      "rate": "25.9%"
+    },
+    {
+      "name": "string_decoder",
+      "passed": 2,
+      "failed": 1,
+      "ignored": 0,
+      "skipped": 0,
+      "rate": "66.7%"
+    },
+    {
+      "name": "test",
+      "passed": 3,
+      "failed": 69,
+      "ignored": 9,
+      "skipped": 2,
+      "rate": "4.2%"
+    },
+    {
+      "name": "timers",
+      "passed": 26,
+      "failed": 16,
+      "ignored": 19,
+      "skipped": 0,
+      "rate": "61.9%"
+    },
+    {
+      "name": "tls",
+      "passed": 0,
+      "failed": 3,
+      "ignored": 16,
+      "skipped": 223,
+      "rate": "0.0%"
+    },
+    {
+      "name": "trace_events",
+      "passed": 0,
+      "failed": 20,
+      "ignored": 5,
+      "skipped": 4,
+      "rate": "0.0%"
+    },
+    {
+      "name": "tty",
+      "passed": 1,
+      "failed": 1,
+      "ignored": 1,
+      "skipped": 0,
+      "rate": "50.0%"
+    },
+    {
+      "name": "url",
+      "passed": 7,
+      "failed": 25,
+      "ignored": 6,
+      "skipped": 6,
+      "rate": "21.9%"
+    },
+    {
+      "name": "util",
+      "passed": 1,
+      "failed": 24,
+      "ignored": 17,
+      "skipped": 5,
+      "rate": "4.0%"
+    },
+    {
+      "name": "v8",
+      "passed": 5,
+      "failed": 6,
+      "ignored": 8,
+      "skipped": 4,
+      "rate": "45.5%"
+    },
+    {
+      "name": "vm",
+      "passed": 19,
+      "failed": 75,
+      "ignored": 6,
+      "skipped": 0,
+      "rate": "20.2%"
+    },
+    {
+      "name": "worker_threads",
+      "passed": 5,
+      "failed": 117,
+      "ignored": 20,
+      "skipped": 7,
+      "rate": "4.1%"
+    },
+    {
+      "name": "zlib",
+      "passed": 19,
+      "failed": 40,
+      "ignored": 7,
+      "skipped": 1,
+      "rate": "32.2%"
+    }
+  ],
+  "reasons": "V8 memory flag (81), deprecation (62), error wording (83), node-gyp (3), private API (439)"
+}

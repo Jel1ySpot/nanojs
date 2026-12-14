@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from report import render
+from report import render, summarize
 from run import classify, exclusion, group
 
 
@@ -55,10 +55,13 @@ class SuiteTests(unittest.TestCase):
         rows[1].update(status="failed")
         rows[2].update(status="ignored", reason="private API")
         rows[3].update(module="tls")
-        report = render(rows)
+        summary = summarize(rows)
+        self.assertEqual(summary["results"][0]["rate"], "50.0%")
+        self.assertEqual(summary["results"][2]["rate"], "—")
+        report = render(summary)
         self.assertIn("| **Total** | 1 | 1 | 1 | 4743 | 50.0% |", report)
         self.assertIn("| `tls` | 0 | 0 | 0 | 1 | — |", report)
         with self.assertRaises(ValueError):
-            render(rows[:-1])
+            summarize(rows[:-1])
         with self.assertRaises(ValueError):
-            render(rows + rows[:1])
+            summarize(rows + rows[:1])

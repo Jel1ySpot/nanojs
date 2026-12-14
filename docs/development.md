@@ -111,6 +111,8 @@ file-specific exclusions live in `tests/node-suite/ignore.json`. Each ignored
 file has one recorded reason. Error codes and missing exceptions count as
 behavioral failures. The result measures files under this harness, so a
 module's percentage depends on its upstream tests and feature checks.
+The website shows pass rates as horizontal bars. Hover over a bar for the
+percentage. The README and Actions summary show the same rates as numbers.
 
 GitHub Actions runs the suite on pull requests, pushes to main and manual
 dispatches. The test job uses the Ubuntu 26.04 runner's Rust toolchain and

@@ -27,7 +27,7 @@ export const pages = [
   { path: 'docs/runtime', en: 'Runtime & features', zh: '运行时与特性' },
   { path: 'docs/internals', en: 'Runtime internals', zh: '运行时原理' },
   { path: 'docs/verification', en: 'Verification', zh: '验证' },
-  { path: 'docs/node-suite', en: 'Node.js test results', zh: 'Node.js 测试结果', source: 'node-suite.md' },
+  { path: 'docs/node-suite', en: 'Node.js test results', zh: 'Node.js 测试结果' },
   { path: 'docs/development', en: 'Development', zh: '开发指南', source: 'development.md' },
   { path: 'api', en: 'System APIs', zh: '系统 API' },
   { path: 'api/web', en: 'Web APIs', zh: 'Web API' },

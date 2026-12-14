@@ -1,0 +1,18 @@
+import NodeSuite from '../../../src/NodeSuite.astro';
+import summary from '../../../node-suite.json';
+
+# Node.js test results
+
+Linux x64 · nanojs release with default features · {summary.files.toLocaleString('en-US')} files from
+[Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)
+in `parallel` and `sequential`. Each file counts once. The pass rate is
+passed ÷ (passed + failed). A dash means no files contributed to the rate.
+
+<NodeSuite />
+
+Ignored files by first matching reason — {summary.reasons}.
+Skipped files reported a skip from the upstream harness. Module names
+follow filename prefixes. `other` covers the remaining tests.
+
+[Method and local commands](https://jel1yspot.github.io/nanojs/docs/development/#nodejs-test-suite) ·
+[Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/docs.yml)

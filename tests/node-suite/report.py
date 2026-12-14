@@ -8,7 +8,7 @@ START = "<!-- node-suite:start -->"
 END = "<!-- node-suite:end -->"
 
 
-def render(rows):
+def summarize(rows):
     counts = defaultdict(Counter)
     reasons = Counter()
     total = Counter()
@@ -25,27 +25,43 @@ def render(rows):
     if len(seen) != 4746 or not total["passed"]:
         raise ValueError(f"Unexpected v24.22.3 run: {total}")
 
-    def line(name, c):
+    def result(name, c):
         tested = c["passed"] + c["failed"]
-        rate = f'{c["passed"] / tested:.1%}' if tested else "—"
-        return (f'| {name} | {c["passed"]} | {c["failed"]} | '
-                f'{c["ignored"]} | {c["skipped"]} | {rate} |')
+        return {
+            "name": name,
+            "passed": c["passed"],
+            "failed": c["failed"],
+            "ignored": c["ignored"],
+            "skipped": c["skipped"],
+            "rate": f'{c["passed"] / tested:.1%}' if tested else "—",
+        }
 
-    detail = ", ".join(f"{reason} ({n})" for reason, n in sorted(reasons.items()))
+    return {
+        "files": len(seen),
+        "results": [result("Total", total), *(result(name, c) for name, c in sorted(counts.items()))],
+        "reasons": ", ".join(f"{reason} ({n})" for reason, n in sorted(reasons.items())),
+    }
+
+
+def render(summary):
+    def line(row):
+        name = "**Total**" if row["name"] == "Total" else f'`{row["name"]}`'
+        return (f'| {name} | {row["passed"]} | {row["failed"]} | '
+                f'{row["ignored"]} | {row["skipped"]} | {row["rate"]} |')
+
     return "\n".join([
         "## Node.js test results",
         "",
-        f"Linux x64 · nanojs release with default features · {len(seen):,} files from",
+        f'Linux x64 · nanojs release with default features · {summary["files"]:,} files from',
         "[Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)",
         "in `parallel` and `sequential`. Each file counts once. The pass rate is",
         "passed ÷ (passed + failed). A dash means no files contributed to the rate.",
         "",
         "| Module | Passed | Failed | Ignored | Skipped | Pass rate |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
-        line("**Total**", total),
-        *(line(f"`{name}`", c) for name, c in sorted(counts.items())),
+        *map(line, summary["results"]),
         "",
-        f"Ignored files by first matching reason — {detail}.",
+        f'Ignored files by first matching reason — {summary["reasons"]}.',
         "Skipped files reported a skip from the upstream harness. Module names",
         "follow filename prefixes. `other` covers the remaining tests.",
         "",
@@ -55,10 +71,11 @@ def render(rows):
 
 
 if __name__ == "__main__":
-    report = render(json.loads((OUT / "results.json").read_text()))
+    summary = summarize(json.loads((OUT / "results.json").read_text()))
+    report = render(summary)
     readme = ROOT / "README.md"
     before, rest = readme.read_text().split(START)
     _, after = rest.split(END)
     readme.write_text(f"{before}{START}\n{report}\n{END}{after}")
-    (ROOT / "docs/node-suite.md").write_text(report.replace("## ", "# ", 1) + "\n")
+    (ROOT / "docs/node-suite.json").write_text(json.dumps(summary, indent=2) + "\n")
     (OUT / "summary.md").write_text(report + "\n")

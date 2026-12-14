@@ -3,18 +3,13 @@ import summary from '../../../node-suite.json';
 
 # Node.js test results
 
-Linux x64 · nanojs release with default features · {summary.files.toLocaleString('en-US')} files from
-[Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)
-in `parallel` and `sequential`. Bars show passed and failed files.
-Hover over or tap a bar to reveal ignored and skipped files and see each
-outcome’s count and share of all files in the row. The pass rate stays
-fixed at passed ÷ (passed + failed). A dash means no files contributed to the rate.
+Linux x64 · default release build · {summary.files.toLocaleString('en-US')} test files from [Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test) (`parallel` and `sequential`).
 
-<NodeSuite />
+Each bar shows passed vs. failed files. Hover or tap a bar to expand ignored and skipped counts alongside each category's share of the row. The pass rate is `passed ÷ (passed + failed)`; `—` indicates no files contributed to the rate.
 
-Ignored files by first matching reason — {summary.reasons}.
-Skipped files reported a skip from the upstream harness. Module names
-follow filename prefixes. `other` covers the remaining tests.
+<NodeSuite lang={props.lang} />
 
-[Method and local commands](https://jel1yspot.github.io/nanojs/docs/development/#nodejs-test-suite) ·
-[Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
+- **Ignored by first matching reason:** {summary.reasons}.
+- **Skipped:** skipped by the upstream test harness. Module names follow filename prefixes (`other` holds the rest).
+
+[Methodology & local runner](../development/#nodejs-test-suite) · [Per-file logs in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)

@@ -1,13 +1,10 @@
-# node:sqlite
+# `node:sqlite`
 
-Use SQLite to keep state across restarts without running a database server.
-The default build bundles SQLite with the `node` feature. Import it with
-the `node:` prefix.
+Synchronous SQLite built directly into the runtime via `rusqlite` and the bundled SQLite amalgamation (included with the `node` feature). Always import with the `node:` prefix.
 
-## Count service restarts
+## Quick example
 
-Save this as `starts.mjs` and run `nanojs starts.mjs` twice in the same
-directory. The first run prints 1 and the second prints 2.
+Save as `starts.mjs` and run `nanojs starts.mjs` twice—the output increments from `1` to `2`:
 
 ```js
 import { DatabaseSync } from "node:sqlite";
@@ -22,33 +19,27 @@ console.log(count.get("monitor").n);
 db.close();
 ```
 
-Change the path to `":memory:"` for a temporary database. The count will
-start over each time you run the script.
+Pass `":memory:"` for an ephemeral in-memory database.
 
-## Open a database
+## Opening databases
 
-`new DatabaseSync(path, options)` accepts file paths, file URLs as URI
-strings and the special in-memory path above. Call `db.location()` for the
-path. In-memory databases return `null`.
+`new DatabaseSync(path, options)` accepts filesystem paths, `file:` URLs, or `":memory:"`. `db.location()` returns the database path (or `null` for in-memory).
 
 | Option | Effect |
 | --- | --- |
-| readOnly | Open an existing database for reads only |
-| timeout | Wait this many milliseconds for a lock |
-| open | Set to false to defer opening until db.open() |
-| enableForeignKeyConstraints | Enforce foreign keys by default |
-| defensive | Enable SQLite defensive mode by default |
-| allowExtension | Permit extension loading, disabled by default |
-| enableDoubleQuotedStringLiterals | Allow double-quoted strings, disabled by default |
+| `readOnly` | Open an existing database read-only |
+| `timeout` | Busy timeout in milliseconds |
+| `open` | Set to `false` to open later with `db.open()` |
+| `enableForeignKeyConstraints` | Enforce foreign keys (default `true`) |
+| `defensive` | Enable SQLite defensive mode (default `true`) |
+| `allowExtension` | Allow loading SQLite extensions (default `false`) |
+| `enableDoubleQuotedStringLiterals` | Allow double-quoted string literals (default `false`) |
 
-Check `db.isOpen` before using a connection. Use `db.exec()` for fixed SQL
-such as BEGIN, COMMIT and ROLLBACK. Read `db.isTransaction` to check whether
-a transaction is active.
+Use `db.isOpen` and `db.isTransaction` to inspect state, and `db.exec()` for multi-statement or DDL/transaction SQL (`BEGIN`, `COMMIT`, `ROLLBACK`).
 
-## Bind values
+## Parameter binding
 
-Use placeholders for application data. Pass positional values for `?` or
-an object for named parameters such as `:service`, `@service` and `$service`.
+Bind positional parameters (`?`) or named parameters (`:name`, `@name`, `$name`):
 
 ```js
 const query = db.prepare("SELECT * FROM starts WHERE service = :service");
@@ -56,42 +47,29 @@ const rows = query.all({ service: "monitor" });
 console.log(rows.length);
 ```
 
-Insert this snippet before `db.close()` in the first example. Bare and
-prefixed keys both work. Control matching with
-`setAllowBareNamedParameters()` and `setAllowUnknownNamedParameters()`.
+Both bare and prefixed keys work by default; toggle matching with `setAllowBareNamedParameters()` and `setAllowUnknownNamedParameters()`.
 
-Bind null, numbers, bigints, strings, Uint8Array, Buffer or ArrayBuffer.
-Booleans become 0 or 1. Use `null` for SQL NULL. Passing `undefined` fails.
+Supported parameter types: `null`, `number`, `bigint`, `string`, `Uint8Array`, `Buffer`, `ArrayBuffer`, and `boolean` (stored as `0` / `1`). Passing `undefined` throws.
 
-## Choose a statement method
+## Statements & results
 
-| StatementSync method | Use it for |
+| `StatementSync` method | Purpose |
 | --- | --- |
-| run() | Execute a write and inspect the change count |
-| get() | Read one row |
-| all() | Read all rows |
-| iterate() | Iterate over an array of results |
-| columns() | Inspect column names, origins and declared types |
-| close() | Release the statement |
+| `run(...)` | Execute a write and return `{ changes, lastInsertRowid }` |
+| `get(...)` | Fetch the first row |
+| `all(...)` | Fetch all rows |
+| `iterate(...)` | Iterate over materialized result rows |
+| `columns()` | Inspect column names, origins, and declared types |
+| `close()` | Release the statement |
 
-Statements retain `sourceSQL` and prepare SQL again for result-producing
-calls. Both `iterate()` and `all()` load every row into memory. Paginate
-large queries in SQL.
+- `run()` drains any `RETURNING` rows and executes once. `changes` reflects the connection's last write.
+- Result rows use a `null` prototype (duplicate column aliases keep the last value); `BLOB` columns return `Uint8Array`.
+- Call `setReturnArrays(true)` for array rows and `setReadBigInts(true)` for 64-bit integers outside JS safe integer range.
+- Both `all()` and `iterate()` materialize rows in memory—paginate large result sets in SQL. `prepare()` accepts a single SQL statement.
 
-`run()` drains any RETURNING rows and executes the write once. Its
-`changes` value belongs to the connection. A SELECT after a write can
-report the previous change count. A fresh connection starts at zero.
+## Tagged query cache
 
-Rows have a null prototype. Duplicate aliases keep the last value. Use
-`setReturnArrays(true)` for arrays or `setReadBigInts(true)` for integers
-outside the safe Number range. Blobs become Uint8Array. Expressions can
-have null origin metadata.
-
-## Cache repeated queries
-
-`db.createTagStore(maxSize)` creates an LRU cache with a default capacity
-of 1,000. Interpolated values become positional parameters. The key is
-the SQL text with placeholders.
+`db.createTagStore(maxSize)` creates an LRU statement cache (default capacity: 1,000) keyed by SQL template text, binding interpolated values as positional parameters:
 
 ```js
 const sql = db.createTagStore();
@@ -99,10 +77,9 @@ const service = "monitor";
 console.log(sql.get`SELECT count(*) AS n FROM starts WHERE service = ${service}`);
 ```
 
-Use `get`, `all`, `iterate` and `run` as tags. Inspect `size`, `capacity`
-or `db` and call `clear()` to empty the cache.
+Supports `sql.get`, `sql.all`, `sql.iterate`, `sql.run`, `sql.size`, `sql.capacity`, `sql.db`, and `sql.clear()`.
 
-## Back up data
+## Backups & serialization
 
 ```js
 import { backup } from "node:sqlite";
@@ -111,64 +88,36 @@ const pages = await backup(db, "backup.db", { rate: 100 });
 console.log(pages);
 ```
 
-Run this before closing the source database. The promise resolves with
-the page count. The copy runs synchronously and locks the source against
-reentry, so schedule large backups outside latency-sensitive callbacks.
+- Destination accepts a path string, `Buffer`, or `file:` URL. Options: `source`, `target`, `rate` (default `100` pages/step), and `progress({ remainingPages, totalPages })`.
+- The copy runs synchronously and locks the source connection against reentry, so avoid running huge backups inside latency-sensitive handlers.
+- Use `db.serialize(dbName)` to snapshot a database to a `Uint8Array`, and `db.deserialize(buffer, { dbName })` to load a writable in-memory copy.
 
-The destination accepts a string, Buffer or file URL. Select databases
-with `source` and `target`. The default rate is 100 pages per step.
-A `progress` callback receives remainingPages and totalPages after each step.
+## Sessions & changesets
 
-To copy into memory, call `db.serialize(dbName)` for a Uint8Array.
-`db.deserialize(buffer, { dbName })` replaces the selected database with
-a writable in-memory copy.
+1. Start tracking with `const session = db.createSession({ db, table })` (omit `table` to track all tables).
+2. Read binary diffs via `session.changeset()` or `session.patchset()` as needed while open.
+3. Apply on a target database with `db.applyChangeset(bytes, { filter, onConflict })`, returning `true` if applied.
+4. Close with `session.close()` (closing `db` also closes its sessions).
 
-## Track changes
+`filter(table)` selects tables to apply; `onConflict(code)` returns `SQLITE_CHANGESET_OMIT`, `SQLITE_CHANGESET_REPLACE`, or `SQLITE_CHANGESET_ABORT` (default) from `constants`.
 
-1. Call `db.createSession({ db, table })` before making edits. Omit the
-   table to track all tables in that database.
-2. Read `session.changeset()` or `session.patchset()` for binary data.
-   You can read it repeatedly while both objects remain open.
-3. Call `db.applyChangeset(bytes, { filter, onConflict })` on the recipient.
-   The boolean result tells you whether the operation completed.
-4. Call `session.close()` when done. Closing a database releases its sessions.
+## Custom functions, authorizer & extensions
 
-Use `filter(table)` to select tables. Return SQLITE_CHANGESET_OMIT,
-SQLITE_CHANGESET_REPLACE or SQLITE_CHANGESET_ABORT from `onConflict(code)`.
-Conflicts abort by default. These values are available through `constants`.
+- **Scalar functions** — `db.function(name, options, fn)` (`deterministic`, `directOnly`, `varargs`, `useBigIntArguments`; default arity is `fn.length`). Return `null`/`undefined` (NULL), `number` (REAL), `bigint` (INTEGER), `string` (TEXT), or binary data (BLOB).
+- **Aggregates & window functions** — `db.aggregate(name, { start, step, result, inverse })`. Supplying `inverse` enables window queries.
+- **Authorizer** — `db.setAuthorizer(cb)` receives `(actionCode, arg1, arg2, dbName, triggerOrView)` and returns `SQLITE_OK`, `SQLITE_DENY`, or `SQLITE_IGNORE`. Pass `null` to clear.
+- **Defensive mode & extensions** — Toggle defensive mode with `db.enableDefensive(active)`. Load shared extensions with `db.loadExtension(path, entryPoint)` when `allowExtension: true` was passed at construction (toggle via `db.enableLoadExtension(allow)`).
 
-## Extend SQLite
+## Errors & omissions
 
-- Register a scalar with `db.function(name, options, fn)`. The default
-  arity is fn.length. Options include deterministic, directOnly, varargs
-  and useBigIntArguments. Return null or undefined for NULL, a number for
-  REAL, a bigint for INTEGER, a string for TEXT or binary data for BLOB.
-  Other values raise ERR_SQLITE_ERROR.
-- Register an aggregate with `db.aggregate(name, options)`. Supply a start
-  value or factory and a step function. The optional result function
-  transforms the accumulated state. Adding inverse enables window queries
-  and uses result for the current window.
-- Control SQL actions with `db.setAuthorizer(callback)`. The callback
-  receives actionCode, arg1, arg2, dbName and triggerOrView. Return
-  SQLITE_OK, SQLITE_DENY or SQLITE_IGNORE. Invalid results and exceptions
-  abort the operation. Pass null to remove the authorizer.
-- Toggle defensive mode with `db.enableDefensive(active)`. Loading a shared
-  library via `db.loadExtension(path, entryPoint)` requires allowExtension
-  at construction. Only then can `db.enableLoadExtension(allow)` toggle it.
+SQLite errors include `code`, `errcode`, and `errstr`; user-defined function exceptions propagate directly.
 
-## Handle errors
-
-Inspect `error.code` before retrying. SQLite failures include `errcode` and
-`errstr`. Function and aggregate callbacks propagate the original exception.
-
-| Code | What to check |
+| Error code | Cause |
 | --- | --- |
-| ERR_SQLITE_ERROR | SQL syntax, constraints or callback result |
-| ERR_INVALID_STATE | Closed handle, disabled extension or reentry from an authorizer or function |
-| ERR_INVALID_ARG_TYPE | Parameter types |
-| ERR_OUT_OF_RANGE | Integer precision |
-| ERR_LOAD_SQLITE_EXTENSION | Extension path and entry point |
+| `ERR_SQLITE_ERROR` | SQL syntax, constraint violation, or invalid UDF return value |
+| `ERR_INVALID_STATE` | Closed handle, disabled extension, or reentrant callback |
+| `ERR_INVALID_ARG_TYPE` | Invalid argument type |
+| `ERR_OUT_OF_RANGE` | Integer out of range |
+| `ERR_LOAD_SQLITE_EXTENSION` | Extension load failure |
 
-The module omits StatementSync.expandedSQL, the legacy database.limits
-accessor and streaming cursors. Its Rust bindings use rusqlite with bundled
-SQLite. Building session support requires libclang, included in the Nix shell.
+`StatementSync.expandedSQL`, `database.limits`, and lazy streaming cursors are not implemented. Building session support requires `libclang` (included in the Nix shell).

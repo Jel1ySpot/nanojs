@@ -1,10 +1,10 @@
-# Bundle an app
+# Bundling & deployment
 
-nanojs does not resolve packages from npm. Use esbuild on your build machine to put application dependencies into one file. Keep the runtime's [built-in modules](../../api/node/) external.
+nanojs loads local files and built-in modules directly. To use npm packages, bundle your app on your build machine with esbuild and keep [built-in modules](../../api/node/) external.
 
-## Build an ES module
+## Bundle as ESM
 
-Run this from your app directory with esbuild installed.
+From your project directory:
 
 ```sh
 esbuild src/main.js --bundle --platform=node --target=es2022 \
@@ -12,17 +12,12 @@ esbuild src/main.js --bundle --platform=node --target=es2022 \
 nanojs service.mjs
 ```
 
-## Other targets
+## CommonJS and IIFE targets
 
-For CommonJS, use `--format=cjs --outfile=service.cjs`. For a self-contained script, use `--format=iife --outfile=service.js`. Check for dynamic package imports, native addons and unsupported Node APIs before shipping.
+- **CommonJS**: `--format=cjs --outfile=service.cjs`
+- **IIFE**: `--format=iife --outfile=service.js`
 
-## Bundle an HTTP framework
-
-The [framework tests](../development/#http-framework-tests) cover Hono with
-`@hono/node-server`, NestJS with the Express adapter, Express and Fastify.
-Use the default nanojs features for these examples. CommonJS bundles can
-use `require()` for Node built-ins directly. For ESM bundles containing
-CommonJS dependencies, supply a local `require` with esbuild's banner option.
+For CommonJS dependencies bundled into an ESM output, inject a local `require` using esbuild's `--banner` flag:
 
 ```sh
 esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm \
@@ -30,9 +25,11 @@ esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm \
   --outfile=service.mjs
 ```
 
-The NestJS example enables `experimentalDecorators` in `tsconfig.json` and
-uses `@Inject` to identify the provider. Its HTTP-only bundle leaves the
-optional microservice, WebSocket, transformation and validation packages external.
+## HTTP frameworks
+
+The [framework test suite](../development/#http-framework-tests) verifies Hono (`@hono/node-server`), NestJS (Express adapter), Express, and Fastify on default nanojs builds.
+
+For NestJS, enable `experimentalDecorators` in `tsconfig.json`, annotate injected providers with `@Inject`, and mark unused optional packages external:
 
 ```sh
 esbuild src/main.ts --bundle --platform=node --target=es2022 --format=cjs \
@@ -40,12 +37,9 @@ esbuild src/main.ts --bundle --platform=node --target=es2022 --format=cjs \
   --external:class-transformer --external:class-validator --outfile=service.cjs
 ```
 
-## Bundle http-server
+## Example: standalone `http-server`
 
-With `http-server@14.1.1` installed on the build machine, bundle its CLI as
-CommonJS so dependencies can require Node built-ins. The optional `spdy`
-dependency belongs to a separate transport. This example serves HTTP/1.1
-from an existing `public` directory.
+With `http-server@14.1.1` installed locally, bundle its CLI as CommonJS (marking the optional `spdy` transport external) and package it into a standalone executable:
 
 ```sh
 esbuild node_modules/http-server/bin/http-server --bundle --platform=node \
@@ -54,37 +48,32 @@ nanojs build server.cjs -o standalone
 ./standalone public -a 127.0.0.1 -p 8080 --cors --log-ip
 ```
 
-## Compile or package an entry
+## Bytecode & standalone executables
 
-`compile` writes an unsigned QuickJS bytecode file. `build` packages either
-source or an existing NJC file with the running nanojs executable. Both
-commands compile only the entry and leave execution to the deployed program.
+- `nanojs compile` writes a QuickJS bytecode file (`.njc`).
+- `nanojs build` appends either source or an `.njc` file to the running nanojs binary to produce a self-contained executable.
 
 ```sh
 nanojs compile service.mjs                 # writes service.njc
-nanojs run service.njc --port 8000          # shorthand: nanojs service.njc --port 8000
-nanojs build service.njc -o service
+nanojs run service.njc --port 8000         # shorthand: nanojs service.njc --port 8000
+nanojs build service.njc -o service        # or directly: nanojs build service.mjs -o service
 ./service --port 8000
 ```
 
-For a one-step build, use `nanojs build service.mjs -o service`. The default
-executable name is the entry stem with the platform executable suffix.
-Both commands create new files. Choose a fresh output path with `-o` or
-`--output` for another build. Use `--format cjs` for CommonJS source in a
-`.js` file. NJC stores the format selected during compilation.
+Details to keep in mind:
 
-Use esbuild first for a single-file app. Relative imports and requires resolve
-from the deployed NJC or executable path. The executable uses the build host's
-runtime target and still requires its shared libraries. Arguments after the
-entry, including CLI options such as `--help`, reach the app unchanged.
-
-Run only bytecode from a trusted producer. QuickJS assumes valid bytecode.
-The version and digest checks detect incompatible builds and accidental
-corruption. Signature records are parsed without authenticating a signer.
+- Output defaults to the entry stem (plus the platform executable suffix for `build`). Neither command overwrites an existing file—pass `-o` / `--output` to choose a new path.
+- Pass `--format cjs` when compiling CommonJS source from a `.js` file; `.njc` records the format in its header.
+- Both commands compile only the entry file, so bundle multi-file apps with esbuild first if you want a single artifact. Any remaining relative imports resolve from the deployed `.njc` or executable path.
+- Arguments passed after the entry (including flags like `--help`) are forwarded unchanged to your app.
+- Packaged binaries target the build host's architecture and still link against the host's shared libraries (such as ICU).
+- `.njc` headers validate container version, engine fingerprint, and payload SHA-256 checksum; signature blocks are checked structurally without verifying cryptographic signers.
 
 ## Keep it running
 
-Copy the release executable and the bundle to a compatible host with the required shared libraries. Start the process in the foreground under a service manager. For example, place this unit in the user systemd directory as `monitor.service` and adjust the paths.
+Copy the binary and bundle (or standalone executable) to the target host and run it in the foreground under a process supervisor.
+
+For user-level systemd, save this as `~/.config/systemd/user/monitor.service`:
 
 ```ini
 [Unit]
@@ -99,4 +88,10 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-Run `systemctl --user daemon-reload` and `systemctl --user enable --now monitor.service`. Inspect output with `journalctl --user -u monitor.service`. User services normally depend on an active user session.
+Enable and monitor the unit:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now monitor.service
+journalctl --user -u monitor.service
+```

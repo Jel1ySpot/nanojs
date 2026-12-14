@@ -1,10 +1,10 @@
 # Get started
 
-nanojs runs JavaScript from the command line. Build the runtime once, then run your bundled service without installing Node.js or npm on the target machine.
+Build nanojs once, then run standalone scripts, esbuild bundles, or self-contained binaries with no Node.js or npm required on the target host.
 
 ## Build from source
 
-With Git and Nix (flakes enabled), run these commands on Linux or macOS. The development shell includes Rust, ICU and the native build tools. See [Development](./development/) for other setups and the ICU shared libraries needed when moving the binary to another host.
+On Linux or macOS with Git and Nix (flakes enabled), the pinned devShell brings in Rust, ICU, and all native build tools. See [Development](./development/) for building without Nix and shipping ICU shared libraries.
 
 ```sh
 git clone https://github.com/Jel1ySpot/nanojs.git
@@ -14,9 +14,9 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-## Run a heartbeat
+## Run your first script
 
-Save this as `heartbeat.mjs`. The timer keeps the process alive and prints the hostname every five seconds.
+Save this as `heartbeat.mjs`. The interval keeps the event loop alive and prints the hostname every 5 seconds:
 
 ```js
 const host = njs.os.hostname();
@@ -27,14 +27,17 @@ setInterval(() => console.log(host, "alive"), 5000);
 nanojs heartbeat.mjs
 ```
 
-Press **Ctrl+C** to stop it. Try a [status panel](../examples/#status-panel) next.
+Press **Ctrl+C** to exit, then try the [status panel](../examples/#status-panel) or [bundling an app](./bundling/).
 
-## Choose a module format
+## Module formats & CLI
 
-| Entry | Default |
+| Extension | Default format |
 | --- | --- |
 | `.js`, `.mjs` | ES module |
 | `.cjs` | CommonJS |
-| `.njc` | Trusted bytecode with its entry format in the header |
+| `.njc` | Precompiled QuickJS bytecode (stores entry format in header) |
 
-`nanojs run heartbeat.mjs` and `nanojs heartbeat.mjs` are equivalent. Use `nanojs --format cjs app.js` to override the default. Arguments following the filename appear in `process.argv.slice(2)`. Uncaught exceptions print a stack trace and exit with a nonzero status.
+- `nanojs run app.mjs` and `nanojs app.mjs` are equivalent.
+- Pass `--format cjs` to run a `.js` file as CommonJS.
+- Arguments after the entry file are forwarded to `process.argv.slice(2)`.
+- Uncaught exceptions print a stack trace and exit with a nonzero status code.

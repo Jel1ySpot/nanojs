@@ -1,11 +1,14 @@
 ---
 import { results } from '../node-suite.json';
 
+const { lang = 'en' } = Astro.props;
+const zh = lang === 'zh';
+
 const outcomes = [
-  { key: 'passed', label: 'Passed', color: '#21865e' },
-  { key: 'failed', label: 'Failed', color: '#d94c40' },
-  { key: 'ignored', label: 'Ignored', color: '#e6a126' },
-  { key: 'skipped', label: 'Skipped', color: '#6683b3' },
+  { key: 'passed', label: zh ? '通过' : 'Passed', color: '#21865e' },
+  { key: 'failed', label: zh ? '失败' : 'Failed', color: '#d94c40' },
+  { key: 'ignored', label: zh ? '忽略' : 'Ignored', color: '#e6a126' },
+  { key: 'skipped', label: zh ? '跳过' : 'Skipped', color: '#6683b3' },
 ] as const;
 ---
 <div class="results">
@@ -22,10 +25,11 @@ const outcomes = [
       width: key === 'passed' || key === 'failed' ? 100 * row[key] / tested + '%' : '0%',
       expanded: 100 * row[key] / total,
     }));
+    const displayName = row.name === 'Total' && zh ? '总计' : row.name;
     return (
       <div class="result">
-        {row.name === 'Total' ? <strong>Total</strong> : <span class="module">{row.name}</span>}
-        <button type="button" class="bar" aria-label={row.name + ' test outcomes'}
+        {row.name === 'Total' ? <strong>{displayName}</strong> : <span class="module">{displayName}</span>}
+        <button type="button" class="bar" aria-label={zh ? `${displayName} 测试结果` : `${row.name} test outcomes`}
           aria-describedby={'outcomes-' + row.name} aria-expanded="false">
           <span class="track">
             {segments.map(({ width, expanded, color }) => (
@@ -33,7 +37,7 @@ const outcomes = [
             ))}
           </span>
         </button>
-        <span class="rate" aria-label={'Pass rate ' + row.rate}>{row.rate}</span>
+        <span class="rate" aria-label={zh ? `通过率 ${row.rate}` : `Pass rate ${row.rate}`}>{row.rate}</span>
         <div class="tip" id={'outcomes-' + row.name} role="tooltip">
           {segments.map(({ label, count, expanded, color }) => (
             <div>

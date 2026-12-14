@@ -1,14 +1,10 @@
-# node:http2
+# `node:http2`
 
-Use HTTP/2 to send multiple requests over a single connection. The default
-build includes the client and server. For a custom build, enable both
-`node` and `async-io`.
+Multiplexed HTTP/2 client and server powered by `nghttp2` and `rustls`. Included in default builds (requires `node` and `async-io`).
 
-## Start a local server
+## Cleartext server (h2c)
 
-Save this as `server.mjs` and run `nanojs server.mjs`. Each request opens
-a stream. Send the response headers with `respond()` and finish the body
-with `end()`.
+Save as `server.mjs` and run `nanojs server.mjs`. Each incoming request opens a stream; send headers with `respond()` and finish with `end()`:
 
 ```js
 import { createServer } from "node:http2";
@@ -21,13 +17,11 @@ server.on("stream", (stream, headers) => {
 server.listen(8082, "127.0.0.1");
 ```
 
-This server speaks cleartext HTTP/2 (h2c) immediately. Use a client that
-supports prior knowledge. An HTTP/1.1 upgrade request will fail.
+`createServer()` serves prior-knowledge h2c directly (HTTP/1.1 upgrade is unsupported).
 
-## Make a request
+## Client requests
 
-Save this as `client.mjs` and run `nanojs client.mjs` in another terminal.
-You should see `200` and `Ready on /health`.
+Save as `client.mjs` and run `nanojs client.mjs` in another terminal to print `200` and `Ready on /health`:
 
 ```js
 import { connect } from "node:http2";
@@ -43,32 +37,22 @@ request.on("error", () => session.destroy());
 request.end();
 ```
 
-`connect(authority[, options][, listener])` returns a ClientHttp2Session
-immediately. You can call `session.request(headers[, options])` while the
-connection opens. The session queues headers and supplies defaults for
-missing `:method`, `:path`, `:scheme` and `:authority` fields.
+`connect(authority[, options][, listener])` returns a `ClientHttp2Session` immediately and queues calls to `session.request()` until the connection is ready, supplying defaults for `:method`, `:path`, `:scheme`, and `:authority`.
 
-To reuse the connection, issue additional requests on the same session
-and close it after the last response. Each ClientHttp2Stream is a Duplex.
-Use `write()` for a request body and `end()` to finish sending. Listen for
-`response`, `data`, `end`, `trailers`, `error` and `close` as needed.
+Each `ClientHttp2Stream` is a `Duplex`: send request bodies with `write()` / `end()`, reuse one session across multiple requests, and close it when done.
 
-## Handle requests
+## Stream vs. compatibility handlers
 
-Choose one interface for each response.
+Pick one interface per request:
 
-- For direct access to HTTP/2 headers, use the stream event as above.
-  Calling `write()` or `end()` before `respond()` sends status 200.
-- For familiar request and response objects, pass a callback to
-  `createServer(options, onRequest)` or listen for the request event.
-  Http2ServerRequest and Http2ServerResponse wrap the same stream.
+- **`stream` event** — direct access to HTTP/2 pseudo-headers and stream methods (`write()` / `end()` before `respond()` sends `:status: 200`).
+- **`request` event / `createServer(options, onRequest)`** — familiar `Http2ServerRequest` and `Http2ServerResponse` wrappers over the underlying stream.
 
-The server suppresses response bodies for HEAD and statuses 1xx, 204 and 304.
+Response bodies are suppressed automatically for `HEAD` and `1xx` / `204` / `304` statuses.
 
-## Use TLS
+## TLS (`h2` over ALPN)
 
-Replace the server constructor with the following. Provide your own PEM
-key and certificate files. Connect to an https URL matching the certificate.
+Use `createSecureServer()` with PEM key and certificate files:
 
 ```js
 import { createSecureServer } from "node:http2";
@@ -80,68 +64,39 @@ const server = createSecureServer({
 });
 ```
 
-Both sides negotiate `h2` through ALPN. Clients trust Mozilla roots by
-default. Pass `ca` to replace them with your own PEM certificates and use
-`servername` for SNI and certificate name verification. PEM inputs accept
-strings, Buffers, views or arrays.
+Both ends negotiate `h2` via ALPN. Clients verify against Mozilla roots by default; pass `ca` (PEM string, Buffer, view, or array) to supply custom trust roots and `servername` for SNI and hostname verification.
 
-Setting `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`. Clients
-reject custom contexts, client credentials, PFX, passphrases, version pins
-and custom cipher, curve or DH settings. Servers reject `allowHTTP1`,
-encrypted keys, PFX and client certificate requests with
-`ERR_NANOJS_UNSUPPORTED`.
+- `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`.
+- Custom TLS contexts, client certificates/mTLS, PFX, passphrases, TLS version pins, custom ciphers/curves/DH, `allowHTTP1`, and encrypted server keys throw `ERR_NANOJS_UNSUPPORTED`.
 
-## Shut down
+## Lifecycle & shutdown
 
 | Goal | Method |
 | --- | --- |
-| Cancel a stream | stream.close(code) or stream.destroy() |
-| Finish a session gracefully | session.close() or session.goaway() |
-| Stop a session immediately | session.destroy() |
-| Stop accepting connections | server.close(callback) |
-| Release idle or all connections | server.closeIdleConnections() or server.closeAllConnections() |
+| Cancel a stream | `stream.close(code)` or `stream.destroy()` |
+| Close a session gracefully | `session.close()` or `session.goaway()` |
+| Tear down a session immediately | `session.destroy()` |
+| Stop accepting connections | `server.close(callback)` |
+| Close idle or all connections | `server.closeIdleConnections()` / `server.closeAllConnections()` |
 
-`server.close()` leaves live sessions open. For a background client,
-`session.unref()` lets the process exit when no other work remains.
-Use `ref()` to reverse it and `setTimeout()` to monitor inactivity.
-The graceful GOAWAY method does not accept a custom error code.
+`server.close()` leaves active sessions open. Call `session.unref()` on background clients so they don't keep the event loop alive (`ref()` reverses it), and use `setTimeout()` for inactivity timeouts. `session.goaway()` uses the default error code.
 
-## Bound memory usage
+## Memory & flow control
 
-Drain every response, even if you discard the body. Calling `pause()`
-stops JavaScript delivery, but the transport continues to acknowledge
-incoming data. Call `resume()` to drain it. Limit concurrent writes and
-payload sizes in your application. The outgoing byte queue and pending
-event queue can grow without a byte limit.
+- Drain every response stream, even if you discard the body. `pause()` halts JS delivery while the transport continues acknowledging frames; call `resume()` to drain.
+- Bound concurrent writes and payload sizes in application code, as outgoing byte queues and pending native events have no global byte cap.
+- Header blocks are capped at 64 KiB and 256 header pairs; native polls deliver up to 64 events per batch.
 
-Header blocks are limited to 64 KiB and 256 pairs. Native reads deliver
-up to 64 events per call. These limits do not bound total buffered data.
+## Supported surface & limits
 
-## Compatibility
+Exports session, stream, and server classes, `constants`, and `getDefaultSettings()`.
 
-The module exports session, stream and server classes, their subclasses,
-`constants` and `getDefaultSettings()`. Local and remote settings reflect
-requested values. Live peer settings and `session.settings()` are unavailable.
-
-- `session.ping()` reports `ERR_NANOJS_UNSUPPORTED` via callback.
-  Packing and unpacking settings throw the same error.
-- Sending trailers, server push, CONNECT, WebSockets over CONNECT,
-  priority, padding and handshakes on existing sockets are unavailable.
-- The implementation ignores `options.settings`, `options.createConnection`,
-  weights and most per-request socket options.
+- `session.ping()` reports `ERR_NANOJS_UNSUPPORTED` via callback; `getPackedSettings()` / `getUnpackedSettings()` throw `ERR_NANOJS_UNSUPPORTED`.
+- Live peer settings, `session.settings()`, sending trailers, server push, `CONNECT` / WebSockets over `CONNECT`, stream priority, padding, and `performServerHandshake()` on existing sockets are unsupported.
+- `options.settings`, `options.createConnection`, stream weights, and most per-request socket options are ignored.
 
 ## Implementation notes
 
-The C compiler builds the vendored nghttp2 library through libnghttp2-sys.
-It handles framing, HPACK, stream flow control and protocol validation.
-Rustls handles TLS and async-net owns the sockets.
+Built on vendored `nghttp2` (`libnghttp2-sys`) for framing, HPACK, and flow control, `rustls` for TLS, and `async-net` for sockets. `src/js/node/http2.js` communicates with `src/native/node_http2.rs` via integer handles, copying bytes out of `nghttp2` before awaiting socket writes and queuing owned events onto the JS thread.
 
-The JavaScript adapter in `src/js/node/http2.js` passes integer handles to
-`src/native/node_http2.rs`. The driver copies bytes from nghttp2 before
-awaiting a socket write. Native callbacks queue owned events in a separate
-sink. Only the QuickJS thread creates JavaScript values. The session frees
-nghttp2 state before releasing its sink. An empty, unfinished stream
-defers its data provider until the next write or end.
-
-Run `cargo test --test cli node_fixture_http2` to exercise both cleartext
-and TLS fixtures, including concurrent requests and certificate handling.
+Run `cargo test --test cli node_fixture_http2` to test both h2c and TLS fixtures.

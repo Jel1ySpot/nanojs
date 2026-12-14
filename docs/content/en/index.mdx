@@ -1,24 +1,24 @@
 ---
-title: What will you keep running?
+title: Built for services that stay running
 projects:
   - title: Local agent
     path: local-agent
-    description: Watch a task file and pick up changes as they happen.
+    description: Watch a task file and react to changes on the fly.
   - title: Status panel
     path: status-panel
-    description: Serve a dashboard from a loopback HTTP server.
+    description: Serve a live dashboard over a local HTTP server.
   - title: Command bot
     path: command-bot
-    description: Respond to commands with a small local webhook.
+    description: Handle incoming commands with a lightweight webhook.
 ---
 
 import Hero from '../../src/Hero.astro';
 import Demo from '../../src/Demo.astro';
 import Projects from '../../src/Projects.astro';
 
-<Hero lang={props.lang} headline="Tiny runtime." accent="Always on." primary="Get started" secondary="View examples" alt="Orange nanojs terminal robot waving">
+<Hero lang={props.lang} headline="Tiny runtime." accent="Always on." primary="Get started" secondary="Examples" alt="nanojs terminal mascot">
 
-A lightweight JavaScript runtime for agents, bots, and monitoring services. Built with Rust and QuickJS.
+A compact JavaScript runtime built with Rust and QuickJS—made for agents, bots, monitors, and small background services.
 
 </Hero>
 
@@ -29,11 +29,11 @@ A lightweight JavaScript runtime for agents, bots, and monitoring services. Buil
 <section id="roadmap">
   <h2>Roadmap</h2>
 
-- **Node.js compatibility** — Expand built-in API coverage and match Node.js behavior in more npm packages.
-- **WebAssembly (Wasm)** — Load and run Wasm modules from JavaScript.
-- **Package manager** — Install and update project dependencies from the npm registry.
-- **package.json compatibility** — Use package metadata to resolve entry points, select module formats, and run scripts.
-- **npm CLI tools** — Run command-line tools directly from npm without a separate bundling step.
-- **node-gyp support** — Build native addons with node-gyp and load them in nanojs.
+- **Node.js compatibility** — Broaden built-in API coverage and match Node.js behavior across more npm packages.
+- **WebAssembly (Wasm)** — Load and execute WebAssembly modules from JavaScript.
+- **Package manager** — Install and update dependencies directly from the npm registry.
+- **package.json compatibility** — Resolve package entry points, infer module formats, and run scripts from `package.json`.
+- **npm CLI tools** — Run CLI packages from npm directly without a separate bundling step.
+- **node-gyp support** — Build and load native addons compiled with `node-gyp`.
 
 </section>

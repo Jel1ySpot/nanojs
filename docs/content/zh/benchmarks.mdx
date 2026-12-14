@@ -2,24 +2,24 @@ import Chart from '../../src/Chart.astro';
 
 # 内存基准测试
 
-小型后台任务启动后会占用多少内存？我们在同一台 Linux x86_64 主机上，用不同运行时执行相同的 JavaScript 文件。
+一个常驻后台的轻量脚本会吃掉多少内存？我们在同一台 Linux x86_64 主机上，用各运行时执行完全相同的 JavaScript 脚本进行对比。
 
-## 测试任务
+## 测试负载
 
-- **Monitor** 每秒读取一次 `/proc/uptime`，输出系统运行的整秒数。
-- **Timer** 每 100 毫秒将计数器加一。
+- **Monitor**（`monitor.mjs`）：每秒读取一次 `/proc/uptime` 并输出整秒数。
+- **Timer**（`timer.mjs`）：每 100 ms 将计数器加一。
 
-每根条形表示五次独立启动的测量中位数。测试脚本丢弃标准输出，在进程启动三秒后读取 `/proc/PID/status` 中的 VmRSS。RSS 包含驻留的共享内存页。本次采样仅反映启动后的内存占用，无法推断峰值、长期增长或吞吐量。
+每条柱状数据取 5 次独立启动的中位数。测试脚本会丢弃标准输出，等待 3 秒待启动稳定后，读取 `/proc/<pid>/status` 中的 `VmRSS`。
 
-## 复现测试
+## 本地复现
 
-在 Linux 上将 Python 3、Node.js 和 Bun 加入 PATH。在仓库根目录使用默认 Release 构建运行[测试脚本](https://github.com/Jel1ySpot/nanojs/tree/main/docs/bench)。
+在 Linux 上准备好 Python 3、Node.js 与 Bun（均在 `PATH` 中），在仓库根目录构建默认 Release 版本后运行[测试脚本](https://github.com/Jel1ySpot/nanojs/tree/main/docs/bench)：
 
 ```sh
 cargo build --release --locked
 python3 docs/bench/rss.py
 ```
 
-[测试记录](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/results.json)反映了当时的环境。运行时版本、构建选项和系统库都会影响结果。
+原始记录见 [`docs/bench/results.json`](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/results.json)。
 
 <Chart lang={props.lang} />

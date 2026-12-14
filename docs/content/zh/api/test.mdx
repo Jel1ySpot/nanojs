@@ -1,0 +1,93 @@
+# `node:test`
+
+内置 TAP 13 测试运行器，支持子测试、生命周期钩子、Mock、虚拟时钟与快照。随 `node` 特性提供，导入时必须使用 `node:` 前缀。
+
+## 快速上手
+
+保存为 `monitor.test.mjs` 并直接运行：
+
+```js
+import test from "node:test";
+
+function isHealthy(status) {
+  return status >= 200 && status < 300;
+}
+
+test("2xx 响应视为健康", (t) => {
+  t.assert.equal(isHealthy(204), true);
+});
+
+test("5xx 响应视为异常", (t) => {
+  t.assert.equal(isHealthy(503), false);
+});
+```
+
+```sh
+nanojs monitor.test.mjs
+```
+
+断言失败时会输出 TAP 诊断信息并以退出码 `1` 退出。
+
+## 分组、子测试与钩子
+
+用 `describe` / `suite` 分组，用 `it` / `test` 注册用例，在测试内通过 `t.test()` 嵌套子测试：
+
+```js
+import { describe, it } from "node:test";
+
+describe("重试策略", () => {
+  it("按指数退避", (t) => {
+    const delay = (attempt) => 100 * 2 ** attempt;
+    t.assert.equal(delay(2), 400);
+  });
+  it.todo("达到最大次数后停止增长");
+});
+```
+
+- **钩子**：`before`、`after`、`beforeEach`、`afterEach`（以及单测试内的 `t.beforeEach`、`t.afterEach`、`t.after`）。被跳过的用例不执行钩子。
+- **修饰符**：`skip`、`todo`、`only` 与 `expectFailure` 均适用于 `test` 与 `describe`。
+- **测试上下文**：`t.name`、`t.fullName`、`t.filePath`、`t.tags`、`t.diagnostic(msg)`、`t.skip()`、`t.todo()`、`t.plan(n)`、`t.waitFor(fn)`、`t.assert`、`t.mock`、`t.signal` 以及 `getTestContext()`。
+
+## Mock 与虚拟时钟
+
+无需真实等待即可测试定时逻辑：
+
+```js
+import test, { mock } from "node:test";
+
+test("触发定时重试", (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let retries = 0;
+  setTimeout(() => retries++, 1000);
+  mock.timers.tick(1000);
+  t.assert.equal(retries, 1);
+});
+```
+
+- **虚拟时钟**：`enable()`、`disable()`、`reset()`、`tick(ms)` 与 `runAll()`。
+- **Mock 工具**：`mock.fn()`、`mock.method()`、`mock.getter()`、`mock.setter()` 与 `mock.property()`。每个用例结束后会自动恢复 Mock 与虚拟时钟，也可手动调用 `mock.restoreAll()` / `mock.reset()`。
+
+## 快照与自定义断言
+
+在测试中调用 `t.assert.snapshot(value)` 会与 `<入口>.snapshot`（Node `exports[...]` 格式）比对，调用 `t.assert.fileSnapshot(value, path)` 则写入/比对指定路径：
+
+```sh
+nanojs --test-update-snapshots monitor.test.mjs
+nanojs monitor.test.mjs
+```
+
+- 可通过 `snapshot.setResolveSnapshotPath()` 与 `snapshot.setDefaultSnapshotSerializers()` 自定义快照路径与序列化器。
+- 通过 `test.assert.register(name, fn)` 注册测试专用断言，不会修改 `node:assert`。
+
+## 编程式运行与命令行
+
+- 仅导入 `node:test` 不触发运行，注册测试、套件或钩子后启动。
+- 使用 `nanojs --test monitor.test.mjs` 显式运行单个测试文件；`.js` 文件会自动识别 CommonJS 语法（`require`、`module.exports`）。
+- 调用 `run()` 返回 `Readable` 报告流，依次发出 `test:pass`、`test:fail`、`test:skip`、`test:todo` 与 `test:summary` 事件。
+- 启用 `async-io` 时，`run({ files: ["case.cjs", "monitor.test.mjs"] })` 会按顺序为每个文件拉起独立的 nanojs 子进程，并流式输出入队、stdout/stderr、通过/失败及汇总事件。
+
+## 选项与范围
+
+- 调用重载：`test(fn)`、`test(options, fn)` 与 `test(name, options, fn)`（`options.name` 与 `options.fn` 优先）。
+- 支持数字 `plan`、正有限 `timeout` 以及外部 `signal` 取消。事件循环排空时仍未完成的测试会标记失败并以退出码 `1` 退出。
+- 测试套件按顺序执行。不支持自动文件发现、watch 模式、代码覆盖率、分片、内置命名 reporter 及嵌套 `run({ files })` 调用。

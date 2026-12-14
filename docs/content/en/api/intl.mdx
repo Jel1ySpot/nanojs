@@ -1,89 +1,46 @@
 # Internationalization
 
-Format dates, numbers and durations with the built-in `Intl` object. Both the node and winter-tc features install it.
+Both `node` and `winter-tc` install the ECMA-402 `Intl` global across the main realm, `node:vm` contexts, and `worker_threads` engines.
 
 ```js
 const seconds = new Intl.NumberFormat("en", { style: "unit", unit: "second" });
-console.log(seconds.format(42));
+console.log(seconds.format(42)); // "42 seconds"
 ```
 
-## API coverage
+## Backing data
 
-The engine installs an ECMA-402 `Intl` global for every `node` or
-`winter-tc` build, including each `node:vm` realm and Worker engine. The
-constructors, locale matching, Unicode extension handling, and error behavior
-are implemented in JavaScript; language data, calendars, collations,
-time-zone and currency tables come from the ICU4C 78.3 library linked through
-`pkg-config icu-i18n` / `icu-uc`. The Nix flake pins `icu78`, the same major
-data version as the flake's Node 24. ICU's shared libraries are a runtime
-dependency in addition to the build-time headers. `std-api`-only and
-featureless builds do not probe or link ICU and do not expose `Intl`.
+Constructors, locale negotiation, and Unicode extension parsing are implemented in JavaScript on top of ICU4C (linked via `pkg-config icu-i18n` / `icu-uc`). The Nix devShell pins ICU 78.3 (CLDR 48), matching Node 24's major data version.
 
-Implemented entry points:
+ICU shared libraries are linked dynamically at runtime. Featureless and `std-api`-only builds skip ICU and omit `Intl`.
 
-- `Intl.getCanonicalLocales`, `Intl.supportedValuesOf`
-  (`calendar`, `collation`, `currency`, `numberingSystem`, `timeZone`,
-  `unit`).
-- `Intl.Locale` with `language`, `script`, `region`, `baseName`, `calendar`,
-  `caseFirst`, `collation`, `firstDayOfWeek`, `hourCycle`, `numeric`,
-  `numberingSystem`, `toString`, `maximize`, `minimize`, and the
-  `getCalendars`/`getCollations`/`getHourCycles`/`getNumberingSystems`/
-  `getTextInfo`/`getTimeZones`/`getWeekInfo` methods plus their legacy
-  accessor aliases, and the ECMA-402 2026 `variants` option/getter. Option
-  overrides, `-u-` keyword canonicalization (including `yes`/`true` alias
-  handling), duplicate keyword handling, CLDR language/territory/script and
-  subdivision aliases, and the `rg`/`sd`/likely-subtags region preference for
-  locale-info methods follow ECMA-402 2026 with CLDR 48 data.
-- `Intl.Collator`, `Intl.DateTimeFormat`, `Intl.DisplayNames`,
-  `Intl.DurationFormat`, `Intl.ListFormat`, `Intl.NumberFormat`,
-  `Intl.PluralRules`, `Intl.RelativeTimeFormat`, and `Intl.Segmenter`. The
-  shared 2026 fallback symbol (`IntlLegacyConstructedSymbol`) is used by the
-  legacy-called `Intl.NumberFormat`/`Intl.DateTimeFormat` paths.
-- Prototype integration: `String.prototype.localeCompare`,
-  `toLocaleLowerCase`, `toLocaleUpperCase`; `Number.prototype.toLocaleString`;
-  `BigInt.prototype.toLocaleString`; `Date.prototype.toLocaleString`,
-  `toLocaleDateString`, `toLocaleTimeString` with the V8 component defaults;
-  `Array.prototype.toLocaleString` and `%TypedArray%.prototype.toLocaleString`
-  forward `locales`/`options` to element formatters.
+## Supported APIs
 
-Data-driven values reflect the installed constructors and the pinned ICU
-build, not a frozen English table:
+- **Discovery**: `Intl.getCanonicalLocales`, `Intl.supportedValuesOf` (`calendar`, `collation`, `currency`, `numberingSystem`, `timeZone`, `unit`).
+- **`Intl.Locale`**: `language`, `script`, `region`, `baseName`, `calendar`, `caseFirst`, `collation`, `firstDayOfWeek`, `hourCycle`, `numeric`, `numberingSystem`, `variants` (ECMA-402 2026), `toString`, `maximize`, `minimize`, and locale-info methods (`getCalendars`, `getCollations`, `getHourCycles`, `getNumberingSystems`, `getTextInfo`, `getTimeZones`, `getWeekInfo`, plus legacy accessor aliases). Supports `-u-` keyword canonicalization, CLDR region/script/subdivision aliases, and `rg`/`sd`/likely-subtags region resolution.
+- **Formatters & segmenters**: `Intl.Collator`, `Intl.DateTimeFormat`, `Intl.DisplayNames`, `Intl.DurationFormat`, `Intl.ListFormat`, `Intl.NumberFormat`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, and `Intl.Segmenter` (including legacy `IntlLegacyConstructedSymbol` construction for `NumberFormat` and `DateTimeFormat`).
+- **Prototype methods**: `String.prototype.localeCompare` / `toLocaleLowerCase` / `toLocaleUpperCase`, `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Date.prototype.toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`, and `Array` / `%TypedArray%` `toLocaleString`.
 
-- `calendar` is the ECMA-402 era-monthcode required set (16 canonical
-  identifiers; `islamic` and `islamic-rgsa` are excluded because formatting
-  canonicalizes them to `islamic-civil`).
-- `collation` and `currency` are filtered through the installed `Intl.Collator`
-  and `Intl.DisplayNames` implementations, so the enumeration and the
-  constructors agree; with ICU 78.3 the current fixture observes 11 collations
-  and 307 ISO-4217 codes.
-- `numberingSystem` is the concrete non-algorithmic ICU list (78 identifiers
-  with ICU 78.3).
-- `timeZone` follows ECMA-402 2026 `AvailablePrimaryTimeZoneIdentifiers`:
-  sorted unique canonical IDs including `UTC` and the `Etc/GMT±N` zones,
-  excluding `SystemV/*`, `Etc/UTC`, and `Etc/GMT` (445 identifiers with ICU
-  78.3).
-- `unit` is the ECMA-402 fixed whitelist.
+### `Intl.supportedValuesOf` counts (ICU 78.3)
 
-All lists are sorted, unique, and returned as fresh arrays. Unsupported
-locales fall back to the process default locale (`en-US` when the environment
-reports the POSIX locale). The implementation does not call Node or link V8.
+All lists are sorted, unique, fresh arrays driven directly by the linked ICU build:
 
-## Test262 snapshot
+- `calendar` — 16 canonical ECMA-402 identifiers (`islamic` and `islamic-rgsa` canonicalize to `islamic-civil`).
+- `collation` — 11 collations supported by `Intl.Collator`.
+- `currency` — 307 ISO-4217 codes supported by `Intl.DisplayNames`.
+- `numberingSystem` — 78 non-algorithmic ICU systems.
+- `timeZone` — 445 primary canonical IDs (`AvailablePrimaryTimeZoneIdentifiers`, including `UTC` and `Etc/GMT±N`, excluding `SystemV/*`, `Etc/UTC`, `Etc/GMT`).
+- `unit` — standard ECMA-402 sanctioned units.
 
-The official Test262 `intl402` tree at commit
-`2e58f87d8350ad51224617a041c6e041d52f8444` was run against this checkout with
-the pinned ICU 78.3 data:
+Unsupported locales fall back to the process default locale (`en-US` when the host reports POSIX).
+
+## Test262 `intl402` results
+
+Tested against Test262 commit `2e58f87d8350ad51224617a041c6e041d52f8444` with ICU 78.3:
 
 | Status | Count |
 | --- | ---: |
-| pass | 1272 |
-| fail | 0 |
-| skip | 2122 |
+| Pass | 1,272 |
+| Fail | 0 |
+| Skip | 2,122 |
 
-All `Locale/` tests pass (189 pass, 1 host-realm skip), and the `Intl/`
-namespace tests pass (66). Skips are runner limitations, not Intl failures:
-Temporal (2111), host-realm/agent tests (11), and tests that require the
-`module`/`async`/`raw` flags. These counts are a point-in-time Test262 snapshot
-for the pinned data. They cover the implemented ECMA-402 2026 surface and do
-not claim complete ECMA-402 or Node 24 parity; `Temporal` remains out of scope,
-and CLDR-dependent output can change with the linked ICU data version.
+All `Locale/` (189 pass, 1 host-realm skip) and `Intl/` namespace (66 pass) tests pass. Skips cover `Temporal` (2,111), host-realm/agent tests (11), and runner flags (`module`/`async`/`raw`).

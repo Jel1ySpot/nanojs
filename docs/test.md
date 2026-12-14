@@ -1,7 +1,10 @@
-# node:test
+# `node:test`
 
-Use `node:test` to check a function, group related cases, or simulate time.
-It ships with the `node` feature. Save this example as `monitor.test.mjs`.
+Built-in TAP 13 test runner with subtests, lifecycle hooks, mocks, virtual timers, and snapshots. Ships with the `node` feature and requires the `node:` prefix.
+
+## Quick start
+
+Save as `monitor.test.mjs` and run it directly:
 
 ```js
 import test from "node:test";
@@ -10,60 +13,49 @@ function isHealthy(status) {
   return status >= 200 && status < 300;
 }
 
-test("a successful response is healthy", (t) => {
+test("2xx responses are healthy", (t) => {
   t.assert.equal(isHealthy(204), true);
 });
 
-test("an unavailable service is unhealthy", (t) => {
+test("5xx responses are unhealthy", (t) => {
   t.assert.equal(isHealthy(503), false);
 });
 ```
-
-Run the file like any other script.
 
 ```sh
 nanojs monitor.test.mjs
 ```
 
-You should see two passes in the TAP 13 report. Change the second assertion
-to expect `true` and run it again. The report identifies the failing case
-and the process exits with status 1.
+Failing assertions print TAP diagnostics and exit with code `1`.
 
-## Group related cases
+## Suites, subtests & hooks
 
-Use `describe` (or `suite`) to group tests. Use `it` inside a suite or
-`t.test()` inside a test to register a subtest.
+Group cases with `describe` / `suite`, add cases with `it` / `test`, and nest subtests with `t.test()`:
 
 ```js
 import { describe, it } from "node:test";
 
 describe("retry policy", () => {
-  it("waits longer after each failure", (t) => {
-    const delay = attempt => 100 * 2 ** attempt;
+  it("backs off exponentially", (t) => {
+    const delay = (attempt) => 100 * 2 ** attempt;
     t.assert.equal(delay(2), 400);
   });
-  it.todo("stop retrying after the last attempt");
+  it.todo("caps delay after max attempts");
 });
 ```
 
-Use `before` and `after` for suite setup and cleanup. Use `beforeEach` and
-`afterEach` for each case, including nested subtests and todo cases.
-Skipped tests bypass hooks. The runner supports `skip`, `todo`, `only` and
-`expectFailure`, including modifiers on test and describe.
+- **Hooks**: `before`, `after`, `beforeEach`, `afterEach` (and per-test `t.beforeEach`, `t.afterEach`, `t.after`). Skipped tests bypass hooks.
+- **Modifiers**: `skip`, `todo`, `only`, and `expectFailure` work on both `test` and `describe`.
+- **Test context**: `t.name`, `t.fullName`, `t.filePath`, `t.tags`, `t.diagnostic(msg)`, `t.skip()`, `t.todo()`, `t.plan(n)`, `t.waitFor(fn)`, `t.assert`, `t.mock`, `t.signal`, and `getTestContext()`.
 
-Call `t.diagnostic(message)` to include a note in the report. You can read
-`t.name`, call `t.skip()` or `t.todo()`, and access assertions through
-`t.assert`. A helper can call `getTestContext()` during a test or hook.
-It returns `undefined` outside those callbacks.
+## Mocks & virtual timers
 
-## Simulate time
-
-Use a virtual clock to test a delay without waiting for it.
+Simulate time without sleeping:
 
 ```js
 import test, { mock } from "node:test";
 
-test("schedule a retry", (t) => {
+test("schedules a retry", (t) => {
   mock.timers.enable({ apis: ["setTimeout"] });
   let retries = 0;
   setTimeout(() => retries++, 1000);
@@ -72,40 +64,30 @@ test("schedule a retry", (t) => {
 });
 ```
 
-Use `tick(ms)` to advance time or `runAll()` to drain the virtual queue.
-You can also call `disable()` or `reset()`. The clock does not reproduce
-nested event loop phases or the ordering of microtasks and next ticks.
+- **Virtual clock**: `enable()`, `disable()`, `reset()`, `tick(ms)`, and `runAll()`.
+- **Mocking**: `mock.fn()`, `mock.method()`, `mock.getter()`, `mock.setter()`, and `mock.property()`. Mocks and timers auto-restore after each test (or call `mock.restoreAll()` / `mock.reset()` manually).
 
-Mock functions with `mock.fn()`, or replace an object's `method`, `getter`,
-`setter` or `property`. The runner restores mocks and timers after each
-test. For earlier cleanup, use `mock.restoreAll()` or `mock.reset()`.
+## Snapshots & custom assertions
 
-## Save snapshots
-
-Call `t.assert.snapshot(value)` inside a test. Run the command below once
-to create the expected output, then run normally to compare against it.
+Use `t.assert.snapshot(value)` to compare against `<entry>.snapshot` (Node's `exports[...]` format), or `t.assert.fileSnapshot(value, path)` for a specific file:
 
 ```sh
 nanojs --test-update-snapshots monitor.test.mjs
 nanojs monitor.test.mjs
 ```
 
-The default file is `<entry>.snapshot` and uses Node's `exports[...]`
-format. To choose an exact filename use `t.assert.fileSnapshot(value, file)`.
-The runner writes the serialized value directly to that path.
+- Customize snapshot resolution and formatting with `snapshot.setResolveSnapshotPath()` and `snapshot.setDefaultSnapshotSerializers()`.
+- Register test-scoped custom assertions with `test.assert.register(name, fn)` (leaves `node:assert` untouched).
 
-Customize paths with `snapshot.setResolveSnapshotPath()` and register
-string-returning serializers with `snapshot.setDefaultSnapshotSerializers()`.
-Use `test.assert.register(name, fn)` for custom assertions. These additions
-leave `node:assert` unchanged.
+## Programmatic runs & CLI
 
-## Collect results
+- Importing `node:test` has no side effects until a test, suite, or hook is registered.
+- Run a single file explicitly with `nanojs --test monitor.test.mjs`. For `.js` files, CommonJS syntax (`require`, `module.exports`) is detected automatically.
+- `run()` returns a `Readable` stream emitting `test:pass`, `test:fail`, `test:skip`, `test:todo`, and `test:summary` events.
+- With `async-io`, `run({ files: ["case.cjs", "monitor.test.mjs"] })` spawns a separate nanojs process per file sequentially and streams file-level enqueue, stdout/stderr, pass/fail, and summary events.
 
-Importing the module is silent. Registering a test, suite or hook starts the
-runner. For a custom reporter, call `run()` to get a Readable stream of
-`test:pass`, `test:fail`, `test:skip`, `test:todo` and `test:summary` records.
+## Options & scope
 
-The runner builds its test tree synchronously in the current process.
-Run each entry explicitly. File discovery, watch mode, coverage, sharding,
-named reporters, process isolation and event loop resets are unavailable.
-The options `concurrency`, `timeout`, `plan` and `signal` have no effect.
+- Signatures: `test(fn)`, `test(options, fn)`, and `test(name, options, fn)` (`options.name` and `options.fn` take precedence).
+- Supports numeric `plan`, positive finite `timeout`, and external `signal` cancellation. Pending tests left open when the event loop drains fail with exit code `1`.
+- Suites execute serially. Auto-discovery, watch mode, code coverage, sharding, named reporters, and nested `run({ files })` calls are not included.

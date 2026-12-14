@@ -1,0 +1,61 @@
+# 运行时与特性
+
+Rust 负责系统调用、网络、TLS 与基于 `async-io` 的异步 I/O（不引入 Tokio 或 libuv），QuickJS 在每个引擎实例内以单线程执行 JavaScript。
+
+## Cargo 特性
+
+默认构建同时开启全部四项特性。如需更小的二进制体积，可按需裁剪：
+
+| 特性 | 说明 |
+| --- | --- |
+| `async-io` | 事件循环、定时器与异步 I/O 基础设施 |
+| `std-api` | `globalThis.njs`（[系统 API](../../api/)） |
+| `winter-tc` | [Web API](../../api/web/) 与 `Intl`（自动启用 `async-io`） |
+| `node` | [Node.js 内置模块](../../api/node/)、Node 全局对象与 `Intl`（自动启用 `std-api`） |
+
+例如，仅保留 Web 能力用于定时 `fetch` 任务：
+
+```sh
+cargo build --release --no-default-features --features winter-tc
+```
+
+或仅保留 Node HTTP 服务能力而不挂载 Web 全局对象：
+
+```sh
+cargo build --release --no-default-features --features node,async-io
+```
+
+## 进程生命周期
+
+活跃的定时器、监听套接字和进行中的 I/O 句柄会保持事件循环运行；仅剩一个未决的 `Promise` 不会阻塞进程退出。对定时器、套接字或会话调用 `unref()` 后，它只会在存在其他活跃任务时触发，不会单独拉住进程。
+
+## 特性依赖关系
+
+```toml
+default = ["async-io", "std-api", "winter-tc", "node"]
+
+async-io = ["dep:async-io", "dep:async-net", "dep:async-channel",
+            "dep:async-process", "dep:async-h1", "dep:async-dup",
+            "dep:blocking", "dep:futures-lite", "dep:futures-util",
+            "dep:http-types", "dep:libc", "dep:futures-rustls",
+            "dep:rustls", "dep:webpki-roots", "dep:webpki-root-certs",
+            "dep:rustls-native-certs", "dep:base64ct", "dep:hickory-proto",
+            "dep:libnghttp2-sys"]
+std-api  = ["rquickjs-sys/nanojs-heap"]
+winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle"]
+node     = ["std-api", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
+            "dep:url", "dep:flate2", "dep:brotli", "dep:rusqlite"]
+```
+
+### 各特性具体包含的内容
+
+- **`async-io`** — Reactor 事件循环、定时器调度、阻塞线程池、`async-process`、`async-h1`、`hickory-proto` DNS、`libnghttp2-sys` 以及 rustls TLS 栈（`rustls`、`futures-rustls`、`webpki-roots`）。单独开启 `async-io` 不会注入 JS 定时器全局函数，需配合 `winter-tc` 或 `node`。
+- **`std-api`** — 暴露 `globalThis.njs`，提供文件系统、进程、系统信息与堆诊断原语；与 `async-io` 组合时追加异步 `njs.fs` 方法。该特性会编译 `vendor/rquickjs-sys` 中的只读 GC 遍历器，供 `njs.heap` 与 `node:v8` 共用。
+- **`winter-tc`** — 注入 Web 全局对象（`console`、`fetch`、`URL`、`TextEncoder`/`TextDecoder`、`AbortController`、Web Streams、定时器、`Blob`/`File`、`FormData`、`Intl`）。单独开启时不暴露 `njs` 和 Node 模块。
+- **`node`** — 注入 `process`、`Buffer`、`global`、WebCrypto（`crypto`、`CryptoKey`、`DOMException`）、`Intl`（[ICU4C](../../api/intl/)）及同步 Node 内置模块：
+  - 仅开启 `node` 即可使用：`node:fs`（同步与文件描述符 API）、`node:path`、`node:path/posix`、`node:path/win32`、`node:process`、`node:os`、`node:buffer`、`node:assert`、`node:assert/strict`、`node:events`、`node:stream`、`node:stream/promises`、`node:stream/web`、`node:stream/consumers`、`node:string_decoder`、`node:url`、`node:util`、`node:util/types`、`node:crypto`、`node:zlib`、`node:vm`、`node:async_hooks`、`node:readline`、`node:readline/promises`、`node:querystring`、`node:perf_hooks`、`node:console`、`node:constants`、`node:diagnostics_channel`、`node:module`、`node:v8`、`node:test` 以及 `node:sqlite`（基于 `rusqlite` 内嵌 SQLite；会话扩展在构建期依赖 `libclang`，Nix 环境已通过 `LIBCLANG_PATH` 配置）。
+  - 需同时开启 `node` + `async-io`：`node:fs/promises`、`node:timers`、`node:timers/promises`、`node:net`、`node:dgram`、`node:http`、`node:http2`、`node:https`、`node:tls`、`node:dns`、`node:dns/promises`、`node:tty`、`node:worker_threads`、`node:child_process`，以及 `node:fs` 的异步导出（`promises`、文件流、`cp`、`openAsBlob`、`watchFile`、`unwatchFile`）。`fs.watch` 还要求运行在 Linux 上。
+
+### 各构建配置下的全局对象
+
+QuickJS 引擎本身在所有构建配置中都提供 `queueMicrotask`、`atob`、`btoa` 与 `performance`。当同时启用 `winter-tc` 与 `node` 时，Web 全局对象保持 Web 形态（在 `async-io` 开启时定时器返回 Node 句柄对象），Node 内置模块通过 `node:*` 或裸模块名导入。

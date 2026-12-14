@@ -1,0 +1,31 @@
+# Node.js 兼容
+
+`node` 特性（默认启用）提供 Node.js 内置模块以及 `process`、`Buffer`、`global` 全局对象，全部由 nanojs 原生实现，运行时零 Node.js 依赖。
+
+各模块的完整导出与细节见[模块参考](../modules/)。
+
+## 模块加载与引用一致性
+
+```js
+import fs from "node:fs";
+console.log(fs === process.getBuiltinModule("fs"));
+```
+
+同一执行上下文中，ESM 默认导入、`require()` 与 `process.getBuiltinModule()` 返回同一个模块对象。部分模块强制要求 `node:` 前缀，包括 [`node:sqlite`](../sqlite/) 与 [`node:test`](../test/)。
+
+## 特性依赖矩阵
+
+| 类别 | 模块 | 所需特性 |
+| --- | --- | --- |
+| 文件与路径 | `fs`（同步）、`path`、`path/win32` | `node` |
+| 核心工具 | `events`、`buffer`、`stream`、`crypto`、`zlib`、`util`、`url`、`assert`、`vm`、`module`、`v8` | `node` |
+| SQLite 与测试 | [`node:sqlite`](../sqlite/)、[`node:test`](../test/) | `node` |
+| HTTP 与 HTTP/2 | `http`、`https`、[`http2`](../http2/) | `node` + `async-io` |
+| 网络协议 | `net`、`tls`、`dgram`、`dns`、`dns/promises` | `node` + `async-io` |
+| 异步文件、定时器与线程 | `fs/promises`、`timers`、`timers/promises`、`tty`、`worker_threads`、`child_process` | `node` + `async-io` |
+
+`fs.watch` 与 `fs.promises.watch` 基于 Linux inotify，需要 Linux + `async-io`。
+
+## 运行时识别
+
+判断当前是否运行在 nanojs 下请检查 `process.versions.nanojs`（以及 `process.release.name === "nanojs"`）。`process.version` 报告为 `v18.0.0`（`process.versions.node === "18.0.0"`），用于第三方库版本判断。

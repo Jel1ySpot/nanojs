@@ -1,33 +1,35 @@
 # Runtime & features
 
-Rust handles system calls and asynchronous work. QuickJS executes JavaScript on a single thread per engine. The event loop uses async-io without Tokio or libuv.
+Rust handles system calls, networking, TLS, and asynchronous I/O through `async-io` (no Tokio or libuv). QuickJS executes JavaScript on a single thread per engine instance.
 
-## Build profiles
+## Cargo features
 
-All four features are enabled by default. For a smaller API surface, choose the features your script uses.
+All four features are enabled by default. Disable defaults to ship a smaller binary tailored to your workload:
 
-| Cargo feature | Enables |
+| Feature | Provides |
 | --- | --- |
-| `async-io` | Event loop and asynchronous I/O infrastructure |
-| `std-api` | The [njs object](../../api/) |
-| `winter-tc` | [Web globals](../../api/web/) and async-io |
-| `node` | [Node built-ins](../../api/node/), Node globals and std-api |
+| `async-io` | Event loop, timers, and asynchronous I/O |
+| `std-api` | `globalThis.njs` ([System APIs](../../api/)) |
+| `winter-tc` | [Web APIs](../../api/web/) and `Intl` (implies `async-io`) |
+| `node` | [Node.js built-ins](../../api/node/), Node globals, and `Intl` (implies `std-api`) |
+
+For example, a minimal Web-only build for periodic `fetch` jobs:
 
 ```sh
 cargo build --release --no-default-features --features winter-tc
 ```
 
-This profile can run a periodic fetch task. It has no Node modules or global njs object. Use `node,async-io` for a Node-style HTTP server without the full Web layer.
+Or a Node-style HTTP server without Web globals:
+
+```sh
+cargo build --release --no-default-features --features node,async-io
+```
 
 ## Process lifetime
 
-Active timers and listening sockets keep the loop running. A pending Promise alone does not. Call `unref()` on a Node timer when it should run only while other work exists. Keep callbacks short so that pending I/O gets a turn.
+Active timers, open sockets, and active I/O handles keep the event loop running; a pending `Promise` on its own exits once all handles finish. Call `unref()` on a timer, socket, or session when it should only fire while other work is active.
 
-## Trust boundary
-
-Run trusted code with the permissions it needs. Scripts with filesystem and process access can use the privileges of the invoking user. Review bundled dependencies before deploying a long-running service.
-
-## Feature dependencies
+## Feature dependency graph
 
 ```toml
 default = ["async-io", "std-api", "winter-tc", "node"]
@@ -45,54 +47,15 @@ node     = ["std-api", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
             "dep:url", "dep:flate2", "dep:brotli", "dep:rusqlite"]
 ```
 
-`async-io` also enables `async-process`, `async-h1`, `http-types`, `libc`,
-`hickory-proto`, and the shared rustls/futures-rustls/webpki-roots TLS stack
-for the Node network/child modules, DNS, and fetch; `node` adds
-`ring`/`subtle` for `node:crypto` and WebCrypto, and `rusqlite` with the
-bundled SQLite amalgamation for `node:sqlite` (its session feature requires
-`libclang` at build time; the Nix shell sets `LIBCLANG_PATH`).
-`node:https` and `node:tls` are present only when both `node` and `async-io`
-are enabled, and do not require `winter-tc`.
+### What each feature adds
 
-- `async-io`: reactor-backed event loop, timer infrastructure used by the
-  WinterTC and Node layers, interrupted blocking work, and Promise
-  settlements. Without `winter-tc` or `node`, no JavaScript timer globals are
-  installed.
-- `std-api`: exposes `globalThis.njs` with filesystem, process, OS, and heap
-  primitives. Async filesystem methods are added when `async-io` is also on.
-  The heap primitive compiles the read-only GC visitor feature of the
-  vendored `rquickjs-sys`; the crate is patched to `vendor/rquickjs-sys` so the
-  C visitor is available to both `std-api` and `node`.
-- `winter-tc`: the selected Web platform subset plus fetch. It includes
-  `async-io` but not `std-api`; WinterTC-only builds do **not** expose `njs`.
-- `node`: Node-compatible JS shims and Node globals (`process`, `Buffer`,
-  `global`).
-  `node` and `winter-tc` both install the ECMA-402 `Intl` global backed by
-  ICU4C (see [Intl](../../api/intl/)).
-  `node:module`, `node:url`, `node:util`, `node:util/types`, `node:events`,
-  `node:assert`, `node:stream`, `node:stream/web`,
-  `node:stream/consumers`, `node:string_decoder`, `node:crypto`,
-  `node:zlib`, `node:vm`, `node:async_hooks`, `node:readline`,
-  `node:readline/promises`, `node:querystring`, `node:perf_hooks`,
-  `node:console`, `node:constants`, `node:diagnostics_channel`, `node:v8`,
-  `node:test`, `node:sqlite`, and `node:path/win32` are available in every
-  `node` build.
-  `node:fs/promises`, `node:timers`, `node:timers/promises`, `node:net`,
-  `node:dgram`, `node:http`, `node:http2`, `node:https`, `node:tls`,
-  `node:dns`, `node:dns/promises`, `node:tty`, `node:worker_threads`, and
-  `node:child_process` additionally require `async-io` and
-  are not mounted without it. `node:fs` keeps its synchronous and
-  file-descriptor API without `async-io`. File streams, `fs.promises`, `cp`,
-  `openAsBlob`, `watchFile`, and `unwatchFile` require `async-io`.
-  `fs.watch` additionally requires Linux. The same conditions apply to
-  the corresponding ESM named exports.
+- **`async-io`** — Reactor-backed event loop, timer scheduling, blocking worker pool, `async-process`, `async-h1`, `hickory-proto` DNS, `libnghttp2-sys`, and the rustls TLS stack (`rustls`, `futures-rustls`, `webpki-roots`). Standalone `async-io` installs no JS timer globals until `winter-tc` or `node` is enabled.
+- **`std-api`** — Exposes `globalThis.njs` with filesystem, process, OS, and heap diagnostics. Adds async `njs.fs` methods when combined with `async-io`. Compiles the read-only GC visitor in `vendor/rquickjs-sys` for `njs.heap` and `node:v8`.
+- **`winter-tc`** — Installs Web globals (`console`, `fetch`, `URL`, `TextEncoder`/`TextDecoder`, `AbortController`, Web Streams, timers, `Blob`/`File`, `FormData`, `Intl`). Keeps `njs` and Node modules unmounted when built alone.
+- **`node`** — Installs `process`, `Buffer`, `global`, WebCrypto (`crypto`, `CryptoKey`, `DOMException`), `Intl` ([ICU4C](../../api/intl/)), and synchronous Node built-ins:
+  - Always available with `node`: `node:fs` (sync & fd APIs), `node:path`, `node:path/posix`, `node:path/win32`, `node:process`, `node:os`, `node:buffer`, `node:assert`, `node:assert/strict`, `node:events`, `node:stream`, `node:stream/promises`, `node:stream/web`, `node:stream/consumers`, `node:string_decoder`, `node:url`, `node:util`, `node:util/types`, `node:crypto`, `node:zlib`, `node:vm`, `node:async_hooks`, `node:readline`, `node:readline/promises`, `node:querystring`, `node:perf_hooks`, `node:console`, `node:constants`, `node:diagnostics_channel`, `node:module`, `node:v8`, `node:test`, and `node:sqlite` (`rusqlite` with bundled SQLite; session support requires `libclang` at build time, provided via `LIBCLANG_PATH` in the Nix shell).
+  - Requires `node` + `async-io`: `node:fs/promises`, `node:timers`, `node:timers/promises`, `node:net`, `node:dgram`, `node:http`, `node:http2`, `node:https`, `node:tls`, `node:dns`, `node:dns/promises`, `node:tty`, `node:worker_threads`, and `node:child_process`, plus async `node:fs` exports (`promises`, streams, `cp`, `openAsBlob`, `watchFile`, `unwatchFile`). `fs.watch` additionally requires Linux.
 
-A WinterTC-only build has the nanojs Web globals but no Node globals or
-modules. A Node-only build has synchronous Node built-ins, `process`,
-`Buffer`, `global`, and (through the shared WebCrypto facade)
-`crypto`, `CryptoKey`, and `DOMException`, but no WinterTC globals (`console`, `fetch`,
-`URL`, `TextEncoder`, `AbortController`, Web Streams) and no timers. QuickJS
-itself always provides `queueMicrotask`, `atob`, `btoa`, and `performance`;
-those are engine globals, not feature-specific additions. With both enabled,
-Web globals remain Web-shaped and Node built-ins are available through
-`node:*`/bare specifiers.
+### Engine globals across profiles
+
+QuickJS always provides `queueMicrotask`, `atob`, `btoa`, and `performance` in every build profile. When both `winter-tc` and `node` are enabled, Web globals remain Web-shaped (with Node-style timer handles when `async-io` is active) and Node built-ins are imported via `node:*` or bare specifiers.

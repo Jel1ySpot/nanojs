@@ -1,10 +1,10 @@
 # Examples
 
-Run each example with the default release build. Save the code as a file with the indicated name, then run `nanojs filename.mjs`. Stop a running example with **Ctrl+C**.
+Each example runs directly on a default release build. Save the snippet to disk, start it with `nanojs <file>`, and press **Ctrl+C** to stop.
 
 ## Uptime monitor
 
-On Linux, save as `monitor.mjs`. This is the same workload used in the [memory comparison](../benchmarks/).
+Reads `/proc/uptime` every second and prints whole seconds (Linux). This is the same script used in the [memory benchmarks](../benchmarks/). Save as `monitor.mjs`:
 
 ```js
 import { readFileSync } from "node:fs";
@@ -20,7 +20,7 @@ setInterval(sample, 1000);
 
 ## Local agent
 
-On Linux, create `task.txt` before starting `agent.mjs`. Update the file in place with `echo status > task.txt` in another terminal. This simple agent accepts a fixed command and ignores other input.
+Watches `task.txt` via Linux inotify and reacts when the file changes. Create `task.txt` first, save this as `agent.mjs`, and trigger it from another terminal with `echo status > task.txt`:
 
 ```js
 import { watch, readFileSync } from "node:fs";
@@ -31,11 +31,11 @@ watch("task.txt", () => {
 });
 ```
 
-File notifications can repeat. Keep handlers idempotent.
+OS file-watch events can fire more than once per write, so keep watch callbacks idempotent.
 
 ## Status panel
 
-Save as `panel.mjs` and open http://127.0.0.1:8080/ locally. Refresh the page to read the latest QuickJS allocation count.
+Serves a live HTML page showing QuickJS heap usage at `http://127.0.0.1:8080/`. Save as `panel.mjs`:
 
 ```js
 import { createServer } from "node:http";
@@ -49,7 +49,7 @@ createServer((req, res) => {
 
 ## Command bot
 
-Save as `bot.mjs`. A local chat adapter can send a command to this endpoint and forward the response to a channel. Test with `curl http://127.0.0.1:8081/ping`.
+Exposes a minimal local HTTP endpoint that a chat adapter or cron job can hit. Save as `bot.mjs` and test with `curl http://127.0.0.1:8081/ping`:
 
 ```js
 import { createServer } from "node:http";

@@ -1,0 +1,45 @@
+# Web API
+
+`winter-tc` 特性（默认启用）会挂载常用 Web 全局对象，包括 `fetch`、定时器、Web Streams、`URL`、`Blob`、`FormData` 与 `Intl`。
+
+## Fetch
+
+```js
+const response = await fetch("http://127.0.0.1:8080/");
+if (!response.ok) throw new Error(String(response.status));
+console.log(await response.text());
+```
+
+### 支持能力
+
+- **协议与压缩** — 支持 HTTP/1.0 与 HTTP/1.1（HTTP 及 HTTPS，TLS 基于 `rustls`、Mozilla 根证书 `webpki-roots` 与 `NODE_EXTRA_CA_CERTS`）。支持 `Content-Length`、分块传输（chunked）与关闭定界响应体，自动解压 `gzip`、`deflate`、`br` 与 `zstd`（解压上限 64 MiB）。
+- **流式响应** — 收到响应头即 resolve，按需拉取响应块（增量上限 64 MiB）。响应体为字节流 `ReadableStream`，支持默认 reader 与 BYOB reader、`tee()`、异步迭代以及单次消费方法 `text()`、`json()`、`arrayBuffer()`、`bytes()`、`blob()` 与 `formData()`。`HEAD` 与 `204` / `205` / `304` 的响应体为 `null`。
+- **请求与响应体** — 支持字符串、`URLSearchParams`、`ArrayBuffer`、TypedArray/DataView、`Blob`/`File`、`FormData` 与 `ReadableStream`。`FormData` 每次生成随机 `multipart/form-data` 边界，转义字段名与文件名中的 CR/LF/`"`，将字符串换行规范为 CRLF，并在未指定时自动推断 `Content-Type`。流式请求体会在发送前缓冲，取消信号会立即中止读取与发送。
+- **重定向与克隆** — 支持 `follow`、`manual`、`error`（最多 10 跳），按规范处理 303 及 POST 301/302 方法与请求体重写，并在跨源重定向时剥离认证头。`clone()` 对未消费流执行 `tee()`，对已锁定或已扰动的流抛出错误。
+- **取消与 TLS 选项** — `AbortSignal` 会以 `signal.reason`（默认为 `DOMException("AbortError")`）拒绝进行中的请求或响应体读取。支持通过 `ca` 替换信任根、通过 `cert`/`key` 传入客户端证书（可直接传入或放在类 Agent 的 `dispatcher.options` / `dispatcher.connect` 中）。
+
+## 定时器、事件与取消
+
+- `setTimeout`、`clearTimeout`、`setInterval`、`clearInterval`、`queueMicrotask`。
+- `Event`、`EventTarget`（扁平事件派发，支持 `once`、`passive` 与 `signal` 取消）。
+- `AbortController`、`AbortSignal`、`AbortSignal.abort()`、`AbortSignal.timeout()`、`AbortSignal.any()`。
+- `performance.now()` 与 `performance.timeOrigin`。
+
+## 文本、URL 与二进制数据
+
+- **`console`** — `log`、`info`、`debug`、`error`、`warn`、`dir`、`assert`、`time`、`timeLog`、`timeEnd`。
+- **`TextEncoder` / `TextDecoder`** — UTF-8 编解码与流式解码（支持 `{ stream: true }`、`fatal`、`ignoreBOM`）。
+- **`atob` / `btoa`** — Latin-1 二进制字符串 Base64 编解码。
+- **`URL` / `URLSearchParams`** — `url.searchParams` 双向同步、`URL.parse()`、`URL.canParse()` 及进程内 Blob URL（`createObjectURL` / `revokeObjectURL`）。
+- **`Blob` / `File`** — 内存字节支持的 `size`、`type`、`slice()`、`arrayBuffer()`、`bytes()`、`text()`、`stream()`，以及 `File.name` 与 `File.lastModified`。
+- **`FormData`** — 有序多值字段集合（`append`、`set`、`delete`、`get`、`getAll`、`has`、`entries`、`keys`、`values`、`forEach`、默认迭代器），追加 `Blob` 时自动包装为 `File`。
+- **Web Streams** — `ReadableStream`、`WritableStream`、`TransformStream` 与字节流 reader。
+
+## 支持边界
+
+- `fetch` 需要绝对 URL（相对路径请先用 `new URL(path, base)` 解析）。
+- 流式请求体在发送前先完成缓冲，不支持边读边发。
+- 浏览器上下文相关的 fetch 选项（`mode`、`credentials`、`cache`、`keepalive`、`integrity`、`referrer`）会被忽略；不调用自定义 `dispatcher.dispatch()`。
+- 不包含 Cookie、HTTP 代理、`fetch` 走 HTTP/2、跨请求连接池、`WebSocket`、`WebRTC`、`WebAssembly`、`performance.mark`/`measure`（请使用 `node:perf_hooks`）以及 `new FormData(HTMLFormElement)`。
+- `TextDecoder` 仅支持 UTF-8 编码。
+- 自签名 HTTPS 证书需通过 `ca` 或 `NODE_EXTRA_CA_CERTS` 显式信任。

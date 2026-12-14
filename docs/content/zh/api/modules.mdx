@@ -1,0 +1,220 @@
+import ModuleList from '../../../src/ModuleList.astro';
+
+# 模块参考
+
+以下模块均需开启 `node` 特性；标注**需要 `async-io`** 的模块需同时开启 `node` 与 `async-io`。
+
+`process.version` 报告为 `v18.0.0`（`process.versions.node === "18.0.0"`）以兼容第三方库检测；`process.versions.nanojs` 为实际 nanojs 版本，`process.release.name` 为 `"nanojs"`。
+
+## 内置模块
+
+<ModuleList headings={props.headings} />
+
+### `node:fs`, `fs`
+
+- **同步与描述符 API**：文件/目录/元数据操作（`Dirent`、`Stats`、`Dir`、`StatFs`、`constants`、`FileHandle`）、`openSync`、`closeSync`、`readSync`、`writeSync`、`readv`/`writev`、`fstatSync`、`fsyncSync`、`fdatasyncSync`、`ftruncateSync`、`fchmodSync`、`fchownSync`、`chmod`/`lchmod`、`chown`/`lchown`、`truncate`、`symlink`、`readlink`、`link`、`mkdtemp`、`mkdtempDisposableSync`、`utimes`/`lutimes`/`futimes`、`statfs`（仅 Linux）、`cp`（`recursive`、`force`、`errorOnExist`、`dereference`、`preserveTimestamps`、`filter`）、`glob`（大括号、`*`、`**`、`?`、字符类、`exclude`）、`opendir`、`readdir`（含 `Dir`）、`exists`、`watchFile`/`unwatchFile`、`openAsBlob` 以及 `realpath`/`realpathSync`（含 `.native`）。
+- **流与异步（`async-io`）**：`promises`、回调形式、`createReadStream`/`createWriteStream`、`ReadStream`/`WriteStream`/`FileReadStream`/`FileWriteStream`、`Utf8Stream`，底层由有界阻塞线程池驱动。
+- **文件监听（Linux + `async-io`）**：`watch` 使用 Linux inotify（文件、目录、递归子目录、`rename`/`change`、`utf8`/`buffer` 文件名、`AbortSignal`、`close`/`ref`/`unref`）。
+- **行为细节**：`mtimeMs` 等时间戳保留小数毫秒，`Stats` 的 `Date` 字段四舍五入到整毫秒。文件描述符由进程内注册表管理，关闭后稳定返回 `EBADF` 且不关闭 stdio 描述符。Linux 上对符号链接调用 `lchmod` 返回 `ENOTSUP`。
+
+### `node:fs/promises`, `fs/promises`
+
+**需要 `async-io`。** 提供以下 Promise 方法：`readFile`、`writeFile`、`appendFile`、`mkdir`、`rm`、`rmdir`、`unlink`、`rename`、`copyFile`、`cp`、`readdir`、`stat`、`lstat`、`statfs`、`realpath`、`access`、`open`、`opendir`（`Dir`）、`chmod`、`lchmod`、`chown`、`lchown`、`truncate`、`utimes`、`lutimes`、`symlink`、`readlink`、`link`、`mkdtemp`、`mkdtempDisposable`、`glob`（异步迭代器）、`constants`、`FileHandle` 以及 `watch`（Linux inotify 异步迭代器）。
+
+### `node:path`, `path`, `node:path/posix`, `path/posix`, `node:path/win32`, `path/win32`
+
+POSIX 路径工具（`join`、`resolve`、`normalize`、`isAbsolute`、`relative`、`dirname`、`basename`、`extname`、`parse`、`format`、`matchesGlob`、`sep`、`delimiter`、`toNamespacedPath`、`_makeLong`），其中 `path === path.posix`，且 POSIX `normalize()` / `join()` 会保留目录末尾斜杠。`path.win32`（与 `node:path/win32` 相同）在所有平台上提供 Windows 路径语义（不含盘符级 cwd 变量）。`matchesGlob` 支持 `*`、`?`、`**`、大括号、字符/POSIX 类与 extglob。
+
+### `node:process`, `process`
+
+`argv`、`argv0`、`execArgv`、`execPath`、`env`、`cwd`、`chdir`、`platform`、`arch`、`pid`、`ppid`、`version`、`versions`、`release`、`title`、`exitCode`、`exit`、`reallyExit`、`abort`、`nextTick`、`stdout`/`stderr`/`stdin`（开启 `async-io` 时为 TTY 流）、`openStdin`、`hrtime`/`hrtime.bigint`、`uptime`、`memoryUsage`、`cpuUsage`、`threadCpuUsage`、`resourceUsage`、`availableMemory`、`constrainedMemory`、`kill`、POSIX uid/gid/groups/`umask`、`EventEmitter` 接口（`beforeExit`、`exit`、Unix `SIG*` 信号及移除监听器后的默认处理恢复、`unhandledRejection`）、`emitWarning`、`loadEnvFile`、`getBuiltinModule`、`report`、`finalization`、`sourceMapsEnabled`/`setSourceMapsEnabled`、未捕获异常钩子、`ref`/`unref` 与诊断辅助方法。
+
+### `node:os`, `os`
+
+`EOL`、`devNull`、`platform`、`arch`、`type`、`release`、`machine`、`version`、`hostname`、`homedir`、`tmpdir`、`endianness`、`cpus`、`networkInterfaces`（Linux 返回真实网卡信息，其他平台返回 `{}`）、`userInfo`、`availableParallelism`、`uptime`、`loadavg`、`totalmem`、`freemem`、`getPriority`/`setPriority` 以及 `constants`（`UV_UDP_REUSEADDR`、`dlopen`、`errno`、`signals`、优先级）。
+
+### `node:buffer`, `buffer`
+
+`Buffer`（`Uint8Array` 子类，`Buffer` 与 `Buffer.prototype` 公开方法可枚举）、`SlowBuffer`、`Blob`、`File`、`constants`、`kMaxLength`、`kStringMaxLength`、`INSPECT_MAX_BYTES`、`atob`、`btoa`、`isAscii`、`isUtf8`、`resolveObjectURL` 与 `transcode`（UTF-8、UTF-16LE、Latin-1、ASCII）。
+
+支持 `from`、`of`、`alloc`、`allocUnsafe`（清零填充）、`byteLength`、`concat`、`copyBytesFrom`、`isBuffer`、`isEncoding`、`compare`、`poolSize`、`slice`/`subarray`（含 `offset`/`parent`）、UTF-8/UTF-16LE/Latin-1/ASCII/hex/base64/base64url 编码、旧版 `*Slice`/`*Write`、整数/浮点/BigInt 读写、`swap16`/`32`/`64`、`indexOf`/`lastIndexOf`/`includes` 与 `inspect`。开启 `winter-tc` 时，`Blob` 与 `File` 与全局类共享引用，对象 URL 共享进程内 `URL.createObjectURL` 注册表。
+
+### `node:assert`, `assert`, `node:assert/strict`, `assert/strict`
+
+`AssertionError`、`Assert`、`CallTracker`、`ok`、`equal`/`notEqual`、`strictEqual`/`notStrictEqual`、`deepEqual`/`notDeepEqual`、`deepStrictEqual`/`notDeepStrictEqual`、`partialDeepStrictEqual`、`throws`/`doesNotThrow`、`rejects`/`doesNotReject`、`ifError`、`match`/`doesNotMatch`、`fail`，以及可调用的 `strict`（同时作为 `node:assert/strict` 的默认导出）。
+
+### `node:crypto`, `crypto`
+
+底层由 `ring` 驱动：
+
+- **哈希与 HMAC**：`createHash`、`createHmac`、`hash`、`Hash`、`Hmac`（SHA-1/256/384/512）。
+- **随机数与密钥派生**：`randomBytes`、`randomFill`/`randomFillSync`、`randomInt`、`randomUUID`、`randomUUIDv7`、`getRandomValues`、`pbkdf2`、`hkdf`、`scrypt`、`argon2`（同步及 `async-io` 线程池异步）。
+- **对称加密**：AES-128/256-GCM（`createCipheriv`/`createDecipheriv`、`Cipheriv`/`Decipheriv`、`getCiphers`、`getCipherInfo`；要求 12 字节 IV 与 16 字节认证标签，输出在 `final()` 时产出）。
+- **密钥与签名**：`KeyObject`（含 `from`/`toCryptoKey`）、`createSecretKey`、`createPrivateKey`/`createPublicKey`、`createSign`/`createVerify`、`sign`/`verify`、`createMac`/`getMacs`、`generateKey`/`generateKeySync`，支持 EC（P-256/P-384）与 Ed25519 密钥生成、RSA 密钥导入/签名/验签，以及 `publicEncrypt`/`privateDecrypt`/`privateEncrypt`/`publicDecrypt`（PKCS#1 v1.5、OAEP、raw）。
+- **密钥交换与证书**：RFC 3526 Diffie-Hellman（`getDiffieHellman`、`createDiffieHellmanGroup`、`createDiffieHellman`）、P-256/P-384 `ECDH`/`createECDH`、`diffieHellman`、`X509Certificate`（DER/PEM 解析、SAN/邮箱/IP 主机校验、指纹、验签）与旧版 `Certificate`（SPKAC）。
+- **WebCrypto 与常量**：`crypto.webcrypto === globalThis.crypto`（支持 digest、HMAC、AES-GCM、EC/Ed25519 密钥生成/导入/签名/验签）。`crypto.constants` 暴露 Node OpenSSL 3.x 常量表。
+- **未包含**：CBC/CTR/CCM、短 GCM 标签、RSA 密钥生成、RSA WebCrypto 密钥、加密 PKCS#8、KEM、PKCS#12、FIPS 模式。
+
+### `node:events`, `events`
+
+`EventEmitter`（`on`、`once`、`off`、`emit`、`remove*`、`listeners`、`rawListeners`、`eventNames`、最大监听器数访问器）、`EventEmitterAsyncResource`（基于 `node:async_hooks`）、`init`、`usingDomains`、静态 `once`、`on`（支持 `signal`/`close`）、`getEventListeners`、`listenerCount`、`getMaxListeners`、`setMaxListeners`、`addAbortListener`、`errorMonitor`、`captureRejections`/`captureRejectionSymbol` 以及 CJS 的 `kMaxEventTargetListeners*`。
+
+### `node:stream`, `stream`, `node:stream/promises`, `stream/promises`
+
+- **流类与工具**：`Stream`（含旧版事件驱动 `pipe()`，支持 `drain`/`end`/`close`/`error` 与 `{ end: false }`）、`Readable`、`Writable`、`Duplex`（同时满足 `instanceof Readable` 与 `instanceof Writable`）、`Transform`、`PassThrough`、`pipeline`、`finished`、`compose`、`addAbortSignal`、`destroy`、`duplexPair`、`isReadable`/`isWritable`/`isDestroyed`/`isDisturbed`/`isErrored`、`getDefaultHighWaterMark`/`setDefaultHighWaterMark`（默认 64 KiB 字节、16 对象）、`Readable.wrap`、`Duplex.from`、对象模式、背压、异步迭代（`drop`/`take`/`flatMap`/`every`/`some`/`find`）及 `promises`。`destroyed` 在销毁开始时置为 `true`；使用异步 `_destroy` 时，`closed` 在完成回调执行时置为 `true`。
+- **`node:stream/web`**：暴露 Web Streams 类以及 `TextEncoderStream`、`TextDecoderStream`、`CompressionStream`/`DecompressionStream`（`deflate`、`deflate-raw`、`gzip`、`brotli`）和 `ReadableStreamTee`。
+- **`node:stream/consumers`**：支持 Node 与 Web 可读流的 `arrayBuffer`、`blob`、`buffer`、`bytes`、`json`、`text`。
+
+### `node:url`, `url`
+
+与 `winter-tc` 共享的 WHATWG `URL`/`URLSearchParams`、`pathToFileURL`、`fileURLToPath`、`domainToASCII`、`domainToUnicode`、`urlToHttpOptions`，以及旧版 `parse`（保留路径百分号转义）/`format`/`resolve`。
+
+### `node:util`, `util`
+
+`format`、`formatWithOptions`、`inspect`（支持自定义 inspect symbol 及 depth/array/string 选项，输出纯文本无 ANSI 颜色）、`isDeepStrictEqual`、`promisify`、`callbackify`、`deprecate`、`debuglog`（`NODE_DEBUG`）、`getSystemErrorName`/`getSystemErrorMap`、`inherits`、`types`（与 `node:util/types` 相同）、`parseArgs`、`stripVTControlCharacters`、`TextEncoder`/`TextDecoder`、`transferableAbortController`/`transferableAbortSignal`、`aborted`，以及（`async-io`）`debounce`/`throttle`。
+
+### `node:net`, `net`
+
+**需要 `async-io`。** TCP 与 Unix 域套接字 `Socket`/`Server`（支持带或不带 `new` 调用）、`createConnection`/`connect`、`createServer`、`isIP`/`isIPv4`/`isIPv6`、`family`/`localAddress`/`localPort`、空闲 `timeout`、`setKeepAlive`、`setNoDelay`、`ref`/`unref`/`hasRef`、`BlockList`、`SocketAddress`、`Server.getConnections` 以及 `get/setDefaultAutoSelectFamily*`。`listen(callback)` 监听随机端口并以服务端作为 `this`；非法数字端口抛出 `ERR_SOCKET_BAD_PORT`。未实现 `maxConnections`、抽象 Unix 套接字与 happy-eyeballs 探测。
+
+### `node:dgram`, `dgram`
+
+**需要 `async-io`。** UDP `udp4`/`udp6` 套接字（`Socket`、`createSocket`、`bind`/`bindSync`、`connect`/`connectSync`、`send`/`sendto`、`close`、组播成员/网卡/TTL/回环、广播、`address()`、`remoteAddress()`、`ref`/`unref` 以及 `message`/`listening`/`close`/`error` 事件）。特定源组播（SSM）仅支持 Linux；不支持绑定已有 fd 或跨进程传递句柄。
+
+### `node:http`, `http`
+
+**需要 `async-io`。** HTTP/1.1 客户端与服务端（`request`、`get`、`createServer`、`Server`、`Agent`、`globalAgent`、`IncomingMessage`、`ServerResponse`、`OutgoingMessage`、`STATUS_CODES`、`METHODS`、头部校验函数）。
+
+- 支持 URL Basic 认证、重复响应头、分块响应解码、2 MiB 级缓冲请求/响应体、`AbortSignal`、`timeout`/`requestTimeout`、`destroy()`/`abort()`、`Agent` keep-alive 连接池（`maxSockets`、`agent.destroy()`）、服务端 keep-alive，以及明文 HTTP `Connection: upgrade` 移交至 `net.Socket`（带已缓冲头字节）。
+- 服务端请求暴露 `req.socket`/`req.connection`/`res.socket` 连接元数据与 `res.req`/`res.writable`；`HEAD` 响应保留显式 `Content-Length`。
+- 未实现流式 `Transfer-Encoding` 请求体、`CONNECT` 与内置 `WebSocket` 传输。
+
+### `node:https`, `https`
+
+**需要 `node` + `async-io`。** 基于 `rustls` 的 HTTP/1.1 客户端与服务端（`request`、`get`、`createServer`、`Server`，以及按信任根与 SNI 分池的 `Agent`/`globalAgent`）。支持自定义 `ca`、`servername` 与 `{ key, cert }` PEM 服务端凭据。`rejectUnauthorized: false`、客户端证书/mTLS 与 HTTPS `upgrade` 抛出 `ERR_NOT_SUPPORTED`。
+
+### `node:tls`, `tls`
+
+**需要 `node` + `async-io`。** 基于 `rustls` 与 `async-net` TCP 的 TLS 实现（`connect`、`createServer`、`createSecureContext`、`TLSSocket` 继承 `net.Socket`，`Server` 继承 `net.Server`）。
+
+- **信任根与身份校验**：启动时加载 Mozilla 根证书（`rootCertificates` / `getCACertificates("bundled")`）及 `NODE_EXTRA_CA_CERTS`（`"extra"`）；`"system"` 按需读取系统根证书库。`setDefaultCACertificates(certs)` 可更新当前引擎线程新建 TLS、HTTPS、HTTP/2 与 `fetch` 连接的默认信任根。支持显式 `ca`、`servername`（同时用于 SNI 与主机名校验；未指定时校验 `host` 且不发送 SNI）、`checkServerIdentity` 回调、`TLSv1.2`/`TLSv1.3` `minVersion`/`maxVersion`、ALPN（`convertALPNProtocols`）与 `{ key, cert }` PEM 服务端凭据。
+- **数据传输与生命周期**：完整双工背压、`secureConnect` 前写缓冲、`close_notify` 半关闭、`timeout`、`ref`/`unref`/`hasRef`、`getProtocol()`、`getCipher()`（IANA 套件名）与 `getPeerCertificate()`。TCP accept 与 TLS 握手解耦（最多 64 并发握手）；失败的握手触发 `tlsClientError` 而不中断监听，`close()` 会取消未完成的握手。
+- **限制**：不支持 `rejectUnauthorized: false`、mTLS/客户端证书、`requestCert`、`SNICallback`/`pskCallback`、包装已有套接字、Unix 域 TLS、会话恢复与 OCSP。`connect` 事件在 TLS 握手完成后触发。
+
+### `node:child_process`, `child_process`
+
+**需要 `async-io`。** `spawn`、`exec`、`execFile`、`fork`（JSON IPC）、`ChildProcess`（`ref`、`unref`、支持 `envPairs` 的底层 `spawn`）以及 `_forkChild`。不支持 IPC 句柄与文件描述符传递。
+
+### `node:worker_threads`, `worker_threads`
+
+**需要 `node` + `async-io`。** 每个 Worker 运行在独立 OS 线程和独立 QuickJS 实例中：`Worker`、`isMainThread`、`parentPort`、`workerData`、`threadId`、`threadName`、`argv`、`MessageChannel`/`MessagePort`（可转移）、`terminate`、跨线程 `BroadcastChannel`、`receiveMessageOnPort`、`postMessageToThread`、`getEnvironmentData`/`setEnvironmentData`、`markAsUncloneable`、`markAsUntransferable`/`isMarkedAsUntransferable`、`SHARE_ENV`、`resourceLimits` 以及线程内 `locks`。
+
+支持 `{ eval: true }`（内存执行 CommonJS 源码）与 `.js` Worker 文件的 CommonJS 自动识别。消息克隆覆盖 JSON 兼容值与 `MessagePort` 转移；未实现 `SharedArrayBuffer`/`ArrayBuffer` 转移、独立 stdio/env 重定向、Worker 内存限制与 `moveMessagePortToContext`。
+
+### `node:test`
+
+**强制前缀（`node:test`）。** 内置 TAP 13 测试运行器，支持套件、钩子、`mock`、`mock.timers`、快照与 `run()`。详见 [`node:test` 指南](../test/)。
+
+### `node:sqlite`
+
+**强制前缀（`node:sqlite`）。** 基于 `rusqlite` 与内嵌 SQLite 的同步数据库模块（`DatabaseSync`、`StatementSync`、标签查询缓存、备份、序列化、Session/Changeset、自定义函数、聚合与权限回调）。详见 [`node:sqlite` 指南](../sqlite/)。
+
+### `node:timers`, `timers`
+
+**需要 `async-io`。** Node 风格 `Timeout` 与 `Immediate` 句柄（`ref`、`unref`、`hasRef`、`close`、`Symbol.dispose`、`Timeout.refresh`），直接关联原生事件循环活跃计数。`Immediate` 在 check 阶段先于定时器执行，回调中 `this` 指向句柄对象，`promises` 指向 `node:timers/promises`。
+
+### `node:timers/promises`, `timers/promises`
+
+**需要 `async-io`。** `setTimeout`、`setImmediate`、`setInterval`（异步迭代器）与 `scheduler.wait`/`yield`，支持 `{ ref: false }` 与 `AbortSignal`（`ABORT_ERR`）。
+
+### `node:dns`, `dns`, `node:dns/promises`, `dns/promises`
+
+**需要 `async-io`。**
+
+- `lookup` / `lookupService` 通过阻塞线程池调用系统解析器（`getaddrinfo`/`getnameinfo`），遵循 `/etc/hosts`、NSS 与 mDNS（接受但不应用 `hints`）。
+- `resolve`、`resolve4`/`6`、`resolveAny`、`resolveCaa`/`Cname`/`Mx`/`Naptr`/`Ns`/`Ptr`/`Soa`/`Srv`/`Tlsa`/`Txt`、`reverse` 与 `Resolver`（`setServers`/`getServers`、`timeout`、`tries`、`cancel`）通过 `hickory-proto` 与 `async-net` 直连 DNS（UDP 截断自动回退 TCP）。Unix 默认读取 `/etc/resolv.conf`，其余回退 `127.0.0.1:53`。
+- `Resolver.cancel()` 会立即拒绝未决 JS 操作，不中断已在途的报文。未实现 DNSSEC、DoT/DoH、search domain 与 `resolve4`/`resolve6` 的 TTL 选项。
+
+### `node:readline`, `readline`
+
+`Interface`、`createInterface`、`line`/`close`/`pause`/`resume`、增量 UTF-8 与 CR/LF/CRLF（`crlfDelay` 默认 100 ms）、`question`（支持回调，省略回调时返回 Promise）、`Symbol.asyncIterator`、`emitKeypressEvents`、终端行编辑（光标移动、删词/行、粘贴、补全、内存历史）、Ctrl+C/Ctrl+D 处理，以及 ANSI 光标辅助函数（`cursorTo`、`moveCursor`、`clearLine`、`clearScreenDown`）。
+
+### `node:readline/promises`, `readline/promises`
+
+共享同一行编辑器的 Promise `Interface`（即 `readline.promises`）、`Readline` 动作队列（`cursorTo`、`moveCursor`、`clearLine`、`clearScreenDown`、`commit`、`rollback`、`autoCommit`）、支持 `AbortSignal` 的 `question` 与异步迭代。
+
+### `node:querystring`, `querystring`
+
+`parse`/`decode`、`stringify`/`encode`、`escape`/`unescape`、`unescapeBuffer`，输出空原型对象，重复键合并为数组，支持 `sep`/`eq`/`maxKeys`/`decodeURIComponent` 及 Node 24 风格的异常百分号/UTF-8 处理。
+
+### `node:perf_hooks`, `perf_hooks`
+
+单调时钟 `performance.now()` 与 `timeOrigin`、`mark`/`measure`/`clearMarks`/`clearMeasures`/`getEntries*`、`PerformanceResourceTiming`（`markResourceTiming`）、`PerformanceObserver`（微任务批处理、支持 `buffered`）、`timerify`、`eventLoopUtilization`、`performance.nodeTiming`、`monitorEventLoopDelay`（纳秒级），以及 HDR 直方图（`createHistogram`、`createSlidingWindowHistogram`、`importHistogram`，兼容 Node CBOR 编码）。不包含自动 GC/HTTP/DNS 采样条目与高级统计方法（`meanCI`、`percentileCI`、`welchTest`、`qrde`）。
+
+### `node:console`, `console`
+
+Node 风格 `Console` 类（自定义 `stdout`/`stderr`、`log`/`info`/`debug`/`warn`/`error`/`dir`/`dirxml`/`assert`/`trace`/`time*`/`count*`/`group*`/`table`、`context`、集成 `AsyncLocalStorage` 的 `createTask`，以及空操作 `profile`/`profileEnd`/`timeStamp`）。同时启用 `node` 与 `winter-tc` 时，全局 `console` 支持 `util.format` 占位符。
+
+### `node:constants`, `constants`
+
+汇总 `fs.constants`、`os.constants`（errno、信号、dlopen、stat/open/dirent/copyfile 标志）与 `crypto.constants` 的只读扁平对象。
+
+### `node:diagnostics_channel`, `diagnostics_channel`
+
+`channel`、`hasSubscribers`、`subscribe`/`unsubscribe`/`publish`（字符串/Symbol 频道标识、快照遍历、订阅者异常隔离）、`Channel.bindStore`/`unbindStore`/`runStores`（配合 `AsyncLocalStorage`），以及 `tracingChannel`/`TracingChannel`（`traceSync`/`tracePromise`/`traceCallback`）。
+
+### `node:string_decoder`, `string_decoder`
+
+基于 `Buffer`/`TypedArray`/`DataView` 的流式 `StringDecoder`，支持 UTF-8、UTF-16LE、Latin-1、base64 与 hex 边界解码（`write`、`end`、`text`、`lastChar`）。
+
+### `node:util/types`, `util/types`
+
+与 `util.types` 为同一对象：提供缓冲区/视图、全部 TypedArray（含 `Float16Array`）、`DataView`、`Map`/`Set`/`WeakMap`/`WeakSet` 及迭代器、`Date`、`RegExp`、`Promise`、原生错误、装箱原始值、异步/生成器函数、`arguments` 与模块命名空间的类型判断。未提供 `isProxy`、`isCryptoKey` 与 `isKeyObject`。
+
+### `node:tty`, `tty`
+
+**需要 `async-io`。** `isatty`、`ReadStream`/`WriteStream`（供 `process.stdin`/`stdout`/`stderr` 使用）、Unix `termios` raw 模式（带状态保存与恢复）、窗口尺寸 `ioctl`（`_refreshSize`、`resize` 事件）、带 `ref`/`unref` 的非阻塞异步读，以及确保退出前刷盘的同步写。绝不关闭借用的 stdio 描述符。非 Unix 平台调用 `setRawMode` / 窗口尺寸接口返回 `ENOTSUP`。
+
+### `node:zlib`, `zlib`
+
+基于 `flate2`（gzip、zlib、raw deflate）、`brotli` 与 `zstd`：提供同步、回调（开启 `async-io` 时走阻塞线程池）与 Transform 流 API（`createDeflate`/`Gzip`/`Inflate`/`Brotli*`/`Zstd*`）、类构造函数、`constants`、`codes` 与 `crc32`。默认解压上限 256 MiB（支持 `maxOutputLength`），流式 Brotli 遵循高水位线背压。支持增量 `flush()` 与 Brotli/zstd 参数（deflate 仅支持默认窗口与策略）。
+
+### `node:vm`, `vm`
+
+在同一运行时上创建真实的 QuickJS 上下文：`createContext`、`isContext`、`runInContext`、`runInNewContext`、`runInThisContext`、`Script`、`createScript`、`compileFunction`（`parsingContext`、`contextExtensions`）、`SourceTextModule`（`link`/`instantiate`/`evaluate`）、`measureMemory` 与 `constants`（`DONT_CONTEXTIFY`、`USE_MAIN_CONTEXT_DEFAULT_LOADER`）。支持 `filename`、行列偏移、`new Script` 语法校验以及基于中断的 `timeout`（`ERR_SCRIPT_EXECUTION_TIMEOUT`）。不含 `SyntheticModule`、字节码缓存、`microtaskMode` 与 `breakOnSigint`。
+
+### `node:async_hooks`, `async_hooks`
+
+按需挂载的原生 `JS_SetPromiseHook` 加上 `createHook`、`executionAsyncId`、`triggerAsyncId`、`executionAsyncResource`、`asyncWrapProviders`、`AsyncLocalStorage`（`run`/`enterWith`/`exit`/`getStore`/`disable`）、`AsyncResource`/`bind` 与 `snapshot`。上下文传播覆盖 `await`、`.then`、定时器、`nextTick`、微任务与 `EventEmitter` 监听器。Promise 回收不触发 `destroy`，不追踪 `vm` 上下文。
+
+### `node:http2`, `http2`
+
+**需要 `async-io`。** 基于 `nghttp2` 与 `rustls` 的明文 h2c 与 TLS ALPN `h2` HTTP/2 客户端与服务端。详见 [`node:http2` 指南](../http2/)。
+
+### `node:module`, `module`
+
+`Module` 构造函数与静态/原型成员（`_cache === require.cache`、`_pathCache`、`.js`/`.json` 的 `_extensions`、`wrap`/`wrapper`、`_resolveFilename`、`_findPath`、`_nodeModulePaths`、`_resolveLookupPaths`、`_load`、`_stat`、`_readPackage`、`_initPaths`、`_preloadModules`、`load`、`_compile`、`require`、`parent`、`isPreloading`）、`createRequire`、`builtinModules`、`isBuiltin`、`globalPaths`、`constants`、`SourceMap`（v3 解析、`findEntry`/`findOrigin`）、`findPackageJSON`、`findSourceMap`、`getSourceMapsSupport`/`setSourceMapsSupport`、`enableCompileCache`（返回 `FAILED`）/`flushCompileCache`/`getCompileCacheDir`、`stripTypeScriptTypes`（支持保留源码偏移的 `mode: "strip"`，需代码生成的语法抛出 `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`）、`registerHooks`（同步 CJS resolve/load 钩子与 `deregister()`）、`runMain`（CJS）以及 `syncBuiltinESMExports`。
+
+- `createRequire(filename)` 接受 POSIX 绝对路径、`file:` URL 字符串或 `URL` 对象，共享运行时 CJS 缓存与内置模块注册表。
+- `builtinModules`、`isBuiltin()` 与 `require.resolve()` 仅查询目录，不触发模块初始化。未知的 `node:` 名称在导入或 require 时抛出 `ERR_UNKNOWN_BUILTIN_MODULE`，在 `require.resolve()` 中抛出 `MODULE_NOT_FOUND`。
+- `syncBuiltinESMExports()` 刷新已求值原生 ESM 门面的现有具名绑定；已删除属性同步为 `undefined`，新增属性不会追加导出。
+- 不支持 `register()`（异步跨线程加载钩子）、npm 包解析、`exports` 映射与 `require(ESM)`。
+
+### `node:v8`, `v8`
+
+构建于 [`njs.heap`](../#njsheap) 之上：
+
+- **堆统计与快照**：`getHeapStatistics`、`getHeapSpaceStatistics`（QuickJS 分类：`malloc`、`atoms`、`strings`、`objects`、`properties`、`shapes`、`bytecode`）、`getHeapSnapshot`（流式输出带合成根节点的 DevTools 扁平 JSON）、`writeHeapSnapshot`、`getHeapCodeStatistics`、`getCppHeapStatistics`、`cachedDataVersionTag`、`isStringOneByteRepresentation`。
+- **值序列化**：`serialize`/`deserialize`、`Serializer`/`Deserializer`、`DefaultSerializer`/`DefaultDeserializer`，采用 QuickJS 保留引用的序列化格式（原始值、字符串、BigInt、数组、对象、循环引用、Date、RegExp、Map、Set、ArrayBuffer、TypedArray）。
+- **钩子与兼容桩**：`promiseHooks`（`createHook`，支持 init/before/after/settled）。`GCProfiler`、`startCpuProfile`、`startupSnapshot`、`takeCoverage`/`stopCoverage` 返回空/计时结构；`queryObjects` 与 `setHeapSnapshotNearHeapLimit` 抛出 `ERR_NANOJS_UNSUPPORTED`。
+
+## 共享全局对象与定时器
+
+- `process`、`Buffer` 与 `global` 由 `node` 挂载；`crypto`、`CryptoKey` 与 `DOMException` 与 `node:crypto.webcrypto` 共享。
+- 同时开启 `node` 与 `async-io` 时，Node 定时器句柄会替换全部六个全局定时器函数（`setTimeout`、`clearTimeout`、`setInterval`、`clearInterval`、`setImmediate`、`clearImmediate`），超出 `1..2147483647` ms 的延迟会被归一化为 `1` ms。仅 `winter-tc` 构建保留数字定时器 ID。
+- 同时开启 `node` 与 `winter-tc` 时，内部 Node 模块与 Web 全局对象共享同一套构造函数（`URL`、`TextEncoder`、`Blob`、`File`、Web Streams）。
+
+## 未提供模块与平台说明
+
+- 目录之外的内置模块（如 `node:cluster`、`node:wasi`、`node:sea`、`node:inspector`、`node:domain`、`node:repl`、`node:trace_events`）在导入或 require 时直接报错。
+- `node:path/win32` 跨平台可用；其余文件系统与进程能力面向 POSIX（其中 `fs.watch`、`fs.statfs`、`os.networkInterfaces` 与特定源 UDP 组播为 Linux 专属）。

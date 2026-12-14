@@ -1,24 +1,24 @@
 ---
-title: 你想让什么服务常驻运行？
+title: 为常驻后台而生
 projects:
-  - title: 本地智能体
+  - title: 本地代理
     path: local-agent
-    description: 监听任务文件，在内容变化时立即处理新任务。
+    description: 监听任务文件变化，即时响应新指令。
   - title: 状态面板
     path: status-panel
-    description: 通过本机 HTTP 服务查看实时状态。
+    description: 启动本机 HTTP 服务，实时展示运行状态。
   - title: 指令机器人
     path: command-bot
-    description: 用本地 Webhook 接收并响应指令。
+    description: 用轻量本地 Webhook 接收并处理指令。
 ---
 
 import Hero from '../../src/Hero.astro';
 import Demo from '../../src/Demo.astro';
 import Projects from '../../src/Projects.astro';
 
-<Hero lang={props.lang} headline="轻量运行时" accent="持续在线" primary="快速上手" secondary="查看示例" alt="挥手的橙色 nanojs 终端机器人">
+<Hero lang={props.lang} headline="极简运行时" accent="时刻在线" primary="快速上手" secondary="查看示例" alt="nanojs 终端吉祥物">
 
-基于 Rust 和 QuickJS 的轻量级 JavaScript 运行时，适合常驻智能体、机器人和监控服务。
+基于 Rust 与 QuickJS 的轻量 JavaScript 运行时，为常驻服务、机器人、监控脚本与本地工具打造。
 
 </Hero>
 
@@ -29,11 +29,11 @@ import Projects from '../../src/Projects.astro';
 <section id="roadmap">
   <h2>路线图</h2>
 
-- **Node.js 兼容性** — 扩大内置 API 的覆盖范围，让更多 npm 包在 nanojs 和 Node.js 中的行为保持一致。
-- **WebAssembly (Wasm)** — 在 JavaScript 中加载和运行 Wasm 模块。
-- **包管理器** — 从 npm 仓库安装和更新项目依赖。
-- **package.json 兼容性** — 根据包配置解析入口、确定模块格式并运行脚本。
-- **npm 命令行工具** — 直接运行 npm 上发布的 CLI 工具，省去单独打包的步骤。
-- **node-gyp 支持** — 使用 node-gyp 构建原生扩展，并在 nanojs 中加载。
+- **Node.js 兼容** — 持续扩展内置 API 覆盖面，让更多 npm 包开箱即用。
+- **WebAssembly (Wasm)** — 支持在 JavaScript 中直接加载和运行 Wasm 模块。
+- **包管理器** — 直接从 npm registry 安装与更新项目依赖。
+- **package.json 支持** — 按包配置解析入口、识别模块格式并执行脚本。
+- **npm CLI 工具** — 无需提前打包，直接运行 npm 上的命令行工具。
+- **node-gyp 支持** — 构建并加载基于 `node-gyp` 编译的原生扩展。
 
 </section>

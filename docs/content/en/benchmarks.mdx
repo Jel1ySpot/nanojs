@@ -2,24 +2,24 @@ import Chart from '../../src/Chart.astro';
 
 # Memory benchmarks
 
-How much memory does a small background task use shortly after startup? These measurements compare the same JavaScript files on one Linux x86_64 host.
+How much memory does an idle background script hold? These measurements compare identical JavaScript files across runtimes on the same Linux x86_64 host.
 
 ## Workloads
 
-- **Monitor** reads /proc/uptime once per second and prints whole seconds.
-- **Timer** increments a counter every 100 milliseconds.
+- **Monitor** (`monitor.mjs`): reads `/proc/uptime` once per second and prints whole seconds.
+- **Timer** (`timer.mjs`): increments a counter every 100 ms.
 
-Each bar shows the median of five independent launches. For each launch the harness discards stdout, waits three seconds, then reads VmRSS from /proc/PID/status. RSS includes resident shared pages. These samples do not measure peak memory, long-term growth or throughput.
+Each bar reports the median of 5 fresh launches. For each run, the harness discards stdout, waits 3 seconds for startup to settle, and reads `VmRSS` from `/proc/<pid>/status`.
 
-## Reproduce
+## Reproduce locally
 
-Use Linux with Python 3, Node.js and Bun on PATH. From the repository root run the [benchmark scripts](https://github.com/Jel1ySpot/nanojs/tree/main/docs/bench) with a default release build.
+With Python 3, Node.js, and Bun on `PATH` on Linux, run the [benchmark scripts](https://github.com/Jel1ySpot/nanojs/tree/main/docs/bench) from the repository root against a default release build:
 
 ```sh
 cargo build --release --locked
 python3 docs/bench/rss.py
 ```
 
-The [recorded results](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/results.json) are a snapshot. Runtime versions, build flags and system libraries can change the outcome.
+Raw numbers live in [`docs/bench/results.json`](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/results.json).
 
 <Chart lang={props.lang} />

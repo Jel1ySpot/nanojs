@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://jel1yspot.github.io/nanojs/">
-    <img src="docs/public/nano.svg" width="196" alt="The nanojs terminal mascot waving">
+    <img src="docs/public/nano.svg" width="196" alt="nanojs terminal mascot">
   </a>
 </p>
 
@@ -8,7 +8,7 @@
 
 <p align="center">
   <strong>Tiny runtime. Always on.</strong><br>
-  A lightweight JavaScript runtime for background services, built with Rust and QuickJS.
+  A compact JavaScript runtime built with Rust and QuickJS for always-on services.
 </p>
 
 <p align="center">
@@ -22,21 +22,17 @@
 
 ## Why nanojs?
 
-A bot waiting for a command, a monitor polling a service, and an agent watching
-a task file all spend much of their time idle. When you run several of them on
-one small server, the memory each process keeps resident adds up.
+Bots, health monitors, webhooks, and local agents spend most of their time waiting on sockets, timers, or files. Running a handful of them on a small VPS quickly turns into hundreds of megabytes of resident memory.
 
-nanojs lets you write those services in JavaScript and deploy them without
-installing Node.js or npm on the host.
+nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` event loop—keeping idle memory around 15 MiB with zero Node.js or npm installation on the target host.
 
-- **Bring a script or a bundle.** Run ES modules and CommonJS directly, or bundle dependencies ahead of time with esbuild.
-- **Use familiar APIs.** Serve a [local dashboard](https://jel1yspot.github.io/nanojs/examples/#status-panel) with `node:http`, make requests with `fetch`, or persist state with [SQLite](https://jel1yspot.github.io/nanojs/api/sqlite/).
-- **Choose what ships.** Enable just the [Cargo features](https://jel1yspot.github.io/nanojs/docs/runtime/) your service needs. Rust handles asynchronous I/O through `async-io`, and QuickJS runs your JavaScript.
+- **Scripts, bundles, or standalone binaries.** Run ESM and CommonJS directly, bundle npm packages ahead of time with esbuild, compile to QuickJS bytecode (`.njc`), or package everything into a single executable.
+- **Practical built-in APIs.** Ship HTTP/1.1, HTTP/2, TLS, `fetch`, Web Streams, `Intl`, `node:test`, and bundled [`node:sqlite`](https://jel1yspot.github.io/nanojs/api/sqlite/) out of the box.
+- **Modular Cargo features.** Strip the binary down to only the subsystems you use (`async-io`, `std-api`, `winter-tc`, `node`), with no Tokio or libuv.
 
 ## Quick start
 
-Build from source on Linux or macOS with [Nix flakes](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run) enabled.
-If you already have Rust and the native dependencies, [skip the Nix shell](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix).
+Build from source on Linux or macOS using the pinned [Nix devShell](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run), or follow the [manual build guide](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) if you already have Rust and ICU installed.
 
 ```sh
 git clone https://github.com/Jel1ySpot/nanojs.git
@@ -46,7 +42,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-Save this as `health.mjs` to give a local monitor an endpoint it can poll.
+Save a minimal health endpoint as `health.mjs`:
 
 ```js
 import { createServer } from "node:http";
@@ -60,21 +56,18 @@ createServer((req, res) => {
 }).listen(8080, "127.0.0.1");
 ```
 
-Start the service with `nanojs health.mjs`. In another terminal, try it twice
-a few seconds apart. The uptime should increase.
+Run `nanojs health.mjs`, then hit the endpoint from another terminal:
 
 ```console
 $ curl http://127.0.0.1:8080/
 {"status":"ok","uptime":3}
 ```
 
-Press **Ctrl+C** to stop the service. Next, try a [file-watching agent](https://jel1yspot.github.io/nanojs/examples/#local-agent)
-or a [command bot](https://jel1yspot.github.io/nanojs/examples/#command-bot).
+For more examples, see the [file-watching agent](https://jel1yspot.github.io/nanojs/examples/#local-agent), [status panel](https://jel1yspot.github.io/nanojs/examples/#status-panel), and [command bot](https://jel1yspot.github.io/nanojs/examples/#command-bot).
 
 ## Memory usage
 
-Median resident memory (RSS) three seconds after launch, across five fresh
-processes per workload on one Linux x86_64 host.
+Median resident memory (RSS) measured 3 seconds after startup across 5 fresh launches on Linux x86_64:
 
 | Runtime | [Idle timer](docs/bench/timer.mjs) | [Uptime monitor](docs/bench/monitor.mjs) |
 | --- | ---: | ---: |
@@ -82,65 +75,48 @@ processes per workload on one Linux x86_64 host.
 | Bun 1.4.5 | 22.7 MiB | 26.9 MiB |
 | Node.js 26.13.0 | 52.0 MiB | 55.8 MiB |
 
-These are early memory samples. Peak usage and long-term memory growth
-depend on your workload. [See the methodology](https://jel1yspot.github.io/nanojs/benchmarks/)
-or [reproduce the measurements](docs/bench/rss.py) on your own machine.
+Read the [benchmark methodology](https://jel1yspot.github.io/nanojs/benchmarks/) or run [`docs/bench/rss.py`](docs/bench/rss.py) locally to measure on your own hardware.
 
-## Deploy a service
+## Running & deploying services
 
-nanojs treats `.js` and `.mjs` as ES modules and `.cjs` as CommonJS.
-Use `nanojs --format cjs app.js` to override the default. Both
-`nanojs run service.mjs` and `nanojs service.mjs` run the same entry.
+`.js` and `.mjs` files run as ES modules by default, `.cjs` runs as CommonJS, and `--format cjs` overrides the default for `.js` entries. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent.
 
-For an app with npm dependencies, run esbuild on your **build machine**.
-nanojs loads local files and built-ins, so package dependencies need to be
-included in the bundle.
+With the `node` feature enabled, you can also evaluate CommonJS inline (`nanojs -e 'console.log(require("path").sep)'`) or run tests with `nanojs --test case.mjs` (see the [`node:test` guide](docs/test.md)).
+
+### Bundling dependencies
+
+nanojs loads local files and built-in modules directly. To use npm packages, bundle them on your build machine with esbuild:
 
 ```sh
 esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm --outfile=service.mjs
 nanojs service.mjs
 ```
 
-The [HTTP framework tests](docs/development.md#http-framework-tests) run
-bundled Hono, NestJS with Express, Express and Fastify services on both
-Node.js 24 and nanojs. See the [example apps](tests/frameworks/) for routes,
-JSON bodies and server startup.
+Bundled Hono, NestJS (Express adapter), Express, and Fastify services are verified against Node.js 24 in the [HTTP framework tests](docs/development.md#http-framework-tests) (`tests/frameworks/`). Check the [Node.js module reference](https://jel1yspot.github.io/nanojs/api/modules/) and [Web APIs](https://jel1yspot.github.io/nanojs/api/web/) for supported APIs.
 
-You can precompile the entry to QuickJS bytecode or package it with the
-current runtime as an executable. Choose one of the following ways to run it.
+### Bytecode & standalone executables
+
+Precompile an entry into QuickJS bytecode (`.njc`) or bundle it with the runtime into a standalone binary:
 
 ```sh
 nanojs compile service.mjs -o service.njc
-nanojs run service.njc                  # also: nanojs service.njc
-nanojs build service.njc -o service     # also accepts service.mjs directly
+nanojs run service.njc                  # or: nanojs service.njc
+nanojs build service.njc -o service     # or directly from service.mjs
 ./service
 ```
 
-Use trusted `.njc` files only. nanojs checks the format version, engine
-fingerprint and payload checksum. Signature records receive structural
-checks only. Ship any external files alongside the program.
+`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable and ensure compatible [ICU shared libraries](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) are available. See the [bundling & deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running) for a systemd service unit.
 
-Copy the release binary and bundle to a compatible host with matching
-[ICU shared libraries](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix).
-The [deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running)
-includes a systemd unit for restarting a service after a failure.
-
-> [!IMPORTANT]
-> nanojs implements selected [Node.js built-ins](https://jel1yspot.github.io/nanojs/api/modules/)
-> and [Web APIs](https://jel1yspot.github.io/nanojs/api/web/). Check your dependencies
-> against those lists before deploying. Scripts run with the host user's
-> permissions, so run only code you trust.
-
-<!-- node-suite:start -->
 ## Roadmap
 
-- **Node.js compatibility** — Expand built-in API coverage and match Node.js behavior in more npm packages.
-- **WebAssembly (Wasm)** — Load and run Wasm modules from JavaScript.
-- **Package manager** — Install and update project dependencies from the npm registry.
-- **package.json compatibility** — Use package metadata to resolve entry points, select module formats, and run scripts.
-- **npm CLI tools** — Run command-line tools directly from npm without a separate bundling step.
-- **node-gyp support** — Build native addons with node-gyp and load them in nanojs.
+- **Node.js compatibility** — Broaden built-in API coverage and match Node.js behavior across more npm packages.
+- **WebAssembly (Wasm)** — Load and execute WebAssembly modules from JavaScript.
+- **Package manager** — Install and update dependencies directly from the npm registry.
+- **package.json compatibility** — Resolve package entry points, infer module formats, and run scripts from `package.json`.
+- **npm CLI tools** — Run CLI packages from npm directly without a separate bundling step.
+- **node-gyp support** — Build and load native addons compiled with `node-gyp`.
 
+<!-- node-suite:start -->
 ## Node.js test results
 
 Linux x64 · nanojs release with default features · 4,746 files from
@@ -207,13 +183,9 @@ follow filename prefixes. `other` covers the remaining tests.
 
 ## Contributing
 
-Bug reports, examples, documentation improvements and pull requests are
-welcome. For a compatibility issue, [open an issue](https://github.com/Jel1ySpot/nanojs/issues/new)
-with a minimal script, your OS, the nanojs version and the output you expected.
+Issues, examples, documentation edits, and pull requests are welcome. When reporting a compatibility bug, [open an issue](https://github.com/Jel1ySpot/nanojs/issues/new) with a minimal reproduction, your OS, the nanojs version, and expected vs. actual output.
 
-Start with the [development guide](docs/development.md). For runtime changes,
-run `./scripts/format.sh --check` and `cargo test` from the repository root.
-For documentation changes, run `npm ci` and `npm run dev` inside `docs/`.
+See the [development guide](docs/development.md) to get started. Run `./scripts/format.sh --check` and `cargo test` for runtime changes, or `npm ci && npm run dev` inside `docs/` for website edits.
 
 ## License
 

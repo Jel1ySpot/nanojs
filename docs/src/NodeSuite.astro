@@ -1,35 +1,49 @@
 ---
 import { results } from '../node-suite.json';
+
+const outcomes = [
+  { key: 'passed', label: 'Passed', color: '#21865e' },
+  { key: 'failed', label: 'Failed', color: '#d94c40' },
+  { key: 'ignored', label: 'Ignored', color: '#e6a126' },
+  { key: 'skipped', label: 'Skipped', color: '#6683b3' },
+] as const;
 ---
-<table>
-  <thead>
-    <tr>
-      <th>Module</th><th>Pass rate</th><th>Passed</th><th>Failed</th><th>Ignored</th><th>Skipped</th>
-    </tr>
-  </thead>
-  <tbody>
-    {results.map(({ name, passed, failed, ignored, skipped, rate }) => (
-      <tr>
-        <th scope="row">{name === 'Total' ? <strong>{name}</strong> : <code>{name}</code>}</th>
-        <td class="rate">
-          {passed + failed ? (
-            <div class="track" role="meter" title={rate} aria-label={name + ' pass rate'}
-              aria-valuenow={passed} aria-valuemax={passed + failed} aria-valuetext={rate}>
-              <div style={{ width: rate }}></div>
-            </div>
-          ) : '—'}
-        </td>
-        <td>{passed}</td><td>{failed}</td><td>{ignored}</td><td>{skipped}</td>
-      </tr>
-    ))}
-  </tbody>
-</table>
+<div class="results">
+  {results.map(row => {
+    const total = outcomes.reduce((sum, { key }) => sum + row[key], 0);
+    return (
+      <div class="result">
+        <div class="heading">
+          {row.name === 'Total' ? <strong>Total</strong> : <code>{row.name}</code>}
+          <span>Pass rate <b>{row.rate}</b></span>
+        </div>
+        <div class="bar" aria-hidden="true">
+          {outcomes.map(({ key, label, color }) => (
+            <span style={{ flex: row[key], background: color }}
+              title={label + ' ' + (100 * row[key] / total).toFixed(1) + '%'}></span>
+          ))}
+        </div>
+        <div class="counts">
+          {outcomes.map(({ key, label, color }) => (
+            <span><i style={{ background: color }}></i>{label} <b>{row[key]}</b></span>
+          ))}
+        </div>
+      </div>
+    );
+  })}
+</div>
 <style>
-  table { font-variant-numeric: tabular-nums }
-  th, td { padding: 7px 9px; white-space: nowrap }
-  tbody th { background: transparent; font-weight: 400 }
-  td { text-align: right }
-  .rate { width: 100%; text-align: left }
-  .track { min-width: 120px; height: 9px; border-radius: 5px; background: var(--line) }
-  .track > div { height: 100%; border-radius: inherit; background: var(--orange) }
+  .results { font-size: 14px; font-variant-numeric: tabular-nums; container-type: inline-size }
+  .result { padding: 14px 0; border-top: 1px solid var(--line) }
+  .heading { display: flex; justify-content: space-between; align-items: center }
+  .heading code, strong { font-size: 15px }
+  .bar { display: flex; height: 24px; margin: 7px 0; border-radius: 5px; overflow: hidden }
+  .result:first-child .bar { height: 36px }
+  .counts { display: grid; grid-template-columns: repeat(4, 1fr); font-size: 13px }
+  .counts span, .heading span { color: var(--muted) }
+  i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px }
+  b { color: var(--ink); font-weight: 600 }
+  @container (max-width: 460px) {
+    .counts { grid-template-columns: repeat(2, 1fr) }
+  }
 </style>

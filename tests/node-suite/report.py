@@ -66,7 +66,7 @@ def render(summary):
         "follow filename prefixes. `other` covers the remaining tests.",
         "",
         "[Method and local commands](https://jel1yspot.github.io/nanojs/docs/development/#nodejs-test-suite) ·",
-        "[Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/docs.yml)",
+        "[Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)",
     ])
 
 

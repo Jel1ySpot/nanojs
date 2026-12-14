@@ -111,11 +111,14 @@ file-specific exclusions live in `tests/node-suite/ignore.json`. Each ignored
 file has one recorded reason. Error codes and missing exceptions count as
 behavioral failures. The result measures files under this harness, so a
 module's percentage depends on its upstream tests and feature checks.
-The website shows pass rates as horizontal bars. Hover over a bar for the
-percentage. The README and Actions summary show the same rates as numbers.
+Each website bar shows passed, failed, ignored and skipped files as shares
+of all files in that row. Hover over a segment for its percentage. The
+website, README and Actions summary also show the pass rate among tested files.
 
-GitHub Actions runs the suite on pull requests, pushes to main and manual
-dispatches. The test job uses the Ubuntu 26.04 runner's Rust toolchain and
+The Node.js workflow runs on pull requests and pushes to main that change
+runtime sources, Cargo inputs, the vendored engine or Node.js tests, the
+suite harness or its workflow. Both workflows also support manual runs.
+The test job uses the Ubuntu 26.04 runner's Rust toolchain and
 installs native dependencies with apt. To reproduce that build on Ubuntu
 with Rust installed, run these commands in place of the Nix build above.
 
@@ -129,8 +132,9 @@ cargo build --release --locked
 
 The `node-suite` artifact contains the per-file JSON and summary.
 Compatibility failures appear in the report. Infrastructure failures and
-incomplete runs fail the workflow. Main branch runs publish the same table
-to Pages and commit changed reports to main using the workflow token.
+incomplete runs fail the workflow. Main branch runs commit changed reports
+to main and trigger the documentation workflow when `docs/node-suite.json`
+changes.
 
 ## HTTP framework tests
 
@@ -220,6 +224,8 @@ and links to the same page in that language. Keep links relative to the page URL
 Missing translations use the English body with localized navigation. Entries
 with a `source` field reuse the repository's Markdown guides as their English
 source. Run `npm run build` to generate `docs/dist`.
-GitHub Actions builds documentation changes on pull requests and deploys
-main to GitHub Pages. Select GitHub Actions as the Pages source in the
-repository settings.
+The documentation workflow builds the site from the committed test results.
+Changes to site files, benchmark results, the documentation workflow or
+`Cargo.toml` (the homepage version) trigger builds on pull requests and
+deployments to GitHub Pages on main. Select GitHub Actions as the Pages source
+in the repository settings.

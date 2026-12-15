@@ -3,9 +3,9 @@
   "results": [
     {
       "name": "Total",
-      "passed": 675,
+      "passed": 674,
       "failed": 2137,
-      "ignored": 664,
+      "ignored": 665,
       "skipped": 1300,
       "rate": "24.0%"
     },
@@ -164,10 +164,10 @@
     {
       "name": "net",
       "passed": 60,
-      "failed": 100,
-      "ignored": 11,
+      "failed": 99,
+      "ignored": 12,
       "skipped": 2,
-      "rate": "37.5%"
+      "rate": "37.7%"
     },
     {
       "name": "os",
@@ -371,11 +371,11 @@
     },
     {
       "name": "worker_threads",
-      "passed": 20,
-      "failed": 100,
+      "passed": 19,
+      "failed": 101,
       "ignored": 20,
       "skipped": 7,
-      "rate": "16.7%"
+      "rate": "15.8%"
     },
     {
       "name": "zlib",
@@ -386,5 +386,5 @@
       "rate": "35.6%"
     }
   ],
-  "reasons": "V8 memory flag (81), deprecation (62), error wording (79), node-gyp (3), private API (439)"
+  "reasons": "V8 memory flag (81), deprecation (62), error wording (80), node-gyp (3), private API (439)"
 }

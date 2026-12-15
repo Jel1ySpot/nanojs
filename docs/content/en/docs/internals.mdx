@@ -41,7 +41,7 @@ The engine fingerprint hashes the build target, endianness, pointer width, heap-
 
 An optional signature block (up to 64 KiB) can follow the payload. Each record contains an algorithm ID (`u16`), flags (`u16`), signature length (`u32`), a 32-byte key ID, and signature bytes, terminated by a 16-byte footer (`NJSSIG\0\0`, version `1` `u16`, record count `u16`, block length excluding footer `u32`). The loader validates record framing and preserves opaque algorithm IDs.
 
-`nanojs build` appends the complete `.njc` container (including any signature block) to a copy of the runtime binary, followed by a trailer containing the NJC byte length (`u64`) and `NJSAPP\0\0`. Packaged executables forward all CLI arguments straight to the entry.
+`njx build` packages the index, NJC v2 archives and optional compressed assets in an NJSAP2 executable. Stack frames use logical package paths. File APIs use physical paths.
 
 ## Architecture
 

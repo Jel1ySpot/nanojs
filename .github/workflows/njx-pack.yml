@@ -33,16 +33,15 @@ jobs:
           ref: ${{ inputs.njx-ref }}
           path: tools
           persist-credentials: false
-      - name: Build njx and install esbuild
+      - name: Build njx and install package tools
         working-directory: tools
         run: |
           cargo build --locked --release -p njx
-          npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/build-tools" esbuild@0.27.2
+          target/release/njx toolchain install esbuild tsgo
       - name: Package the tagged source
         working-directory: package
         run: |
           set -euo pipefail
-          export ESBUILD="$RUNNER_TEMP/build-tools/node_modules/.bin/esbuild"
           export NJX_PUBLISHED_AT
           NJX_PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ../tools/target/release/njx pack

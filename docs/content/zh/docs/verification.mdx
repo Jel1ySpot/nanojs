@@ -4,7 +4,7 @@
 
 ## esbuild 验收测试
 
-`fixtures/esbuild/` 下的测试用例会由真实的 esbuild 打包，并分别以源码包、编译后的 `.njc`（`nanojs run`）以及独立可执行文件（`nanojs build`）三种形态运行，校验输出完全一致：
+`fixtures/esbuild/` 下的测试用例会由真实的 esbuild 打包，并分别以源码包、编译后的 `.njc`（`nanojs run`）以及独立可执行文件（`njx build`）三种形态运行，校验输出完全一致：
 
 ```sh
 ESBUILD=esbuild NANOJS=./target/debug/nanojs bash tests/esbuild_acceptance.sh

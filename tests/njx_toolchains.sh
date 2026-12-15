@@ -14,6 +14,12 @@ cd "$tmp"
 "$njx" toolchain install esbuild tsgo
 export NJX_PROXY=http://127.0.0.1:1
 "$njx" toolchain list >tools
+mkdir "$tmp/home"
+export HOME="$tmp/home" NJX_ROOT="$tmp/tools-root" SHELL=/bin/bash
+"$njx" setup
+"$njx" setup
+test "$(grep -c 'export PATH' "$HOME/.bashrc")" = 1
+for tool in nanojs njx esbuild tsgo; do test -x "$NJX_ROOT/bin/$tool"; done
 grep -q '/tsgo-' tools
 grep -q '/esbuild-' tools
 echo 'const answer: number = 42; console.log(answer)' >main.ts

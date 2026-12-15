@@ -33,6 +33,8 @@
 
               # Nix/JS tooling used by tests and bundling
               esbuild
+              git
+              curl
               nodejs
               direnv
 

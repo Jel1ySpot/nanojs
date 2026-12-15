@@ -428,6 +428,13 @@ fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
             })?,
         )?;
         hooks.set(
+            "packageDebugName",
+            Function::new(ctx.clone(), |ctx: Ctx, name: String| {
+                ctx.userdata::<packages::Packages>()
+                    .map(|p| p.debug_name(&name))
+            })?,
+        )?;
+        hooks.set(
             "packageRead",
             Function::new(ctx.clone(), packages::cjs_read)?,
         )?;

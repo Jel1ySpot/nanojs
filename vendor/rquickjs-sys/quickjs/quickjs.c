@@ -882,6 +882,7 @@ typedef struct JSFunctionBytecode {
     JSContext *realm; /* function realm */
     JSValue *cpool; /* constant pool (self pointer) */
     JSAtom filename;
+    JSAtom debug_filename; /* stack frames only, never used for module resolution */
     JSAtom eval_origin; /* runtime provenance for dynamically compiled code */
     int line_num;
     int col_num;
@@ -8788,7 +8789,7 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
 
                 pc = sf->cur_pc - b->byte_code_buf - 1;
                 line_num1 = find_line_num(ctx, b, pc, &col_num1);
-                atom_str = b->filename ? JS_AtomToCString(ctx, b->filename) : NULL;
+                atom_str = b->filename ? JS_AtomToCString(ctx, b->debug_filename ? b->debug_filename : b->filename) : NULL;
                 dbuf_printf(&dbuf, " (%s", atom_str ? atom_str : "<null>");
                 JS_FreeCString(ctx, atom_str);
                 if (line_num1 != -1)
@@ -22830,6 +22831,7 @@ typedef struct JSFunctionDef {
 
     /* pc2line table */
     JSAtom filename;
+    JSAtom debug_filename; /* stack frames only, never used for module resolution */
     JSAtom eval_origin;
     int line_num;
     int col_num;
@@ -37570,6 +37572,7 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
        JSFunctionBytecode structure, avoiding allocation overhead
      */
     b->filename = fd->filename;
+    b->debug_filename = JS_ATOM_NULL;
     b->eval_origin = fd->eval_origin;
     b->line_num = fd->line_num;
     b->col_num = fd->col_num;
@@ -37651,6 +37654,7 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
 
     JS_FreeAtomRT(rt, b->func_name);
     JS_FreeAtomRT(rt, b->filename);
+    JS_FreeAtomRT(rt, b->debug_filename);
     JS_FreeAtomRT(rt, b->eval_origin);
     js_free_rt(rt, b->pc2line_buf);
     js_free_rt(rt, b->source);
@@ -39848,6 +39852,7 @@ uint8_t *JS_WriteObject(JSContext *ctx, size_t *psize, JSValueConst obj,
 }
 
 typedef struct BCReaderState {
+    const char *debug_filename;
     const char *entry_filename; /* nanojs relocatable entry, NULL for normal reads */
     JSContext *ctx;
     const uint8_t *buf_start, *ptr, *buf_end;
@@ -40407,6 +40412,11 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     bc_read_trace(s, "debug {\n");
     if (bc_get_atom(s, &b->filename))
         goto fail;
+    if (s->debug_filename) {
+        b->debug_filename = JS_NewAtom(ctx, s->debug_filename);
+        if (b->debug_filename == JS_ATOM_NULL)
+            goto fail;
+    }
     if (s->entry_filename) {
         JS_FreeAtom(ctx, b->filename);
         b->filename = JS_NewAtom(ctx, s->entry_filename);
@@ -41102,7 +41112,7 @@ static void bc_reader_free(BCReaderState *s)
 }
 
 static JSValue js_read_object_at(JSContext *ctx, const uint8_t *buf, size_t buf_len,
-                                 int flags, JSSABTab *psab_tab, const char *filename)
+                                 int flags, JSSABTab *psab_tab, const char *filename, const char *debug_filename)
 {
     BCReaderState ss, *s = &ss;
     JSValue obj;
@@ -41113,6 +41123,7 @@ static JSValue js_read_object_at(JSContext *ctx, const uint8_t *buf, size_t buf_
     memset(s, 0, sizeof(*s));
     s->ctx = ctx;
     s->entry_filename = filename;
+    s->debug_filename = debug_filename;
     s->buf_start = buf;
     s->buf_end = buf + buf_len;
     s->ptr = buf;
@@ -41141,13 +41152,34 @@ static JSValue js_read_object_at(JSContext *ctx, const uint8_t *buf, size_t buf_
 JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
                        int flags, JSSABTab *psab_tab)
 {
-    return js_read_object_at(ctx, buf, buf_len, flags, psab_tab, NULL);
+    return js_read_object_at(ctx, buf, buf_len, flags, psab_tab, NULL, NULL);
+}
+
+/* Generated package facades have an ordinary module identity too. */
+int njs_facade_debug_name(JSContext *ctx, const char *name, const char *debug_name)
+{
+    JSAtom atom = JS_NewAtom(ctx, name);
+    JSModuleDef *m;
+    JSFunctionBytecode *b;
+
+    if (atom == JS_ATOM_NULL)
+        return -1;
+    m = js_find_loaded_module(ctx, atom, JS_UNDEFINED);
+    JS_FreeAtom(ctx, atom);
+    if (!m || JS_VALUE_GET_TAG(m->func_obj) != JS_TAG_FUNCTION_BYTECODE) {
+        JS_ThrowInternalError(ctx, "missing package facade");
+        return -1;
+    }
+    b = JS_VALUE_GET_PTR(m->func_obj);
+    JS_FreeAtom(ctx, b->debug_filename);
+    b->debug_filename = JS_NewAtom(ctx, debug_name);
+    return b->debug_filename == JS_ATOM_NULL ? -1 : 0;
 }
 
 /* Rebase before resolving static imports. Nested loader calls use their own reader. */
-JSValue njs_read_entry(JSContext *ctx, const uint8_t *buf, size_t len, const char *filename)
+JSValue njs_read_entry(JSContext *ctx, const uint8_t *buf, size_t len, const char *filename, const char *debug_filename)
 {
-    return js_read_object_at(ctx, buf, len, JS_READ_OBJ_BYTECODE, NULL, filename);
+    return js_read_object_at(ctx, buf, len, JS_READ_OBJ_BYTECODE, NULL, filename, debug_filename);
 }
 
 JSValue JS_ReadObject(JSContext *ctx, const uint8_t *buf, size_t buf_len,
@@ -64061,7 +64093,7 @@ static void js_new_callsite_data(JSContext *ctx, JSCallSiteData *csd, JSStackFra
         csd->native = false;
         csd->line_num = line_num1;
         csd->col_num = col_num1;
-        csd->filename = JS_AtomToString(ctx, b->filename);
+        csd->filename = JS_AtomToString(ctx, b->debug_filename ? b->debug_filename : b->filename);
         if (JS_IsException(csd->filename)) {
             csd->filename = JS_NULL;
             JS_FreeValue(ctx, JS_GetException(ctx)); // Clear exception.

@@ -1,8 +1,13 @@
 //! njx (nanojs box) prepares immutable package graphs for nanojs.
 mod app;
 mod archive;
+mod bundle;
+mod commands;
 mod provenance;
 mod registry;
+#[path = "../../src/signatures.rs"]
+mod signatures;
+mod verification;
 mod workspace;
 use anyhow::{bail, ensure, Context, Result};
 use archive::{digest, files, Compiler};
@@ -25,9 +30,14 @@ fn output(cmd: &mut Command) -> Result<Vec<u8>> {
         .with_context(|| format!("starting {:?}", cmd.get_program()))?;
     ensure!(
         out.status.success(),
-        "{:?}: {}",
+        "{:?}: {}{}",
         cmd.get_program(),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&out.stderr),
+        if out.stderr.is_empty() {
+            String::from_utf8_lossy(&out.stdout)
+        } else {
+            "".into()
+        }
     );
     Ok(out.stdout)
 }
@@ -101,6 +111,25 @@ struct Graph {
     frozen: bool,
 }
 impl Graph {
+    fn source(&self, file: &str) -> Result<PathBuf> {
+        let hash = self.index["packages"][file]["src_hash"]
+            .as_str()
+            .context("missing source")?;
+        Ok(self.cache.join("src").join(&hash[..16]))
+    }
+    fn routes(&self, file: &str) -> Result<Map> {
+        let pkg = self.lock["package"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"].as_str().is_some_and(|id| self.done[id] == file))
+            .context("missing package")?;
+        let deps: Map = serde_json::from_value(pkg["deps"].clone())?;
+        Ok(deps
+            .into_iter()
+            .map(|(name, id)| (name, self.done[&id].clone()))
+            .collect())
+    }
     fn locked_ids(&self, routes: &Map) -> Map {
         let ids: BTreeMap<_, _> = self.done.iter().map(|(id, file)| (file, id)).collect();
         routes
@@ -108,7 +137,7 @@ impl Graph {
             .map(|(key, file)| (key.clone(), ids[file].clone()))
             .collect()
     }
-    fn deps(&mut self, m: &V, dir: &Path, root: bool) -> Result<Map> {
+    fn compatible(&self, m: &V) -> Result<()> {
         validate(m)?;
         if let Some(version) = m["runtime"]["nanojs"].as_str() {
             ensure!(
@@ -123,9 +152,21 @@ impl Graph {
             )
         }
 
+        Ok(())
+    }
+    fn deps(&mut self, m: &V, dir: &Path, root: bool) -> Result<Map> {
+        self.compatible(m)?;
         let mut map = Map::new();
-        for table in ["dependencies", "dev-dependencies"] {
-            if !root && table != "dependencies" {
+        for table in [
+            "dependencies",
+            "dev-dependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ] {
+            if table == "dev-dependencies" && !root
+                || m.get("nano").is_some()
+                    && matches!(table, "peerDependencies" | "optionalDependencies")
+            {
                 continue;
             }
             for (k, spec) in m[table].as_object().into_iter().flatten() {
@@ -133,6 +174,19 @@ impl Graph {
                     !k.starts_with("node:") && !k.contains('\0') && !k.is_empty(),
                     "invalid dependency {k}"
                 );
+                if table == "dependencies"
+                    && m.get("nano").is_none()
+                    && m["optionalDependencies"].get(k).is_some()
+                {
+                    continue;
+                }
+                if table == "peerDependencies"
+                    && (map.contains_key(k)
+                        || m["peerDependenciesMeta"][k]["optional"] == true
+                        || m["optionalDependencies"].get(k).is_some())
+                {
+                    continue;
+                }
                 let (source, range) = registry::spec(k, spec)?;
                 let replacement = &self.root["replace"][&source];
                 let member = self.workspace.resolve(k, spec)?;
@@ -157,8 +211,43 @@ impl Graph {
                         json!({"source":spec["path"].as_str().unwrap_or(&source)}),
                     )
                 } else {
-                    registry::fetch(self, &source, &range)?
+                    if self.frozen
+                        && table == "optionalDependencies"
+                        && !self.previous["package"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|p| {
+                                p["source"] == source
+                                    && p["ranges"]
+                                        .as_array()
+                                        .is_some_and(|a| a.contains(&json!(range)))
+                            })
+                    {
+                        continue;
+                    }
+                    match registry::fetch(self, &source, &range, spec["tag"].as_str()) {
+                        Ok(pkg) => pkg,
+                        Err(e)
+                            if table == "optionalDependencies"
+                                && !self.frozen
+                                && e.is::<registry::Unavailable>() =>
+                        {
+                            eprintln!("warning: skipping optional {k}: {e}");
+                            continue;
+                        }
+                        Err(e) => return Err(e),
+                    }
                 };
+                if table == "optionalDependencies" {
+                    let pkg = manifest(&path)?;
+                    if pkg["gypfile"] == true
+                        || path.join("binding.gyp").exists()
+                        || !registry::platform_matches(&pkg)
+                    {
+                        continue;
+                    }
+                }
                 let filename = if let Some(file) = self.done.get(&id) {
                     if meta.get("version").is_some() {
                         let p = self.lock["package"]
@@ -190,7 +279,7 @@ impl Graph {
                     {
                         ensure!(old["dirhash"] == h1, "changed directory hash for {id}")
                     }
-                    let dest = self.cache.join("src").join(&src);
+                    let dest = self.cache.join("src").join(&src[..16]);
                     if dest.exists() && dest != path {
                         ensure!(
                             archive::digest(&archive::files(&dest)?) == digest,
@@ -221,6 +310,11 @@ impl Graph {
                     let deps = self.deps(&child, &path, false)?;
                     meta["id"] = json!(id);
                     meta["dirhash"] = json!(h1);
+                    meta["runtime_features"] = child["runtime"]["features"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .into();
                     meta["deps"] = json!(self.locked_ids(&deps));
                     self.lock["package"].as_array_mut().unwrap().push(meta);
                     let key = hash(serde_json::to_vec(&json!([
@@ -246,11 +340,14 @@ impl Graph {
                         perms.set_readonly(true);
                         fs::set_permissions(&cache, perms)?;
                     }
+                    let mut bytes = fs::read(&cache)?;
+                    let signed = archive::attach(&mut bytes)?;
+                    let sha = hash(&bytes);
+                    let file = if signed { format!("{sha}.njc") } else { file };
                     let target = self.dir.join(&file);
-                    if !target.exists() && fs::hard_link(&cache, &target).is_err() {
-                        atomic(&target, &fs::read(&cache)?)?
+                    if !target.exists() && (signed || fs::hard_link(&cache, &target).is_err()) {
+                        atomic(&target, &bytes)?;
                     }
-                    let sha = hash(fs::read(&cache)?);
                     ensure!(
                         hash(fs::read(&target)?) == sha,
                         "stale project archive {file}"
@@ -317,7 +414,7 @@ fn cache_dir() -> Result<PathBuf> {
 fn main() -> Result<()> {
     let mut args: Vec<_> = env::args().skip(1).collect();
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
-        println!("njx (nanojs box)\n  init | add <source> | sync [--frozen] | lock [script] | run <file> | check | toolchain list | toolchain install nanojs esbuild tsgo | verify FILE BUNDLE REPO COMMIT WORKFLOW | eject <script> | pack | build <file> [-o output] [--bundle]");
+        println!("njx (nanojs box)\n  init | setup | task NAME | bin NAME | install <package|.> | add [--dev] [--alias NAME] <source> | sync [--frozen] | lock [script] | run <file> | check | toolchain list | toolchain install nanojs esbuild tsgo | verify FILE BUNDLE REPO COMMIT WORKFLOW | eject <script> | pack | build <file> [-o output] [--bundle] [--profile full|node-io|node|winter-tc]");
         return Ok(());
     }
     let cmd = if Path::new(&args[0]).is_file() {
@@ -328,6 +425,10 @@ fn main() -> Result<()> {
     if matches!(cmd.as_str(), "run" | "build" | "eject" | "add") {
         ensure!(!args.is_empty(), "njx {cmd} requires an argument")
     }
+    if cmd == "build" && args.first().is_some_and(|s| s == "--profile") {
+        ensure!(args.len() >= 3, "expected --profile NAME ENTRY");
+        args[..3].rotate_right(1);
+    }
     if cmd == "sync" {
         ensure!(
             args.iter()
@@ -337,19 +438,53 @@ fn main() -> Result<()> {
     }
     let project = Path::new("nano.toml");
     match cmd.as_str() {
+        "setup" => return commands::setup(),
+        "task" => return commands::task(&args),
+        "install" | "bin" => ensure!(!args.is_empty(), "missing command or package"),
         "init" => {
             fs::File::create_new(project)?.write_all(b"schema = 1\n\n[dependencies]\n")?;
             return Ok(());
         }
         "add" => {
             let mut m: toml::Table = toml::from_str(&fs::read_to_string(project)?)?;
-            for arg in &args {
+            let mut alias = None;
+            let mut dev = false;
+            let mut sources = vec![];
+            let mut iter = args.iter();
+            while let Some(arg) = iter.next() {
+                match arg.as_str() {
+                    "--dev" => dev = true,
+                    "--alias" | "--as" => alias = Some(iter.next().context("missing alias")?),
+                    a if a.starts_with('-') => bail!("unknown add option {a}"),
+                    _ => sources.push(arg),
+                }
+            }
+            ensure!(
+                !sources.is_empty() && (alias.is_none() || sources.len() == 1),
+                "expected one source per alias"
+            );
+            for arg in sources {
                 let (name, version) = registry::split(arg);
-                m.entry("dependencies")
-                    .or_insert(toml::Value::Table(Default::default()))
-                    .as_table_mut()
-                    .context("invalid dependencies")?
-                    .insert(name.into(), version.into());
+                let key = alias.map(String::as_str).unwrap_or(name);
+                let value = if alias.is_some() {
+                    if name.contains(':') {
+                        arg.clone()
+                    } else {
+                        format!("npm:{arg}")
+                    }
+                } else {
+                    version.into()
+                };
+                registry::spec(key, &json!(value))?;
+                m.entry(if dev {
+                    "dev-dependencies"
+                } else {
+                    "dependencies"
+                })
+                .or_insert(toml::Value::Table(Default::default()))
+                .as_table_mut()
+                .context("invalid dependencies")?
+                .insert(key.into(), value.into());
             }
             atomic(project, toml::to_string_pretty(&m)?.as_bytes())?;
         }
@@ -369,6 +504,18 @@ fn main() -> Result<()> {
     }
     let cache = cache_dir()?;
     fs::create_dir_all(cache.join("src"))?;
+    let isolated = if cmd == "install"
+        && args[0] != "."
+        && (!project.exists() && !Path::new("package.json").exists() || {
+            let m = manifest(Path::new("."))?;
+            m["dependencies"].get(&args[0]).is_none()
+                && m["dev-dependencies"].get(&args[0]).is_none()
+        }) {
+        ensure!(args.len() == 1, "usage: njx install PACKAGE");
+        Some(tempfile::tempdir()?)
+    } else {
+        None
+    };
     let mut dir = PathBuf::from("deps/locked");
     let mut lock = PathBuf::from("nano.lock");
     let path = args.first().map(PathBuf::from).unwrap_or_default();
@@ -378,7 +525,14 @@ fn main() -> Result<()> {
         None
     };
     let single = script.is_some() && cmd != "eject";
-    let workspace = if script.is_some() {
+    let workspace = if let Some(tmp) = &isolated {
+        dir = tmp.path().join("deps/locked");
+        lock = tmp.path().join("nano.lock");
+        workspace::Workspace {
+            root: tmp.path().to_owned(),
+            ..Default::default()
+        }
+    } else if script.is_some() {
         workspace::Workspace {
             root: env::current_dir()?,
             ..Default::default()
@@ -390,11 +544,22 @@ fn main() -> Result<()> {
         dir = workspace.root.join("deps/locked");
         lock = workspace.root.join("nano.lock");
     }
-    let root = if let Some((m, code)) = script {
+    let root = if isolated.is_some() {
+        let (name, version) = registry::split(&args[0]);
+        let spec = if Path::new(&args[0]).is_dir() {
+            json!({"path":Path::new(&args[0]).canonicalize()?})
+        } else if name.contains(':') {
+            json!(args[0])
+        } else {
+            json!(format!("npm:{name}@{version}"))
+        };
+        args[0] = "selected".into();
+        json!({"dependencies":{"selected":spec}})
+    } else if let Some((m, code)) = script {
         if single {
             dir = cache
                 .join("scripts")
-                .join(hash(m.to_string()))
+                .join(&hash(m.to_string())[..16])
                 .join("deps/locked");
             lock = PathBuf::from(format!("{}.lock", path.display()))
         } else {
@@ -415,7 +580,7 @@ fn main() -> Result<()> {
         manifest(Path::new("."))?
     };
 
-    let frozen = cmd != "run" && args.iter().any(|s| s == "--frozen")
+    let frozen = !matches!(cmd.as_str(), "run" | "bin") && args.iter().any(|s| s == "--frozen")
         || single && lock.exists() && cmd != "lock";
     let previous = if lock.exists() {
         toml::from_str(&fs::read_to_string(&lock)?)?
@@ -423,7 +588,23 @@ fn main() -> Result<()> {
         ensure!(!frozen, "missing lockfile");
         V::Null
     };
-    let (bin, release) = toolchain::compiler(&root, &previous, frozen)?;
+    let profile = if cmd == "build" {
+        args.iter()
+            .position(|a| a == "--profile")
+            .map(|i| args.get(i + 1).context("missing profile"))
+            .transpose()?
+    } else {
+        None
+    };
+    let (bin, release) = if let Some(name) = profile {
+        ensure!(
+            root["toolchain"]["release"].is_null() && previous["toolchain"]["release"].is_null(),
+            "source profile conflicts with pinned runtime release"
+        );
+        (toolchain::profile(name)?, None)
+    } else {
+        toolchain::compiler(&root, &previous, frozen)?
+    };
     let compiler = Compiler::new(bin)?;
     let index = json!({"schema":1,"engine_fingerprint":hex(&compiler.fp),"packages":{},"src_cache_hint":cache.join("src")});
     let version = compiler.version.clone();
@@ -456,7 +637,7 @@ fn main() -> Result<()> {
         g.lock["toolchain"]["tsgo"] = json!(toolchain::TSGO);
     }
 
-    if cmd != "run" && args.iter().any(|s| s == "--no-cooldown") {
+    if !matches!(cmd.as_str(), "run" | "bin") && args.iter().any(|s| s == "--no-cooldown") {
         g.root["security"]["cooldown"] = json!("0h")
     }
     fs::create_dir_all(&dir)?;
@@ -485,12 +666,17 @@ fn main() -> Result<()> {
     {
         atomic(&lock, toml::to_string_pretty(&g.lock)?.as_bytes())?
     }
-    let entry = if matches!(cmd.as_str(), "run" | "build") {
+    let entry = if let Some(tmp) = &isolated {
+        tmp.path().to_owned()
+    } else if matches!(cmd.as_str(), "run" | "build") {
         path.canonicalize()?
     } else {
         env::current_dir()?
     };
     let dir = g.install_indexes(routes, &entry)?;
+    if matches!(cmd.as_str(), "bin" | "install") {
+        return commands::commands(&mut g, &args, cmd == "install");
+    }
     if cmd == "build" {
         return app::build(&g, &path, &args);
     }

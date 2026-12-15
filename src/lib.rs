@@ -10,5 +10,6 @@ pub mod info;
 pub mod native;
 #[cfg(feature = "node")]
 pub mod node_url;
+pub mod signatures;
 
 pub use engine::{Engine, EngineError, EngineOptions, Format, RunOutcome};

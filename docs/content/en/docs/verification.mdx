@@ -4,7 +4,7 @@ Run these checks from the repository root inside the development shell. For upst
 
 ## esbuild acceptance
 
-Fixtures in `fixtures/esbuild/` are bundled with real esbuild and tested across three paths—source bundle, compiled `.njc` (`nanojs run`), and standalone binary (`nanojs build`)—verifying identical output:
+Fixtures in `fixtures/esbuild/` are bundled with real esbuild and tested across three paths—source bundle, compiled `.njc` (`nanojs run`), and standalone binary (`njx build`)—verifying identical output:
 
 ```sh
 ESBUILD=esbuild NANOJS=./target/debug/nanojs bash tests/esbuild_acceptance.sh

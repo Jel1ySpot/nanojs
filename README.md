@@ -103,7 +103,7 @@ Precompile an entry into QuickJS bytecode (`.njc`) or bundle it with the runtime
 ```sh
 nanojs compile service.mjs -o service.njc
 nanojs run service.njc                  # or: nanojs service.njc
-nanojs build service.njc -o service     # or directly from service.mjs
+njx build service.mjs -o service
 ./service
 ```
 

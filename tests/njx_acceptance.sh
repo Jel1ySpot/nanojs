@@ -60,6 +60,9 @@ test "$(./app)" = "107 true true"
 test ! -e extract
 test "$(./disk)" = hello
 test "$(./disk)" = hello
+mkdir "$work/fallback"
+test "$(env -u HOME -u XDG_CACHE_HOME -u NANOJS_EXTRACT_DIR TMPDIR="$work/fallback" ./disk)" = hello
+find "$work/fallback/nanojs-$(id -u)" -name .ready | grep -Eq '/[0-9a-f]{16}/\.ready$'
 mkdir scripts
 cd scripts
 cat > monitor.ts <<'TS'

@@ -58,6 +58,8 @@ pub fn patterns(m: &V, field: &str) -> Result<Vec<glob::Pattern>> {
 }
 pub fn js(name: &str) -> bool {
     !name.ends_with(".d.ts")
+        && !name.ends_with(".d.mts")
+        && !name.ends_with(".d.cts")
         && matches!(
             name.rsplit('.').next(),
             Some("js" | "jsx" | "cjs" | "mjs" | "ts" | "mts" | "tsx")
@@ -72,38 +74,55 @@ pub fn transform(path: &Path, bundle: bool) -> Result<Vec<u8>> {
     }
     output(&mut cmd)
 }
+struct Worker(std::process::Child);
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.0.stdin.take();
+        let _ = self.0.wait();
+    }
+}
 pub struct Compiler {
     pub bin: PathBuf,
     pub fp: Vec<u8>,
     pub version: String,
     pub features: Vec<String>,
-    tmp: tempfile::TempDir,
+    worker: std::cell::RefCell<Option<Worker>>,
 }
 impl Compiler {
     pub fn new(bin: PathBuf) -> Result<Self> {
-        let tmp = tempfile::tempdir()?;
         let info: V = serde_json::from_slice(&output(Command::new(&bin).arg("--compiler-info"))?)?;
         Ok(Self {
             bin,
-            tmp,
+            worker: Default::default(),
             fp: serde_json::from_value(info["fingerprint"].clone())?,
             version: serde_json::from_value(info["version"].clone())?,
             features: serde_json::from_value(info["features"].clone())?,
         })
     }
     fn compile(&self, src: &[u8], cjs: bool) -> Result<Vec<u8>> {
-        let p = self.tmp.path().join("input.js");
-        let out = p.with_extension("njc");
-        fs::write(&p, src)?;
-        output(
-            Command::new(&self.bin)
-                .args(["compile", "--format", if cjs { "cjs" } else { "esm" }])
-                .arg(&p)
-                .arg("-o")
-                .arg(&out),
-        )?;
-        let b = fs::read(&out)?;
-        fs::remove_file(out)?;
+        use std::{io::Read, process::Stdio};
+        let mut slot = self.worker.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(Worker(
+                Command::new(&self.bin)
+                    .args(["compile", "--stdio"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()?,
+            ));
+        }
+        let child = &mut slot.as_mut().unwrap().0;
+        let input = child.stdin.as_mut().unwrap();
+        input.write_all(&[cjs as u8])?;
+        input.write_all(&u32::try_from(src.len())?.to_le_bytes())?;
+        input.write_all(src)?;
+        let out = child.stdout.as_mut().unwrap();
+        let mut head = [0; 5];
+        out.read_exact(&mut head)
+            .context("expected nanojs compile --stdio response")?;
+        let mut b = vec![0; u32::from_le_bytes(head[1..].try_into()?) as usize];
+        out.read_exact(&mut b)?;
+        ensure!(head[0] == 0, "{}", String::from_utf8_lossy(&b));
         ensure!(
             b.len() >= 64
                 && &b[..10] == b"NJSQBC\0\0\x01\0"
@@ -220,6 +239,37 @@ impl Compiler {
         Ok(b)
     }
 }
+// Detached records are keyed by the full digest of the unsigned NJC.
+pub fn attach(bytes: &mut Vec<u8>) -> Result<bool> {
+    let Some(dir) = env::var_os("NJX_SIGNATURE_DIR") else {
+        return Ok(false);
+    };
+    let path = PathBuf::from(dir).join(format!("{}.sig", hash(&*bytes)));
+    let mut block = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let size = block.len();
+    ensure!(size <= signatures::MAX_BLOCK, "signature block too large");
+    let mut rest = &block[..];
+    let mut count = 0u16;
+    while !rest.is_empty() {
+        let (header, data) = rest
+            .split_at_checked(40)
+            .context("invalid signature record")?;
+        let n = u32::from_le_bytes(header[4..8].try_into()?) as usize;
+        rest = data.get(n..).context("truncated signature")?;
+        count += 1;
+    }
+    block.extend(signatures::SIG_MAGIC);
+    block.extend(1u16.to_le_bytes());
+    block.extend(count.to_le_bytes());
+    put(&mut block, size)?;
+    signatures::signatures(&block).map_err(anyhow::Error::msg)?;
+    bytes.extend(block);
+    Ok(true)
+}
 pub fn align(b: &mut Vec<u8>) {
     b.resize(b.len().next_multiple_of(8), 0)
 }
@@ -246,7 +296,11 @@ fn select<'a>(v: &'a V, mode: &str) -> Option<&'a str> {
     }
     v.as_str()
 }
-fn exports(m: &V, ids: &BTreeMap<String, usize>, mode: &str) -> Result<BTreeMap<String, usize>> {
+pub fn exports(
+    m: &V,
+    ids: &BTreeMap<String, usize>,
+    mode: &str,
+) -> Result<BTreeMap<String, usize>> {
     let mut out = BTreeMap::new();
     let e = &m["exports"];
     if m.get("nano").is_none() && m.get("exports").is_none() {

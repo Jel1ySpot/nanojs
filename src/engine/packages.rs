@@ -50,6 +50,7 @@ struct File {
     range: Range<usize>,
 }
 struct Package {
+    logical: String,
     root: PathBuf,
     deps: Map,
     exports: [Map; 2],
@@ -100,7 +101,6 @@ impl Package {
             || !matches!(field::<2>(b, 10)?, [0 | 2, 0])
             || word(b, 12)? != 64
             || &field::<8>(b, 24)? != ENGINE
-            || field::<32>(b, 32)?[..] != Sha256::digest(&b[64..])[..]
             || hex(&field::<32>(b, 68)?) != hash
         {
             return Err("invalid NJC header, engine or digest".into());
@@ -128,7 +128,7 @@ impl Package {
                 .ok_or("unterminated NJC string")?;
             String::from_utf8(s[..z].to_vec()).map_err(|e| e.to_string())
         };
-        string(64)?;
+        let logical = string(64)?;
         let mut files = HashMap::new();
         let mut names: Vec<String> = Vec::new();
         let mut last = end;
@@ -156,6 +156,10 @@ impl Package {
             );
             names.push(name);
         }
+        crate::signatures::signatures(&b[last..])?;
+        if field::<32>(b, 32)?[..] != Sha256::digest(&b[64..last])[..] {
+            return Err("NJC checksum mismatch".into());
+        }
         let mut deps = Map::new();
         let mut exports = [Map::new(), Map::new()];
         let mut i = 120;
@@ -177,7 +181,8 @@ impl Package {
             }
         }
         Ok(Self {
-            root: src.join(hash),
+            logical,
+            root: src.join(&hash[..16]),
             deps,
             exports,
             files,
@@ -218,7 +223,7 @@ impl Packages {
             let hash = meta["src_hash"].as_str().ok_or("missing src_hash")?;
             if hash.len() != 64
                 || !hash.bytes().all(|c| c.is_ascii_hexdigit())
-                || by_hash.insert(hash.into(), name.clone()).is_some()
+                || by_hash.insert(hash[..16].into(), name.clone()).is_some()
             {
                 return Err("invalid or ambiguous source directory".into());
             }
@@ -267,6 +272,15 @@ impl Packages {
         let hash = path.strip_prefix(&self.src).ok()?.iter().next()?.to_str()?;
         self.open(self.by_hash.get(hash)?).ok()
     }
+    pub(super) fn debug_name(&self, name: &str) -> String {
+        let path = Path::new(name);
+        if let Some(p) = self.owner(path) {
+            if let Some(rel) = p.relative(path) {
+                return format!("{}/{rel}", p.logical);
+            }
+        }
+        name.to_owned()
+    }
     fn get(&self, name: &str) -> Option<(u8, &[u8])> {
         let path = Path::new(name);
         let p = self.owner(path)?;
@@ -282,9 +296,17 @@ impl Packages {
         let base = Path::new(base);
         let owner = self.owner(base);
         let missing = "MODULE_NOT_FOUND";
-        if s.starts_with("./") || s.starts_with("../") || Path::new(s).is_absolute() {
+        if matches!(s, "." | "..")
+            || s.starts_with("./")
+            || s.starts_with("../")
+            || Path::new(s).is_absolute()
+        {
             let path = normalize_lexical(&base.parent().unwrap_or(Path::new("")).join(s));
-            let Some(p) = owner.or_else(|| self.owner(&path)) else {
+            let Some(p) = (if Path::new(s).is_absolute() {
+                self.owner(&path)
+            } else {
+                owner.or_else(|| self.owner(&path))
+            }) else {
                 return Ok(None);
             };
             let rel = p.relative(&path).ok_or(missing)?;
@@ -299,12 +321,20 @@ impl Packages {
                 "/index.cjs",
                 "/index.json",
             ] {
-                let name = format!("{rel}{suffix}");
+                let name = if rel.is_empty() {
+                    suffix.trim_start_matches('/').to_owned()
+                } else {
+                    format!("{rel}{suffix}")
+                };
                 if p.files.get(&name).is_some_and(|f| f.kind != 4) {
                     return Ok(Some(p.root.join(name).to_string_lossy().into()));
                 }
             }
-            return Err(missing);
+            return if Path::new(s).is_absolute() {
+                Ok(None)
+            } else {
+                Err(missing)
+            };
         }
         let deps = owner.map_or(&self.root, |p| &p.deps);
         let end = if s.starts_with("git:") {
@@ -338,7 +368,10 @@ pub(super) fn resolve(ctx: &Ctx, base: &str, s: &str, cjs: bool) -> Result<Optio
     match pkgs.route(base, s, cjs) {
         Ok(x) => Ok(x),
         Err(code) => {
-            let e = Exception::from_message(ctx.clone(), &format!("{code}: {s} from {base}"))?;
+            let e = Exception::from_message(
+                ctx.clone(),
+                &format!("{code}: {s} from {}", pkgs.debug_name(base)),
+            )?;
             e.as_object().set("code", code)?;
             Err(e.throw())
         }
@@ -353,7 +386,8 @@ unsafe extern "C" fn read_module(
     let ctx = Ctx::from_raw(std::ptr::NonNull::new_unchecked(raw));
     let pkgs = ctx.userdata::<Packages>().unwrap();
     let (_, bytes) = pkgs.get(CStr::from_ptr(name).to_str().unwrap()).unwrap();
-    let v = njs_read_entry(raw, bytes.as_ptr(), bytes.len() as _, name);
+    let debug = CString::new(pkgs.debug_name(CStr::from_ptr(name).to_str().unwrap())).unwrap();
+    let v = njs_read_entry(raw, bytes.as_ptr(), bytes.len() as _, name, debug.as_ptr());
     if qjs::JS_VALUE_GET_TAG(v) != qjs::JS_TAG_MODULE {
         if !qjs::JS_IsException(v) {
             qjs::JS_FreeValue(raw, v);
@@ -395,6 +429,24 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
         }
         _ => return Err(Exception::throw_message(ctx, "asset is not a module")),
     };
+    if kind != 0 {
+        extern "C" {
+            fn njs_facade_debug_name(
+                ctx: *mut qjs::JSContext,
+                name: *const std::ffi::c_char,
+                debug: *const std::ffi::c_char,
+            ) -> i32;
+        }
+        let debug = CString::new(pkgs.debug_name(name))?;
+        let physical = CString::new(name)?;
+        // SAFETY: the facade was declared above and both strings outlive the call.
+        if unsafe {
+            njs_facade_debug_name(ctx.as_raw().as_ptr(), physical.as_ptr(), debug.as_ptr())
+        } < 0
+        {
+            return Err(rquickjs::Error::Exception);
+        }
+    }
     let meta = module.meta()?;
     #[cfg(feature = "node")]
     meta.set(
@@ -435,11 +487,18 @@ pub(super) fn cjs_read<'js>(ctx: Ctx<'js>, name: String) -> Result<Option<Value<
     if kind != 1 {
         return Err(Exception::throw_message(&ctx, "ERR_REQUIRE_ESM"));
     }
+    let debug = CString::new(pkgs.debug_name(&name))?;
     let filename = CString::new(name)?;
     // SAFETY: trusted CJS payload installed by Engine::with_packages.
     unsafe {
         let raw = ctx.as_raw().as_ptr();
-        let obj = njs_read_entry(raw, b.as_ptr(), b.len() as _, filename.as_ptr());
+        let obj = njs_read_entry(
+            raw,
+            b.as_ptr(),
+            b.len() as _,
+            filename.as_ptr(),
+            debug.as_ptr(),
+        );
         if qjs::JS_IsException(obj) {
             return Err(rquickjs::Error::Exception);
         }

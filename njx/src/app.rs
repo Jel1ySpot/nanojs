@@ -2,6 +2,10 @@ use super::*;
 use archive::{align, put};
 
 pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
+    build_at(g, &env::current_dir()?, path, args)
+}
+pub fn build_at(g: &Graph, cwd: &Path, path: &Path, args: &[String]) -> Result<()> {
+    let cwd = cwd.canonicalize()?;
     let mut output_path = path.with_extension("");
     let mut bundle = false;
     let mut include = archive::patterns(&g.root, "include")?;
@@ -10,6 +14,9 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
         match arg.as_str() {
             "-o" | "--output" => output_path = args.next().context("missing output")?.into(),
             "--bundle" => bundle = true,
+            "--profile" => {
+                args.next().context("missing profile")?;
+            }
             "--include" => include.push(glob::Pattern::new(args.next().context("missing glob")?)?),
             "--target" => ensure!(
                 args.next().context("missing target")? == env!("NJX_TARGET"),
@@ -24,6 +31,7 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
     let outfile = temp.path().join("bundle.mjs");
     output(
         Command::new(tool("esbuild")?)
+            .current_dir(&cwd)
             .arg(path)
             .args([
                 "--bundle",
@@ -36,10 +44,12 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
             .arg(format!("--metafile={}", meta.display())),
     )?;
     let graph: V = serde_json::from_slice(&fs::read(meta)?)?;
-    let cwd = env::current_dir()?.canonicalize()?;
     let mut root = archive::Files::new();
     let entry = if bundle {
-        root.insert("main.mjs".into(), fs::read(outfile)?);
+        root.insert(
+            "main.mjs".into(),
+            bundle::bundle(g, &cwd, path, &graph, temp.path())?,
+        );
         "main.mjs".to_owned()
     } else {
         for k in graph["inputs"]
@@ -47,7 +57,7 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
             .context("missing esbuild inputs")?
             .keys()
         {
-            let file = Path::new(k).canonicalize()?;
+            let file = cwd.join(k).canonicalize()?;
             root.insert(
                 file.strip_prefix(&cwd)?
                     .to_str()
@@ -63,7 +73,11 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
             .into()
     };
     let mut m = g.root.clone();
-    m["nano"] = json!(true);
+    if m.get("nano").is_none() && cwd.join("package.json").exists() && !bundle {
+        root.insert("package.json".into(), fs::read(cwd.join("package.json"))?);
+    } else {
+        m["nano"] = json!(true);
+    }
     m["exports"] = json!({".":format!("./{entry}")});
     let embed = archive::patterns(&m, "embed")?;
     let mut assets = BTreeMap::new();
@@ -79,7 +93,7 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
     let root_hash = hex(&digest(&root));
     let mut disk = BTreeMap::new();
     for (k, v) in assets {
-        disk.insert(format!("{root_hash}/{k}"), v);
+        disk.insert(format!("{}/{k}", &root_hash[..16]), v);
     }
     let mut index = g.index.clone();
     index.as_object_mut().unwrap().remove("src_cache_hint");
@@ -92,9 +106,10 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
         .filter_map(|i| i["path"].as_str())
         .collect();
     deps.retain(|name, _| {
-        imports
-            .iter()
-            .any(|s| *s == name || s.strip_prefix(name).is_some_and(|r| r.starts_with('/')))
+        !bundle
+            && imports
+                .iter()
+                .any(|s| *s == name || s.strip_prefix(name).is_some_and(|r| r.starts_with('/')))
     });
     let mut reachable: BTreeSet<_> = deps.values().cloned().collect();
     loop {
@@ -121,13 +136,14 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
         .as_object_mut()
         .unwrap()
         .retain(|k, _| reachable.contains(k));
-    let root_blob = g.compiler.assemble("root", &cwd, &m, &root, &deps)?;
+    let mut root_blob = g.compiler.assemble("root", &cwd, &m, &root, &deps)?;
+    archive::attach(&mut root_blob)?;
     let mut blobs = vec![("root.njc".to_owned(), root_blob)];
     index["root_deps"] = json!({"njx-root":"root.njc"});
     index["packages"]["root.njc"] = json!({"src_hash":root_hash});
     for name in reachable {
         let hash = index["packages"][&name]["src_hash"].as_str().unwrap();
-        let dir = g.cache.join("src").join(hash);
+        let dir = g.cache.join("src").join(&hash[..16]);
         let manifest = manifest(&dir)?;
         let inc = archive::patterns(&manifest, "include")?;
         let emb = archive::patterns(&manifest, "embed")?;
@@ -145,7 +161,7 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
                     && !k.starts_with("LICENSE")
                     && !k.starts_with("test")
             {
-                disk.insert(format!("{hash}/{k}"), v);
+                disk.insert(format!("{}/{k}", &hash[..16]), v);
             }
         }
         blobs.push((name.clone(), fs::read(g.dir.join(name))?));
@@ -156,6 +172,12 @@ pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
         assets.extend(k.as_bytes());
         assets.extend((b.len() as u64).to_le_bytes());
         assets.extend(b)
+    }
+    if assets.len() > 10 * 1024 * 1024 {
+        eprintln!(
+            "warning: large asset section ({} bytes before compression)",
+            assets.len()
+        );
     }
     if !assets.is_empty() {
         assets = zstd::encode_all(&assets[..], 9)?

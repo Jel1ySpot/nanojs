@@ -14,6 +14,7 @@ if [ ! -x "$NANOJS" ]; then
   exit 77
 fi
 
+NANOJS="$(realpath "$NANOJS")"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -44,12 +45,13 @@ test "$IIFE_OUT" = "iife 2 example.com" || {
   exit 1
 }
 
+NJX="$(realpath "$(dirname "$NANOJS")/njx")"
 check_compiled_entry() {
   local source="$1" expected="$2"
   shift 2
   local stem="${source%.*}"
   "$NANOJS" compile "$source"
-  "$NANOJS" build "$stem.njc" -o "$stem"
+  (cd "$WORK"; "$NJX" build "$(basename "$source")" -o "$stem")
   local actual
   actual="$("$NANOJS" run "$stem.njc" "$@")"
   test "$actual" = "$expected" || {

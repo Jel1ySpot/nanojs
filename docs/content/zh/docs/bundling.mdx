@@ -44,27 +44,27 @@ esbuild src/main.ts --bundle --platform=node --target=es2022 --format=cjs \
 ```sh
 esbuild node_modules/http-server/bin/http-server --bundle --platform=node \
   --target=es2022 --format=cjs --external:spdy --outfile=server.cjs
-nanojs build server.cjs -o standalone
+njx build server.cjs -o standalone
 ./standalone public -a 127.0.0.1 -p 8080 --cors --log-ip
 ```
 
 ## 字节码与独立可执行文件
 
 - `nanojs compile` 将入口编译为 QuickJS 字节码文件（`.njc`）。
-- `nanojs build` 将源码或 `.njc` 追加到当前 nanojs 二进制后，生成自包含的可执行文件。
+- `njx build` 将源码入口和可达依赖打包成独立可执行文件。
 
 ```sh
 nanojs compile service.mjs                 # 生成 service.njc
 nanojs run service.njc --port 8000         # 简写：nanojs service.njc --port 8000
-nanojs build service.njc -o service        # 也可直接：nanojs build service.mjs -o service
+njx build service.mjs -o service
 ./service --port 8000
 ```
 
 使用细节：
 
-- 默认输出名取自入口文件名（`build` 会自动加上平台可执行后缀）。两条命令均不会覆盖已有文件，可用 `-o` / `--output` 指定新路径。
+- 用 `-o` 或 `--output` 指定新路径。已有文件会保留。
 - 从 `.js` 文件编译 CommonJS 入口时传入 `--format cjs`，格式信息会写入 `.njc` 文件头。
-- 编译仅作用于入口文件，多文件应用请先用 esbuild 合并；未打包的相对导入会在运行时相对于部署路径解析。
+- `nanojs compile` 仅编译入口。使用 `njx build --bundle` 合并可静态分析的 JS 和 TS 依赖。
 - 入口后的所有命令行参数（包括 `--help` 等标志）都会原样透传给应用。
 - 打包产物与构建机架构一致，运行时仍需匹配的系统共享库（如 ICU）。
 - 加载 `.njc` 时会校验容器版本、引擎指纹与 SHA-256 负载摘要；签名块仅校验结构边界，不执行签名者密码学验证。

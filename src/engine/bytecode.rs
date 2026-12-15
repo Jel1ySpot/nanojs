@@ -9,6 +9,7 @@ extern "C" {
         buf: *const u8,
         len: qjs::size_t,
         filename: *const c_char,
+        debug_filename: *const c_char,
     ) -> qjs::JSValue;
 }
 
@@ -65,7 +66,13 @@ pub(super) unsafe fn evaluate<'js>(
 ) -> rquickjs::Result<Promise<'js>> {
     let raw = ctx.as_raw().as_ptr();
     let filename = CString::new(name)?;
-    let obj = njs_read_entry(raw, bytes.as_ptr(), bytes.len() as _, filename.as_ptr());
+    let obj = njs_read_entry(
+        raw,
+        bytes.as_ptr(),
+        bytes.len() as _,
+        filename.as_ptr(),
+        std::ptr::null(),
+    );
     if qjs::JS_IsException(obj) {
         return Err(rquickjs::Error::Exception);
     }

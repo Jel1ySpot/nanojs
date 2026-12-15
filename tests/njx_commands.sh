@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$PWD/target/${PROFILE:-debug}:$PATH"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export NJX_CACHE_DIR="$tmp/cache" NJX_ROOT="$tmp/root" HOME="$tmp/home"
+mkdir -p "$HOME" "$tmp/project/pkg" "$tmp/signatures"
+cd "$tmp/project"
+cat >nano.toml <<'TOML'
+schema = 1
+[tasks]
+echo = "printf '%s'"
+[bin]
+local-cli = "./app.mjs"
+[dependencies]
+lib = {path = "pkg"}
+TOML
+cat >pkg/nano.toml <<'TOML'
+schema = 1
+[bin]
+hello = "./cli.ts"
+[exports]
+"." = "./index.js"
+"./err" = "./err.cjs"
+"./throw" = "./throw.cjs"
+[runtime]
+features = ["node"]
+TOML
+echo 'export default 9' >pkg/asset.txt
+echo 'export const value=42;export const unused="remove-me-by-tree-shaking"' >pkg/index.js
+echo 'import {value} from "./index.js";console.log(value,process.argv[2])' >pkg/cli.ts
+echo 'throw new Error("fixture")' >pkg/throw.cjs
+echo 'module.exports = new Error().stack' >pkg/err.cjs
+echo 'import {value} from "lib";console.log(value)' >app.mjs
+test "$(njx task echo 'a b; exit 1')" = 'a b; exit 1'
+test "$(njx bin local-cli)" = 42
+printf 'import value from "%s";console.log(value)\n' "$(find "$NJX_CACHE_DIR/src" -name asset.txt)" >absolute.mjs
+test "$(nanojs absolute.mjs)" = 9
+test "$(njx bin hello world)" = '42 world'
+njx install lib
+njx install .
+test "$("$NJX_ROOT/bin/local-cli")" = 42
+njx build app.mjs --bundle -o packed
+test "$(./packed)" = 42
+if grep -aq remove-me-by-tree-shaking packed; then exit 1; fi
+grep -q 'runtime_features' nano.lock
+echo 'import stack from "lib/err";console.log(stack)' >err.mjs
+nanojs err.mjs >stack
+grep -q 'path:.*err.cjs' stack
+if grep -q "$NJX_CACHE_DIR" stack; then exit 1; fi
+echo 'import "lib/throw"' >throw.mjs
+if nanojs throw.mjs 2>error; then exit 1; fi
+grep -q 'path:.*throw.cjs' error
+if grep -q "$NJX_CACHE_DIR" error; then exit 1; fi
+export NJX_SIGNATURE_DIR="$tmp/signatures"
+python3 - <<'PY'
+import hashlib,pathlib,struct,os
+for f in pathlib.Path("deps/locked").glob("*.njc"):
+    key=hashlib.sha256(f.read_bytes()).hexdigest()
+    (pathlib.Path(os.environ["NJX_SIGNATURE_DIR"])/(key+".sig")).write_bytes(struct.pack("<HHI32s",1,0,3,b"k")+b"sig")
+PY
+njx sync --frozen
+grep -aq NJSSIG deps/locked/*.njc
+test "$(nanojs app.mjs)" = 42
+python3 - <<'PY'
+import json,pathlib,hashlib
+root=pathlib.Path("deps/locked")
+idx=root/"index.njl"
+doc=json.loads(idx.read_bytes())
+for k,m in doc["packages"].items():
+    path=root/k
+    data=path.read_bytes()
+    assert data[-16:-10]==b"NJSSIG"
+    data=data[:-1]+b"x"
+    path.write_bytes(data)
+    m["sha256"]=hashlib.sha256(data).hexdigest()
+idx.write_text(json.dumps(doc))
+PY
+if nanojs app.mjs 2>error; then exit 1; fi
+grep -q ERR_INVALID_NJC error
+mv pkg ../gone
+mv "$NJX_CACHE_DIR" ../offline
+test "$("$NJX_ROOT/bin/hello" again)" = '42 again'
+python3 - <<'PY'
+import subprocess,struct
+requests=[(0,b"export default 1"),(1,b"const ="),(1,b"module.exports=1")]
+data=b"".join(struct.pack("<BI",tag,len(src))+src for tag,src in requests)
+out=subprocess.check_output(["nanojs","compile","--stdio"],input=data)
+for i in range(3):
+    tag,n=struct.unpack("<BI",out[:5])
+    assert tag==(i==1) and n>0
+    if not tag: assert out[5:11]==b"NJSQBC"
+    out=out[5+n:]
+assert not out
+PY
+# A package bin may import the parent package directory.
+mkdir -p cli/bin
+echo '{"name":"tool","bin":"bin/tool.js","main":"index.js"}' >cli/package.json
+echo 'module.exports = 17' >cli/index.js
+echo 'console.log(require("../"))' >cli/bin/tool.js
+njx install ./cli
+test "$("$NJX_ROOT/bin/tool")" = 17
+
+# Resolve required peers and pure JS optional dependencies through local replacements.
+mkdir -p peers/{host,peer,extra}
+cd peers
+cat >nano.toml <<'TOML'
+schema=1
+[dependencies]
+host={path="host"}
+[replace]
+"npm:peer"={path="peer"}
+"npm:extra"={path="extra"}
+TOML
+echo '{"peerDependencies":{"peer":"^1"},"optionalDependencies":{"extra":"*"}}' >host/package.json
+echo 'module.exports=require("peer")+require("extra")' >host/index.js
+echo '{}' >peer/package.json
+echo '{}' >extra/package.json
+echo 'module.exports=11' >peer/index.js
+echo 'module.exports=12' >extra/index.js
+echo 'console.log(require("host"))' >main.cjs
+njx sync
+njx sync --frozen
+test "$(nanojs main.cjs)" = 23
+
+# Resolve an unpublished commit using an isolated local Git transport.
+cd "$tmp"
+mkdir -p origin client
+cd origin
+git init -q
+echo '{"main":"index.js"}' >package.json
+echo 'module.exports=5' >index.js
+git add .
+GIT_COMMITTER_DATE=2026-12-14T22:30:00Z git -c user.name=fixture -c user.email=fixture@example.org commit -qm initial
+sha=$(git rev-parse HEAD)
+export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
+git config --global url."file://$PWD".insteadOf https://example.org/demo.git
+cd ../client
+njx init
+echo "demo={git=\"example.org/demo.git\",version=\"0.0.0-20261214223000-${sha:0:12}\"}" >>nano.toml
+njx sync
+grep -q "$sha" nano.lock
+njx sync --frozen
+sed -i 's/223000/223001/' nano.toml
+if njx sync 2>err; then exit 1; fi
+grep -q 'timestamp mismatch' err
+echo 'njx commands passed'

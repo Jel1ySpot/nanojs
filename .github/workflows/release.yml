@@ -73,6 +73,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - target: macos-aarch64
+            os: macos-15
+          - target: macos-x86_64
+            os: macos-15-intel
           - target: linux-x86_64
             os: ubuntu-26.04
           - target: linux-aarch64
@@ -84,7 +88,13 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
 
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install icu4c pkg-config
+          echo "PKG_CONFIG_PATH=$(brew --prefix icu4c)/lib/pkgconfig" >> "$GITHUB_ENV"
       - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -97,7 +107,32 @@ jobs:
           pkg-config --print-errors --exists "icu-i18n >= 75"
           cargo build --release --locked
 
+      - name: Package macOS archive
+        if: runner.os == 'macOS'
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          archive="nanojs-$TAG-$TARGET"
+          stage="$RUNNER_TEMP/$archive"
+          mkdir -p "$stage/lib" dist
+          cp target/release/{nanojs,njx} LICENSE README.md "$stage/"
+          for lib in i18n uc data; do
+            cp -L "$(brew --prefix icu4c)"/lib/libicu"$lib".[0-9][0-9].dylib "$stage/lib/"
+          done
+          for file in "$stage"/lib/*.dylib "$stage/nanojs"; do
+            chmod u+w "$file"
+            prefix=@loader_path
+            if [[ "$file" == "$stage/nanojs" ]]; then prefix=@loader_path/lib; fi
+            while read -r dep; do
+              install_name_tool -change "$dep" "$prefix/$(basename "$dep")" "$file"
+            done < <(otool -L "$file" | awk 'NR > 1 && /libicu(i18n|uc|data)\./ {print $1}')
+            codesign --force --sign - "$file"
+          done
+          COPYFILE_DISABLE=1 tar -C "$RUNNER_TEMP" -czf "dist/$archive.tar.gz" "$archive"
       - name: Package Linux archive
+        if: runner.os == 'Linux'
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}

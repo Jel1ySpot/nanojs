@@ -768,22 +768,23 @@ function cjsEvaluate(module, source, parent) {
         return module.exports;
     } catch (error) {
         delete cjsCache[module.filename];
+        const displayName = cjsHooks.packageDebugName?.(module.filename) ?? module.filename;
         if (error && typeof error === "object") {
             if (!error.__njs_cjs_context) {
                 error.__njs_cjs_context = true;
                 if (error.message) {
-                    error.message = "[CJS " + module.filename + "] " + error.message;
+                    error.message = "[CJS " + displayName + "] " + error.message;
                 }
-                if (typeof error.stack === "string" && !error.stack.includes(module.filename)) {
-                    error.stack += "\n    at " + module.filename;
+                if (typeof error.stack === "string" && !error.stack.includes(displayName)) {
+                    error.stack += "\n    at " + displayName;
                 }
             }
             throw error;
         }
         throw cjsError(
-            "[CJS " + module.filename + "] " + String(error),
+            "[CJS " + displayName + "] " + String(error),
             "ERR_NANOJS_CJS_THROW",
-            module.filename
+            displayName
         );
     }
 }

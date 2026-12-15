@@ -3725,7 +3725,7 @@ fn njc_compile_errors_and_arguments() {
 
 #[cfg(feature = "node")]
 #[test]
-fn njc_relocatable_esm_and_executable() {
+fn njc_relocatable_esm() {
     let dir = TempDir::new("njc-esm");
     let source = dir.write(
         "main.mjs",
@@ -3741,7 +3741,7 @@ fn njc_relocatable_esm_and_executable() {
     let compiled = njc_command(&dir, &["compile", "main.mjs", "-o", "app.njc"]);
     assert!(compiled.status.success(), "{}", stderr(&compiled));
     fs::remove_file(source).unwrap();
-    // A syntactically valid, opaque signature survives packaging unchanged.
+    // A syntactically valid, opaque signature is accepted on load.
     let mut bytes = fs::read(dir.path().join("app.njc")).unwrap();
     bytes.extend(0x102u16.to_le_bytes());
     bytes.extend(0u16.to_le_bytes());
@@ -3756,25 +3756,6 @@ fn njc_relocatable_esm_and_executable() {
     assert_eq!(
         stdout(&output).trim(),
         "app.njc 42 7 --help",
-        "{}",
-        stderr(&output)
-    );
-    let built = njc_command(&dir, &["build", "bin/app.njc", "-o", "bin/app"]);
-    assert!(built.status.success(), "{}", stderr(&built));
-    let mut app = fs::File::open(dir.path().join("bin/app")).unwrap();
-    use std::io::{Seek, SeekFrom};
-    app.seek(SeekFrom::End(-16 - bytes.len() as i64)).unwrap();
-    let mut embedded = vec![0; bytes.len()];
-    app.read_exact(&mut embedded).unwrap();
-    assert_eq!(embedded, bytes);
-    fs::remove_file(dir.path().join("bin/app.njc")).unwrap();
-    let output = Command::new(dir.path().join("bin/app"))
-        .arg("build")
-        .output()
-        .unwrap();
-    assert_eq!(
-        stdout(&output).trim(),
-        "app 42 7 build",
         "{}",
         stderr(&output)
     );
@@ -3804,20 +3785,12 @@ fn njc_commonjs_matches_source() {
     "#);
     let expected = run(&source);
     assert!(expected.status.success(), "{}", stderr(&expected));
-    for args in [
-        ["compile", "main.cjs", "-o", "main.njc"],
-        ["build", "main.cjs", "-o", "app"],
-    ] {
-        let out = njc_command(&dir, &args);
-        assert!(out.status.success(), "{}", stderr(&out));
-    }
+    let out = njc_command(&dir, &["compile", "main.cjs", "-o", "main.njc"]);
+    assert!(out.status.success(), "{}", stderr(&out));
     fs::remove_file(source).unwrap();
     let bytecode = run(&dir.path().join("main.njc"));
-    let app = Command::new(dir.path().join("app")).output().unwrap();
-    for out in [bytecode, app] {
-        assert!(out.status.success(), "{}", stderr(&out));
-        assert_eq!(stdout(&out), stdout(&expected));
-    }
+    assert!(bytecode.status.success(), "{}", stderr(&bytecode));
+    assert_eq!(stdout(&bytecode), stdout(&expected));
 }
 
 #[cfg(all(feature = "node", feature = "async-io"))]

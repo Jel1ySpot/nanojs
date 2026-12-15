@@ -44,27 +44,27 @@ With `http-server@14.1.1` installed locally, bundle its CLI as CommonJS (marking
 ```sh
 esbuild node_modules/http-server/bin/http-server --bundle --platform=node \
   --target=es2022 --format=cjs --external:spdy --outfile=server.cjs
-nanojs build server.cjs -o standalone
+njx build server.cjs -o standalone
 ./standalone public -a 127.0.0.1 -p 8080 --cors --log-ip
 ```
 
 ## Bytecode & standalone executables
 
 - `nanojs compile` writes a QuickJS bytecode file (`.njc`).
-- `nanojs build` appends either source or an `.njc` file to the running nanojs binary to produce a self-contained executable.
+- `njx build` packages a source entry and its reachable dependencies into an executable.
 
 ```sh
 nanojs compile service.mjs                 # writes service.njc
 nanojs run service.njc --port 8000         # shorthand: nanojs service.njc --port 8000
-nanojs build service.njc -o service        # or directly: nanojs build service.mjs -o service
+njx build service.mjs -o service
 ./service --port 8000
 ```
 
 Details to keep in mind:
 
-- Output defaults to the entry stem (plus the platform executable suffix for `build`). Neither command overwrites an existing file—pass `-o` / `--output` to choose a new path.
+- Use `-o` or `--output` to choose a new path. Both commands preserve existing outputs.
 - Pass `--format cjs` when compiling CommonJS source from a `.js` file; `.njc` records the format in its header.
-- Both commands compile only the entry file, so bundle multi-file apps with esbuild first if you want a single artifact. Any remaining relative imports resolve from the deployed `.njc` or executable path.
+- `nanojs compile` compiles only the entry. Use `njx build --bundle` to merge statically reachable JS and TS dependencies.
 - Arguments passed after the entry (including flags like `--help`) are forwarded unchanged to your app.
 - Packaged binaries target the build host's architecture and still link against the host's shared libraries (such as ICU).
 - `.njc` headers validate container version, engine fingerprint, and payload SHA-256 checksum; signature blocks are checked structurally without verifying cryptographic signers.

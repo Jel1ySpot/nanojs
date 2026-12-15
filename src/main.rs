@@ -16,7 +16,6 @@ fn main() {
 enum Command {
     Run,
     Compile,
-    Build,
 }
 
 fn run() -> Result<i32, String> {
@@ -48,23 +47,18 @@ fn run() -> Result<i32, String> {
         .map(|v| v.exit_code)
         .map_err(|e| e.to_string());
     }
-    if let Some(bytes) = executable::embedded(&runtime).map_err(|e| e.to_string())? {
-        return execute(program, runtime, args, None, Some(&bytes), None);
-    }
     let command = match args.peek().and_then(|a| a.to_str()) {
         Some("compile") => Command::Compile,
-        Some("build") => Command::Build,
         Some("run") => Command::Run,
-        _ => return parse(Command::Run, program, runtime, args),
+        _ => return parse(Command::Run, program, args),
     };
     args.next();
-    parse(command, program, runtime, args)
+    parse(command, program, args)
 }
 
 fn parse(
     command: Command,
     program: String,
-    runtime: PathBuf,
     mut args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<i32, String> {
     let mut deps = None;
@@ -78,6 +72,17 @@ fn parse(
         let argument = arg.to_string_lossy();
         if parsing_options {
             match argument.as_ref() {
+                "--stdio"
+                    if command == Command::Compile
+                        && entry.is_none()
+                        && output.is_none()
+                        && format.is_none() =>
+                {
+                    if args.next().is_some() {
+                        return Err("--stdio takes no additional arguments".into());
+                    }
+                    return batch().map(|_| 0).map_err(|e| e.to_string());
+                }
                 "--compiler-info" => {
                     println!(
                         "{}",
@@ -191,31 +196,52 @@ fn parse(
         let bytes = compiled.then(read).transpose()?;
         return execute(program, entry, args, format, bytes.as_deref(), deps);
     }
-    let bytes = if compiled {
-        if command == Command::Compile {
-            return Err("compile expects JavaScript source".into());
-        }
-        let bytes = read()?;
-        njc::parse(&bytes)?;
-        bytes
-    } else {
-        let format = format.map_or_else(|| infer_format(&entry), Ok)?;
-        let source = String::from_utf8(read()?).map_err(|e| e.to_string())?;
-        let payload =
-            nanojs::engine::bytecode::compile(&source, format).map_err(|e| e.to_string())?;
-        njc::encode(format, &payload)
-    };
-    let build = command == Command::Build;
-    let output = output.unwrap_or_else(|| {
-        entry.with_extension(if build {
-            std::env::consts::EXE_EXTENSION
-        } else {
-            "njc"
-        })
-    });
-    executable::write(&output, build.then_some(runtime.as_path()), &bytes)
+    if compiled {
+        return Err("compile expects JavaScript source".into());
+    }
+    let format = format.map_or_else(|| infer_format(&entry), Ok)?;
+    let bytes = compile(&read()?, format)?;
+    let output = output.unwrap_or_else(|| entry.with_extension("njc"));
+    executable::write(&output, &bytes)
         .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
     Ok(0)
+}
+
+fn compile(source: &[u8], format: Format) -> Result<Vec<u8>, String> {
+    let text = std::str::from_utf8(source).map_err(|e| e.to_string())?;
+    nanojs::engine::bytecode::compile(text, format)
+        .map(|payload| njc::encode(format, &payload))
+        .map_err(|e| e.to_string())
+}
+
+// Each request and response starts with a tag and a little-endian u32 byte count.
+fn batch() -> std::io::Result<()> {
+    use std::io::{self, Read, Write};
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    let mut head = [0; 5];
+    while input.read(&mut head[..1])? != 0 {
+        input.read_exact(&mut head[1..])?;
+        let n = u32::from_le_bytes(head[1..].try_into().unwrap()) as usize;
+        if n > 256 << 20 {
+            return Err(io::Error::other("oversized source"));
+        }
+        let mut src = vec![0; n];
+        input.read_exact(&mut src)?;
+        let result = match head[0] {
+            0 => compile(&src, Format::Esm),
+            1 => compile(&src, Format::Cjs),
+            _ => Err("invalid format tag".into()),
+        };
+        let status = u8::from(result.is_err());
+        let data = result.unwrap_or_else(String::into_bytes);
+        let size = u32::try_from(data.len()).map_err(io::Error::other)?;
+        out.write_all(&[status])?;
+        out.write_all(&size.to_le_bytes())?;
+        out.write_all(&data)?;
+        out.flush()?;
+    }
+    Ok(())
 }
 
 fn execute(
@@ -293,7 +319,7 @@ fn print_help() {
          \n\
          Usage: nanojs [run] [--deps-dir <dir>] [--format esm|cjs|auto] [--test-update-snapshots] <entry> [args...]\n\
          nanojs compile [--format esm|cjs|auto] <source> [-o app.njc]\n\
-         nanojs build [--format esm|cjs|auto] <source|app.njc> [-o app] (legacy)\n\
+         nanojs compile --stdio\n\
          \n\
          Formats:\n\
            .mjs, .js     ES module (default for .js)\n\

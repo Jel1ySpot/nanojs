@@ -1,5 +1,5 @@
 use super::*;
-use semver::{Version, VersionReq};
+use semver::Version;
 use std::io::Read;
 pub fn split(s: &str) -> (&str, &str) {
     match s.rsplit_once('@') {
@@ -8,7 +8,14 @@ pub fn split(s: &str) -> (&str, &str) {
     }
 }
 pub fn spec(k: &str, v: &V) -> Result<(String, String)> {
+    if !k.contains(':') {
+        valid_npm(k)?
+    }
     if let Some(git) = v["git"].as_str() {
+        ensure!(
+            v.get("version").is_none() || v.get("tag").is_none(),
+            "choose version or tag"
+        );
         return Ok((
             format!("git:{git}"),
             v["version"]
@@ -34,20 +41,56 @@ pub fn spec(k: &str, v: &V) -> Result<(String, String)> {
     ))
 }
 pub fn matches(range: &str, v: &Version) -> Result<bool> {
-    for item in range.split("||") {
-        let item = item.trim();
-        if let Ok(exact) = Version::parse(item) {
-            if exact == *v {
-                return Ok(true);
-            }
-            continue;
-        }
-        let r = item.split_whitespace().collect::<Vec<_>>().join(", ");
-        if VersionReq::parse(&r)?.matches(v) {
-            return Ok(true);
-        }
+    let range = range.trim();
+    if let Ok(exact) = Version::parse(range.trim_start_matches('v')) {
+        return Ok(*v == exact);
     }
-    Ok(false)
+    Ok(
+        node_semver::Range::parse(if range.is_empty() { "*" } else { range })?
+            .satisfies(&node_semver::Version::parse(v.to_string())?),
+    )
+}
+fn valid_npm(k: &str) -> Result<()> {
+    ensure!(
+        safe(k)
+            && if k.starts_with('@') {
+                k.split_once('/')
+                    .is_some_and(|(a, b)| a.len() > 1 && !b.contains('/'))
+            } else {
+                !k.contains('/')
+            },
+        "invalid npm name {k}"
+    );
+    Ok(())
+}
+pub fn platform_matches(m: &V) -> bool {
+    [
+        (
+            "os",
+            match env::consts::OS {
+                "macos" => "darwin",
+                os => os,
+            },
+        ),
+        (
+            "cpu",
+            match env::consts::ARCH {
+                "x86_64" => "x64",
+                "aarch64" => "arm64",
+                c => c,
+            },
+        ),
+    ]
+    .into_iter()
+    .all(|(k, value)| {
+        m[k].as_array().is_none_or(|a| {
+            !a.iter().any(|x| x == &format!("!{value}"))
+                && (a
+                    .iter()
+                    .all(|x| x.as_str().is_some_and(|s| s.starts_with('!')))
+                    || a.iter().any(|x| x == value))
+        })
+    })
 }
 pub fn get(rel: &str, url: &str) -> Result<Vec<u8>> {
     let mut last = None;
@@ -62,7 +105,7 @@ pub fn get(rel: &str, url: &str) -> Result<Vec<u8>> {
         };
         let result = output(Command::new("curl").args([
             "-q",
-            "-fsSL",
+            "-gfsSL",
             "--proto",
             "=https,http",
             "--max-time",
@@ -80,7 +123,7 @@ pub fn get(rel: &str, url: &str) -> Result<Vec<u8>> {
 pub fn unpack(reader: impl Read, dest: &Path, npm: bool) -> Result<()> {
     for entry in tar::Archive::new(reader).entries()? {
         let mut e = entry?;
-        if e.header().entry_type().is_dir() {
+        if e.header().entry_type().is_dir() || e.header().entry_type().is_pax_global_extensions() {
             continue;
         }
         ensure!(
@@ -139,9 +182,165 @@ fn versions(value: &V, range: &str) -> Result<Vec<Version>> {
         }
     }
     candidates.sort();
+    if matches!(range.trim(), "*" | "") {
+        candidates.reverse()
+    }
     Ok(candidates)
 }
-pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V)> {
+fn jsr_dependencies(info: &V, m: &mut V) -> Result<()> {
+    for graph in ["moduleGraph2", "moduleGraph1"] {
+        for module in info[graph].as_object().into_iter().flat_map(|o| o.values()) {
+            for dep in module["dependencies"].as_array().into_iter().flatten() {
+                let Some(spec) = dep["specifier"].as_str() else {
+                    continue;
+                };
+                let Some((scheme, bare)) = spec.split_once(':') else {
+                    continue;
+                };
+                if !matches!(scheme, "jsr" | "npm") {
+                    continue;
+                }
+                let end = bare
+                    .match_indices('/')
+                    .nth(usize::from(bare.starts_with('@')))
+                    .map_or(bare.len(), |(i, _)| i);
+                let key = format!("{scheme}:{}", &bare[..end]);
+                let (source, range) = split(&key);
+                valid_npm(source.split_once(':').unwrap().1)?;
+                m["dependencies"][&key] = json!(format!("{source}@{range}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn releases(name: &str, explicit: Option<&str>) -> Result<V> {
+    let repo = name.strip_suffix(".git").context("expected .git")?;
+    let (host, path) = repo.split_once('/').context("missing host")?;
+    let mut all = json!({});
+    let mut seen = BTreeSet::new();
+    for page in 1.. {
+        let url = if host == "github.com" {
+            format!("https://api.github.com/repos/{path}/releases?per_page=100&page={page}")
+        } else {
+            format!("https://{host}/api/v1/repos/{path}/releases?limit=50&page={page}")
+        };
+        let suffix = if page == 1 {
+            "list".into()
+        } else {
+            format!("list?page={page}")
+        };
+        let list = get(&format!("git/{name}/@v/{suffix}"), &url)?;
+        let Ok(items) = serde_json::from_slice::<Vec<V>>(&list) else {
+            for line in std::str::from_utf8(&list)?.lines() {
+                let v = line.trim_start_matches('v');
+                if Version::parse(v).is_ok() {
+                    all[v] = json!({"tag":format!("v{v}")})
+                }
+            }
+            break;
+        };
+        if !seen.insert(hash(&list)) {
+            break;
+        }
+        for item in &items {
+            if item["draft"] == true {
+                continue;
+            }
+            if let Some(t) = item["tag_name"].as_str() {
+                let v = t.strip_prefix('v').unwrap_or(t);
+                if Version::parse(v).is_err()
+                    || all[v]["tag"].as_str().is_some_and(|s| Some(s) == explicit)
+                {
+                    continue;
+                }
+                all[v] = json!({"tag":t,"signed":item["assets"].as_array().is_some_and(|a|a.iter().any(|x|x["name"]=="provenance.intoto.jsonl"))});
+            }
+        }
+        if items.len() < (if host == "github.com" { 100 } else { 50 }) {
+            break;
+        }
+    }
+    if let Some(tag) = explicit {
+        let v = tag.strip_prefix('v').unwrap_or(tag);
+        all[v]["tag"] = json!(tag);
+    }
+    Ok(all)
+}
+fn release_url(name: &str, all: &V, v: &str) -> String {
+    format!(
+        "https://{}/releases/download/{}",
+        name.trim_end_matches(".git"),
+        all[v]["tag"].as_str().unwrap()
+    )
+}
+fn withdrawn(doc: &V, v: &Version) -> Result<bool> {
+    for r in doc["retract"].as_array().into_iter().flatten() {
+        if matches(
+            r["version"]
+                .as_str()
+                .or(r["range"].as_str())
+                .context("invalid retract")?,
+            v,
+        )? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn pseudo(v: &str) -> Option<(&str, &str)> {
+    let (date, sha) = v.strip_prefix("0.0.0-")?.split_once('-')?;
+    (date.len() == 14
+        && date.bytes().all(|b| b.is_ascii_digit())
+        && sha.len() == 12
+        && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some((date, sha))
+}
+fn snapshot(name: &str, version: &str, dest: &Path, meta: &mut V) -> Result<()> {
+    let (date, sha) = pseudo(version).context("invalid pseudo-version")?;
+    let repo = tempfile::tempdir()?;
+    // Use a bare repository so no checkout filters or package hooks run.
+    output(
+        Command::new("git")
+            .args(["clone", "--bare", "--filter=blob:none", "--"])
+            .arg(format!("https://{name}"))
+            .arg(repo.path()),
+    )?;
+    let git = |args: &[&str]| output(Command::new("git").current_dir(repo.path()).args(args));
+    let commit = String::from_utf8(git(&[
+        "rev-parse",
+        "--verify",
+        &format!("{sha}^{{commit}}"),
+    ])?)?;
+    let commit = commit.trim();
+    ensure!(commit.starts_with(sha), "commit mismatch");
+    let ts = String::from_utf8(git(&["show", "-s", "--format=%ct", commit])?)?;
+    let time = time::OffsetDateTime::from_unix_timestamp(ts.trim().parse()?)?;
+    let stamp = time.format(&time::format_description::parse(
+        "[year][month][day][hour][minute][second]",
+    )?)?;
+    ensure!(stamp == date, "pseudo-version timestamp mismatch");
+    let archive = git(&["archive", "--format=tar", commit])?;
+    unpack(&archive[..], dest, false)?;
+    meta["pseudo"] = json!(true);
+    meta["commit"] = json!(commit);
+    meta["published_at"] = json!(time.format(&time::format_description::well_known::Rfc3339)?);
+    Ok(())
+}
+#[derive(Debug)]
+pub struct Unavailable(String);
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "no eligible version of {}", self.0)
+    }
+}
+impl std::error::Error for Unavailable {}
+pub fn fetch(
+    g: &Graph,
+    source: &str,
+    range: &str,
+    tag: Option<&str>,
+) -> Result<(PathBuf, String, V)> {
     let (scheme, name) = source.split_once(':').context("missing source")?;
     ensure!(
         safe(name)
@@ -150,6 +349,15 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
                 .all(|c| c.is_ascii_alphanumeric() || "-._/@".contains(c)),
         "invalid package name {name}"
     );
+    if scheme == "npm" {
+        valid_npm(name)?
+    }
+    if scheme == "git" {
+        ensure!(!name.contains('@'), "invalid git hostname")
+    }
+    if let Some(t) = tag {
+        Version::parse(t.strip_prefix('v').unwrap_or(t))?;
+    }
     let required = g.root["security"]["require_attestation"] == true;
     ensure!(
         !required || scheme == "git",
@@ -161,6 +369,7 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
         .flatten()
         .find(|v| {
             v["source"] == source
+                && tag.is_none_or(|t| v["tag"] == t)
                 && (v["range"] == range
                     || v["ranges"]
                         .as_array()
@@ -174,7 +383,8 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
                 .strip_prefix("h1:")
                 .context("expected h1")?,
         )?;
-        let path = g.cache.join("src").join(hex(&h));
+        ensure!(h.len() == 32, "invalid dirhash");
+        let path = g.cache.join("src").join(hex(&h[..8]));
         ensure!(
             matches(
                 range,
@@ -188,7 +398,7 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
                 pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()),
                 "bad provenance pin"
             );
-            let proof = g.cache.join("proofs").join(pin);
+            let proof = g.cache.join("proofs").join(&pin[..16]);
             ready &= proof.exists();
             if ready {
                 let release: V =
@@ -206,7 +416,7 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
                 let ts = provenance::package(
                     g,
                     name.strip_suffix(".git").context("expected git")?,
-                    ver,
+                    old["tag"].as_str().context("missing locked tag")?,
                     &release,
                     &proof,
                 )?;
@@ -217,6 +427,33 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
             }
         } else if required {
             ready = false
+        }
+        if ready && scheme == "git" && old["pseudo"] != true {
+            let notice = g.cache.join("notices").join(hash(source));
+            if !g.frozen {
+                // Refresh withdrawal notices on sync. Frozen builds remain offline.
+                if let Ok(all) = releases(name, tag) {
+                    if let Some(latest) = versions(&all, "*")?.first() {
+                        let v = latest.to_string();
+                        let url = release_url(name, &all, &v);
+                        if let Ok(raw) = get(
+                            &format!("git/{name}/@v/{v}.json"),
+                            &format!("{url}/nano-release.json"),
+                        ) {
+                            let doc: V = serde_json::from_slice(&raw)?;
+                            if doc["name"] == source && doc["version"] == v {
+                                atomic(&notice, &raw)?
+                            }
+                        }
+                    }
+                }
+            }
+            if notice.exists() {
+                let doc: V = serde_json::from_slice(&fs::read(notice)?)?;
+                if withdrawn(&doc, &Version::parse(old["version"].as_str().unwrap())?)? {
+                    eprintln!("warning: {} was retracted", old["id"])
+                }
+            }
         }
         if ready {
             let mut data = old.clone();
@@ -236,12 +473,15 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
             let mut found = None;
             for v in versions(&doc["versions"], pin)? {
                 let version = v.to_string();
-                if prior.is_some() || eligible(g, source, doc["time"][&version].as_str())? {
+                if prior.is_some()
+                    || platform_matches(&doc["versions"][&version])
+                        && eligible(g, source, doc["time"][&version].as_str())?
+                {
                     found = Some(version);
                     break;
                 }
             }
-            let v = found.with_context(|| format!("no eligible {source}@{pin}"))?;
+            let v = found.ok_or_else(|| Unavailable(format!("{source}@{pin}")))?;
             let dist = &doc["versions"][&v]["dist"];
             let file = format!("{}-{v}.tgz", name.rsplit('/').next().unwrap());
             let bytes = get(&format!("npm/{name}/-/{file}"), &format!("{url}/-/{file}"))?;
@@ -258,41 +498,34 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
             unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp.path(), true)?;
             v
         }
+        "git" if pseudo(pin).is_some() && tag.is_none() => {
+            ensure!(!required, "commit snapshots lack release provenance");
+            ensure!(
+                name.ends_with(".git") && !name.contains('@'),
+                "invalid git source"
+            );
+            snapshot(name, pin, tmp.path(), &mut meta)?;
+            ensure!(
+                prior.is_some() || eligible(g, source, meta["published_at"].as_str())?,
+                "commit in cooldown"
+            );
+            pin.to_owned()
+        }
         "git" => {
             let repo = name.strip_suffix(".git").context("expected .git")?;
             let rel = format!("git/{name}/@v");
-            let list = get(
-                &format!("{rel}/list"),
-                &format!(
-                    "https://api.github.com/repos/{}/releases?per_page=100",
-                    repo.strip_prefix("github.com/").unwrap_or(repo)
-                ),
-            )?;
-            let mut all = json!({});
-            if let Ok(releases) = serde_json::from_slice::<Vec<V>>(&list) {
-                for release in releases {
-                    if let Some(tag) = release["tag_name"].as_str() {
-                        all[tag.trim_start_matches('v')] =
-                            json!(release["assets"].as_array().is_some_and(|a| a
-                                .iter()
-                                .any(|item| item["name"] == "provenance.intoto.jsonl")))
-                    }
-                }
-            } else {
-                for v in std::str::from_utf8(&list)?.lines() {
-                    all[v] = json!(false)
-                }
-            }
+            let all = releases(name, tag)?;
             let mut found = None;
-            let mut retracted = vec![];
+            let mut latest_doc = V::Null;
             let mut order = versions(&all, pin)?;
-            if let Some(latest) = versions(&all, "*")?.pop() {
+            if let Some(latest) = versions(&all, "*")?.into_iter().next() {
                 order.insert(0, latest)
             }
             let mut latest_metadata = None;
             for (i, version) in order.into_iter().enumerate() {
                 let v = version.to_string();
-                let url = format!("https://{repo}/releases/download/v{v}");
+                let url = release_url(name, &all, &v);
+                let actual_tag = all[&v]["tag"].as_str().unwrap();
                 let raw =
                     if let Some((_, raw)) = latest_metadata.as_ref().filter(|(ver, _)| ver == &v) {
                         Vec::<u8>::clone(raw)
@@ -307,10 +540,28 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
                     release["name"] == source && release["version"] == v,
                     "release identity mismatch"
                 );
+                let notice = i == 0 && version.pre.is_empty();
+                if !notice && g.compatible(&release).is_err() {
+                    continue;
+                }
+                if !notice && withdrawn(&latest_doc, &version)? {
+                    if prior.is_none() {
+                        continue;
+                    }
+                    eprintln!("warning: {source}@{v} was retracted");
+                }
                 let signed = required
                     || release.get("attestation").is_some()
-                    || all[&v] == true
+                    || all[&v]["signed"] == true
                     || prior.is_some_and(|p| p["provenance"].is_string());
+                if !notice
+                    && prior.is_none()
+                    && tag.is_none()
+                    && !signed
+                    && !eligible(g, source, release["published_at"].as_str())?
+                {
+                    continue;
+                }
                 let mut attested = None;
                 let mut published = release["published_at"].clone();
                 let file = release["archive"]["file"]
@@ -332,39 +583,37 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
                     let dir = temp.path();
                     atomic(&dir.join("nano-release.json"), &raw)?;
                     atomic(&dir.join("provenance.intoto.jsonl"), &bundle)?;
-                    let bytes = if base.join(&pin).join(file).is_file() {
-                        fs::read(base.join(&pin).join(file))?
+                    if notice {
+                        provenance::metadata(g, repo, actual_tag, &release, dir)?;
+                        latest_metadata = Some((v.clone(), raw));
+                        latest_doc = release;
+                        continue;
+                    }
+                    let bytes = if base.join(&pin[..16]).join(file).is_file() {
+                        fs::read(base.join(&pin[..16]).join(file))?
                     } else {
                         get(&format!("{rel}/{v}.njp"), &format!("{url}/{file}"))?
                     };
                     atomic(&dir.join(file), &bytes)?;
-                    published = json!(provenance::package(g, repo, &v, &release, dir)?);
-                    if !base.join(&pin).exists() {
-                        fs::rename(dir, base.join(&pin))?
+                    published = json!(provenance::package(g, repo, actual_tag, &release, dir)?);
+                    if !base.join(&pin[..16]).exists() {
+                        fs::rename(dir, base.join(&pin[..16]))?
                     }
                     attested = Some((pin, bytes));
                 }
-                if i == 0 && version.pre.is_empty() {
+                if notice {
                     latest_metadata = Some((v.clone(), raw));
-                    for r in release["retract"].as_array().into_iter().flatten() {
-                        retracted.push(
-                            r["version"]
-                                .as_str()
-                                .or(r["range"].as_str())
-                                .context("invalid retract")?
-                                .to_owned(),
-                        )
-                    }
+                    latest_doc = release;
                     continue;
                 }
-                if prior.is_none()
-                    && (!eligible(g, source, published.as_str())?
-                        || retracted
-                            .iter()
-                            .any(|r| matches(r, &version).unwrap_or(true)))
+                if signed
+                    && prior.is_none()
+                    && tag.is_none()
+                    && !eligible(g, source, published.as_str())?
                 {
                     continue;
                 }
+                meta["tag"] = json!(actual_tag);
                 let bytes = if let Some((pin, bytes)) = attested {
                     meta["provenance"] = json!(pin);
                     meta["commit"] = release["commit"].clone();
@@ -410,19 +659,38 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
             }
             let v = found.context("no eligible JSR version")?;
             let info: V = serde_json::from_slice(&fetch(&format!("{v}_meta.json"))?)?;
+            meta["published_at"] = doc["versions"][&v]["createdAt"].clone();
             let mut m = json!({"schema":1,"exports":info["exports"]});
-            for (k, item) in info["manifest"]
+            jsr_dependencies(&info, &mut m)?;
+            let entries: Vec<_> = info["manifest"]
                 .as_object()
                 .context("missing JSR manifest")?
-            {
-                let path = k.trim_start_matches('/');
-                ensure!(safe(path), "invalid JSR path");
-                let b = fetch(&format!("{v}/{path}"))?;
-                ensure!(
-                    item["checksum"] == format!("sha256-{}", hash(&b)),
-                    "JSR checksum mismatch"
-                );
-                atomic(&tmp.path().join(path), &b)?;
+                .iter()
+                .collect();
+            for chunk in entries.chunks(8) {
+                std::thread::scope(|scope| -> Result<()> {
+                    let mut jobs = vec![];
+                    for &(k, item) in chunk {
+                        let path = k.trim_start_matches('/');
+                        ensure!(safe(path), "invalid JSR path");
+                        let file = format!("{v}/{path}");
+                        let dest = tmp.path().join(path);
+                        let fetch = &fetch;
+                        jobs.push(scope.spawn(move || -> Result<()> {
+                            let b = fetch(&file)?;
+                            ensure!(
+                                item["checksum"] == format!("sha256-{}", hash(&b)),
+                                "JSR checksum mismatch {path}"
+                            );
+                            atomic(&dest, &b)
+                        }));
+                    }
+                    for job in jobs {
+                        job.join()
+                            .map_err(|_| anyhow::anyhow!("JSR worker failed"))??
+                    }
+                    Ok(())
+                })?;
             }
             for dep in info["dependencies"].as_array().into_iter().flatten() {
                 let key = format!(
@@ -444,12 +712,13 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
     meta.as_object_mut().unwrap().retain(|_, v| !v.is_null());
     if let Some(old) = prior {
         ensure!(
-            old["archive_sha256"] == meta["archive_sha256"],
+            old["archive_sha256"] == meta["archive_sha256"]
+                && (old["pseudo"] != true || old["commit"] == meta["commit"]),
             "locked archive changed"
         )
     }
     let content = digest(&files(tmp.path())?);
-    let dest = g.cache.join("src").join(hex(&content));
+    let dest = g.cache.join("src").join(hex(&content[..8]));
     if dest.exists() {
         ensure!(digest(&files(&dest)?) == content, "corrupted source cache")
     }
@@ -465,8 +734,50 @@ pub fn fetch(g: &Graph, source: &str, range: &str) -> Result<(PathBuf, String, V
     Ok((dest, format!("{source}@{ver}"), meta))
 }
 pub fn pack() -> Result<()> {
-    let m = manifest(Path::new("."))?;
+    let mut m = manifest(Path::new("."))?;
     validate(&m)?;
+    let mut files = files(Path::new("."))?;
+    if let Some(exports) = m["exports"].as_object_mut() {
+        let patterns: Vec<_> = exports
+            .keys()
+            .filter(|k| k.contains('*'))
+            .cloned()
+            .collect();
+        for key in patterns {
+            let value = exports.remove(&key).unwrap();
+            let (prefix, suffix) = value
+                .as_str()
+                .and_then(|v| v.strip_prefix("./"))
+                .and_then(|v| v.split_once('*'))
+                .context("wildcard export requires ./path/*")?;
+            ensure!(
+                key.starts_with("./") && key.matches('*').count() == 1 && !suffix.contains('*'),
+                "invalid wildcard"
+            );
+            let mut found = false;
+            for path in files.keys() {
+                if let Some(part) = path
+                    .strip_prefix(prefix)
+                    .and_then(|p| p.strip_suffix(suffix))
+                {
+                    if !archive::js(path) && !path.ends_with(".json") {
+                        continue;
+                    }
+                    let public = key.replace('*', part);
+                    ensure!(safe(&public[2..]), "invalid wildcard export");
+                    exports.entry(public).or_insert(json!(format!("./{path}")));
+                    found = true;
+                }
+            }
+            ensure!(found, "unmatched export {key}");
+        }
+        let mut packed = m.clone();
+        packed.as_object_mut().unwrap().remove("nano");
+        files.insert(
+            "nano.toml".into(),
+            toml::to_string_pretty(&packed)?.into_bytes(),
+        );
+    }
     let name = m["package"]["name"]
         .as_str()
         .context("missing package name")?;
@@ -506,31 +817,71 @@ pub fn pack() -> Result<()> {
         }
     }
     ensure!(!entries.is_empty(), "package requires exports or bin");
-    output(cmd.args(entries))?;
+    output(cmd.args(&entries))?;
+    let declarations = temp.path().join("declarations");
+    let sources: Vec<_> = entries.iter().filter(|p| archive::js(p)).collect();
+    if !sources.is_empty() {
+        output(
+            Command::new(tool("tsc")?)
+                .args([
+                    "--ignoreConfig",
+                    "--allowJs",
+                    "--declaration",
+                    "--emitDeclarationOnly",
+                    "--noCheck",
+                    "--rootDir",
+                    ".",
+                    "--outDir",
+                ])
+                .arg(&declarations)
+                .args(sources),
+        )
+        .context("generating declarations with tsgo")?;
+    }
     let graph: V = serde_json::from_slice(&fs::read(meta)?)?;
     let inputs = graph["inputs"].as_object().context("missing inputs")?;
     ensure!(
         inputs.keys().all(|name| safe(name)),
         "source outside package"
     );
-    let mut files = files(Path::new("."))?;
     let mut patterns = archive::patterns(&m, "include")?;
     patterns.extend(archive::patterns(&m, "embed")?);
     files.retain(|k, _| {
         k == "nano.toml" || patterns.iter().any(|p| p.matches(k)) || inputs.contains_key(k)
     });
+    if declarations.exists() {
+        for (path, data) in archive::files(&declarations)? {
+            ensure!(
+                !files.contains_key(&path),
+                "declaration conflicts with {path}"
+            );
+            files.insert(path, data);
+        }
+    }
     let mut tar = tar::Builder::new(zstd::Encoder::new(Vec::new(), 9)?);
     for (k, b) in &files {
         let mut h = tar::Header::new_gnu();
         h.set_size(b.len() as u64);
-        h.set_mode(0o644);
+        let mut mode = 0o644;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::metadata(k).is_ok_and(|v| v.permissions().mode() & 0o111 != 0) {
+                mode = 0o755;
+            }
+        }
+        h.set_mode(mode);
         h.set_cksum();
         tar.append_data(&mut h, k, &b[..])?
     }
     let bytes = tar.into_inner()?.finish()?;
     let file = format!("{short}-{version}.njp");
     let mut meta = json!({"schema":1,"name":name,"version":version.to_string(),"tag":format!("v{version}"),"dependencies":m["dependencies"],"runtime":m["runtime"],"retract":m["retract"],"archive":{"file":file,"sha256":hash(&bytes),"size":bytes.len(),"dirhash":format!("h1:{}",STANDARD.encode(digest(&files)))}});
-    if let Some(commit) = env::var_os("GITHUB_SHA") {
+    if let Some(commit) = env::var("GITHUB_SHA").ok().or_else(|| {
+        String::from_utf8(output(Command::new("git").args(["rev-parse", "HEAD"])).ok()?)
+            .ok()
+            .map(|s| s.trim().to_owned())
+    }) {
         meta["commit"] = json!(commit)
     }
     if let Ok(ts) = env::var("NJX_PUBLISHED_AT") {
@@ -590,6 +941,30 @@ mod tests {
         assert_eq!(split("jsr:@std/path@^1.0"), ("jsr:@std/path", "^1.0"));
         assert!(matches(">=0.2.0 <0.2.3", &Version::parse("0.2.2").unwrap()).unwrap());
         assert!(!matches("1.0.0", &Version::parse("1.0.1").unwrap()).unwrap());
+    }
+    #[test]
+    fn npm_ranges_and_latest() {
+        let version = Version::parse("1.2.3").unwrap();
+        for r in ["1.2.0 - 2.3.4", ">= 1.0.0", "v1.2.3", "", "1.2.x"] {
+            assert!(matches(r, &version).unwrap(), "{r}")
+        }
+        let versions_doc = json!({"0.0.1":{},"1.2.3":{},"1.3.0-beta.1":{}});
+        assert_eq!(versions(&versions_doc, "*").unwrap()[0], version);
+        assert_eq!(
+            versions(&versions_doc, ">=0").unwrap()[0].to_string(),
+            "0.0.1"
+        );
+        assert!(spec("owner/repo", &json!("*")).is_err());
+        assert!(spec("@owner/repo", &json!("*")).is_ok());
+    }
+    #[test]
+    fn jsr_graph() {
+        let mut m = json!({});
+        jsr_dependencies(&json!({"moduleGraph2":{"/walk.ts":{"dependencies":[{"specifier":"jsr:@std/path@^1.1.1/join"},{"specifier":"./local.ts"}]}}}),&mut m).unwrap();
+        assert_eq!(
+            m["dependencies"],
+            json!({"jsr:@std/path@^1.1.1":"jsr:@std/path@^1.1.1"})
+        );
     }
     #[test]
     fn minimum_compatible_versions() {

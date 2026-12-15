@@ -141,7 +141,7 @@ fn parse_tag(tag: &str) -> Result<(Version, &str)> {
     Ok((Version::parse(v)?, sha))
 }
 fn select(range: &str) -> Result<String> {
-    let suffix = format!("-linux-{}", env::consts::ARCH);
+    let suffix = format!("-{}-{}", env::consts::OS, env::consts::ARCH);
     let mut existing = vec![];
     for entry in fs::read_dir(base()?)? {
         let entry = entry?;
@@ -162,29 +162,47 @@ fn select(range: &str) -> Result<String> {
         return Ok(tag);
     }
 
-    let data = registry::get(
-        "toolchains/nanojs/releases.json",
-        &format!(
-            "https://api.github.com/repos/{}/releases?per_page=100",
-            provenance::REPO
-        ),
-    )?;
-    let list: Vec<V> = serde_json::from_slice(&data)?;
-    for release in list {
-        let Some(tag) = release["tag_name"].as_str() else {
-            continue;
+    let mut seen = BTreeSet::new();
+    for page in 1.. {
+        let rel = if page == 1 {
+            "toolchains/nanojs/releases.json".into()
+        } else {
+            format!("toolchains/nanojs/releases.json?page={page}")
         };
-        if release["draft"] == true
-            || !release["assets"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|v| v["name"] == "provenance.intoto.jsonl"))
-        {
-            continue;
+        let data = registry::get(
+            &rel,
+            &format!(
+                "https://api.github.com/repos/{}/releases?per_page=100&page={page}",
+                provenance::REPO
+            ),
+        )?;
+        if !seen.insert(hash(&data)) {
+            break;
         }
-        if let Ok((v, _)) = parse_tag(tag) {
-            if registry::matches(range, &v)? {
-                return Ok(tag.into());
+        let list: Vec<V> = serde_json::from_slice(&data)?;
+        for release in &list {
+            let Some(tag) = release["tag_name"].as_str() else {
+                continue;
+            };
+            let Some(assets) = release["assets"].as_array() else {
+                continue;
+            };
+            let archive = format!("nanojs-{tag}{suffix}.tar.gz");
+            if release["draft"] == true
+                || !["provenance.intoto.jsonl", "SOURCE_COMMIT", &archive]
+                    .iter()
+                    .all(|name| assets.iter().any(|a| a["name"] == *name))
+            {
+                continue;
             }
+            if let Ok((v, _)) = parse_tag(tag) {
+                if registry::matches(range, &v)? {
+                    return Ok(tag.into());
+                }
+            }
+        }
+        if list.len() < 100 {
+            break;
         }
     }
     bail!("no signed nanojs release matches {range}")
@@ -192,10 +210,13 @@ fn select(range: &str) -> Result<String> {
 fn runtime(tag: &str) -> Result<PathBuf> {
     let (version, prefix) = parse_tag(tag)?;
     ensure!(
-        env::consts::OS == "linux" && cfg!(target_env = "gnu"),
-        "managed nanojs requires Linux GNU release assets"
+        cfg!(any(
+            target_os = "macos",
+            all(target_os = "linux", target_env = "gnu")
+        )),
+        "managed nanojs requires Linux GNU or macOS release assets"
     );
-    let target = format!("linux-{}", env::consts::ARCH);
+    let target = format!("{}-{}", env::consts::OS, env::consts::ARCH);
     let dest = base()?.join(format!("nanojs-{tag}-{target}"));
     install(&dest, |tmp| {
         let get = |file: &str| {
@@ -225,7 +246,7 @@ fn runtime(tag: &str) -> Result<PathBuf> {
         let bytes = get(&name)?;
         let archive = tmp.join(&name);
         atomic(&archive, &bytes)?;
-        policy.verify(&cache_dir()?, &archive, &bundle)?;
+        policy.verify(&archive, &bundle)?;
         registry::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
         fs::remove_file(archive)?;
         let bin = tmp.join("nanojs");
@@ -320,4 +341,47 @@ pub fn cli(args: &[String]) -> Result<()> {
         _ => bail!("usage: njx toolchain list | install nanojs[@TAG] esbuild tsgo"),
     }
     Ok(())
+}
+
+pub fn profile(name: &str) -> Result<PathBuf> {
+    let features = match name {
+        "node-io" => "node,async-io",
+        "node" => "node",
+        "winter-tc" => "winter-tc",
+        "full" | "default" => "node,async-io,winter-tc,std-api",
+        _ => bail!("unknown profile {name}"),
+    };
+    let source = env::var_os("NJX_NANOJS_SOURCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .to_owned()
+        });
+    ensure!(
+        source.join("Cargo.toml").exists(),
+        "set NJX_NANOJS_SOURCE to a trusted nanojs checkout for profile builds"
+    );
+    let target = base()?.join("profiles").join(name);
+    let status = Command::new("cargo")
+        .current_dir(source)
+        .args([
+            "build",
+            "--locked",
+            "--release",
+            "-p",
+            "nanojs",
+            "--bin",
+            "nanojs",
+            "--no-default-features",
+            "--features",
+            features,
+            "--target-dir",
+        ])
+        .arg(&target)
+        .status()
+        .context("profile builds require cargo")?;
+    ensure!(status.success(), "failed building profile {name}");
+    Ok(target.join("release/nanojs"))
 }

@@ -117,7 +117,7 @@ Set `ESBUILD` to override the esbuild binary; omit the binary argument to test `
 
 ## Build without Nix
 
-Requirements: Rust 1.87+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU Make (plus `libiconv` on macOS). For formatting and tests, install `rustfmt`, Clippy, Prettier 3.8.3, `clang-format` 21, Node.js, and esbuild.
+Requirements: Rust 1.87+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU Make (plus `libiconv` on macOS). For formatting and tests, install `rustfmt`, Clippy, Prettier 3.8.3, `clang-format` 21, Node.js, and esbuild. njx uses curl for registry transfers and Git for commit snapshots. See [njx verification](njx.md#verification) for package tests.
 
 | Issue | Fix |
 | --- | --- |
@@ -149,7 +149,7 @@ gh workflow run release.yml --ref main
 gh workflow run release.yml --ref main -f draft=true
 ```
 
-The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It builds release binaries for `linux-x86_64` and `linux-aarch64`, bundles matching ICU shared libraries under `lib/` with relocatable `rpath` entries, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt`, `SOURCE_COMMIT` and a verified SLSA bundle once every target passes. See [njx toolchain and provenance checks](njx.md#slsa-provenance).
+The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It builds release binaries for `linux-x86_64`, `linux-aarch64`, `macos-x86_64` and `macos-aarch64`, bundles matching ICU shared libraries under `lib/` with relocatable `rpath` entries, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt`, `SOURCE_COMMIT` and a verified SLSA bundle once every target passes. See [njx toolchain and provenance checks](njx.md#slsa-provenance).
 
 ## Documentation site
 

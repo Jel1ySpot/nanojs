@@ -4,10 +4,10 @@
     {
       "name": "Total",
       "passed": 673,
-      "failed": 2136,
+      "failed": 2138,
       "ignored": 665,
-      "skipped": 1302,
-      "rate": "24.0%"
+      "skipped": 1300,
+      "rate": "23.9%"
     },
     {
       "name": "assert",
@@ -76,10 +76,10 @@
     {
       "name": "dgram",
       "passed": 22,
-      "failed": 46,
+      "failed": 47,
       "ignored": 15,
-      "skipped": 1,
-      "rate": "32.4%"
+      "skipped": 0,
+      "rate": "31.9%"
     },
     {
       "name": "diagnostics_channel",
@@ -124,10 +124,10 @@
     {
       "name": "http",
       "passed": 65,
-      "failed": 316,
+      "failed": 317,
       "ignored": 25,
-      "skipped": 7,
-      "rate": "17.1%"
+      "skipped": 6,
+      "rate": "17.0%"
     },
     {
       "name": "http2",

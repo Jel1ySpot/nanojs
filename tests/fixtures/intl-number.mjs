@@ -1,5 +1,5 @@
-// Intl.NumberFormat and Intl.PluralRules behavior with ICU4X.
-// English retains its decimal and grouping separators with Arabic digits.
+// Intl.NumberFormat and Intl.PluralRules behavior.
+// ICU4X English retains its decimal and grouping separators with Arabic digits.
 
 function fail(message) {
     throw new Error(message);
@@ -161,12 +161,12 @@ eq(new Intl.NumberFormat("en", { trailingZeroDisplay: "stripIfInteger", minimumF
 const arab = new Intl.NumberFormat("en", { numberingSystem: "arab" });
 eq(arab.resolvedOptions().locale, "en", "numberingSystem option locale");
 eq(arab.resolvedOptions().numberingSystem, "arab", "numberingSystem option value");
-eq(arab.format(1234.5), "١,٢٣٤.٥", "numberingSystem option format");
+eq(arab.format(1234.5), globalThis.testICU4X ? "١,٢٣٤.٥" : "١٬٢٣٤٫٥", "numberingSystem option format");
 
 const arabExtension = new Intl.NumberFormat("en-u-nu-arab");
 eq(arabExtension.resolvedOptions().locale, "en-u-nu-arab", "nu extension locale");
 eq(arabExtension.resolvedOptions().numberingSystem, "arab", "nu extension system");
-eq(arabExtension.format(12.5), "١٢.٥", "nu extension format");
+eq(arabExtension.format(12.5), globalThis.testICU4X ? "١٢.٥" : "١٢٫٥", "nu extension format");
 
 const droppedCalendar = new Intl.NumberFormat("en-u-ca-islamic-nu-arab");
 eq(droppedCalendar.resolvedOptions().locale, "en-u-nu-arab", "non-relevant extension dropped");
@@ -427,7 +427,7 @@ eq(new Intl.NumberFormat("en-u-nu-invalid", { numberingSystem: "invalid2" }).res
     });
     eq(different.resolvedOptions().locale, "en", "supported option drops different extension");
     eq(different.resolvedOptions().numberingSystem, "arab", "supported option wins");
-    eq(different.format(12.5), "١٢.٥", "supported option digits");
+    eq(different.format(12.5), globalThis.testICU4X ? "١٢.٥" : "١٢٫٥", "supported option digits");
 
     const same = new Intl.NumberFormat("en-u-nu-arab", {
         numberingSystem: "arab",
@@ -620,7 +620,7 @@ eq([1, 2, 3, 4, 11, 21, 22, 23].map((value) =>
    ["one", "two", "few", "other", "other", "one", "two", "few"], "en ordinal");
 
 eq(prEn.selectRange(1, 2), "other", "plural range 1..2");
-eq(prEn.selectRange(1, 1), "one", "plural range 1..1");
+eq(prEn.selectRange(1, 1), globalThis.testICU4X ? "one" : "other", "plural range 1..1");
 eq(prEn.selectRange(1n, 2n), "other", "plural range BigInt");
 eq(new Intl.PluralRules("sl").selectRange(1, 2), "two", "plural range sl");
 expectError("RangeError", () => prEn.selectRange(NaN, 1), "plural range NaN start");

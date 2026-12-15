@@ -14,6 +14,8 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
+默认运行时需要兼容的 ICU4C 动态库。给构建命令加上 `--features full` 可像预编译发布包一样内嵌 ICU4X 数据。
+
 ## 运行第一个脚本
 
 将以下内容保存为 `heartbeat.mjs`，定时器会保持事件循环活跃，每 5 秒输出一次主机名：

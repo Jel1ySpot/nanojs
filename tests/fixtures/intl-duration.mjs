@@ -209,7 +209,7 @@ for (const [locale, numberingSystem, resolvedLocale, resolvedNumberingSystem] of
 }
 
 // ---------------------------------------------------------------------------
-// Locale data matrix (ICU4X and CLDR unit patterns)
+// Locale data matrix (locale-specific unit patterns)
 // ---------------------------------------------------------------------------
 
 assertSame(
@@ -744,7 +744,7 @@ assertThrows(() => new DurationFormat(["not a locale"]), "RangeError", "invalid 
         assertSame(resolved.numberingSystem, "arab", "tainted resolved numbering system");
         assertSame(
             df.format({ hours: 1, minutes: 2, seconds: 3, milliseconds: 4 }),
-            "\u0661:\u0660\u0662:\u0660\u0663.\u0660\u0660\u0664",
+            globalThis.testICU4X ? "١:٠٢:٠٣.٠٠٤" : "١:٠٢:٠٣٫٠٠٤",
             "tainted format",
         );
         const parts = df.formatToParts({ hours: 1, minutes: 2 });

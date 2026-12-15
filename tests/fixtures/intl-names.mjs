@@ -1,5 +1,5 @@
 // Intl.ListFormat, Intl.RelativeTimeFormat and Intl.DisplayNames.
-// Display names and relative time use ICU4X compiled data.
+const chineseName = globalThis.testICU4X ? "Simplified Chinese (China)" : "Chinese (Simplified, China)";
 
 function assert(condition, message) {
   if (!condition) {
@@ -516,13 +516,13 @@ assertEqual(languageNames.of("en-us"), "American English",
 assertEqual(languageNames.of("iw"), "Hebrew",
             "DisplayNames deprecated language alias");
 assertEqual(languageNames.of("he"), "Hebrew", "DisplayNames he");
-assertEqual(languageNames.of("zh-Hans-CN"), "Simplified Chinese (China)",
+assertEqual(languageNames.of("zh-Hans-CN"), chineseName,
             "DisplayNames zh-Hans-CN");
-assertEqual(languageNames.of("zh-hans-cn"), "Simplified Chinese (China)",
+assertEqual(languageNames.of("zh-hans-cn"), chineseName,
             "DisplayNames zh-hans-cn canonicalization");
 assertEqual(languageNames.of("xx"), "xx",
             "DisplayNames unknown language fallback code");
-assertEqual(languageNames.of("und"), "Unknown language", "DisplayNames und");
+assertEqual(languageNames.of("und"), globalThis.testICU4X ? "Unknown language" : "root", "DisplayNames und");
 assertEqual(languageNames.of("tl"), "Filipino", "DisplayNames language alias");
 assertEqual(
   new Intl.DisplayNames("en", { type: "language", fallback: "none" })

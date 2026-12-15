@@ -2500,40 +2500,64 @@ fn node_fixture_vm() {
     run_node_fixture("node-vm", include_str!("fixtures/node-vm.mjs"));
 }
 
+#[test]
+fn intl_feature_and_api_selection() {
+    let dir = TempDir::new("intl-features");
+    let entry = dir.write(
+        "entry.mjs",
+        &format!(
+            r#"import {{ features }} from "nanojs:runtime-info";
+if (features().includes("icu4x") !== {}) throw new Error("wrong ICU4X feature flag");
+if ((typeof Intl === "object") !== {}) throw new Error("wrong Intl exposure");"#,
+            cfg!(feature = "icu4x"),
+            cfg!(any(feature = "node", feature = "winter-tc")),
+        ),
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+}
+
+#[cfg(any(feature = "node", feature = "winter-tc"))]
+fn run_intl_fixture(name: &str, source: &str) {
+    // Select the expectations from the build, independently of the observed output.
+    let icu4x = cfg!(feature = "icu4x");
+    run_node_fixture(name, &format!("globalThis.testICU4X = {icu4x};\n{source}"));
+}
+
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[test]
 fn intl_core_fixture() {
-    run_node_fixture("intl-core", include_str!("fixtures/intl-core.mjs"));
+    run_intl_fixture("intl-core", include_str!("fixtures/intl-core.mjs"));
 }
 
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[test]
 fn intl_number_fixture() {
-    run_node_fixture("intl-number", include_str!("fixtures/intl-number.mjs"));
+    run_intl_fixture("intl-number", include_str!("fixtures/intl-number.mjs"));
 }
 
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[test]
 fn intl_date_fixture() {
-    run_node_fixture("intl-date", include_str!("fixtures/intl-date.mjs"));
+    run_intl_fixture("intl-date", include_str!("fixtures/intl-date.mjs"));
 }
 
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[test]
 fn intl_text_fixture() {
-    run_node_fixture("intl-text", include_str!("fixtures/intl-text.mjs"));
+    run_intl_fixture("intl-text", include_str!("fixtures/intl-text.mjs"));
 }
 
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[test]
 fn intl_names_fixture() {
-    run_node_fixture("intl-names", include_str!("fixtures/intl-names.mjs"));
+    run_intl_fixture("intl-names", include_str!("fixtures/intl-names.mjs"));
 }
 
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[test]
 fn intl_duration_fixture() {
-    run_node_fixture("intl-duration", include_str!("fixtures/intl-duration.mjs"));
+    run_intl_fixture("intl-duration", include_str!("fixtures/intl-duration.mjs"));
 }
 
 #[cfg(feature = "node")]

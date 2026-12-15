@@ -43,6 +43,10 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
+The default build links to system ICU4C 75+. Run `cargo build --release --locked --features full` to embed [ICU4X data](https://jel1yspot.github.io/nanojs/api/intl/) as in the prebuilt releases.
+
+Run `cargo build -p nanojs --release --no-default-features --features minimal` for async I/O and the `njs` system APIs. Replace `minimal` with `no-node` to add Web APIs and `Intl`. See [Runtime & features](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features).
+
 Save a minimal health endpoint as `health.mjs`:
 
 ```js
@@ -108,7 +112,7 @@ njx build service.mjs -o service
 ./service
 ```
 
-`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable. The executable includes [ICU4X internationalization data](https://jel1yspot.github.io/nanojs/api/intl/). See the [bundling & deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running) for a systemd service unit.
+`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable. Binaries built with the default features need compatible ICU4C shared libraries on the target host. Builds with `icu4x` or `full` carry their own internationalization data. See the [bundling & deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running) for a systemd service unit.
 
 <!-- node-suite:start -->
 ## Node.js test results

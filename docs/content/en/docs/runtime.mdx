@@ -4,7 +4,7 @@ Rust handles system calls, networking, TLS, and asynchronous I/O through `async-
 
 ## Cargo features
 
-All five features are enabled by default. Disable defaults to ship a smaller binary tailored to your workload:
+The default build enables five features. Disable defaults to ship a smaller binary tailored to your workload:
 
 | Feature | Provides |
 | --- | --- |
@@ -14,7 +14,23 @@ All five features are enabled by default. Disable defaults to ship a smaller bin
 | `wasm` | WebAssembly via wasmi, including memory64. Combine with `node` for WASI. |
 | `node` | [Node.js built-ins](../../api/node/), Node globals, and `Intl` (implies `std-api`) |
 
-For example, a minimal Web-only build for periodic `fetch` jobs:
+### Feature presets
+
+Cargo combines features. Pass `--no-default-features` to use either of these presets on its own. Both omit Node.js and WebAssembly.
+
+| Preset | Features | Intl backend |
+| --- | --- | --- |
+| `minimal` | `async-io` and `std-api` | None |
+| `no-node` | `minimal` plus `winter-tc` | System ICU4C by default, embedded ICU4X with `no-node,icu4x` |
+
+```sh
+cargo build -p nanojs --release --no-default-features --features minimal
+cargo build -p nanojs --release --no-default-features --features no-node
+```
+
+### Custom combinations
+
+For a Web-only build that runs periodic `fetch` jobs and keeps `njs` private, select `winter-tc` alone.
 
 ```sh
 cargo build --release --no-default-features --features winter-tc
@@ -26,6 +42,16 @@ Or a Node-style HTTP server without Web globals:
 cargo build --release --no-default-features --features node,async-io
 ```
 
+### Intl backend
+
+The five features above are enabled by default and use [system ICU4C](../development/#intl-backends). The optional `icu4x` feature embeds ICU4X data when `node` or `winter-tc` supplies `Intl`. Use `full` for the five defaults plus `icu4x`, or select `icu4x` with a smaller set of features.
+
+```sh
+cargo build -p nanojs --release --features full
+cargo build -p nanojs --release --no-default-features --features winter-tc,icu4x
+cargo build -p nanojs --release --no-default-features --features node,icu4x
+```
+
 ## Process lifetime
 
 Active timers, open sockets, and active I/O handles keep the event loop running; a pending `Promise` on its own exits once all handles finish. Call `unref()` on a timer, socket, or session when it should only fire while other work is active.
@@ -34,20 +60,24 @@ Active timers, open sockets, and active I/O handles keep the event loop running;
 
 ```toml
 default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
+minimal = ["async-io", "std-api"]
+no-node = ["minimal", "winter-tc"]
+full = ["default", "icu4x"]
+icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]
 wasm = ["dep:nanojs-wasm"]
 wasm-simd = ["wasm", "nanojs-wasm/simd"]
-
-async-io = ["dep:async-io", "dep:async-net", "dep:async-channel",
-            "dep:async-process", "dep:async-h1", "dep:async-dup",
-            "dep:blocking", "dep:futures-lite", "dep:futures-util",
-            "dep:http-types", "dep:libc", "dep:futures-rustls",
-            "dep:rustls", "dep:webpki-roots", "dep:webpki-root-certs",
-            "dep:rustls-native-certs", "dep:base64ct", "dep:hickory-proto",
-            "dep:libnghttp2-sys"]
-std-api  = ["rquickjs-sys/nanojs-heap"]
-winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle"]
-node     = ["std-api", "nanojs-wasm?/wasi", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
-            "dep:url", "dep:flate2", "dep:brotli", "dep:rusqlite"]
+async-io = ["dep:idna_adapter", "dep:async-io", "dep:async-net", "dep:async-channel",
+    "dep:async-process", "dep:async-h1", "dep:blocking", "dep:futures-lite",
+    "dep:futures-util", "dep:http-types", "dep:libc", "dep:async-dup", "dep:futures-rustls",
+    "dep:rustls", "dep:webpki-roots", "dep:webpki-root-certs", "dep:rustls-native-certs",
+    "dep:base64ct", "dep:hickory-proto", "dep:libnghttp2-sys"]
+std-api = ["rquickjs-sys/nanojs-heap"]
+winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle", "dep:flate2", "dep:brotli",
+    "dep:zstd"]
+node = ["nanojs-wasm?/wasi", "std-api", "dep:libc", "dep:idna", "dep:idna_adapter",
+    "dep:ring", "dep:subtle", "dep:url", "dep:flate2", "dep:brotli", "dep:zstd",
+    "dep:rusqlite", "dep:num-bigint", "dep:num-traits", "dep:scrypt", "dep:argon2",
+    "dep:p256", "dep:p384"]
 ```
 
 ### What each feature adds
@@ -57,7 +87,7 @@ node     = ["std-api", "nanojs-wasm?/wasi", "dep:libc", "dep:idna", "dep:ring", 
 - **`winter-tc`** — Installs Web globals (`console`, `fetch`, `URL`, `TextEncoder`/`TextDecoder`, `AbortController`, Web Streams, timers, `Blob`/`File`, `FormData`, `Intl`). Keeps `njs` and Node modules unmounted when built alone.
 - **`wasm`** — Installs [WebAssembly](../../api/web/#webassembly) independently of the event loop. Add `node` for [WASI](../../api/modules/#wasi).
 - **`wasm-simd`** — Enables `wasm` and passes the `simd` feature to wasmi. Build the standalone interpreter with SIMD using `cargo build --release --no-default-features --features wasm-simd`.
-- **`node`** — Installs `process`, `Buffer`, `global`, WebCrypto (`crypto`, `CryptoKey`, `DOMException`), `Intl` ([ICU4X](../../api/intl/)), and synchronous Node built-ins:
+- **`node`** — Installs `process`, `Buffer`, `global`, WebCrypto (`crypto`, `CryptoKey`, `DOMException`), `Intl` ([ICU4X / ICU4C](../../api/intl/)), and synchronous Node built-ins:
   - Always available with `node`: `node:fs` (sync & fd APIs), `node:path`, `node:path/posix`, `node:path/win32`, `node:process`, `node:os`, `node:buffer`, `node:assert`, `node:assert/strict`, `node:events`, `node:stream`, `node:stream/promises`, `node:stream/web`, `node:stream/consumers`, `node:string_decoder`, `node:url`, `node:util`, `node:util/types`, `node:crypto`, `node:zlib`, `node:vm`, `node:async_hooks`, `node:readline`, `node:readline/promises`, `node:querystring`, `node:perf_hooks`, `node:console`, `node:constants`, `node:diagnostics_channel`, `node:module`, `node:v8`, `node:test`, and `node:sqlite` (`rusqlite` with bundled SQLite; session support requires `libclang` at build time, provided via `LIBCLANG_PATH` in the Nix shell).
   - Requires `node` + `async-io`: `node:fs/promises`, `node:timers`, `node:timers/promises`, `node:net`, `node:dgram`, `node:http`, `node:http2`, `node:https`, `node:tls`, `node:dns`, `node:dns/promises`, `node:tty`, `node:worker_threads`, and `node:child_process`, plus async `node:fs` exports (`promises`, streams, `cp`, `openAsBlob`, `watchFile`, `unwatchFile`). `fs.watch` additionally requires Linux.
 

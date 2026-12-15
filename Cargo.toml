@@ -17,10 +17,15 @@ path = "src/lib.rs"
 
 [features]
 default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
+minimal = ["async-io", "std-api"]
+no-node = ["minimal", "winter-tc"]
+full = ["default", "icu4x"]
 
+icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]
 wasm = ["dep:nanojs-wasm"]
 wasm-simd = ["wasm", "nanojs-wasm/simd"]
 async-io = [
+    "dep:idna_adapter",
     "dep:async-io",
     "dep:async-net",
     "dep:async-channel",
@@ -45,10 +50,6 @@ std-api = ["rquickjs-sys/nanojs-heap"]
 winter-tc = [
     "async-io",
     "dep:url",
-    "dep:icu",
-    "dep:fixed_decimal",
-    "dep:writeable",
-    "dep:jiff",
     "dep:ring",
     "dep:subtle",
     "dep:flate2",
@@ -60,13 +61,10 @@ node = [
     "std-api",
     "dep:libc",
     "dep:idna",
+    "dep:idna_adapter",
     "dep:ring",
     "dep:subtle",
     "dep:url",
-    "dep:icu",
-    "dep:fixed_decimal",
-    "dep:writeable",
-    "dep:jiff",
     "dep:flate2",
     "dep:brotli",
     "dep:zstd",
@@ -80,6 +78,8 @@ node = [
 ]
 
 [build-dependencies]
+cc = "1.11.2"
+pkg-config = "0.3.34"
 sha2 = "0.10.9"
 rquickjs = { version = "=0.14.0", features = ["loader"] }
 
@@ -108,6 +108,9 @@ async-h1 = { version = "2.3.4", optional = true }
 async-dup = { version = "1.2.4", optional = true }
 http-types = { version = "2.12.0", default-features = false, optional = true }
 idna = { version = "1.1.0", optional = true }
+# Keep URL and DNS independent of the Intl backend. idna_adapter 1.1 uses
+# unicode-rs. The 1.2 series brings in ICU4X even when Intl uses ICU4C.
+idna_adapter = { version = "=1.1.0", optional = true }
 ring = { version = "0.17.14", optional = true }
 subtle = { version = "2.6.1", optional = true }
 rustls = { version = "0.23.35", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }

@@ -33,6 +33,7 @@ Run `./scripts/format.sh` to format runtime code, or `./scripts/format.sh --chec
 
 - Rust via `rustfmt` (`rustfmt.toml`)
 - Runtime JS (`src/js/**/*.js`, `tests/*.mjs`) via Prettier (`.prettierrc.json`)
+- C++ (`src/native/intl/icu4c/`) via clang-format 21 (`.clang-format`)
 
 Vendored code (`vendor/`, `src/js/web_streams.js`), test fixtures, and `docs/` are left untouched.
 
@@ -88,7 +89,7 @@ Filtered runs print JSON and exit nonzero on failure without overwriting `target
 ```sh
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  build-essential cmake libclang-dev perl pkg-config util-linux
+  build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
 cargo build --release --locked
 ```
 
@@ -117,23 +118,41 @@ Set `ESBUILD` to override the esbuild binary; omit the binary argument to test `
 
 ## Build without Nix
 
-Requirements: Rust 1.88+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU Make (plus `libiconv` on macOS). For formatting and tests, install `rustfmt`, Clippy, Prettier 3.8.3, Node.js, and esbuild. `njx` also uses `curl` for registry transfers and `git` for commit snapshots; see [njx verification](../njx/#verification) for package tests.
+Requirements: Rust 1.88+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU Make (plus `libiconv` on macOS). For formatting and tests, install `rustfmt`, Clippy, Prettier 3.8.3, clang-format 21, Node.js, and esbuild. `njx` also uses `curl` for registry transfers and `git` for commit snapshots; see [njx verification](../njx/#verification) for package tests.
 
 | Issue | Fix |
 | --- | --- |
 | SQLite binding generation fails | Install `libclang` and set `LIBCLANG_PATH` to the directory containing `libclang.so` / `libclang.dylib`. |
 
-`node` and `winter-tc` enable the Rust ICU4X backend with embedded data. TLS uses rustls.
+TLS uses rustls.
+
+## Intl backends
+
+The default build uses the C++17 bridge and ICU4C 75+. The default Nix shell supplies ICU 78.3. Outside Nix, install the ICU development files and check `pkg-config --modversion icu-i18n icu-uc`. Deploy matching shared libraries with the runtime.
+
+The optional `icu4x` feature selects the embedded Rust backend. The `full` feature enables all default features plus `icu4x`, even with `--no-default-features`. Use `nix develop path:./nix#icu4x` for a shell without the system ICU development package. Only `node` and `winter-tc` install `Intl`.
+
+```sh
+cargo build -p nanojs --release --locked
+cargo build -p nanojs --release --locked --features full
+cargo test -p nanojs --test cli intl
+cargo test -p nanojs --features full --test cli intl
+bash tests/intl_features.sh
+```
+
+Both release commands write `target/release/nanojs`. The second replaces the first.
+
+The runtime's IDNA dependency uses the unicode-rs backend of `idna_adapter` 1.1 to keep URL and DNS independent of ICU4X. The dependency test checks the transitive Cargo graph.
 
 ## Working on `Intl`
 
-Start at `src/native/intl/mod.rs`. The Rust modules use `icu` 2.4 with compiled data, `fixed_decimal` for rounding and `jiff` for time zone offsets. The exact ICU4X version is pinned because the backend uses experimental APIs. The JS installer loads `locale_hooks.js` last to capture initialized constructors. Test the main realm, `node:vm` and workers. Keep ICU4X-specific output in the fixtures.
+Start at `src/native/intl/mod.rs`. The Rust modules in `icu4x/` use `icu` 2.4 with compiled data, `fixed_decimal` for rounding and `jiff` for time zone offsets. The exact ICU4X version is pinned because the backend uses experimental APIs. The JS installer loads `locale_hooks.js` last to capture initialized constructors. Test the main realm, `node:vm` and workers. Keep each backend’s output in the fixtures.
 
-Cargo embeds the checked-in files under `src/native/intl/data/`. To refresh the supplemental data, unpack the official Unicode CLDR 48.0.0 npm archives for `cldr-core`, `cldr-bcp47`, `cldr-dates-full`, `cldr-numbers-full`, `cldr-units-full` and `cldr-localenames-full` into one directory. Pass the merged `package/` directory to the generator.
+The ICU4X backend embeds the checked-in files under `src/native/intl/data/`. To refresh the supplemental data, unpack the official Unicode CLDR 48.0.0 npm archives for `cldr-core`, `cldr-bcp47`, `cldr-dates-full`, `cldr-numbers-full`, `cldr-units-full` and `cldr-localenames-full` into one directory. Pass the merged `package/` directory to the generator.
 
 ```sh
 python3 scripts/intl_data.py /path/to/package
-cargo test --test cli intl
+cargo test -p nanojs --features icu4x --test cli intl
 ```
 
 ## Updating the Nix toolchain
@@ -154,7 +173,9 @@ gh workflow run release.yml --ref main
 gh workflow run release.yml --ref main -f draft=true
 ```
 
-The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It builds release binaries for `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, and `macos-aarch64`, packages the executables with the ICU4X and CLDR license notices, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt`, `SOURCE_COMMIT`, and a verified SLSA provenance bundle once every target passes (see [SLSA provenance](../njx/#slsa-provenance)).
+The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It enables `full` and builds release binaries for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, and `aarch64-apple-darwin`, packages the executables with the ICU4X and CLDR license notices, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt`, `SOURCE_COMMIT`, and a verified SLSA provenance bundle once every target passes (see [SLSA provenance](../njx/#slsa-provenance)).
+
+Archive names include the release tag, full Rust target triple, Cargo profile and feature set. For example, `nanojs-alpha-0.1.0-8dca39f-x86_64-unknown-linux-gnu-release-full.tar.gz` extracts into a directory with the same base name. The executables retain their names.
 
 ## Documentation site
 

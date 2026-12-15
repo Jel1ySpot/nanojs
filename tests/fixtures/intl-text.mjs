@@ -1,4 +1,4 @@
-// Intl.Collator and Intl.Segmenter with ICU4X compiled data.
+// Intl.Collator and Intl.Segmenter with backend-specific collation and segmentation.
 
 
 function fail(message) {
@@ -384,11 +384,11 @@ eq(new Intl.Collator("de", { collation: "phonebk" }).compare("ä", "ae"), 1,
    "phonebook collation differs from standard");
 eq(new Intl.Collator("de").compare("ä", "ae"), -1,
    "standard German collation");
-eq(new Intl.Collator("ja", { usage: "search" }).compare("あ", "ア"), 0,
+eq(new Intl.Collator("ja", { usage: "search" }).compare("あ", "ア"), globalThis.testICU4X ? 0 : -1,
    "search usage hiragana/katakana");
 eq(new Intl.Collator("ja").compare("あ", "ア"), 0,
    "sort usage hiragana/katakana");
-eq(new Intl.Collator("ja", { usage: "search" }).compare("漢", "字"), -1,
+eq(new Intl.Collator("ja", { usage: "search" }).compare("漢", "字"), globalThis.testICU4X ? -1 : 1,
    "search usage kanji order");
 
 // ---------------------------------------------------------------------------
@@ -495,11 +495,14 @@ eq(plainSegments("en", "word", wordInput), [
     { segment: "漢字", index: 33, isWordLike: true },
     { segment: "。", index: 35, isWordLike: false }
 ], "word segmentation and isWordLike");
-eq(plainSegments("en", "word", "สวัสดีครับ"), [
+eq(plainSegments("en", "word", "สวัสดีครับ"), globalThis.testICU4X ? [
     { segment: "สวัส", index: 0, isWordLike: true },
     { segment: "ดี", index: 4, isWordLike: true },
     { segment: "ครับ", index: 6, isWordLike: true }
-], "ICU4X Thai word segmentation");
+] : [
+    { segment: "สวัสดี", index: 0, isWordLike: true },
+    { segment: "ครับ", index: 6, isWordLike: true }
+], "Thai word segmentation");
 eq(plainSegments("en", "word", "漢字。"), [
     { segment: "漢字", index: 0, isWordLike: true },
     { segment: "。", index: 2, isWordLike: false }

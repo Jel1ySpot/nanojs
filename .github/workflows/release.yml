@@ -73,15 +73,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: macos-aarch64
+          - target: aarch64-apple-darwin
             os: macos-15
-          - target: macos-x86_64
+          - target: x86_64-apple-darwin
             os: macos-15-intel
-          - target: linux-x86_64
+          - target: x86_64-unknown-linux-gnu
             os: ubuntu-26.04
-          - target: linux-aarch64
+          - target: aarch64-unknown-linux-gnu
             os: ubuntu-26.04-arm
     runs-on: ${{ matrix.os }}
+    env:
+      BUILD_FEATURES: full
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -103,19 +106,20 @@ jobs:
         run: |
           rustc --version
           cargo --version
-          cargo build --release --locked
+          cargo build --release --locked --target "$TARGET" --features "$BUILD_FEATURES"
 
       - name: Package release archive
+        id: package
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          archive="nanojs-$TAG-$TARGET"
+          archive="nanojs-$TAG-$TARGET-release-$BUILD_FEATURES"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
           stage="$RUNNER_TEMP/$archive"
           mkdir -p "$stage" dist
-          cp target/release/{nanojs,njx} LICENSE README.md "$stage/"
+          cp "target/$TARGET/release/"{nanojs,njx} LICENSE README.md "$stage/"
           cp src/native/intl/LICENSE-ICU4X "$stage/"
           cp src/native/intl/data/LICENSE "$stage/LICENSE-CLDR"
           COPYFILE_DISABLE=1 tar -C "$RUNNER_TEMP" -czf "dist/$archive.tar.gz" "$archive"
@@ -123,25 +127,21 @@ jobs:
       - name: Smoke test extracted archive
         shell: bash
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          archive="nanojs-${TAG}-${TARGET}"
-          smoke="${RUNNER_TEMP}/smoke-${TARGET}"
-          rm -rf "${smoke}"
-          mkdir -p "${smoke}"
-          tar -xzf "dist/${archive}.tar.gz" -C "${smoke}"
+          smoke="$(mktemp -d "$RUNNER_TEMP/smoke.XXXXXXXX")"
+          tar -xzf "dist/${ARCHIVE}.tar.gz" -C "${smoke}"
 
-          bin="${smoke}/${archive}/nanojs"
+          bin="${smoke}/${ARCHIVE}/nanojs"
           "${bin}" --version
-          "${smoke}/${archive}/njx" --help
+          "${smoke}/${ARCHIVE}/njx" --help
           (
             cd "${smoke}"
-            "./${archive}/njx" init
-            "./${archive}/njx" sync
-            "./${archive}/njx" sync --frozen
+            "./${ARCHIVE}/njx" init
+            "./${ARCHIVE}/njx" sync
+            "./${ARCHIVE}/njx" sync --frozen
           )
           "${bin}" -e '
             const assert = require("node:assert");
@@ -155,8 +155,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nanojs-${{ matrix.target }}
-          path: dist/nanojs-*.tar.gz
+          name: ${{ steps.package.outputs.archive }}
+          path: dist/${{ steps.package.outputs.archive }}.tar.gz
           if-no-files-found: error
 
   release:
@@ -217,7 +217,7 @@ jobs:
           notes=$(cat <<EOF
           Alpha pre-release built from \`${COMMIT}\` (Cargo package version \`${VERSION}\`).
 
-          Each archive bundles the \`nanojs\` and \`njx\` executables with embedded internationalization data. Verify downloads with \`SHA256SUMS.txt\`.
+          Archive names include the full Rust target triple, Cargo profile and feature set. Each archive bundles the \`nanojs\` and \`njx\` executables with embedded internationalization data. Verify downloads with \`SHA256SUMS.txt\`.
           EOF
           )
 

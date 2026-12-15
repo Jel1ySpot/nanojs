@@ -362,5 +362,8 @@ fn enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "wasm-simd") {
         features.push("wasm-simd");
     }
+    if cfg!(feature = "icu4x") {
+        features.push("icu4x");
+    }
     features
 }

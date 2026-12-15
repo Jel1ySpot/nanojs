@@ -18,9 +18,7 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           inherit (pkgs) lib stdenv;
-        in
-        {
-          default = pkgs.mkShell {
+          shell = extraPackages: pkgs.mkShell {
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             packages = with pkgs; [
               # Rust toolchain
@@ -28,6 +26,7 @@
               rustc
               rustfmt
               clippy
+              clang-tools
               prettier
 
               # Nix/JS tooling used by tests and bundling
@@ -46,11 +45,15 @@
               # `rusqlite`'s session feature regenerates SQLite bindings at
               # build time, which requires libclang.
               llvmPackages.libclang
-            ] ++ lib.optionals stdenv.isDarwin [
+            ] ++ extraPackages ++ lib.optionals stdenv.isDarwin [
               # Nixpkgs' Darwin stdenv links crates against libiconv.
               libiconv
             ];
           };
+        in
+        {
+          default = shell [ pkgs.icu78 ];
+          icu4x = shell [ ];
         });
     };
 }

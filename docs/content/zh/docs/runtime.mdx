@@ -4,7 +4,7 @@ Rust 负责系统调用、网络、TLS 与基于 `async-io` 的异步 I/O（不�
 
 ## Cargo 特性
 
-默认构建同时开启全部五项特性。如需更小的二进制体积，可按需裁剪：
+默认构建开启五项特性。如需更小的二进制体积，可按需裁剪：
 
 | 特性 | 说明 |
 | --- | --- |
@@ -14,7 +14,23 @@ Rust 负责系统调用、网络、TLS 与基于 `async-io` 的异步 I/O（不�
 | `wasm` | 通过 wasmi 运行 WebAssembly，包含 memory64。与 `node` 组合时提供 WASI。 |
 | `node` | [Node.js 内置模块](../../api/node/)、Node 全局对象与 `Intl`（自动启用 `std-api`） |
 
-例如，仅保留 Web 能力用于定时 `fetch` 任务：
+### 特性预设
+
+Cargo 会合并启用的特性。单独使用以下任一预设时，请加上 `--no-default-features`。这两个预设都不包含 Node.js 和 WebAssembly。
+
+| 预设 | 特性 | Intl 后端 |
+| --- | --- | --- |
+| `minimal` | `async-io` 和 `std-api` | 无 |
+| `no-node` | `minimal` 加上 `winter-tc` | 默认使用系统 ICU4C，选择 `no-node,icu4x` 可内嵌 ICU4X |
+
+```sh
+cargo build -p nanojs --release --no-default-features --features minimal
+cargo build -p nanojs --release --no-default-features --features no-node
+```
+
+### 自定义组合
+
+如果只需要 Web API 来定时执行 `fetch`，并且希望保持 `njs` 私有，可以单独启用 `winter-tc`。
 
 ```sh
 cargo build --release --no-default-features --features winter-tc
@@ -26,6 +42,16 @@ cargo build --release --no-default-features --features winter-tc
 cargo build --release --no-default-features --features node,async-io
 ```
 
+### Intl 后端
+
+以上五项特性默认启用，默认构建使用[系统 ICU4C](../development/#intl-backends)。启用 `node` 或 `winter-tc` 后，可通过 `icu4x` 特性切换到内置数据的 ICU4X 后端。`full` 包含五项默认特性和 `icu4x`。精简构建也可以单独选择 `icu4x`。
+
+```sh
+cargo build -p nanojs --release --features full
+cargo build -p nanojs --release --no-default-features --features winter-tc,icu4x
+cargo build -p nanojs --release --no-default-features --features node,icu4x
+```
+
 ## 进程生命周期
 
 活跃的定时器、监听套接字和进行中的 I/O 句柄会保持事件循环运行；仅剩一个未决的 `Promise` 不会阻塞进程退出。对定时器、套接字或会话调用 `unref()` 后，它只会在存在其他活跃任务时触发，不会单独拉住进程。
@@ -34,20 +60,24 @@ cargo build --release --no-default-features --features node,async-io
 
 ```toml
 default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
+minimal = ["async-io", "std-api"]
+no-node = ["minimal", "winter-tc"]
+full = ["default", "icu4x"]
+icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]
 wasm = ["dep:nanojs-wasm"]
 wasm-simd = ["wasm", "nanojs-wasm/simd"]
-
-async-io = ["dep:async-io", "dep:async-net", "dep:async-channel",
-            "dep:async-process", "dep:async-h1", "dep:async-dup",
-            "dep:blocking", "dep:futures-lite", "dep:futures-util",
-            "dep:http-types", "dep:libc", "dep:futures-rustls",
-            "dep:rustls", "dep:webpki-roots", "dep:webpki-root-certs",
-            "dep:rustls-native-certs", "dep:base64ct", "dep:hickory-proto",
-            "dep:libnghttp2-sys"]
-std-api  = ["rquickjs-sys/nanojs-heap"]
-winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle"]
-node     = ["std-api", "nanojs-wasm?/wasi", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
-            "dep:url", "dep:flate2", "dep:brotli", "dep:rusqlite"]
+async-io = ["dep:idna_adapter", "dep:async-io", "dep:async-net", "dep:async-channel",
+    "dep:async-process", "dep:async-h1", "dep:blocking", "dep:futures-lite",
+    "dep:futures-util", "dep:http-types", "dep:libc", "dep:async-dup", "dep:futures-rustls",
+    "dep:rustls", "dep:webpki-roots", "dep:webpki-root-certs", "dep:rustls-native-certs",
+    "dep:base64ct", "dep:hickory-proto", "dep:libnghttp2-sys"]
+std-api = ["rquickjs-sys/nanojs-heap"]
+winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle", "dep:flate2", "dep:brotli",
+    "dep:zstd"]
+node = ["nanojs-wasm?/wasi", "std-api", "dep:libc", "dep:idna", "dep:idna_adapter",
+    "dep:ring", "dep:subtle", "dep:url", "dep:flate2", "dep:brotli", "dep:zstd",
+    "dep:rusqlite", "dep:num-bigint", "dep:num-traits", "dep:scrypt", "dep:argon2",
+    "dep:p256", "dep:p384"]
 ```
 
 ### 各特性具体包含的内容
@@ -57,7 +87,7 @@ node     = ["std-api", "nanojs-wasm?/wasi", "dep:libc", "dep:idna", "dep:ring", 
 - **`winter-tc`** — 注入 Web 全局对象（`console`、`fetch`、`URL`、`TextEncoder`/`TextDecoder`、`AbortController`、Web Streams、定时器、`Blob`/`File`、`FormData`、`Intl`）。单独开启时不暴露 `njs` 和 Node 模块。
 - **`wasm`** — 独立安装 [WebAssembly](../../api/web/#webassembly)，无需事件循环。搭配 `node` 可使用 [WASI](../../api/modules/#wasi)。
 - **`wasm-simd`** — 启用 `wasm` 并将 `simd` 特性传递给 wasmi。用 `cargo build --release --no-default-features --features wasm-simd` 构建支持 SIMD 的独立解释器。
-- **`node`** — 注入 `process`、`Buffer`、`global`、WebCrypto（`crypto`、`CryptoKey`、`DOMException`）、`Intl`（[ICU4X](../../api/intl/)）及同步 Node 内置模块：
+- **`node`** — 注入 `process`、`Buffer`、`global`、WebCrypto（`crypto`、`CryptoKey`、`DOMException`）、`Intl`（[ICU4X / ICU4C](../../api/intl/)）及同步 Node 内置模块：
   - 仅开启 `node` 即可使用：`node:fs`（同步与文件描述符 API）、`node:path`、`node:path/posix`、`node:path/win32`、`node:process`、`node:os`、`node:buffer`、`node:assert`、`node:assert/strict`、`node:events`、`node:stream`、`node:stream/promises`、`node:stream/web`、`node:stream/consumers`、`node:string_decoder`、`node:url`、`node:util`、`node:util/types`、`node:crypto`、`node:zlib`、`node:vm`、`node:async_hooks`、`node:readline`、`node:readline/promises`、`node:querystring`、`node:perf_hooks`、`node:console`、`node:constants`、`node:diagnostics_channel`、`node:module`、`node:v8`、`node:test` 以及 `node:sqlite`（基于 `rusqlite` 内嵌 SQLite；会话扩展在构建期依赖 `libclang`，Nix 环境已通过 `LIBCLANG_PATH` 配置）。
   - 需同时开启 `node` + `async-io`：`node:fs/promises`、`node:timers`、`node:timers/promises`、`node:net`、`node:dgram`、`node:http`、`node:http2`、`node:https`、`node:tls`、`node:dns`、`node:dns/promises`、`node:tty`、`node:worker_threads`、`node:child_process`，以及 `node:fs` 的异步导出（`promises`、文件流、`cp`、`openAsBlob`、`watchFile`、`unwatchFile`）。`fs.watch` 还要求运行在 Linux 上。
 

@@ -3,9 +3,9 @@ use super::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::LazyLock};
 
 pub(super) static DATA: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_slice(include_bytes!("data/index.json")).expect("embedded CLDR index")
+    serde_json::from_slice(include_bytes!("../data/index.json")).expect("embedded CLDR index")
 });
-const BLOCKS: &[u8] = include_bytes!("data/patterns.bin");
+const BLOCKS: &[u8] = include_bytes!("../data/patterns.bin");
 thread_local! {
     static CACHE: RefCell<HashMap<usize, Rc<Value>>> = RefCell::default();
 }

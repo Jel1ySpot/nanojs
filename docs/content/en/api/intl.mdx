@@ -9,9 +9,11 @@ console.log(seconds.format(42)); // "42 seconds"
 
 ## Backing data
 
-The JS layer implements ECMA-402 constructors, option handling and prototype methods. Rust calls ICU4X through the `icu` crate. The executable embeds ICU4X data, supplemental Unicode CLDR 48 patterns and a time zone database for `jiff`. Builds with either `node` or `winter-tc` include this backend. Deployments need no system ICU installation.
+The JS layer implements ECMA-402 constructors, options and prototype methods. The [default build](../../docs/development/#intl-backends) loads system ICU4C 75+ through a C++ bridge. The runtime needs compatible shared libraries on the deployment host.
 
-Formatting, collation, plural ranges, display names and word boundaries follow ICU4X. For example, `en-u-nu-arab` formats `1234.5` as `١,٢٣٤.٥`, and English time formats retain the narrow no-break space before AM and PM. Date ranges reuse formatted endpoint fields with CLDR interval separators. Field sharing can differ from ICU4C. Beyond the years supported by `jiff`, named zones use the offset at the nearest supported instant.
+Enabling `icu4x` or `full` selects the Rust `icu` crate and embeds ICU4X data, supplemental Unicode CLDR 48 patterns and a time zone database for `jiff`. Prebuilt releases use `full`.
+
+Results follow the selected backend and data version. For example, `en-u-nu-arab` formats `1234.5` as `١٬٢٣٤٫٥` with ICU4C 78.3 and `١,٢٣٤.٥` with ICU4X 2.4. ICU4X preserves the narrow no-break space before AM and PM in English time formats. Its date ranges reuse formatted endpoint fields with CLDR interval separators. Outside the years supported by `jiff`, named zones use the offset at the nearest supported instant.
 
 ## Supported APIs
 
@@ -22,10 +24,17 @@ Formatting, collation, plural ranges, display names and word boundaries follow I
 
 ### Locale data
 
-`Intl.supportedValuesOf` returns a fresh, sorted array of unique identifiers. The current build lists 16 calendars, 9 collations, 307 currencies, 78 numbering systems, 445 time zones and 45 units. Unsupported locales fall back to the process default locale (`en-US` for POSIX).
+`Intl.supportedValuesOf` returns a fresh, sorted array of unique identifiers. The ICU4X build lists 16 calendars, 9 collations, 307 currencies, 78 numbering systems, 445 time zones and 45 units. ICU4C 78.3 exposes 11 collations and the same counts for the other categories. Unsupported locales fall back to the process default locale (`en-US` for POSIX).
 
 ## Test262 `intl402` results
 
-With ICU4X 2.4.0, the Linux release build passed **1,244** files, failed **28** and skipped **2,122** at [Test262 commit 2e58f87](https://github.com/tc39/test262/tree/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402). Each file ran in a fresh VM context in both strict and non-strict mode. Both modes had the same failures. Skips cover 2,111 Temporal files and 11 files requiring the Test262 host's realm API.
+Linux builds at [Test262 commit 2e58f87](https://github.com/tc39/test262/tree/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402) ran each eligible file in a fresh VM context in both strict and non-strict mode. The table counts files once. The two modes produced identical results for each backend.
+
+| Backend | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| ICU4X 2.4.0 | 1,244 | 28 | 2,122 |
+| ICU4C 78.3 | 1,272 | 0 | 2,122 |
+
+Skips cover 2,111 Temporal files and 11 files requiring the Test262 host's realm API.
 
 The 28 failures include ICU4X behavior differences, such as German search collation, and gaps in the adapter, such as sharing fields across date and currency ranges. The counts retain all failed assertions regardless of cause.

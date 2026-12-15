@@ -1,11 +1,16 @@
 //! Embed internal JS and fingerprint the linked engine.
 
+#[cfg(all(not(feature = "icu4x"), any(feature = "node", feature = "winter-tc")))]
+#[path = "build/icu4c.rs"]
+mod icu4c;
 #[path = "build/javascript.rs"]
 mod javascript;
 
 fn main() {
     engine_fingerprint();
     javascript::build();
+    #[cfg(all(not(feature = "icu4x"), any(feature = "node", feature = "winter-tc")))]
+    icu4c::build();
 }
 
 // Include local engine patches even when the upstream version stays fixed.

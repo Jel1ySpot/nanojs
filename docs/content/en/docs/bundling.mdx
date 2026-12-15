@@ -66,7 +66,7 @@ Details to keep in mind:
 - Pass `--format cjs` when compiling CommonJS source from a `.js` file; `.njc` records the format in its header.
 - `nanojs compile` compiles only the entry file; use `njx build --bundle` to tree-shake and merge statically reachable JS and TS dependencies into one entry (see [njx](../njx/)).
 - Arguments passed after the entry (including flags like `--help`) are forwarded unchanged to your app.
-- Packaged binaries target the build host's architecture and include ICU4X data. Other system libraries must be compatible with the build target.
+- Packaged binaries target the build host’s architecture. The default runtime needs compatible ICU4C shared libraries. Runtimes built with `icu4x` or `full` embed ICU4X data.
 - `.njc` headers validate container version, engine fingerprint, and payload SHA-256 checksum; signature blocks are checked structurally without verifying cryptographic signers.
 
 ## Keep it running

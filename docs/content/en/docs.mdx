@@ -14,6 +14,8 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
+The default runtime needs compatible ICU4C shared libraries. Add `--features full` to the build command to embed ICU4X data, as in the prebuilt releases.
+
 ## Run your first script
 
 Save this as `heartbeat.mjs`. The interval keeps the event loop alive and prints the hostname every 5 seconds:

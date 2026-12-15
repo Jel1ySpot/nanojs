@@ -89,6 +89,7 @@ POSIX 路径工具（`join`、`resolve`、`normalize`、`isAbsolute`、`relative
 
 - 支持 URL Basic 认证、重复响应头、分块响应解码、2 MiB 级缓冲请求/响应体、`AbortSignal`、`timeout`/`requestTimeout`、`destroy()`/`abort()`、`Agent` keep-alive 连接池（`maxSockets`、`agent.destroy()`）、服务端 keep-alive，以及明文 HTTP `Connection: upgrade` 移交至 `net.Socket`（带已缓冲头字节）。
 - 服务端请求暴露 `req.socket`/`req.connection`/`res.socket` 连接元数据与 `res.req`/`res.writable`；`HEAD` 响应保留显式 `Content-Length`。
+- 手动创建的 `new http.ServerResponse(req)` 在 `end()` 时将缓冲的 HTTP/1.1 响应头和正文写入 `assignSocket()` 指定的可写流。
 - 未实现流式 `Transfer-Encoding` 请求体、`CONNECT` 与内置 `WebSocket` 传输。
 
 ### `node:https`, `https`

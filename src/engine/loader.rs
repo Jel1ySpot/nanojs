@@ -167,20 +167,25 @@ impl Loader for NanoLoader {
         {
             let (common, names) = super::commonjs::exports(text);
             if ext == Some("cjs") || common {
-                let mut source = format!(
-                    "const value=globalThis.__njs_load_cjs_entry({});export default value;\n",
-                    js_string(name)
-                );
-                for (i, key) in names.iter().enumerate() {
-                    source.push_str(&format!(
-                        "const v{i}=value?.[{key:?}];export {{v{i} as {key}}};\n"
-                    ));
-                }
+                let source = cjs_facade(name, names);
                 return declare_file_module(ctx, name, source);
             }
         }
         declare_file_module(ctx, name, text.to_string())
     }
+}
+
+pub(super) fn cjs_facade<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> String {
+    let mut source = format!(
+        "const value=globalThis.__njs_load_cjs_entry({});export default value;\n",
+        js_string(name)
+    );
+    for (i, key) in names.into_iter().enumerate() {
+        source.push_str(&format!(
+            "const v{i}=value?.[{key:?}];export {{v{i} as {key}}};\n"
+        ));
+    }
+    source
 }
 
 fn declare_file_module<'js>(

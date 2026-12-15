@@ -105,7 +105,7 @@ struct Graph {
     index: V,
     lock: V,
     previous: V,
-    active: BTreeSet<String>,
+    active: BTreeMap<String, (String, Vec<String>)>,
     done: Map,
     root: V,
     frozen: bool,
@@ -131,7 +131,12 @@ impl Graph {
             .collect())
     }
     fn locked_ids(&self, routes: &Map) -> Map {
-        let ids: BTreeMap<_, _> = self.done.iter().map(|(id, file)| (file, id)).collect();
+        let ids: BTreeMap<_, _> = self
+            .done
+            .iter()
+            .map(|(id, file)| (file, id))
+            .chain(self.active.iter().map(|(id, (route, _))| (route, id)))
+            .collect();
         routes
             .iter()
             .map(|(key, file)| (key.clone(), ids[file].clone()))
@@ -155,6 +160,9 @@ impl Graph {
         Ok(())
     }
     fn deps(&mut self, m: &V, dir: &Path, root: bool) -> Result<Map> {
+        self.resolve_deps(m, dir, root, &V::Null)
+    }
+    fn resolve_deps(&mut self, m: &V, dir: &Path, root: bool, parent: &V) -> Result<Map> {
         self.compatible(m)?;
         let mut map = Map::new();
         for table in [
@@ -182,7 +190,10 @@ impl Graph {
                 }
                 if table == "peerDependencies"
                     && (map.contains_key(k)
-                        || m["peerDependenciesMeta"][k]["optional"] == true
+                        || (m["peerDependenciesMeta"][k]["optional"] == true
+                            && parent["dependencies"].get(k).is_none()
+                            && parent["peerDependencies"].get(k).is_none()
+                            && parent["dependencies"].get(format!("npm:{k}")).is_none())
                         || m["optionalDependencies"].get(k).is_some())
                 {
                     continue;
@@ -248,7 +259,15 @@ impl Graph {
                         continue;
                     }
                 }
-                let filename = if let Some(file) = self.done.get(&id) {
+                // An ancestor's archive name depends on its children. Resolve a
+                // back edge by the source digest already validated by the index.
+                let filename = if let Some((route, ranges)) = self.active.get_mut(&id) {
+                    ensure!(source.starts_with("npm:"), "cyclic package graph at {id}");
+                    if meta.get("version").is_some() && !ranges.contains(&range) {
+                        ranges.push(range.clone());
+                    }
+                    route.clone()
+                } else if let Some(file) = self.done.get(&id) {
                     if meta.get("version").is_some() {
                         let p = self.lock["package"]
                             .as_array_mut()
@@ -265,10 +284,6 @@ impl Graph {
                     if meta.get("version").is_some() {
                         meta["ranges"] = json!([range]);
                     }
-                    ensure!(
-                        self.active.insert(id.clone()),
-                        "cyclic package graph at {id}"
-                    );
                     let files = files(&path)?;
                     let digest = digest(&files);
                     let src = hex(&digest);
@@ -307,7 +322,15 @@ impl Graph {
                             "remote path dependency"
                         )
                     }
-                    let deps = self.deps(&child, &path, false)?;
+                    self.active
+                        .insert(id.clone(), (format!("src:{src}"), Vec::new()));
+                    let deps = self.resolve_deps(&child, &path, false, m)?;
+                    let (_, ranges) = self.active.remove(&id).unwrap();
+                    for r in ranges {
+                        if r != range {
+                            meta["ranges"].as_array_mut().unwrap().push(json!(r));
+                        }
+                    }
                     meta["id"] = json!(id);
                     meta["dirhash"] = json!(h1);
                     meta["runtime_features"] = child["runtime"]["features"]
@@ -323,7 +346,7 @@ impl Graph {
                         deps,
                         self.compiler.fp,
                         toolchain::ESBUILD,
-                        2
+                        6
                     ]))?);
                     let file = format!("{key}.njc");
                     let cache = self
@@ -354,7 +377,6 @@ impl Graph {
                     );
                     self.index["packages"][&file] = json!({"src_hash":src,"sha256":sha});
                     self.done.insert(id.clone(), file.clone());
-                    self.active.remove(&id);
                     file
                 };
                 ensure!(

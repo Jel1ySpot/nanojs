@@ -98,4 +98,40 @@ sed -i '/cooldown =/a require_attestation = true' nano.toml
 if njx sync 2>err; then exit 1; fi
 grep -q '404' err
 grep -q 'GET .*/1.3.0.intoto.jsonl HTTP/.* 404' "$work/http.log"
+# An npm package can reference a single shared dependency of its children.
+# A conflicting pair of versions must stay isolated.
+mkdir "$work/npm-client"
+cd "$work/npm-client"
+python3 - "$work/mirror/npm" <<'PYREG'
+import base64, hashlib, io, json, pathlib, sys, tarfile
+root = pathlib.Path(sys.argv[1])
+def package(name, versions):
+    directory = root / name / "-"
+    directory.mkdir(parents=True)
+    metadata = {}
+    for version, (deps, code) in versions.items():
+        manifest = dict(name=name, version=version, dependencies=deps)
+        path = directory / f"{name}-{version}.tgz"
+        with tarfile.open(path, "w:gz") as tar:
+            for filename, text in [("package.json", json.dumps(manifest)), ("index.js", code)]:
+                data = text.encode()
+                info = tarfile.TarInfo("package/" + filename)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
+        metadata[version] = dict(manifest, dist=dict(integrity=integrity))
+    (directory.parent / "index.html").write_text(json.dumps(dict(versions=metadata)))
+package("leaf", {"1.0.0": ({}, "module.exports=42"), "2.0.0": ({}, "module.exports=24")})
+package("left", {"1.0.0": ({"leaf":"1.0.0"}, "")})
+package("right", {"1.0.0": ({"leaf":"2.0.0"}, "")})
+package("client", {"1.0.0": ({"left":"1.0.0"}, 'module.exports=require("leaf")')})
+package("ambiguous", {"1.0.0": ({"left":"1.0.0","right":"1.0.0"}, 'module.exports=require("leaf")')})
+PYREG
+njx init
+njx add npm:client@1.0.0 npm:ambiguous@1.0.0
+echo 'console.log(require("npm:client"))' >main.cjs
+test "$(nanojs main.cjs)" = 42
+echo 'require("npm:ambiguous")' >bad.cjs
+if nanojs bad.cjs 2>err; then exit 1; fi
+grep -q MODULE_NOT_FOUND err
 echo 'njx registry passed'

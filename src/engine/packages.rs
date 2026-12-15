@@ -47,10 +47,12 @@ impl std::ops::Deref for ArchiveBytes {
 
 struct File {
     kind: u8,
+    names: String,
     range: Range<usize>,
 }
 struct Package {
     logical: String,
+    self_name: Option<String>,
     root: PathBuf,
     deps: Map,
     exports: [Map; 2],
@@ -138,7 +140,7 @@ impl Package {
             let off = size(b, i + 8)?;
             let limit = off.checked_add(size(b, i + 16)?).ok_or("NJC overflow")?;
             if !valid(&name)
-                || !matches!(kind, 0..=2 | 4)
+                || kind > 4
                 || off % 8 != 0
                 || off < last
                 || limit > b.len()
@@ -151,6 +153,20 @@ impl Package {
                 name.clone(),
                 File {
                     kind,
+                    names: if kind == 1 && word(b, i + 24)? != 0 {
+                        let names = string(i + 24)?;
+                        if !names.split(',').all(|name| {
+                            !name.is_empty()
+                                && name
+                                    .bytes()
+                                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+                        }) {
+                            return Err("invalid CJS export name".into());
+                        }
+                        names
+                    } else {
+                        String::new()
+                    },
                     range: off..limit,
                 },
             );
@@ -180,8 +196,21 @@ impl Package {
                 i += 8;
             }
         }
+        // A package can use its own public name only through its exports map.
+        let self_name = files
+            .get("package.json")
+            .filter(|f| f.kind == 2)
+            .and_then(|f| {
+                let manifest: serde_json::Value =
+                    serde_json::from_slice(&data[f.range.clone()]).ok()?;
+                if manifest["exports"].is_null() {
+                    return None;
+                }
+                manifest["name"].as_str().map(str::to_owned)
+            });
         Ok(Self {
             logical,
+            self_name,
             root: src.join(&hash[..16]),
             deps,
             exports,
@@ -250,7 +279,15 @@ impl Packages {
         })
     }
     fn open(&self, id: &str) -> std::result::Result<&Package, &'static str> {
-        let a = self.packages.get(id).ok_or("MODULE_NOT_FOUND")?;
+        let a = if let Some(hash) = id.strip_prefix("src:") {
+            hash.get(..16)
+                .and_then(|key| self.by_hash.get(key))
+                .and_then(|file| self.packages.get(file))
+                .filter(|a| a.hash == hash)
+        } else {
+            self.packages.get(id)
+        }
+        .ok_or("MODULE_NOT_FOUND")?;
         a.package
             .get_or_init(|| {
                 let data = match a.embedded.take() {
@@ -281,11 +318,27 @@ impl Packages {
         }
         name.to_owned()
     }
-    fn get(&self, name: &str) -> Option<(u8, &[u8])> {
+    fn get(&self, name: &str) -> Option<(&File, &[u8])> {
         let path = Path::new(name);
         let p = self.owner(path)?;
         let f = p.files.get(p.relative(path)?)?;
-        Some((f.kind, &p.data[f.range.clone()]))
+        Some((f, &p.data[f.range.clone()]))
+    }
+    // A flattened npm install can expose a dependency of a child package.
+    // Only accept a single unambiguous target in this package's own graph.
+    fn hoisted(&self, parent: &Package, key: &str) -> std::result::Result<&Package, &'static str> {
+        let mut found: Option<&Package> = None;
+        for id in parent.deps.values() {
+            let child = self.open(id)?;
+            if let Some(target) = child.deps.get(key) {
+                let package = self.open(target)?;
+                if found.is_some_and(|previous| !std::ptr::eq(previous, package)) {
+                    return Err("MODULE_NOT_FOUND");
+                }
+                found = Some(package);
+            }
+        }
+        found.ok_or("MODULE_NOT_FOUND")
     }
     fn route(
         &self,
@@ -316,10 +369,12 @@ impl Packages {
                 ".js",
                 ".cjs",
                 ".json",
+                ".node",
                 "/index.mjs",
                 "/index.js",
                 "/index.cjs",
                 "/index.json",
+                "/index.node",
             ] {
                 let name = if rel.is_empty() {
                     suffix.trim_start_matches('/').to_owned()
@@ -335,6 +390,14 @@ impl Packages {
             } else {
                 Err(missing)
             };
+        }
+        if s.starts_with('#') {
+            if let Some(p) = owner {
+                let file = p.exports[cjs as usize]
+                    .get(s)
+                    .ok_or("ERR_PACKAGE_IMPORT_NOT_DEFINED")?;
+                return Ok(Some(p.root.join(file).to_string_lossy().into()));
+            }
         }
         let deps = owner.map_or(&self.root, |p| &p.deps);
         let end = if s.starts_with("git:") {
@@ -352,8 +415,18 @@ impl Packages {
                 .map_or(s.len(), |(i, _)| i)
         };
         let key = &s[..end];
-        let id = deps.get(key).ok_or(missing)?;
-        let p = self.open(id)?;
+        let p = if let Some(p) = owner.filter(|p| p.self_name.as_deref() == Some(key)) {
+            p
+        } else if let Some(id) = deps.get(key) {
+            self.open(id)?
+        } else {
+            self.hoisted(
+                owner
+                    .filter(|p| p.logical.starts_with("npm:"))
+                    .ok_or(missing)?,
+                key,
+            )?
+        };
         let sub = format!(".{}", &s[key.len()..]);
         let file = p.exports[cjs as usize]
             .get(&sub)
@@ -397,23 +470,31 @@ unsafe extern "C" fn read_module(
     }
     qjs::JS_VALUE_GET_PTR(v).cast()
 }
+fn load_error<T>(ctx: &Ctx, name: &str, data: &[u8]) -> Result<T> {
+    let message = String::from_utf8_lossy(data);
+    if name.ends_with(".node") {
+        let error = Exception::from_message(ctx.clone(), &message)?;
+        error.as_object().set("code", "ERR_DLOPEN_FAILED")?;
+        return Err(error.throw());
+    }
+    Err(Exception::throw_syntax(ctx, &message))
+}
+
 pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>>> {
     let Some(pkgs) = ctx.userdata::<Packages>() else {
         return Ok(None);
     };
-    let Some((kind, data)) = pkgs.get(name) else {
+    let Some((file, data)) = pkgs.get(name) else {
         return Ok(None);
     };
+    let kind = file.kind;
     let module = match kind {
         // SAFETY: archives are installed only by Engine::with_packages.
         0 => unsafe { Module::from_load_fn(ctx.clone(), name, read_module)? },
         1 => Module::declare(
             ctx.clone(),
             name,
-            format!(
-                "export default globalThis.__njs_load_cjs_entry({});",
-                super::loader::js_string(name)
-            ),
+            super::loader::cjs_facade(name, file.names.split(',').filter(|s| !s.is_empty())),
         )?,
         2 => {
             let json = std::str::from_utf8(data)
@@ -427,6 +508,7 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
                 ),
             )?
         }
+        3 => return load_error(ctx, name, data),
         _ => return Err(Exception::throw_message(ctx, "asset is not a module")),
     };
     if kind != 0 {
@@ -461,7 +543,7 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
             let pkgs = ctx.userdata::<Packages>().unwrap();
             let (_, bytes) = pkgs
                 .get(&root.join(path.trim_start_matches("./")).to_string_lossy())
-                .filter(|(kind, _)| *kind == 4 && valid(path.trim_start_matches("./")))
+                .filter(|(file, _)| file.kind == 4 && valid(path.trim_start_matches("./")))
                 .ok_or_else(|| Exception::throw_message(&ctx, "unknown embedded asset"))?;
             TypedArray::<u8>::new_copy(ctx.clone(), bytes)
         })?,
@@ -472,9 +554,10 @@ pub(super) fn cjs_read<'js>(ctx: Ctx<'js>, name: String) -> Result<Option<Value<
     let Some(pkgs) = ctx.userdata::<Packages>() else {
         return Ok(None);
     };
-    let Some((kind, b)) = pkgs.get(&name) else {
+    let Some((file, b)) = pkgs.get(&name) else {
         return Ok(None);
     };
+    let kind = file.kind;
     if kind == 2 {
         return Ok(Some(
             rquickjs::String::from_str(
@@ -483,6 +566,9 @@ pub(super) fn cjs_read<'js>(ctx: Ctx<'js>, name: String) -> Result<Option<Value<
             )?
             .into_value(),
         ));
+    }
+    if kind == 3 {
+        return load_error(&ctx, &name, b);
     }
     if kind != 1 {
         return Err(Exception::throw_message(&ctx, "ERR_REQUIRE_ESM"));

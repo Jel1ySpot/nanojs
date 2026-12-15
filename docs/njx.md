@@ -90,8 +90,13 @@ Key resolution rules:
 
 - `njx add --dev --alias router npm:hono` writes a development alias under `[dev-dependencies]`.
 - An omitted version, `*`, or empty range picks the latest eligible stable release on first resolution; other ranges use Minimum Version Selection (MVS) and merge compatible minima within a major version.
-- Locks pin resolved versions, hashes, and required `runtime_features`. Cyclic package graphs fail.
-- npm support covers standard semver ranges, conditional exports, wildcard patterns, JSON modules, legacy deep imports, required `peerDependencies` (optional peers are skipped), and pure-JS `optionalDependencies` filtered by OS and CPU.
+- Locks pin resolved versions, hashes, and required `runtime_features`. When an npm dependency refers back to an ancestor, `njx` resolves the reference using the ancestor’s source digest.
+- npm support covers standard semver ranges, conditional exports, wildcard patterns, JSON modules, and legacy deep imports. `njx` resolves required `peerDependencies` and optional peers declared by the immediate parent. It filters pure-JS `optionalDependencies` by OS and CPU.
+- A package with a `name` and an `exports` map can import itself through its public entry points. For package-private specifiers, `njx` resolves exact `#` keys in `package.json`’s `imports` map to local files, including separate `import` and `require` conditions.
+- For `.js` files without a declared module type, `njx` first compiles as CommonJS and retries as ESM on a parse error. A syntax error in a packaged JavaScript file surfaces when that file is loaded.
+- ESM imports of CommonJS archives expose the default value and statically detected named exports, including relative `module.exports = require("./file")` re-exports. Run `njx sync` to regenerate existing archives with this metadata.
+- When an npm dependency requests an undeclared package, nanojs checks its direct children for a single matching dependency target. Conflicting targets fail with `MODULE_NOT_FOUND`. Legacy `main` paths may point to a directory containing an index file.
+- Loading a native `.node` addon from an npm archive raises `ERR_DLOPEN_FAILED`. The archive stores its path and diagnostic only.
 - JSR resolution reads versioned `jsr:` and `npm:` specifiers from module graphs and records publication timestamps in the lockfile.
 
 ## Workspaces
@@ -116,7 +121,7 @@ helpers = { workspace = "utils", version = "^1" }
 
 Shorthand `utils = "workspace:*"` imports the member directly as `utils`. Members can use `nano.toml` or `package.json`, falling back to the directory name when unnamed.
 
-Running `njx sync` from the root or any member solves the whole workspace into a single root `nano.lock` and writes an isolated `deps/locked/index.njl` per member so each entry sees only its own declared dependencies. Root `[security]` and `[replace]` settings apply across the workspace. Duplicate member names, dependency cycles, member globs escaping the workspace root, and version constraint mismatches fail fast.
+Running `njx sync` from the root or any member solves the whole workspace into a single root `nano.lock` and writes an isolated `deps/locked/index.njl` per member so each entry sees only its own declared dependencies. Root `[security]` and `[replace]` settings apply across the workspace. Resolution fails immediately if member names repeat, member globs escape the workspace root, or versions violate dependency constraints.
 
 ## Syncing, caches, and mirrors
 

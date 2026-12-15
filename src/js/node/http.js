@@ -25,7 +25,7 @@ function createHttpModule(config) {
     const listenServer = config.serverListen;
 
     const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-    const INVALID_HEADER_CHARS = /[\r\n\0]/;
+    const INVALID_HEADER_CHARS = /[^\t\x20-\x7e\x80-\xff]/;
 
     const STATUS_CODES = {
         100: "Continue",
@@ -1312,7 +1312,7 @@ function createHttpModule(config) {
     });
 
     class ServerResponse extends EventEmitter {
-        constructor(requestId) {
+        constructor(req) {
             super();
             this.statusCode = 200;
             this.statusMessage = "OK";
@@ -1320,7 +1320,10 @@ function createHttpModule(config) {
             this.writableEnded = false;
             this.finished = false;
             this._statusMessageExplicit = false;
-            this._requestId = requestId;
+            this.req = req;
+            this._requestId = 0;
+            this._header = null;
+            this.sendDate = true;
             this._headers = new Map();
             this._chunks = [];
             this._writeCallbacks = [];
@@ -1338,12 +1341,13 @@ function createHttpModule(config) {
         }
 
         _implicitHeader() {
-            if (!this.headersSent) this.headersSent = true;
+            if (!this.headersSent) this.writeHead(this.statusCode);
         }
 
         assignSocket(socket) {
             this.socket = socket;
             this.connection = socket;
+            if (this._pendingResponse) this._writeToSocket(this._pendingResponse);
             return true;
         }
 
@@ -1426,8 +1430,49 @@ function createHttpModule(config) {
                     }
                 }
             }
+            if (!this._requestId) {
+                if (INVALID_HEADER_CHARS.test(this.statusMessage)) {
+                    throw codedError("ERR_INVALID_CHAR", "Invalid character in statusMessage");
+                }
+                const lines = ["HTTP/1.1 " + code + " " + this.statusMessage];
+                for (const [name, value] of headerPairs(this._headers))
+                    lines.push(name + ": " + value);
+                if (this.sendDate && !this.hasHeader("date"))
+                    lines.push("Date: " + new Date().toUTCString());
+                if (!this.hasHeader("connection")) lines.push("Connection: keep-alive");
+                this._hasBody =
+                    this.req?.method !== "HEAD" && code >= 200 && code !== 204 && code !== 304;
+                this.chunkedEncoding = this._hasBody && !this.hasHeader("content-length");
+                if (this.chunkedEncoding) lines.push("Transfer-Encoding: chunked");
+                this._header = lines.join("\r\n") + "\r\n\r\n";
+            }
             this.headersSent = true;
             return this;
+        }
+
+        _writeToSocket(body) {
+            if (!this.socket) {
+                this._pendingResponse = body;
+                return;
+            }
+            this._pendingResponse = null;
+            const parts = [Buffer.from(this._header, "latin1")];
+            if (this._hasBody) {
+                if (this.chunkedEncoding) {
+                    if (body.length)
+                        parts.push(
+                            Buffer.from(body.length.toString(16) + "\r\n"),
+                            body,
+                            Buffer.from("\r\n")
+                        );
+                    parts.push(Buffer.from("0\r\n\r\n"));
+                } else parts.push(body);
+            }
+            this.socket.write(Buffer.concat(parts), (error) => {
+                this._flushWriteCallbacks(error);
+                if (error) this.emit("error", error);
+                else this.emit("finish");
+            });
         }
 
         write(chunk, encoding, callback) {
@@ -1439,6 +1484,7 @@ function createHttpModule(config) {
                 throw codedError("ERR_STREAM_WRITE_AFTER_END", "write after end");
             }
             const buffer = toBuffer(chunk, encoding);
+            if (!this._requestId && !this.headersSent) this._implicitHeader();
             this._chunks.push(buffer);
             if (typeof callback === "function") {
                 this._writeCallbacks.push(callback);
@@ -1469,6 +1515,7 @@ function createHttpModule(config) {
             }
             this.statusCode = code;
             if (chunk !== undefined && chunk !== null) this.write(chunk, encoding);
+            if (!this._requestId && !this._header) this.writeHead(code);
             this._ended = true;
             this.writableEnded = true;
             this.finished = true;
@@ -1482,6 +1529,10 @@ function createHttpModule(config) {
                 : STATUS_CODES[this.statusCode] || "Unknown";
             if (!this._statusMessageExplicit) this.statusMessage = message;
             const body = Buffer.concat(this._chunks);
+            if (!this._requestId) {
+                this._writeToSocket(body);
+                return this;
+            }
             const requestId = this._requestId;
             this._requestId = 0;
 
@@ -1536,6 +1587,7 @@ function createHttpModule(config) {
                 return this;
             }
             this._destroying = true;
+            if (!this._requestId) this.socket?.destroy?.(error);
             this.headersSent = true;
             const requestId = this._requestId;
             this._requestId = 0;
@@ -1788,8 +1840,8 @@ function createHttpModule(config) {
             if (this._tls) socket.encrypted = true;
             const request = new IncomingMessage(info);
             request.socket = socket;
-            const response = new ServerResponse(info.id);
-            response.req = request;
+            const response = new ServerResponse(request);
+            response._requestId = info.id;
             response.assignSocket(socket);
             this.emit("request", request, response);
         }

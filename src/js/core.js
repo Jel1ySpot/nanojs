@@ -842,10 +842,11 @@ function cjsLoadResolved(filename, parentFilename) {
             filename
         );
     }
+    // Failed reads must not leave an empty module in the cache.
+    const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
     const module = cjsModuleRecord(filename, parentFilename, {}, false);
     cjsCache[filename] = module;
     if (module.parent) module.parent.children.push(module);
-    const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
     return cjsEvaluate(module, source, module.parent);
 }
 

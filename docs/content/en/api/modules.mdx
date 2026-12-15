@@ -89,6 +89,7 @@ A connected socket starts reading even if the only listener is for `close`. This
 
 - Supports URL Basic auth, repeated headers, chunked response decoding, 2 MiB-class buffered bodies, `AbortSignal`, `timeout`/`requestTimeout`, `destroy()`/`abort()`, `Agent` keep-alive connection pooling (`maxSockets`, `agent.destroy()`), server keep-alive, and plain HTTP `Connection: upgrade` handoff to `net.Socket` with buffered head bytes.
 - Server requests expose `req.socket`/`req.connection`/`res.socket` metadata and `res.req`/`res.writable`; `HEAD` preserves explicit `Content-Length`.
+- A manually constructed `new http.ServerResponse(req)` buffers its response until `end()` and writes HTTP/1.1 headers and body to a writable stream provided by `assignSocket()`.
 - Request `Transfer-Encoding` streaming bodies, `CONNECT`, and `WebSocket` transport are not implemented.
 
 ### `node:https`, `https`

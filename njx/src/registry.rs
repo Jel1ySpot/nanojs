@@ -121,6 +121,7 @@ pub fn get(rel: &str, url: &str) -> Result<Vec<u8>> {
     Err(last.context("empty NJX_PROXY")?)
 }
 pub fn unpack(reader: impl Read, dest: &Path, npm: bool) -> Result<()> {
+    let mut extracted = BTreeSet::new();
     for entry in tar::Archive::new(reader).entries()? {
         let mut e = entry?;
         if e.header().entry_type().is_dir() || e.header().entry_type().is_pax_global_extensions() {
@@ -133,12 +134,29 @@ pub fn unpack(reader: impl Read, dest: &Path, npm: bool) -> Result<()> {
         let p = e.path()?;
         let name = p.to_str().context("non UTF-8 archive")?;
         let name = if npm {
-            name.split_once('/').context("missing npm prefix")?.1
+            name.split_once('/')
+                .context("missing npm prefix")?
+                .1
+                .trim_start_matches("./")
         } else {
             name
         };
-        ensure!(safe(name), "invalid archive path");
+        ensure!(safe(name), "invalid archive path {name:?}");
         let target = dest.join(name);
+        if npm && !extracted.insert(target.clone()) {
+            // npm may pack both "./dist/file.js" and "dist/file.js".
+            // Accept identical aliases without overwriting earlier contents.
+            let mut original = Sha256::new();
+            let mut duplicate = Sha256::new();
+            std::io::copy(&mut fs::File::open(&target)?, &mut original)?;
+            std::io::copy(&mut e, &mut duplicate)?;
+            ensure!(
+                original.finalize() == duplicate.finalize(),
+                "conflicting archive entries for {}",
+                target.display()
+            );
+            continue;
+        }
         fs::create_dir_all(target.parent().unwrap())?;
         std::io::copy(&mut e, &mut fs::File::create_new(target)?)?;
     }
@@ -367,6 +385,13 @@ pub fn fetch(
         .as_array()
         .into_iter()
         .flatten()
+        .chain(
+            g.lock["package"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|_| scheme == "npm" && !g.frozen),
+        )
         .find(|v| {
             v["source"] == source
                 && tag.is_none_or(|t| v["tag"] == t)
@@ -495,7 +520,8 @@ pub fn fetch(
             );
             meta["archive_sha256"] = json!(hash(&bytes));
             meta["published_at"] = doc["time"][&v].clone();
-            unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp.path(), true)?;
+            unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp.path(), true)
+                .with_context(|| format!("unpacking {source}@{v}"))?;
             v
         }
         "git" if pseudo(pin).is_some() && tag.is_none() => {
@@ -935,6 +961,23 @@ pub fn unify(lock: &V) -> Result<Option<V>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn npm_archive_aliases_must_agree() {
+        for content in [b"a", b"b"] {
+            let mut archive = tar::Builder::new(Vec::new());
+            for (name, bytes) in [("package/./file.js", b"a"), ("package/file.js", content)] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(1);
+                header.set_mode(0o644);
+                header.set_cksum();
+                archive.append_data(&mut header, name, &bytes[..]).unwrap();
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let data = archive.into_inner().unwrap();
+            assert_eq!(unpack(&data[..], dir.path(), true).is_ok(), content == b"a");
+            assert_eq!(fs::read(dir.path().join("file.js")).unwrap(), b"a");
+        }
+    }
     #[test]
     fn scoped_imports_and_constraints() {
         assert_eq!(split("npm:@scope/pkg"), ("npm:@scope/pkg", "*"));

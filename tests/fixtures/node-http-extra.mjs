@@ -6,6 +6,32 @@
 import http from "node:http";
 import net from "node:net";
 import { Buffer } from "node:buffer";
+import { Writable } from "node:stream";
+import assert from "node:assert/strict";
+
+// A user-created response writes to its assigned socket without a native request.
+{
+    const req = { method: "GET", httpVersionMajor: 1, httpVersionMinor: 1 };
+    const res = new http.ServerResponse(req);
+    assert.equal(res.req, req);
+    let wire = "";
+    res.assignSocket(new Writable({
+        write(chunk, encoding, callback) {
+            wire += chunk.toString();
+            callback();
+        },
+    }));
+    res.writeHead(201, { "X-Test": "yes" });
+    assert.ok(res._header.includes("X-Test: yes\r\n"));
+    await new Promise((resolve, reject) => {
+        res.once("finish", resolve);
+        res.once("error", reject);
+        res.end("ok");
+    });
+    assert.ok(wire.startsWith("HTTP/1.1 201 Created\r\n"));
+    assert.ok(wire.endsWith("\r\n2\r\nok\r\n0\r\n\r\n"));
+    new http.ServerResponse(req).destroy();
+}
 
 function fail(message) {
     throw new Error("node-http-extra: " + message);

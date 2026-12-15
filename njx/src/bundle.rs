@@ -55,7 +55,9 @@ pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Res
                     .map(|(i, k)| (k, i))
                     .collect();
                 for (sub, i) in archive::exports(&m, &ids, "import")? {
-                    paths[format!("{key}{}", &sub[1..])] = json!([dest.join(&names[i])]);
+                    if let Some(suffix) = sub.strip_prefix('.') {
+                        paths[format!("{key}{suffix}")] = json!([dest.join(&names[i])]);
+                    }
                 }
             } else {
                 ensure!(safe(&key), "invalid bundle dependency");

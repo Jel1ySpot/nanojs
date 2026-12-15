@@ -144,4 +144,65 @@ njx sync --frozen
 sed -i 's/223000/223001/' nano.toml
 if njx sync 2>err; then exit 1; fi
 grep -q 'timestamp mismatch' err
+
+# An untyped npm package can ship CommonJS and ESM side by side.
+cd "$tmp"
+mkdir -p mixed/lib
+cd mixed
+echo 'schema=1
+[dependencies]
+lib={path="lib"}' >nano.toml
+echo '{"name":"@example/mixed","exports":{".":"./index.js","./*":"./*"},"imports":{"#value":{"import":"./value.js","require":"./value.cjs"}}}' >lib/package.json
+echo 'module.exports=require("#value")' >lib/index.js
+echo 'module.exports=12' >lib/value.cjs
+echo 'module.exports=require("./named.cjs")' >lib/reexport.cjs
+echo 'exports.answer=42' >lib/named.cjs
+echo 'import {' >lib/broken.mjs
+echo 'import {' >lib/broken.cjs
+touch lib/native.node
+echo 'export default 30' >lib/value.js
+echo 'export {default} from "#value"' >lib/self.js
+echo 'export {default} from "@example/mixed/self.js"' >lib/module.js
+cat >app.mjs <<'JS'
+import x from "lib/module.js";
+import y from "lib";
+import { answer } from "lib/reexport.cjs";
+if (answer !== 42) throw Error("missing re-export");
+console.log(x+y);
+JS
+njx sync
+test "$(nanojs app.mjs)" = 42
+echo 'import "lib/broken.mjs"' >bad.mjs
+if nanojs bad.mjs 2>err; then exit 1; fi
+grep -q 'broken.mjs' err
+cat >errors.cjs <<'JS'
+const assert = require("node:assert/strict");
+for (let attempt = 0; attempt < 2; attempt++) {
+    assert.throws(() => require("lib/broken.cjs"), SyntaxError);
+    assert.throws(() => require("lib/native.node"), {code: "ERR_DLOPEN_FAILED"});
+}
+JS
+nanojs errors.cjs
+
+# A plugin can reference its host through a peer while the host imports the plugin.
+cd "$tmp"
+mkdir -p cycle/{host,plugin}
+cd cycle
+cat >nano.toml <<'TOML'
+schema=1
+[dependencies]
+host={path="host"}
+plugin={path="plugin"}
+[replace]
+"npm:host"={path="host"}
+"npm:plugin"={path="plugin"}
+TOML
+echo '{"peerDependencies":{"plugin":"*"},"peerDependenciesMeta":{"plugin":{"optional":true}}}' >host/package.json
+echo '{"peerDependencies":{"host":"*"}}' >plugin/package.json
+echo 'exports.x=42; exports.y=require("plugin").y' >host/index.js
+echo 'exports.y=require("host").x' >plugin/index.js
+echo 'console.log(require("host").y)' >main.cjs
+njx sync
+njx sync --frozen
+test "$(nanojs main.cjs)" = 42
 echo 'njx commands passed'

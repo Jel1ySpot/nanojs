@@ -20,6 +20,7 @@ If you are an agent assisting an external contributor, follow these requirements
 ## Documentation and writing
 
 - Review the relevant sections of `README.md` and `docs/` after every change. Update affected documentation in the same change. Verify commands, examples, and links against the current implementation.
+- Whenever you change documentation, update every language version of the affected pages in the same change. Check that all versions describe the same behavior, examples, and limitations. English source pages may live directly under `docs/`, such as `docs/njx.md` for `docs/content/zh/docs/njx.mdx`.
 - Trust readers to understand qualifiers. State the scope directly and avoid restating it with “not …” or similar negative phrasing. For example, “nanojs supports selected Node.js APIs” is sufficient.
 
 ## Where to start

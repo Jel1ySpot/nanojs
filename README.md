@@ -135,7 +135,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 1129 | 2549 | 703 | 529 | 30.7% |
+| **Total** | 1129 | 2550 | 702 | 529 | 30.7% |
 | `assert` | 5 | 11 | 3 | 0 | 31.2% |
 | `async_hooks` | 13 | 30 | 13 | 0 | 30.2% |
 | `buffer` | 16 | 32 | 23 | 0 | 33.3% |
@@ -155,13 +155,13 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `https` | 4 | 69 | 2 | 1 | 5.5% |
 | `inspector` | 0 | 2 | 18 | 141 | 0.0% |
 | `module` | 14 | 51 | 11 | 11 | 21.5% |
-| `net` | 64 | 100 | 13 | 0 | 39.0% |
+| `net` | 64 | 101 | 12 | 0 | 38.8% |
 | `os` | 0 | 6 | 2 | 0 | 0.0% |
 | `other` | 60 | 230 | 154 | 47 | 20.7% |
 | `path` | 10 | 6 | 0 | 1 | 62.5% |
 | `perf_hooks` | 6 | 29 | 9 | 0 | 17.1% |
 | `process` | 47 | 98 | 31 | 7 | 32.4% |
-| `querystring` | 3 | 1 | 0 | 0 | 75.0% |
+| `querystring` | 4 | 0 | 0 | 0 | 100.0% |
 | `quic` | 0 | 3 | 5 | 256 | 0.0% |
 | `readline` | 6 | 9 | 7 | 0 | 40.0% |
 | `repl` | 2 | 83 | 16 | 3 | 2.4% |
@@ -172,7 +172,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `string_decoder` | 2 | 1 | 0 | 0 | 66.7% |
 | `test` | 12 | 58 | 11 | 5 | 17.1% |
 | `timers` | 27 | 15 | 19 | 0 | 64.3% |
-| `tls` | 12 | 202 | 20 | 14 | 5.6% |
+| `tls` | 11 | 203 | 20 | 14 | 5.1% |
 | `trace_events` | 0 | 21 | 5 | 3 | 0.0% |
 | `tty` | 1 | 1 | 1 | 0 | 50.0% |
 | `url` | 21 | 10 | 7 | 6 | 67.7% |
@@ -184,7 +184,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `worker_threads` | 41 | 87 | 18 | 3 | 32.0% |
 | `zlib` | 24 | 41 | 6 | 0 | 36.9% |
 
-Ignored files by first matching reason — V8 memory flag (86), deprecation (62), error wording (105), node-gyp (3), private API (447).
+Ignored files by first matching reason — V8 memory flag (86), deprecation (62), error wording (104), node-gyp (3), private API (447).
 Skipped files reported a skip from the upstream harness. The WASI suite and
 Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 

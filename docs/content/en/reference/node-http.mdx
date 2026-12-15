@@ -20,12 +20,12 @@ Import via `node:http` or `http`.
 
 ### Classes & Interfaces
 
-- **`Server`** (extends `net.Server`): `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `setTimeout`, `requestTimeout`, `keepAliveTimeout`
-- **`ClientRequest`** (extends `OutgoingMessage`): `write`, `end`, `abort`, `destroy`, `setTimeout`, `setHeader`, `getHeader`, `removeHeader`, `flushHeaders`
-- **`IncomingMessage`** (extends `Readable`): `httpVersion`, `headers`, `rawHeaders`, `method`, `url`, `statusCode`, `statusMessage`, `socket`, `connection`, `complete`
-- **`ServerResponse`** (extends `OutgoingMessage`): `statusCode`, `statusMessage`, `writeHead`, `setHeader`, `getHeader`, `getHeaders`, `hasHeader`, `removeHeader`, `write`, `end`, `assignSocket`, `req`, `writable`
-- **`OutgoingMessage`**: base outgoing HTTP message class
-- **`Agent`**: keep-alive connection pooling (`maxSockets`, `keepAlive`, `destroy()`)
+- **`Server`** provides `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `getConnections`, `ref`, `unref` and `setTimeout`. The defaults for `requestTimeout`, `headersTimeout`, `keepAliveTimeout` and `keepAliveTimeoutBuffer` are 300000, 60000, 5000 and 1000 milliseconds respectively.
+- **`OutgoingMessage`** provides `setHeader`, `setHeaders(Map | Headers)`, `appendHeader`, `getHeader`, `getHeaders`, `getHeaderNames`, `getRawHeaderNames`, `hasHeader`, `removeHeader`, `flushHeaders`, `addTrailers`, `cork`, `uncork` and writable state properties.
+- **`ClientRequest`** extends `OutgoingMessage` and supports direct construction, `write`, `end`, `abort`, `destroy`, `setTimeout` and the `information` event.
+- **`IncomingMessage`** extends `Readable` and exposes `httpVersion`, `headers`, `rawHeaders`, `headersDistinct`, `trailers`, `rawTrailers`, `trailersDistinct`, `method`, `url`, `statusCode`, `statusMessage`, `socket`, `connection`, `signal` and `complete`.
+- **`ServerResponse`** extends `OutgoingMessage` and supports `writeHead`, `writeContinue`, `writeProcessing`, `writeEarlyHints`, `write`, `end` and `assignSocket`.
+- **`Agent`** manages per-origin pools with `sockets`, `freeSockets`, `requests`, `totalSocketCount`, `maxSockets`, `maxTotalSockets`, `keepAlive` and `destroy()`.
 - **`WebSocket`**, **`CloseEvent`**, **`MessageEvent`**
 
 ```ts
@@ -37,6 +37,9 @@ interface RequestOptions {
   method?: string;
   path?: string;
   headers?: Record<string, string | string[] | number>;
+  highWaterMark?: number;
+  joinDuplicateHeaders?: boolean;
+  uniqueHeaders?: string[];
   auth?: string;
   agent?: Agent | boolean;
   timeout?: number;
@@ -52,6 +55,10 @@ interface RequestOptions {
 - `globalAgent: Agent`
 
 Supports URL Basic auth, repeated headers, chunked responses, keep-alive pooling, `AbortSignal`, `timeout`, and plain HTTP `Connection: upgrade` handoff to `net.Socket`.
+
+HTTP/1.1 chunked transfers support request and response trailers. Changing headers after sending them throws `ERR_HTTP_HEADERS_SENT`. The runtime buffers message bodies. Servers can send response headers early with `flushHeaders()`. Clients send requests with bodies at `end()` and deliver informational events followed by the final response event once the response has been read. The native HTTP layer owns sockets until upgrade.
+
+Plain HTTP hands off `CONNECT` tunnels through the `connect` event. The server option `shouldUpgradeCallback(request)` selects which upgrade requests go to the `upgrade` event. Exceeding a positive `server.maxHeadersCount` on a plain HTTP server reports `HPE_HEADER_OVERFLOW` through `clientError` and defaults to a 431 response when no listener is registered.
 
 ## `node:https`
 
@@ -107,13 +114,16 @@ server.listen(8082, "127.0.0.1");
 - `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer` (TLS ALPN `h2`)
 - `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
 - `getDefaultSettings(): Http2Settings`
-- `getPackedSettings(settings?)`, `getUnpackedSettings(buf)`, `performServerHandshake(socket, options?)` (throw `ERR_NANOJS_UNSUPPORTED`)
+- `getPackedSettings(settings?): Buffer`
+- `getUnpackedSettings(buf, options?): Http2Settings`
+- `performServerHandshake(socket, options?)` throws `ERR_NANOJS_UNSUPPORTED`
 
 ### Classes & Interfaces
 
-- **`Http2Session`**, **`ClientHttp2Session`** (`request(headers, options?)`), **`ServerHttp2Session`**: `close`, `destroy`, `goaway`, `ref`, `unref`, `setTimeout`, `destroyed`, `closed`
-- **`Http2Stream`**, **`ClientHttp2Stream`**, **`ServerHttp2Stream`** (`respond(headers, options?)`): `Duplex` streams with `id`, `rstCode`, `closed`, `destroyed`, `close(code?)`, `destroy()`
-- **`Http2Server`**, **`Http2SecureServer`**: `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `setTimeout`
+- **`Http2Session`**, **`ClientHttp2Session`** (`request(headers, options?)`), **`ServerHttp2Session`**: `close`, `destroy`, `goaway`, `ref`, `unref`, `setTimeout`, `destroyed`, `closed`, `settings`, `ping`, `localSettings`, `remoteSettings`, `pendingSettingsAck`, `state`, `setLocalWindowSize`, `setNextStreamID`
+- **`Http2Stream`**, **`ClientHttp2Stream`**, **`ServerHttp2Stream`** (`respond(headers, options?)`): `Duplex` streams with `id`, `rstCode`, `closed`, `destroyed`, `close(code?)`, `destroy()`, `state`, `sentHeaders`, `sentTrailers`, `sendTrailers`, `setTimeout`
+- **`Http2Server`**, **`Http2SecureServer`**: `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `setTimeout`, `ref`, `unref`, `getConnections`, `updateSettings`
+- **`ServerHttp2Stream`** provides `additionalHeaders`, `pushAllowed`, `pushStream`, `respondWithFile` and `respondWithFD`.
 - **`Http2ServerRequest`**, **`Http2ServerResponse`**: compatibility wrappers for the `request` event
 
 ```ts
@@ -129,6 +139,9 @@ interface Http2Settings {
   maxFrameSize?: number;
   maxConcurrentStreams?: number;
   maxHeaderListSize?: number;
+  maxHeaderSize?: number;
+  enableConnectProtocol?: boolean;
+  customSettings?: Record<number, number>;
 }
 ```
 
@@ -137,4 +150,6 @@ interface Http2Settings {
 - `constants: Record<string, number | string>` (HTTP/2 status codes, error codes, pseudo-headers, frame flags)
 - `sensitiveHeaders: symbol`
 
-Header blocks are capped at 64 KiB and 256 header pairs. `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`; `session.ping()` reports `ERR_NANOJS_UNSUPPORTED`.
+Header blocks are capped at 64 KiB and 256 header pairs. `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`.
+
+Use `maxHeaderListPairs` to limit incoming field counts and `maxSendHeaderBlockLength` to limit outgoing header block sizes. Incoming lists over the configured limit reset the stream with `NGHTTP2_ENHANCE_YOUR_CALM`.

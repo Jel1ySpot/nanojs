@@ -307,6 +307,24 @@ fn node_fixture_child_process_extra() {
 
 #[cfg(all(feature = "node", feature = "async-io"))]
 #[test]
+fn node_fixture_http_messages() {
+    run_node_fixture(
+        "node-http-messages",
+        include_str!("../fixtures/node-http-messages.mjs"),
+    );
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn node_fixture_http2_controls() {
+    run_node_fixture(
+        "node-http2-controls",
+        include_str!("../fixtures/node-http2-controls.mjs"),
+    );
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
 fn node_fixture_http2() {
     run_node_fixture("node-http2", include_str!("../fixtures/node-http2.mjs"));
 }

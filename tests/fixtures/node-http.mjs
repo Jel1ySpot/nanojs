@@ -257,11 +257,12 @@ equal(head.body.length, 0, "HEAD body");
     let framingError = false;
     try {
         const request = http.request(origin + "/echo");
-        request.setHeader("transfer-encoding", "chunked");
+        request.setHeader("transfer-encoding", "gzip");
+        request.end();
     } catch (error) {
-        framingError = error.code === "ERR_NOT_SUPPORTED";
+        framingError = error.code === "ERR_INVALID_ARG_VALUE";
     }
-    check(framingError, "buffered requests should reject Transfer-Encoding");
+    check(framingError, "requests should reject unsupported transfer codings");
 }
 
 await close(server);

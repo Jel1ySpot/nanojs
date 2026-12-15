@@ -51,7 +51,7 @@ const MAX_CHUNK_LINE_BYTES: usize = 8 * 1024;
 const MAX_POOLED_PER_KEY: usize = 8;
 const SERVER_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(60);
-const DEFAULT_SERVER_REQUEST_TIMEOUT_MS: u64 = 30_000;
+const DEFAULT_SERVER_REQUEST_TIMEOUT_MS: u64 = 300_000;
 
 #[derive(Default)]
 struct HttpHandles {
@@ -71,6 +71,12 @@ struct ServerShared {
     tls: Option<Arc<rustls::ServerConfig>>,
     closed: Cell<bool>,
     driver_started: Cell<bool>,
+    tasks: super::promise::HandlePromises,
+    connections: Cell<usize>,
+    headers_timeout: Cell<u64>,
+    max_headers: Cell<usize>,
+    idle_timeout: Cell<u64>,
+    no_delay: Cell<bool>,
     timeout_ms: Cell<u64>,
     close: CancelToken,
     ready_sender: Sender<ServerEvent>,
@@ -88,6 +94,7 @@ struct ResponseSlot {
 }
 
 enum ServerCommand {
+    Write(Vec<u8>),
     Respond(ServerResponseJob),
     Abort,
 }
@@ -96,12 +103,17 @@ struct ServerResponseJob {
     status: u16,
     status_message: String,
     headers: Vec<(String, String)>,
+    trailers: Vec<(String, String)>,
     body: Vec<u8>,
+    flushed: bool,
+    send_date: bool,
+    remove_connection: bool,
     ack: Sender<std::result::Result<(), HttpError>>,
 }
 
 enum ServerEvent {
     Request(ServerRequestPayload),
+    Disconnected(u64),
     Upgrade(ServerUpgradePayload),
     Error(HttpError),
 }
@@ -214,6 +226,9 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     http.set("serverListen", js_server_listen)?;
     http.set("httpsServerListen", js_https_server_listen)?;
     http.set("serverAccept", js_server_accept)?;
+    http.set("serverRef", js_server_ref)?;
+    http.set("serverConnections", js_server_connections)?;
+    http.set("serverWrite", js_server_write)?;
     http.set("serverRespond", js_server_respond)?;
     http.set("serverAbort", js_server_abort)?;
     http.set("serverClose", js_server_close)?;
@@ -227,20 +242,24 @@ pub fn client_request<'js>(
     ctx: Ctx<'js>,
     method: String,
     url: String,
+    target: String,
     headers: Array<'js>,
     body: TypedArray<'js, u8>,
     agent_id: f64,
     keep_alive: bool,
+    trailers: Array<'js>,
 ) -> Result<Promise<'js>> {
     start_client_request(
         ctx,
         method,
         url,
+        target,
         headers,
         body,
         ClientMode::Http,
         agent_id,
         keep_alive,
+        trailers,
     )
 }
 
@@ -250,6 +269,7 @@ pub fn https_client_request<'js>(
     ctx: Ctx<'js>,
     method: String,
     url: String,
+    target: String,
     headers: Array<'js>,
     body: TypedArray<'js, u8>,
     servername: Option<String>,
@@ -257,11 +277,13 @@ pub fn https_client_request<'js>(
     reject_unauthorized: bool,
     agent_id: f64,
     keep_alive: bool,
+    trailers: Array<'js>,
 ) -> Result<Promise<'js>> {
     start_client_request(
         ctx,
         method,
         url,
+        target,
         headers,
         body,
         ClientMode::Https {
@@ -271,6 +293,7 @@ pub fn https_client_request<'js>(
         },
         agent_id,
         keep_alive,
+        trailers,
     )
 }
 
@@ -279,12 +302,17 @@ fn start_client_request<'js>(
     ctx: Ctx<'js>,
     method: String,
     url: String,
+    target: String,
     headers: Array<'js>,
     body: TypedArray<'js, u8>,
     mode: ClientMode,
     agent_id: f64,
     keep_alive: bool,
+    trailers: Array<'js>,
 ) -> Result<Promise<'js>> {
+    if target.is_empty() || target.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err(Exception::throw_type(&ctx, "Invalid HTTP request target"));
+    }
     if !valid_method(&method) {
         return Err(Exception::throw_type(
             &ctx,
@@ -333,19 +361,12 @@ fn start_client_request<'js>(
     let request_keep_alive = keep_alive && !header_has_connection_token(&headers, "close");
     let pool_key = client_pool_key(&ctx, agent_id, &connect_host, port, &mode);
 
-    let mut host_header = None;
-    for (name, value) in &headers {
-        if name.eq_ignore_ascii_case("host") {
-            host_header = Some(value.clone());
-            break;
-        }
-    }
-    let host_header = host_header.unwrap_or_else(|| format_host_header(&connect_host, &url));
-
+    let (connected, connection) = async_channel::bounded(1);
     let prepared = PreparedRequest {
         method: method.clone(),
-        target: request_target(&url),
-        host: host_header,
+        target,
+        connected: Some(connected),
+        trailers: copy_header_pairs(&ctx, &trailers)?,
         headers,
         body,
         request_keep_alive,
@@ -399,6 +420,18 @@ fn start_client_request<'js>(
         handles.clients.borrow_mut().remove(&id);
     })?;
     promise.set("id", id as f64)?;
+    let connected = super::promise::spawn_promise(&ctx, false, async move {
+        match connection.recv().await {
+            Ok((local, remote, reused)) => TaskDelivery::resolve(move |ctx| {
+                let info = Object::new(ctx.clone())?;
+                set_socket_addresses(ctx, &info, local, remote)?;
+                info.set("reused", reused)?;
+                Ok(info.into_value())
+            }),
+            Err(_) => TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))),
+        }
+    })?;
+    promise.set("connected", connected)?;
     Ok(promise)
 }
 
@@ -482,6 +515,12 @@ fn start_server<'js>(
         tls,
         closed: Cell::new(false),
         driver_started: Cell::new(false),
+        tasks: Default::default(),
+        connections: Cell::new(0),
+        headers_timeout: Cell::new(0),
+        max_headers: Cell::new(0),
+        idle_timeout: Cell::new(0),
+        no_delay: Cell::new(true),
         timeout_ms: Cell::new(DEFAULT_SERVER_REQUEST_TIMEOUT_MS),
         close: CancelToken::new(),
         ready_sender,
@@ -517,10 +556,31 @@ fn start_server<'js>(
 }
 
 #[rquickjs::function]
+pub fn server_ref(ctx: Ctx<'_>, id: u64, refed: bool) -> Result<()> {
+    if let Some(server) = http_handles(&ctx).servers.borrow().get(&id) {
+        server.tasks.set_ref(&ctx, refed)?;
+    }
+    Ok(())
+}
+
+#[rquickjs::function]
+pub fn server_connections(ctx: Ctx<'_>, id: u64) -> usize {
+    http_handles(&ctx)
+        .servers
+        .borrow()
+        .get(&id)
+        .map_or(0, |server| server.connections.get())
+}
+
+#[rquickjs::function]
 pub fn server_accept<'js>(
     ctx: Ctx<'js>,
     server_id: f64,
     timeout_ms: f64,
+    headers_timeout: u64,
+    idle_timeout: u64,
+    no_delay: bool,
+    max_headers: usize,
 ) -> Result<Option<Promise<'js>>> {
     if !server_id.is_finite() || server_id <= 0.0 {
         return Ok(None);
@@ -543,6 +603,10 @@ pub fn server_accept<'js>(
         0
     };
     server.timeout_ms.set(timeout);
+    server.headers_timeout.set(headers_timeout);
+    server.idle_timeout.set(idle_timeout);
+    server.no_delay.set(no_delay);
+    server.max_headers.set(max_headers);
 
     if !server.driver_started.get() {
         let driver_server = server.clone();
@@ -551,7 +615,7 @@ pub fn server_accept<'js>(
             run_server(driver_server, driver_handles).await;
             TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone())))
         };
-        super::promise::spawn_promise(&ctx, true, driver)?;
+        server.tasks.spawn(&ctx, driver)?;
         server.driver_started.set(true);
     }
 
@@ -570,6 +634,14 @@ pub fn server_accept<'js>(
             Either::Right((Ok(ServerEvent::Request(payload)), _)) => {
                 TaskDelivery::resolve(move |ctx| payload.to_js(ctx))
             }
+            Either::Right((Ok(ServerEvent::Disconnected(id)), _)) => {
+                TaskDelivery::resolve(move |ctx| {
+                    let object = Object::new(ctx.clone())?;
+                    object.set("kind", "disconnect")?;
+                    object.set("connectionId", id)?;
+                    Ok(object.into_value())
+                })
+            }
             Either::Right((Ok(ServerEvent::Upgrade(payload)), _)) => {
                 TaskDelivery::resolve(move |ctx| payload.to_js(ctx))
             }
@@ -578,7 +650,21 @@ pub fn server_accept<'js>(
             }
         }
     };
-    super::promise::spawn_promise(&ctx, true, future).map(Some)
+    server.tasks.spawn(&ctx, future).map(Some)
+}
+
+#[rquickjs::function]
+#[allow(clippy::too_many_arguments)]
+pub fn server_write(ctx: Ctx<'_>, id: u64, bytes: TypedArray<'_, u8>) -> bool {
+    http_handles(&ctx)
+        .responses
+        .borrow()
+        .get(&id)
+        .is_some_and(|slot| {
+            slot.sender
+                .try_send(ServerCommand::Write(super::copy_typed_bytes(&bytes)))
+                .is_ok()
+        })
 }
 
 #[rquickjs::function]
@@ -590,6 +676,10 @@ pub fn server_respond<'js>(
     status_message: String,
     headers: Array<'js>,
     body: TypedArray<'js, u8>,
+    trailers: Array<'js>,
+    flushed: bool,
+    send_date: bool,
+    remove_connection: bool,
 ) -> Result<Option<Promise<'js>>> {
     if !request_id.is_finite() || request_id <= 0.0 {
         return Ok(None);
@@ -614,6 +704,10 @@ pub fn server_respond<'js>(
         status_message,
         headers,
         body,
+        trailers: copy_header_pairs(&ctx, &trailers)?,
+        flushed,
+        send_date,
+        remove_connection,
         ack: ack_sender,
     };
     if slot.sender.try_send(ServerCommand::Respond(job)).is_err() {
@@ -706,11 +800,17 @@ pub fn parse_url<'js>(ctx: Ctx<'js>, value: String) -> Result<Object<'js>> {
 // Client
 // ---------------------------------------------------------------------------
 
+type ConnectionInfo = (
+    Option<std::net::SocketAddr>,
+    Option<std::net::SocketAddr>,
+    bool,
+);
 struct PreparedRequest {
     method: String,
     target: String,
-    host: String,
+    connected: Option<Sender<ConnectionInfo>>,
     headers: Vec<(String, String)>,
+    trailers: Vec<(String, String)>,
     body: Vec<u8>,
     request_keep_alive: bool,
 }
@@ -726,7 +826,10 @@ struct ClientResponsePayload {
     status: u16,
     status_text: String,
     headers: Vec<(String, String)>,
+    trailers: Vec<(String, String)>,
     body: Vec<u8>,
+    reusable: bool,
+    information: Vec<ResponseHead>,
     reused: bool,
     upgrade: Option<ClientUpgrade>,
 }
@@ -738,8 +841,19 @@ impl ClientResponsePayload {
         object.set("statusMessage", self.status_text)?;
         object.set("httpVersion", "1.1")?;
         object.set("headers", headers_array(ctx, &self.headers)?)?;
+        object.set("trailers", headers_array(ctx, &self.trailers)?)?;
         object.set("body", TypedArray::new(ctx.clone(), self.body)?)?;
         object.set("reusedSocket", self.reused)?;
+        object.set("reusable", self.reusable)?;
+        let information = Array::new(ctx.clone())?;
+        for (i, head) in self.information.into_iter().enumerate() {
+            let item = Object::new(ctx.clone())?;
+            item.set("statusCode", head.status)?;
+            item.set("statusMessage", head.reason)?;
+            item.set("headers", headers_array(ctx, &head.headers)?)?;
+            information.set(i, item)?;
+        }
+        object.set("information", information)?;
         if let Some(upgrade) = self.upgrade {
             object.set("upgrade", true)?;
             object.set(
@@ -808,9 +922,14 @@ async fn client_exchange(
             None => open_client(&host, port, tls).await?,
         };
 
+        if let Some(sender) = &request.connected {
+            let (local, remote) = conn.io.addresses();
+            let _ = sender.try_send((local, remote, reused));
+        }
         write_client_request(&mut conn, &request).await?;
-        let head = read_response_head(&mut conn).await?;
-        if head.status == 101 {
+        let mut information = Vec::new();
+        let head = read_response_head(&mut conn, &mut information).await?;
+        if head.status == 101 || request.method == "CONNECT" {
             if !conn.io.is_plain() {
                 return Err(HttpError::new(
                     "ERR_NOT_SUPPORTED",
@@ -828,6 +947,9 @@ async fn client_exchange(
                 status_text: head.reason,
                 headers: head.headers,
                 body: Vec::new(),
+                reusable: false,
+                information,
+                trailers: Vec::new(),
                 reused,
                 upgrade: Some(ClientUpgrade {
                     stream,
@@ -839,7 +961,8 @@ async fn client_exchange(
         }
 
         let framing = response_framing(&head.headers, head.status, &request.method)?;
-        let body = read_body(&mut conn, framing, "response").await?;
+        let mut trailers = Vec::new();
+        let body = read_body(&mut conn, framing, "response", &mut trailers).await?;
         let reusable = request.request_keep_alive
             && response_keep_alive(&head.headers, head.status, head.http_10)
             && !matches!(framing, BodyFraming::Eof)
@@ -849,6 +972,9 @@ async fn client_exchange(
             status_text: head.reason,
             headers: head.headers,
             body,
+            reusable,
+            information,
+            trailers,
             reused,
             upgrade: None,
         };
@@ -914,13 +1040,10 @@ async fn write_client_request(
         request.method, request.target
     )
     .map_err(io_error_to_http)?;
-    let mut has_host = false;
+
     let mut has_length = false;
     let mut has_transfer_encoding = false;
     for (name, value) in &request.headers {
-        if name.eq_ignore_ascii_case("host") {
-            has_host = true;
-        }
         if name.eq_ignore_ascii_case("content-length") {
             has_length = true;
         }
@@ -929,16 +1052,19 @@ async fn write_client_request(
         }
         write!(&mut head, "{name}: {value}\r\n").map_err(io_error_to_http)?;
     }
-    if !has_host {
-        write!(&mut head, "Host: {}\r\n", request.host).map_err(io_error_to_http)?;
-    }
-    if !request.body.is_empty() && !has_length && !has_transfer_encoding {
+    if request.method != "CONNECT"
+        && !request.body.is_empty()
+        && !has_length
+        && !has_transfer_encoding
+    {
         write!(&mut head, "Content-Length: {}\r\n", request.body.len())
             .map_err(io_error_to_http)?;
     }
     head.extend_from_slice(b"\r\n");
     conn.io.write_all(&head).await.map_err(HttpError::from_io)?;
-    if !request.body.is_empty() {
+    if has_transfer_encoding {
+        write_chunked(conn, &request.body, &request.trailers).await?;
+    } else if !request.body.is_empty() {
         conn.io
             .write_all(&request.body)
             .await
@@ -955,12 +1081,18 @@ struct ResponseHead {
     http_10: bool,
 }
 
-async fn read_response_head(conn: &mut HttpConn) -> std::result::Result<ResponseHead, HttpError> {
+async fn read_response_head(
+    conn: &mut HttpConn,
+    information: &mut Vec<ResponseHead>,
+) -> std::result::Result<ResponseHead, HttpError> {
     loop {
         let bytes = read_head(conn).await?;
         let head = parse_response_head(&bytes)?;
         if (100..200).contains(&head.status) && head.status != 101 {
-            // Interim informational response; the final response follows.
+            if information.len() >= 32 {
+                return Err(HttpError::protocol("too many informational responses"));
+            }
+            information.push(head);
             continue;
         }
         return Ok(head);
@@ -1013,6 +1145,7 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
     let Some(listener) = server.listener.borrow().as_ref().cloned() else {
         return;
     };
+    let mut next_connection_id = 0;
     let mut workers: FuturesUnordered<Pin<Box<dyn Future<Output = ()>>>> = FuturesUnordered::new();
     loop {
         if server.closed.get() {
@@ -1052,7 +1185,20 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
             Event::Close => break,
             Event::Worker => {}
             Event::Accept(Ok((stream, _peer))) => {
-                let worker = serve_connection(stream, server.clone(), handles.clone());
+                let _ = stream.set_nodelay(server.no_delay.get());
+                let owner = server.clone();
+                let handles = handles.clone();
+                owner.connections.set(owner.connections.get() + 1);
+                next_connection_id += 1;
+                let connection_id = next_connection_id;
+                let worker = async move {
+                    serve_connection(stream, owner.clone(), handles, connection_id).await;
+                    let _ = owner
+                        .ready_sender
+                        .send(ServerEvent::Disconnected(connection_id))
+                        .await;
+                    owner.connections.set(owner.connections.get() - 1);
+                };
                 workers.push(Box::pin(worker));
             }
             Event::Accept(Err(error)) => {
@@ -1064,7 +1210,12 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
     }
 }
 
-async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
+async fn serve_connection(
+    stream: TcpStream,
+    server: Rc<ServerShared>,
+    handles: Rc<HttpHandles>,
+    connection_id: u64,
+) {
     let local = stream.local_addr().ok();
     let peer = stream.peer_addr().ok();
     let tls = server.tls.clone();
@@ -1082,9 +1233,21 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
     };
     let peer_text = peer.map(|address| address.to_string()).unwrap_or_default();
     let mut conn = HttpConn::new(io);
+    let mut idle = false;
     loop {
+        if idle && conn.buffer.is_empty() && server.idle_timeout.get() > 0 {
+            let read = std::pin::pin!(conn.fill());
+            let deadline = std::pin::pin!(async_io::Timer::after(Duration::from_millis(
+                server.idle_timeout.get()
+            )));
+            if !matches!(select(read,deadline).await, Either::Left((Ok(n),_)) if n>0) {
+                return;
+            }
+        }
+        idle = true;
         let timeout = server.timeout_ms.get();
-        let read = read_server_request_timed(&mut conn, timeout).await;
+        let read =
+            read_server_request_timed(&mut conn, timeout, server.headers_timeout.get()).await;
         match read {
             Ok(None) => return,
             Err(error) => {
@@ -1092,7 +1255,14 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                 return;
             }
             Ok(Some(request)) => {
-                if request.upgrade_requested {
+                let limit = server.max_headers.get();
+                let overflow = limit != 0 && request.headers.len() > limit;
+                if overflow && !conn.io.is_plain() {
+                    let _ = conn.io.write_all(b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n").await;
+                    let _ = conn.io.flush().await;
+                    return;
+                }
+                if request.upgrade_requested || overflow {
                     if !conn.io.is_plain() {
                         let _ = server
                             .ready_sender
@@ -1109,6 +1279,7 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                         _ => unreachable!(),
                     };
                     let payload = ServerUpgradePayload {
+                        overflow,
                         request,
                         stream,
                         head: buffer,
@@ -1126,7 +1297,7 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                 let request_id = handles.responses.borrow_mut().allocate();
                 let keep_alive = request.keep_alive;
                 let method = request.method.clone();
-                let (command_sender, command_receiver) = async_channel::bounded(1);
+                let (command_sender, command_receiver) = async_channel::unbounded();
                 handles.responses.borrow_mut().insert(
                     request_id,
                     ResponseSlot {
@@ -1134,7 +1305,7 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                         sender: command_sender,
                     },
                 );
-                let payload = request.into_payload(request_id, local, peer);
+                let payload = request.into_payload(request_id, connection_id, local, peer);
                 if server
                     .ready_sender
                     .send(ServerEvent::Request(payload))
@@ -1144,27 +1315,54 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                     handles.responses.borrow_mut().remove(&request_id);
                     return;
                 }
-                let command = command_receiver.recv().await;
-                handles.responses.borrow_mut().remove(&request_id);
-                let Ok(command) = command else {
-                    return;
-                };
-                match command {
-                    ServerCommand::Abort => return,
-                    ServerCommand::Respond(job) => {
-                        let response_close = header_has_connection_token(&job.headers, "close");
-                        let effective_keep_alive = keep_alive && !response_close;
-                        let result = write_server_response_timed(
-                            &mut conn,
-                            &method,
-                            effective_keep_alive,
-                            &job,
-                        )
-                        .await;
-                        let keep = result.is_ok() && effective_keep_alive;
-                        let _ = job.ack.send(result).await;
-                        if !keep {
-                            return;
+                while let Ok(command) = command_receiver.recv().await {
+                    match command {
+                        ServerCommand::Write(bytes) => {
+                            if conn.io.write_all(&bytes).await.is_err()
+                                || conn.io.flush().await.is_err()
+                            {
+                                handles.responses.borrow_mut().remove(&request_id);
+                                return;
+                            }
+                        }
+                        ServerCommand::Abort => return,
+                        ServerCommand::Respond(job) => {
+                            let response_close = header_has_connection_token(&job.headers, "close");
+                            let effective_keep_alive = keep_alive && !response_close;
+                            let result = write_server_response_timed(
+                                &mut conn,
+                                &method,
+                                effective_keep_alive,
+                                &job,
+                            )
+                            .await;
+                            let keep = result.is_ok() && effective_keep_alive;
+                            let graceful = result.is_ok() && !keep;
+                            let _ = job.ack.send(result).await;
+                            if graceful {
+                                // Signal EOF before dropping a socket with pipelined input.
+                                // Unread bytes on close can turn a successful reply into a TCP reset.
+                                if let HttpIo::Plain(stream) = &mut conn.io {
+                                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                                    let mut buf = [0; 4096];
+                                    let drain = std::pin::pin!(async {
+                                        for _ in 0..(MAX_HEAD_BYTES / buf.len()) {
+                                            if !matches!(stream.read(&mut buf).await, Ok(n) if n > 0)
+                                            {
+                                                break;
+                                            }
+                                        }
+                                    });
+                                    let timeout = std::pin::pin!(async_io::Timer::after(
+                                        Duration::from_millis(100)
+                                    ));
+                                    let _ = select(drain, timeout).await;
+                                }
+                            }
+                            if !keep {
+                                return;
+                            }
+                            break;
                         }
                     }
                 }
@@ -1216,7 +1414,7 @@ async fn write_server_response(
         }
         write!(&mut head, "{name}: {value}\r\n").map_err(io_error_to_http)?;
     }
-    if !has_date {
+    if !has_date && job.send_date {
         write!(
             &mut head,
             "Date: {}\r\n",
@@ -1224,7 +1422,20 @@ async fn write_server_response(
         )
         .map_err(io_error_to_http)?;
     }
-    if !no_body_status {
+    let chunked = send_body
+        && (!job.trailers.is_empty()
+            || last_header_value(&job.headers, "transfer-encoding").is_some());
+    if !job.remove_connection {
+        write!(
+            &mut head,
+            "Connection: {}\r\n",
+            if keep_alive { "keep-alive" } else { "close" }
+        )
+        .map_err(io_error_to_http)?;
+    }
+    if chunked {
+        head.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
+    } else if !no_body_status || (job.status == 304 && content_length(&job.headers)?.is_some()) {
         // HEAD carries the representation length even when end() has no body.
         let length = if send_body {
             job.body.len()
@@ -1233,14 +1444,13 @@ async fn write_server_response(
         };
         write!(&mut head, "Content-Length: {length}\r\n").map_err(io_error_to_http)?;
     }
-    write!(
-        &mut head,
-        "Connection: {}\r\n\r\n",
-        if keep_alive { "keep-alive" } else { "close" }
-    )
-    .map_err(io_error_to_http)?;
-    conn.io.write_all(&head).await.map_err(HttpError::from_io)?;
-    if send_body && !job.body.is_empty() {
+    head.extend_from_slice(b"\r\n");
+    if !job.flushed {
+        conn.io.write_all(&head).await.map_err(HttpError::from_io)?;
+    }
+    if chunked {
+        write_chunked(conn, &job.body, &job.trailers).await?;
+    } else if send_body && !job.body.is_empty() {
         conn.io
             .write_all(&job.body)
             .await
@@ -1250,7 +1460,32 @@ async fn write_server_response(
     Ok(())
 }
 
+async fn write_chunked(
+    conn: &mut HttpConn,
+    body: &[u8],
+    trailers: &[(String, String)],
+) -> std::result::Result<(), HttpError> {
+    if !body.is_empty() {
+        conn.io
+            .write_all(format!("{:x}\r\n", body.len()).as_bytes())
+            .await
+            .map_err(HttpError::from_io)?;
+        conn.io.write_all(body).await.map_err(HttpError::from_io)?;
+        conn.io
+            .write_all(b"\r\n")
+            .await
+            .map_err(HttpError::from_io)?;
+    }
+    let mut tail = b"0\r\n".to_vec();
+    for (name, value) in trailers {
+        write!(&mut tail, "{name}: {value}\r\n").map_err(io_error_to_http)?;
+    }
+    tail.extend_from_slice(b"\r\n");
+    conn.io.write_all(&tail).await.map_err(HttpError::from_io)
+}
+
 struct ServerRequestHead {
+    http_10: bool,
     method: String,
     url: String,
     headers: Vec<(String, String)>,
@@ -1260,9 +1495,11 @@ struct ServerRequestHead {
 }
 
 struct ServerRequest {
+    http_10: bool,
     method: String,
     url: String,
     headers: Vec<(String, String)>,
+    trailers: Vec<(String, String)>,
     body: Vec<u8>,
     keep_alive: bool,
     upgrade_requested: bool,
@@ -1272,14 +1509,18 @@ impl ServerRequest {
     fn into_payload(
         self,
         id: u64,
+        connection_id: u64,
         local: Option<std::net::SocketAddr>,
         peer: Option<std::net::SocketAddr>,
     ) -> ServerRequestPayload {
         ServerRequestPayload {
             id,
+            connection_id,
             method: self.method,
             url: self.url,
+            http_10: self.http_10,
             headers: self.headers,
+            trailers: self.trailers,
             body: self.body,
             local,
             peer,
@@ -1288,10 +1529,13 @@ impl ServerRequest {
 }
 
 struct ServerRequestPayload {
+    connection_id: u64,
+    http_10: bool,
     id: u64,
     method: String,
     url: String,
     headers: Vec<(String, String)>,
+    trailers: Vec<(String, String)>,
     body: Vec<u8>,
     local: Option<std::net::SocketAddr>,
     peer: Option<std::net::SocketAddr>,
@@ -1301,11 +1545,13 @@ impl ServerRequestPayload {
     fn to_js<'js>(self, ctx: &Ctx<'js>) -> Result<Value<'js>> {
         let object = Object::new(ctx.clone())?;
         object.set("kind", "request")?;
+        object.set("connectionId", self.connection_id)?;
         object.set("id", self.id)?;
         object.set("method", self.method)?;
         object.set("url", self.url)?;
-        object.set("httpVersion", "1.1")?;
+        object.set("httpVersion", if self.http_10 { "1.0" } else { "1.1" })?;
         object.set("headers", headers_array(ctx, &self.headers)?)?;
+        object.set("trailers", headers_array(ctx, &self.trailers)?)?;
         object.set("body", TypedArray::new(ctx.clone(), self.body)?)?;
         set_socket_addresses(ctx, &object, self.local, self.peer)?;
         Ok(object.into_value())
@@ -1313,6 +1559,7 @@ impl ServerRequestPayload {
 }
 
 struct ServerUpgradePayload {
+    overflow: bool,
     request: ServerRequest,
     stream: TcpStream,
     head: Vec<u8>,
@@ -1325,6 +1572,7 @@ impl ServerUpgradePayload {
     fn to_js<'js>(self, ctx: &Ctx<'js>) -> Result<Value<'js>> {
         let object = Object::new(ctx.clone())?;
         object.set("kind", "upgrade")?;
+        object.set("overflow", self.overflow)?;
         object.set("method", self.request.method)?;
         object.set("url", self.request.url)?;
         object.set("httpVersion", "1.1")?;
@@ -1344,8 +1592,9 @@ impl ServerUpgradePayload {
 async fn read_server_request_timed(
     conn: &mut HttpConn,
     timeout_ms: u64,
+    headers_timeout: u64,
 ) -> std::result::Result<Option<ServerRequest>, HttpError> {
-    let operation = read_server_request(conn);
+    let operation = read_server_request(conn, headers_timeout);
     let operation = std::pin::pin!(operation);
     if timeout_ms == 0 {
         return operation.await;
@@ -1358,9 +1607,9 @@ async fn read_server_request_timed(
     }
 }
 
-async fn read_server_request(
+async fn read_request_head(
     conn: &mut HttpConn,
-) -> std::result::Result<Option<ServerRequest>, HttpError> {
+) -> std::result::Result<Option<ServerRequestHead>, HttpError> {
     let head_bytes = loop {
         if let Some(end) = find_head_end(&conn.buffer) {
             if end > MAX_HEAD_BYTES {
@@ -1381,7 +1630,26 @@ async fn read_server_request(
             ));
         }
     };
-    let head = parse_request_head(&head_bytes)?;
+    parse_request_head(&head_bytes).map(Some)
+}
+
+async fn read_server_request(
+    conn: &mut HttpConn,
+    headers_timeout: u64,
+) -> std::result::Result<Option<ServerRequest>, HttpError> {
+    let head = if headers_timeout == 0 {
+        read_request_head(conn).await?
+    } else {
+        let read = std::pin::pin!(read_request_head(conn));
+        let deadline = std::pin::pin!(async_io::Timer::after(Duration::from_millis(
+            headers_timeout
+        )));
+        match select(read, deadline).await {
+            Either::Left((result, _)) => result?,
+            Either::Right(_) => return Err(HttpError::timeout("timed out reading HTTP headers")),
+        }
+    };
+    let Some(head) = head else { return Ok(None) };
     if !matches!(head.framing, BodyFraming::None)
         && last_header_value(&head.headers, "expect")
             .map(|value| value.eq_ignore_ascii_case("100-continue"))
@@ -1393,11 +1661,14 @@ async fn read_server_request(
             .map_err(HttpError::from_io)?;
         conn.io.flush().await.map_err(HttpError::from_io)?;
     }
-    let body = read_body(conn, head.framing, "request").await?;
+    let mut trailers = Vec::new();
+    let body = read_body(conn, head.framing, "request", &mut trailers).await?;
     Ok(Some(ServerRequest {
         method: head.method,
         url: head.url,
         headers: head.headers,
+        http_10: head.http_10,
+        trailers,
         body,
         keep_alive: head.keep_alive,
         upgrade_requested: head.upgrade_requested,
@@ -1468,7 +1739,7 @@ fn parse_request_head(bytes: &[u8]) -> std::result::Result<ServerRequestHead, Ht
     if parts.next().is_some() {
         return Err(HttpError::protocol("malformed HTTP request line"));
     }
-    if version != "HTTP/1.1" {
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return Err(HttpError::protocol(format!(
             "unsupported HTTP version {version}"
         )));
@@ -1476,19 +1747,13 @@ fn parse_request_head(bytes: &[u8]) -> std::result::Result<ServerRequestHead, Ht
     if !valid_method(method) {
         return Err(HttpError::protocol("invalid HTTP method"));
     }
-    if !target.starts_with('/') {
+    if method != "CONNECT" && !target.starts_with('/') {
         return Err(HttpError::protocol("unsupported HTTP request target"));
     }
     if target.bytes().any(|byte| byte <= 0x20 || byte == 0x7f) {
         return Err(HttpError::protocol("invalid HTTP request target"));
     }
     let headers = parse_headers(lines)?;
-    let has_host = headers
-        .iter()
-        .any(|(name, value)| name.eq_ignore_ascii_case("host") && !value.is_empty());
-    if !has_host {
-        return Err(HttpError::protocol("mandatory Host header missing"));
-    }
     let framing = request_framing(&headers)?;
     let connection_close = header_has_connection_token(&headers, "close");
     let connection_upgrade = header_has_connection_token(&headers, "upgrade");
@@ -1496,12 +1761,14 @@ fn parse_request_head(bytes: &[u8]) -> std::result::Result<ServerRequestHead, Ht
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("upgrade"));
     Ok(ServerRequestHead {
+        http_10: version == "HTTP/1.0",
         method: method.to_string(),
         url: target.to_string(),
-        headers,
         framing,
-        keep_alive: !connection_close,
-        upgrade_requested: connection_upgrade && has_upgrade,
+        keep_alive: !connection_close
+            && (version == "HTTP/1.1" || header_has_connection_token(&headers, "keep-alive")),
+        headers,
+        upgrade_requested: method == "CONNECT" || (connection_upgrade && has_upgrade),
     })
 }
 
@@ -1647,6 +1914,7 @@ async fn read_body(
     conn: &mut HttpConn,
     framing: BodyFraming,
     label: &str,
+    trailers: &mut Vec<(String, String)>,
 ) -> std::result::Result<Vec<u8>, HttpError> {
     match framing {
         BodyFraming::None => Ok(Vec::new()),
@@ -1671,7 +1939,7 @@ async fn read_body(
             }
             Ok(body)
         }
-        BodyFraming::Chunked => read_chunked_body(conn, label).await,
+        BodyFraming::Chunked => read_chunked_body(conn, label, trailers).await,
         BodyFraming::Eof => {
             let mut body = Vec::new();
             loop {
@@ -1695,6 +1963,7 @@ async fn read_body(
 async fn read_chunked_body(
     conn: &mut HttpConn,
     label: &str,
+    trailers: &mut Vec<(String, String)>,
 ) -> std::result::Result<Vec<u8>, HttpError> {
     let mut body = Vec::new();
     loop {
@@ -1703,16 +1972,21 @@ async fn read_chunked_body(
         let size = usize::from_str_radix(size_text, 16)
             .map_err(|_| HttpError::protocol("invalid chunk size"))?;
         if size == 0 {
+            let mut total = 0;
             loop {
                 let trailer = read_line(conn, MAX_HEAD_BYTES).await?;
                 if trailer.is_empty() {
                     break;
                 }
-                let _ = parse_header_line(&trailer)?;
+                total += trailer.len() + 2;
+                if total > MAX_HEAD_BYTES {
+                    return Err(HttpError::protocol("HTTP trailers too large"));
+                }
+                trailers.push(parse_header_line(&trailer)?);
             }
             return Ok(body);
         }
-        if body.len() + size > MAX_BODY_BYTES {
+        if size > MAX_BODY_BYTES - body.len() {
             return Err(HttpError::protocol(format!(
                 "{label} body exceeds {MAX_BODY_BYTES} bytes"
             )));
@@ -2061,31 +2335,6 @@ fn set_socket_addresses<'js>(
     Ok(())
 }
 
-fn request_target(url: &Url) -> String {
-    let mut path = url.path().to_string();
-    if path.is_empty() {
-        path.push('/');
-    }
-    if let Some(query) = url.query() {
-        path.push('?');
-        path.push_str(query);
-    }
-    path
-}
-
-fn format_host_header(host: &str, url: &Url) -> String {
-    let mut host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_string()
-    };
-    if let Some(port) = url.port() {
-        host.push(':');
-        host.push_str(&port.to_string());
-    }
-    host
-}
-
 fn sanitize_reason(message: &str) -> String {
     message
         .chars()
@@ -2143,7 +2392,9 @@ mod tests {
     #[test]
     fn parses_chunked_request_with_query() {
         async_io::block_on(async {
-            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let listener = async_net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
             let address = listener.local_addr().unwrap();
             let writer = std::thread::spawn(move || {
                 let mut stream = StdTcpStream::connect(address).unwrap();
@@ -2156,7 +2407,7 @@ mod tests {
             });
             let (stream, _) = listener.accept().await.unwrap();
             let mut conn = HttpConn::new(HttpIo::Plain(stream));
-            let request = read_server_request(&mut conn)
+            let request = read_server_request(&mut conn, 0)
                 .await
                 .unwrap()
                 .expect("request");
@@ -2191,7 +2442,8 @@ mod tests {
             let request = PreparedRequest {
                 method: "GET".to_string(),
                 target: "/chunk".to_string(),
-                host: format!("{address}"),
+                connected: None,
+                trailers: Vec::new(),
                 headers: Vec::new(),
                 body: Vec::new(),
                 request_keep_alive: true,
@@ -2240,7 +2492,8 @@ mod tests {
             let request = PreparedRequest {
                 method: "GET".to_string(),
                 target: "/ws".to_string(),
-                host: format!("{address}"),
+                connected: None,
+                trailers: Vec::new(),
                 headers: vec![
                     ("Connection".to_string(), "Upgrade".to_string()),
                     ("Upgrade".to_string(), "websocket".to_string()),

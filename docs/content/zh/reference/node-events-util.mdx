@@ -10,8 +10,8 @@
 
 - `once(emitter, name, options?): Promise<unknown[]>`
 - `on(emitter, name, options?): AsyncIterableIterator<unknown[]>`（支持 `signal` 与 `close`）
-- `getEventListeners(emitter, name): Function[]`
-- `listenerCount(emitter, eventName): number`
+- `getEventListeners(emitterOrTarget, name): Function[]`
+- `listenerCount(emitterOrTarget, eventName): number`
 - `getMaxListeners(emitter): number`
 - `setMaxListeners(n, ...eventTargets): void`
 - `addAbortListener(signal, listener): Disposable`

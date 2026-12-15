@@ -551,10 +551,14 @@ function on(emitter, name, options) {
 }
 
 function getEventListeners(emitter, name) {
+    if (isEventTargetLike(emitter) && emitter.__listeners instanceof Map)
+        return (emitter.__listeners.get(name) || []).map((record) => record.callback);
     return emitter.listeners(name);
 }
 
 function listenerCount(emitter, type) {
+    if (isEventTargetLike(emitter) && emitter.__listeners instanceof Map)
+        return emitter.__listeners.get(type)?.length ?? 0;
     return emitter.listenerCount(type);
 }
 

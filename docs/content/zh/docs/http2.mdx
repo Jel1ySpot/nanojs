@@ -87,13 +87,15 @@ const server = createSecureServer({
 - 输出字节队列和待处理原生事件没有全局字节上限，请在应用层限制并发写入和负载大小。
 - 每个标头块最多 64 KiB、256 对标头。原生轮询每批最多返回 64 个事件。
 
-## 支持范围
+## 会话设置与流控制
 
-模块导出会话、流和服务器类、`constants` 及 `getDefaultSettings()`。
+- `getPackedSettings(settings)` 将每项设置编码为 6 字节。`getUnpackedSettings(buffer, { validate: true })` 校验取值。长度错误抛出 `ERR_HTTP2_INVALID_PACKED_SETTINGS_LENGTH`，取值越界抛出 `ERR_HTTP2_INVALID_SETTING_VALUE`。
+- 用 `options.settings` 提供初始设置，通过 `session.settings(settings[, callback])` 更新。可读取 `localSettings`、`remoteSettings` 和 `pendingSettingsAck`，并监听同名的两个设置事件。
+- `session.ping([payload,] callback)` 接受 8 字节负载，回调接收错误、往返毫秒数和回传负载。`session.state` 和 `stream.state` 提供状态快照。`setLocalWindowSize()` 可调整会话接收窗口。
+- 传入 `{ waitForTrailers: true }` 后，在 `wantTrailers` 事件中调用 `sendTrailers(headers)`。服务端可用 `additionalHeaders()` 发送信息响应，或在 `pushAllowed` 为真时用 `pushStream()` 推送资源。
+- `respondWithFile(path, headers, options)` 和 `respondWithFD(fd, headers, options)` 支持普通文件的 `offset` 和 `length`。调用方负责关闭传入的文件描述符。
 
-- `session.ping()` 通过回调报告 `ERR_NANOJS_UNSUPPORTED`。`getPackedSettings()` 和 `getUnpackedSettings()` 直接抛出该错误。
-- 暂不支持实时对端设置、`session.settings()`、发送尾部标头、服务器推送、`CONNECT` 及其上的 WebSocket、流优先级、填充或对已有套接字调用 `performServerHandshake()`。
-- 运行时忽略 `options.settings`、`options.createConnection`、流权重和大多数单次请求的套接字选项。
+已有套接字的 `performServerHandshake()` 会抛出 `ERR_NANOJS_UNSUPPORTED`。`CONNECT`、基于它的 WebSocket、流优先级、填充以及自定义 `createConnection` 暂不支持。
 
 ## 实现说明
 

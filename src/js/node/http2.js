@@ -1,5 +1,14 @@
 import native from "njs:native/http2";
-import { codedError } from "./errors.js";
+import { getBuiltin } from "../registry.js";
+import { getDefaultSettings, getPackedSettings, getUnpackedSettings } from "./http2_settings.js";
+import {
+    codedError,
+    validateFunction,
+    validateInteger,
+    validateString,
+    invalidArgType,
+    invalidArgValue,
+} from "./errors.js";
 import { Buffer as BufferCtor } from "./buffer.js";
 import { Readable, Duplex } from "./stream.js";
 import EventEmitter from "./events.js";
@@ -386,14 +395,20 @@ function addHeader(pairs, name, value) {
     validateHeaderName(name);
     if (Array.isArray(value)) {
         for (const item of value) {
-            validateHeaderValue(name, item);
-            pairs.push([name, String(item)]);
+            addHeader(pairs, name, String(item));
         }
         return;
     }
     if (value === null) return;
     validateHeaderValue(name, value);
-    pairs.push([name, String(value)]);
+    const text = String(value);
+    // Node encodes field values as one byte per character. Discard fields
+    // whose low bytes would introduce forbidden line breaks or NUL.
+    for (let i = 0; i < text.length; i++) {
+        const byte = text.charCodeAt(i) & 255;
+        if (byte === 0 || byte === 10 || byte === 13) return;
+    }
+    pairs.push([name, text]);
 }
 
 // Pseudo-headers must precede regular headers. Known pseudo fields keep the
@@ -401,7 +416,7 @@ function addHeader(pairs, name, value) {
 function buildHeaderPairs(headers, pseudoOrder) {
     const pairs = [];
     const used = new Set();
-    for (const name of pseudoOrder) {
+    for (const name of Object.keys(headers).filter((name) => pseudoOrder.includes(name))) {
         if (Object.prototype.hasOwnProperty.call(headers, name)) {
             addHeader(pairs, name, headers[name]);
             used.add(name);
@@ -414,13 +429,13 @@ function buildHeaderPairs(headers, pseudoOrder) {
     }
     for (const name of Object.keys(headers)) {
         if (used.has(name) || name.charCodeAt(0) === 58) continue;
-        addHeader(pairs, name, headers[name]);
+        addHeader(pairs, name.toLowerCase(), headers[name]);
     }
     return pairs;
 }
 
 function headersFromPairs(pairs) {
-    const headers = {};
+    const headers = Object.create(null);
     for (const pair of pairs) {
         const name = pair[0];
         const value = pair[1];
@@ -435,7 +450,7 @@ function headersFromPairs(pairs) {
             continue;
         }
         if (headers[name] === undefined) headers[name] = value;
-        else headers[name] = String(headers[name]) + ", " + value;
+        else headers[name] = String(headers[name]) + (name === "cookie" ? "; " : ", ") + value;
     }
     return headers;
 }
@@ -566,22 +581,59 @@ function hasErrorListener(emitter) {
     return typeof emitter.listenerCount === "function" && emitter.listenerCount("error") > 0;
 }
 
-function defaultSettings() {
-    return {
-        headerTableSize: 4096,
-        enablePush: false,
-        initialWindowSize: 1024 * 1024,
-        maxFrameSize: 16384,
-        maxConcurrentStreams: 100,
-        maxHeaderListSize: 65535,
-        maxHeaderSize: 65535,
-        enableConnectProtocol: false,
-    };
+function resetTimeout(target) {
+    if (target._timer) clearTimeout(target._timer);
+    target._timer = null;
+    if (target.timeout && !target.destroyed && !target.closed) {
+        target._timer = setTimeout(() => {
+            target._timer = null;
+            target.emit("timeout");
+        }, target.timeout);
+        target._timer.unref?.();
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Streams
-// ---------------------------------------------------------------------------
+function setIdleTimeout(target, msecs, callback) {
+    validateInteger(msecs, "msecs", 0);
+    if (callback !== undefined) {
+        validateFunction(callback, "callback");
+        if (msecs) target.once("timeout", callback);
+        else target.off("timeout", callback);
+    }
+    target.timeout = msecs;
+    resetTimeout(target);
+    return target;
+}
+
+function headersSentError() {
+    return codedError("ERR_HTTP2_HEADERS_SENT", "Response has already been initiated.");
+}
+
+function statusCode(value) {
+    const code = Number(value);
+    if (!Number.isInteger(code) || code < 100 || code > 599)
+        throw codedError("ERR_HTTP2_STATUS_INVALID", "Invalid status code: " + value, RangeError);
+    if (code < 200)
+        throw codedError(
+            "ERR_HTTP2_INFO_STATUS_NOT_ALLOWED",
+            "Informational status codes cannot be used",
+            RangeError
+        );
+    return code;
+}
+
+function regularName(name) {
+    validateString(name, "name");
+    const key = name.trim().toLowerCase();
+    if (key.startsWith(":"))
+        throw codedError(
+            "ERR_HTTP2_PSEUDOHEADER_NOT_ALLOWED",
+            "Cannot set HTTP/2 pseudo-headers",
+            TypeError
+        );
+    validateHeaderName(key);
+    return key;
+}
 
 class Http2Stream extends Duplex {
     constructor(session, id, serverInitiated) {
@@ -603,13 +655,20 @@ class Http2Stream extends Duplex {
         this.aborted = false;
         this.pending = false;
         this.headers = {};
-        this.sentHeaders = {};
-        this.state = {
-            localWindowSize: 65535,
-            remoteWindowSize: 65535,
-            sumDependencyWeight: 0,
-            weight: 16,
-        };
+        this.sentHeaders = undefined;
+        this.endAfterHeaders = false;
+        this._waitForTrailers = false;
+        this._trailersReady = false;
+    }
+
+    get state() {
+        return native._state(this.session[kId], this.id);
+    }
+    get bufferSize() {
+        return this.writableLength + (this.state.bufferSize || 0);
+    }
+    get headRequest() {
+        return this[kRequestMethod] === "HEAD";
     }
 
     get responseHeaders() {
@@ -634,6 +693,8 @@ class Http2Stream extends Duplex {
                 callback();
                 return;
             }
+            resetTimeout(this);
+            resetTimeout(this.session);
             const bytes = encoding === "buffer" ? toBuffer(chunk) : toBuffer(chunk, encoding);
             if (!native._write(this.session[kId], this.id, bytes, false)) {
                 throw codedError("ERR_STREAM_DESTROYED", "Cannot write after the stream closed");
@@ -649,6 +710,19 @@ class Http2Stream extends Duplex {
             if (this[kServer] && !this[kHeadersSent]) {
                 this.respond({ [HTTP2_HEADER_STATUS]: 200 });
             }
+            if (this._headerOnly) {
+                callback();
+                return;
+            }
+            if (this._waitForTrailers) {
+                callback();
+                nextTick(() => {
+                    if (this.destroyed || this[kProtocolClosed]) return;
+                    this._trailersReady = true;
+                    if (!this.emit("wantTrailers")) this.sendTrailers({});
+                });
+                return;
+            }
             const accepted = native._write(this.session[kId], this.id, new Uint8Array(0), true);
             if (!accepted && !this[kProtocolClosed]) {
                 throw codedError("ERR_STREAM_DESTROYED", "Cannot end a closed HTTP/2 stream");
@@ -660,6 +734,7 @@ class Http2Stream extends Duplex {
     }
 
     _destroy(error, callback) {
+        if (this._timer) clearTimeout(this._timer);
         if (!this[kProtocolClosed] && !this[kResetSent]) {
             this[kResetSent] = true;
             try {
@@ -671,57 +746,14 @@ class Http2Stream extends Duplex {
         callback(error);
     }
 
-    respond(headers, options) {
-        if (!this[kServer]) {
-            throw codedError(
-                "ERR_HTTP2_INVALID_SESSION",
-                "respond() is only available on server streams"
-            );
-        }
-        if (this[kHeadersSent]) {
-            throw codedError("ERR_HTTP2_HEADERS_SENT", "Response headers have already been sent");
-        }
-        const opts = options || {};
-        if (opts.waitForTrailers) {
-            throw unsupported("waitForTrailers");
-        }
-        const merged = Object.assign({}, this[kAdditionalHeaders], headers || {});
-        if (merged[HTTP2_HEADER_STATUS] === undefined) {
-            merged[HTTP2_HEADER_STATUS] = opts.statusCode === undefined ? 200 : opts.statusCode;
-        }
-        const pairs = buildHeaderPairs(merged, [HTTP2_HEADER_STATUS]);
-        if (!native._respond(this.session[kId], this.id, pairs)) {
-            throw codedError("ERR_HTTP2_SESSION_ERROR", "The HTTP/2 stream is already closed");
-        }
-        this[kHeadersSent] = true;
-        this.sentHeaders = merged;
-        const status = Number(merged[HTTP2_HEADER_STATUS]);
-        this[kSuppressBody] =
-            this[kRequestMethod] === "HEAD" ||
-            status === 204 ||
-            status === 304 ||
-            (status >= 100 && status < 200);
-        if (opts.endStream) this.end();
-        return this;
-    }
-
-    additionalHeaders(headers) {
-        if (this[kHeadersSent]) {
-            throw codedError(
-                "ERR_HTTP2_HEADERS_SENT",
-                "Additional headers must be queued before respond()"
-            );
-        }
-        Object.assign(this[kAdditionalHeaders], headers || {});
-        return this;
-    }
-
-    sendTrailers() {
-        throw unsupported("Http2Stream.sendTrailers()");
-    }
-
-    pushStream() {
-        throw unsupported("Http2Stream.pushStream()");
+    sendTrailers(headers) {
+        if (this.sentTrailers)
+            throw codedError("ERR_HTTP2_TRAILERS_ALREADY_SENT", "Trailers have already been sent");
+        if (!this._trailersReady)
+            throw codedError("ERR_HTTP2_TRAILERS_NOT_READY", "Trailers are not ready");
+        for (const name of Object.keys(headers)) regularName(name);
+        native._trailers(this.session[kId], this.id, buildHeaderPairs(headers, []));
+        this.sentTrailers = { ...headers };
     }
 
     close(code, callback) {
@@ -743,8 +775,8 @@ class Http2Stream extends Duplex {
         return this.close(constants.NGHTTP2_CANCEL);
     }
 
-    setTimeout() {
-        return this;
+    setTimeout(msecs, callback) {
+        return setIdleTimeout(this, msecs, callback);
     }
 
     priority() {
@@ -762,11 +794,226 @@ class ServerHttp2Stream extends Http2Stream {
     constructor(session, id) {
         super(session, id, true);
     }
+
+    get pushAllowed() {
+        return (
+            !this.destroyed &&
+            !this.closed &&
+            !this[kProtocolClosed] &&
+            this.id % 2 === 1 &&
+            this.session.remoteSettings.enablePush
+        );
+    }
+
+    pushStream(headers, options, callback) {
+        if (typeof options === "function") {
+            callback = options;
+            options = {};
+        }
+        validateFunction(callback, "callback");
+        if (this.destroyed || this[kProtocolClosed])
+            throw codedError("ERR_HTTP2_INVALID_STREAM", "The stream is closed");
+        if (!this.pushAllowed)
+            throw codedError("ERR_HTTP2_PUSH_DISABLED", "HTTP/2 client has disabled push streams");
+        const input = { ...headers };
+        input[":method"] ??= "GET";
+        input[":path"] ??= "/";
+        input[":scheme"] ??= this.headers[":scheme"];
+        input[":authority"] ??= this.headers[":authority"] ?? this.headers.host;
+        const pairs = buildHeaderPairs(input, [":method", ":path", ":scheme", ":authority"]);
+        const id = native._push(this.session[kId], this.id, pairs);
+        const stream = new ServerHttp2Stream(this.session, id);
+        stream[kRequestMethod] = input[":method"];
+        stream.headers = input;
+        stream.endAfterHeaders = true;
+        this.session[kStreams].set(id, stream);
+        this.session._endStream(stream);
+        nextTick(() => callback(null, stream, input, 0));
+    }
+
+    respondWithFile(path, headers = {}, options = {}) {
+        this._sendFile(path, null, headers, options);
+    }
+
+    respondWithFD(fd, headers = {}, options = {}) {
+        const number = typeof fd === "object" ? fd?.fd : fd;
+        validateInteger(number, "fd", 0);
+        this._sendFile(null, number, headers, options);
+    }
+
+    _sendFile(path, fd, headers, options) {
+        if (this.headersSent) throw headersSentError();
+        const status = Number(headers[":status"]);
+        if (status === 204 || status === 205 || status === 304)
+            throw codedError(
+                "ERR_HTTP2_PAYLOAD_FORBIDDEN",
+                "Responses with " + status + " status must not have a payload"
+            );
+        if (this.destroyed) throw codedError("ERR_HTTP2_INVALID_STREAM", "The stream is closed");
+        const fs = getBuiltin("node:fs");
+        const offset = options.offset ?? 0;
+        const length = options.length ?? -1;
+        validateInteger(offset, "offset", 0);
+        validateInteger(length, "length", -1);
+        if (options.onError !== undefined) validateFunction(options.onError, "onError");
+        if (options.statCheck !== undefined) validateFunction(options.statCheck, "statCheck");
+        const send = async () => {
+            const file = fd === null ? await fs.promises.open(path, "r") : null;
+            try {
+                const descriptor = file?.fd ?? fd;
+                const stat = await new Promise((resolve, reject) =>
+                    fs.fstat(descriptor, (err, stats) => (err ? reject(err) : resolve(stats)))
+                );
+                if (this.destroyed || this[kResetSent]) return;
+                if (stat.isDirectory())
+                    throw codedError("ERR_HTTP2_SEND_FILE", "Directories cannot be sent");
+                if (!stat.isFile())
+                    throw codedError(
+                        "ERR_HTTP2_SEND_FILE_NOSEEK",
+                        "Only regular files support ranged reads"
+                    );
+                const out = { ...headers };
+                const range = { offset, length };
+                if (options.statCheck?.(stat, out, range) === false || this.headersSent) return;
+                let position = range.offset;
+                let remaining = Math.max(0, stat.size - position);
+                if (range.length >= 0) remaining = Math.min(remaining, range.length);
+                if (file) out["content-length"] ??= remaining;
+                this.respond(out, options);
+                while (remaining && !this[kSuppressBody] && !this.destroyed && !this[kResetSent]) {
+                    const buffer = BufferCtor.alloc(Math.min(remaining, 65536));
+                    const count = await new Promise((resolve, reject) =>
+                        fs.read(descriptor, buffer, 0, buffer.length, position, (err, n) =>
+                            err ? reject(err) : resolve(n)
+                        )
+                    );
+                    if (!count) break;
+                    if (this.destroyed || this[kResetSent]) return;
+                    await new Promise((resolve, reject) =>
+                        this.write(buffer.subarray(0, count), (err) =>
+                            err ? reject(err) : resolve()
+                        )
+                    );
+                    position += count;
+                    remaining -= count;
+                }
+                if (!this.destroyed && !this[kResetSent]) this.end();
+            } finally {
+                if (file) await file.close();
+            }
+        };
+        send().catch((error) => {
+            if (options.onError && !this.headersSent) options.onError(error);
+            else this.destroy(error);
+        });
+    }
+
+    respond(headers, options) {
+        if (!this[kServer]) {
+            throw codedError(
+                "ERR_HTTP2_INVALID_SESSION",
+                "respond() is only available on server streams"
+            );
+        }
+        if (this[kHeadersSent]) {
+            throw codedError("ERR_HTTP2_HEADERS_SENT", "Response headers have already been sent");
+        }
+        const opts = options || {};
+        this._waitForTrailers = !!opts.waitForTrailers;
+        const merged = Object.assign({}, this[kAdditionalHeaders], headers || {});
+        if (merged[HTTP2_HEADER_STATUS] === undefined) {
+            merged[HTTP2_HEADER_STATUS] = opts.statusCode === undefined ? 200 : opts.statusCode;
+        }
+        merged[HTTP2_HEADER_STATUS] = statusCode(merged[HTTP2_HEADER_STATUS]);
+        if (opts.sendDate !== false && merged.date === undefined)
+            merged.date = new Date().toUTCString();
+        const pairs = buildHeaderPairs(merged, [HTTP2_HEADER_STATUS]);
+        const noBody = [204, 205, 304].includes(merged[":status"]);
+        this._headerOnly = noBody || (!!opts.endStream && !this._waitForTrailers);
+        if (!native._respond(this.session[kId], this.id, pairs, this._headerOnly)) {
+            throw codedError("ERR_HTTP2_SESSION_ERROR", "The HTTP/2 stream is already closed");
+        }
+        this[kHeadersSent] = true;
+        this.sentHeaders = merged;
+        const status = Number(merged[HTTP2_HEADER_STATUS]);
+        this[kSuppressBody] =
+            this[kRequestMethod] === "HEAD" ||
+            status === 204 ||
+            status === 304 ||
+            (status >= 100 && status < 200);
+        if ((opts.endStream || noBody) && !this.writableEnded) this.end();
+        return this;
+    }
+
+    additionalHeaders(headers) {
+        if (this[kHeadersSent]) {
+            throw codedError(
+                "ERR_HTTP2_HEADERS_SENT",
+                "Additional headers must be queued before respond()"
+            );
+        }
+        if (headers?.[HTTP2_HEADER_STATUS] === undefined) {
+            Object.assign(this[kAdditionalHeaders], headers);
+            return this;
+        }
+        const status = Number(headers[HTTP2_HEADER_STATUS]);
+        if (!Number.isInteger(status) || status < 100 || status > 199 || status === 101)
+            throw codedError(
+                "ERR_HTTP2_INVALID_INFO_STATUS",
+                "Invalid informational status code: " + status,
+                RangeError
+            );
+        native._additionalHeaders(
+            this.session[kId],
+            this.id,
+            buildHeaderPairs(headers, [HTTP2_HEADER_STATUS])
+        );
+        (this.sentInfoHeaders ??= []).push({ ...headers });
+        return this;
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
+
+const streamProperties = new Set([
+    "destroyed",
+    "readable",
+    "writable",
+    "on",
+    "once",
+    "emit",
+    "end",
+    "destroy",
+]);
+function compatibilitySocket(stream) {
+    if (!stream._compatSocket) {
+        const targetFor = (key) =>
+            streamProperties.has(key)
+                ? stream
+                : key === "setTimeout"
+                  ? stream.session
+                  : stream.session.socket;
+        stream._compatSocket = new Proxy(stream.session.socket, {
+            get(target, key) {
+                if (["read", "write", "pause", "resume"].includes(key))
+                    throw codedError(
+                        "ERR_HTTP2_NO_SOCKET_MANIPULATION",
+                        "HTTP/2 sockets should not be directly manipulated (e.g. read and written)"
+                    );
+                const owner = targetFor(key);
+                const value = owner[key];
+                return typeof value === "function" ? value.bind(owner) : value;
+            },
+            set(target, key, value) {
+                targetFor(key)[key] = value;
+                return true;
+            },
+        });
+    }
+    return stream._compatSocket;
+}
 
 class Http2ServerRequest extends Readable {
     constructor(stream, headers, options) {
@@ -780,9 +1027,9 @@ class Http2ServerRequest extends Readable {
         this.httpVersion = "2.0";
         this.httpVersionMajor = 2;
         this.httpVersionMinor = 0;
-        this.method = this.headers[HTTP2_HEADER_METHOD];
+        this._method = this.headers[HTTP2_HEADER_METHOD];
         this.url = this.headers[HTTP2_HEADER_PATH];
-        this.authority = this.headers[HTTP2_HEADER_AUTHORITY];
+        this.authority = this.headers[HTTP2_HEADER_AUTHORITY] ?? this.headers.host;
         this.scheme = this.headers[HTTP2_HEADER_SCHEME];
         this.aborted = false;
         this.complete = false;
@@ -794,11 +1041,14 @@ class Http2ServerRequest extends Readable {
             this.complete = true;
             this.push(null);
         });
-        stream.on("trailers", (trailers) => {
+        stream.on("timeout", () => this.emit("timeout"));
+        stream.on("trailers", (trailers, flags, raw) => {
+            this.rawTrailers = raw;
             this.trailers = trailers || Object.create(null);
         });
         stream.on("aborted", () => {
             this.aborted = true;
+            this.emit("aborted");
         });
         stream.on("error", (error) => {
             this.destroy(error);
@@ -809,6 +1059,15 @@ class Http2ServerRequest extends Readable {
         });
     }
 
+    get method() {
+        return this._method;
+    }
+    set method(value) {
+        validateString(value, "method");
+        if (!value.trim()) throw invalidArgValue("method", value);
+        this._method = value;
+    }
+
     _read() {
         if (this.stream && typeof this.stream.resume === "function") {
             this.stream.resume();
@@ -816,8 +1075,7 @@ class Http2ServerRequest extends Readable {
     }
 
     get socket() {
-        const session = this.stream && this.stream.session;
-        return session ? session.socket : null;
+        return compatibilitySocket(this.stream);
     }
 
     get connection() {
@@ -825,15 +1083,7 @@ class Http2ServerRequest extends Readable {
     }
 
     setTimeout(msecs, callback) {
-        const value = Number(msecs);
-        if (!Number.isFinite(value) || value < 0) {
-            throw codedError(
-                "ERR_OUT_OF_RANGE",
-                "The value of 'msecs' is out of range",
-                RangeError
-            );
-        }
-        this._timeoutMs = value;
+        this.stream.setTimeout(msecs);
         if (typeof callback === "function") this.once("timeout", callback);
         return this;
     }
@@ -846,17 +1096,45 @@ class Http2ServerResponse extends EventEmitter {
         this._headers = Object.create(null);
         this._trailers = Object.create(null);
         this.statusCode = 200;
-        this.statusMessage = undefined;
+
         this.sendDate = true;
-        this.headersSent = false;
+
         this.writableEnded = false;
         this.finished = false;
         this._closed = false;
+        stream.on("timeout", () => this.emit("timeout"));
+        stream.on("drain", () => this.emit("drain"));
+        stream.once("close", () => {
+            this._closed = true;
+            this.emit("close");
+        });
+        stream.once("finish", () => {
+            this._finished = true;
+            this.emit("finish");
+        });
+    }
+
+    get headersSent() {
+        return this.stream.headersSent;
+    }
+    get _header() {
+        return this.headersSent;
+    }
+    get statusCode() {
+        return this._statusCode;
+    }
+    set statusCode(value) {
+        this._statusCode = statusCode(value);
+    }
+    get statusMessage() {
+        return "";
+    }
+    set statusMessage(value) {
+        /* HTTP/2 has no reason phrase. */
     }
 
     get socket() {
-        const session = this.stream && this.stream.session;
-        return session ? session.socket : null;
+        return this._finished ? undefined : compatibilitySocket(this.stream);
     }
 
     get connection() {
@@ -876,7 +1154,7 @@ class Http2ServerResponse extends EventEmitter {
     }
 
     get writableFinished() {
-        return this.writableEnded;
+        return this.stream.writableFinished;
     }
 
     get writableLength() {
@@ -888,36 +1166,33 @@ class Http2ServerResponse extends EventEmitter {
     }
 
     setHeader(name, value) {
-        if (this.headersSent) {
-            throw codedError("ERR_HTTP_HEADERS_SENT", "Cannot set headers after they are sent");
+        if (this.headersSent) throw headersSentError();
+        const key = regularName(name);
+        for (const item of Array.isArray(value) ? value : [value]) {
+            if (item == null)
+                throw codedError(
+                    "ERR_HTTP2_INVALID_HEADER_VALUE",
+                    'Invalid value "' + item + '" for header "' + key + '"',
+                    TypeError
+                );
+            validateHeaderValue(key, item);
         }
-        validateHeaderName(name);
-        if (Array.isArray(value)) {
-            for (const item of value) validateHeaderValue(name, item);
-            this._headers[String(name).toLowerCase()] = value.map(String);
-        } else {
-            validateHeaderValue(name, value);
-            this._headers[String(name).toLowerCase()] = String(value);
-        }
+        this._headers[key] = value;
         return this;
     }
 
     appendHeader(name, value) {
-        const lower = String(name).toLowerCase();
-        const existing = this._headers[lower];
-        const values = Array.isArray(value) ? value.map(String) : [String(value)];
-        if (existing === undefined) this._headers[lower] = values;
-        else if (Array.isArray(existing)) existing.push(...values);
-        else this._headers[lower] = [existing].concat(values);
-        return this;
+        if (this.headersSent) throw headersSentError();
+        const existing = this.getHeader(name);
+        return this.setHeader(name, existing === undefined ? value : [].concat(existing, value));
     }
 
     getHeader(name) {
-        return this._headers[String(name).toLowerCase()];
+        return this._headers[regularName(name)];
     }
 
     getHeaders() {
-        return Object.assign({}, this._headers);
+        return Object.assign(Object.create(null), this._headers);
     }
 
     getHeaderNames() {
@@ -925,16 +1200,19 @@ class Http2ServerResponse extends EventEmitter {
     }
 
     hasHeader(name) {
-        return Object.prototype.hasOwnProperty.call(this._headers, String(name).toLowerCase());
+        return Object.hasOwn(this._headers, regularName(name));
     }
 
     removeHeader(name) {
-        delete this._headers[String(name).toLowerCase()];
+        if (this.headersSent) throw headersSentError();
+        const key = regularName(name);
+        if (key === "date") this.sendDate = false;
+        delete this._headers[key];
         return this;
     }
 
     setTrailer(name, value) {
-        this._trailers[String(name).toLowerCase()] = String(value);
+        this._trailers[regularName(name)] = value;
         return this;
     }
 
@@ -952,29 +1230,32 @@ class Http2ServerResponse extends EventEmitter {
             headers = statusMessage;
             statusMessage = undefined;
         }
-        const code = Number(statusCode);
-        if (!Number.isInteger(code) || code < 100 || code > 999) {
-            throw codedError(
-                "ERR_HTTP_INVALID_STATUS_CODE",
-                "Invalid status code: " + statusCode,
-                RangeError
-            );
-        }
-        this.statusCode = code;
-        if (statusMessage !== undefined) this.statusMessage = String(statusMessage);
-        if (headers && typeof headers === "object") {
-            for (const name of Object.keys(headers)) this.setHeader(name, headers[name]);
-        }
+        if (this._closed || this.stream.destroyed || this.finished) return this;
+        if (this.headersSent) throw headersSentError();
+        this.statusCode = statusCode;
+        if (Array.isArray(headers)) {
+            const list = Array.isArray(headers[0]) ? headers.flat() : headers;
+            if (list.length % 2) throw invalidArgValue("headers", headers);
+            const seen = new Set();
+            for (let i = 0; i < list.length; i += 2) {
+                const key = regularName(list[i]);
+                if (seen.has(key)) this.appendHeader(key, list[i + 1]);
+                else this.setHeader(key, list[i + 1]);
+                seen.add(key);
+            }
+        } else if (headers)
+            for (const [key, value] of Object.entries(headers)) this.setHeader(key, value);
+        this._sendHeaders();
         return this;
     }
 
     _sendHeaders() {
-        if (this.headersSent) return;
-        this.headersSent = true;
-        const headers = Object.assign({}, this._headers);
-        headers[HTTP2_HEADER_STATUS] = this.statusCode;
-        if (this.statusMessage !== undefined) headers["status-message"] = this.statusMessage;
-        this.stream.respond(headers);
+        if (this.headersSent || this._closed) return;
+        this.stream.respond(
+            { ...this._headers, ":status": this.statusCode },
+            { sendDate: this.sendDate, waitForTrailers: true }
+        );
+        this.stream.once("wantTrailers", () => this.stream.sendTrailers(this._trailers));
     }
 
     flushHeaders() {
@@ -986,7 +1267,19 @@ class Http2ServerResponse extends EventEmitter {
             callback = encoding;
             encoding = undefined;
         }
+        if (this.stream.destroyed || this.stream[kResetSent] || this.finished) {
+            const error = this.finished
+                ? codedError("ERR_STREAM_WRITE_AFTER_END", "write after end")
+                : codedError("ERR_HTTP2_INVALID_STREAM", "The stream is closed");
+            if (callback) nextTick(() => callback(error));
+            else nextTick(() => this.emit("error", error));
+            return false;
+        }
         this._sendHeaders();
+        if (this.stream[kSuppressBody]) {
+            if (callback) nextTick(callback);
+            return true;
+        }
         return this.stream.write(chunk, encoding, callback);
     }
 
@@ -1006,14 +1299,8 @@ class Http2ServerResponse extends EventEmitter {
         this._sendHeaders();
         this.writableEnded = true;
         this.finished = true;
-        const result = this.stream.end(chunk, encoding, callback);
-        this.stream.once("close", () => {
-            if (this._closed) return;
-            this._closed = true;
-            this.emit("finish");
-            this.emit("close");
-        });
-        return result;
+        this.stream.end(this.stream[kSuppressBody] ? undefined : chunk, encoding, callback);
+        return this;
     }
 
     destroy(error) {
@@ -1026,22 +1313,22 @@ class Http2ServerResponse extends EventEmitter {
     }
 
     setTimeout(msecs, callback) {
-        const value = Number(msecs);
-        if (!Number.isFinite(value) || value < 0) {
-            throw codedError(
-                "ERR_OUT_OF_RANGE",
-                "The value of 'msecs' is out of range",
-                RangeError
-            );
-        }
+        this.stream.setTimeout(msecs);
         if (typeof callback === "function") this.once("timeout", callback);
         return this;
     }
 
     createPushResponse(headers, callback) {
-        const error = unsupported("Http2ServerResponse.createPushResponse()");
-        if (typeof callback === "function") nextTick(() => callback(error));
-        else throw error;
+        validateFunction(callback, "callback");
+        if (this._closed || this.stream.destroyed) {
+            nextTick(() =>
+                callback(codedError("ERR_HTTP2_INVALID_STREAM", "The stream is closed"))
+            );
+            return;
+        }
+        this.stream.pushStream(headers, (error, stream) =>
+            callback(error, error ? undefined : new Http2ServerResponse(stream))
+        );
     }
 
     writeInformation(code, headers) {
@@ -1059,6 +1346,7 @@ class Http2ServerResponse extends EventEmitter {
                 validateHeaderValue(name, headers[name]);
             }
         }
+        this.stream.additionalHeaders({ ...headers, ":status": status });
     }
 
     writeContinue() {
@@ -1095,18 +1383,54 @@ class Http2Session extends EventEmitter {
         this[kPumping] = false;
         this.authority = "";
         this.type = this[kClient] ? 1 : 0;
-        this.remoteSettings = defaultSettings();
-        this.localSettings = defaultSettings();
-        this.state = {
-            effectiveLocalWindowSize: 65535,
-            effectiveRecvDataLength: 0,
-            nextStreamID: this[kClient] ? 1 : 2,
-            localWindowSize: 65535,
-            lastProcStreamID: 0,
-            remoteWindowSize: 65535,
-            deflateDynamicTableSize: 4096,
-            inflateDynamicTableSize: 4096,
-        };
+        this.remoteSettings = getDefaultSettings();
+        this.localSettings = getDefaultSettings();
+        this._settingsQueue = [];
+        this._pings = [];
+        this._maxPings = 10;
+        this.goawayCode = 0;
+        this.goawayLastStreamID = 0;
+    }
+
+    get state() {
+        return native._state(this[kId], 0);
+    }
+    get pendingSettingsAck() {
+        return this._settingsQueue.length > 0;
+    }
+    get encrypted() {
+        return this[kScheme] === "https";
+    }
+    get alpnProtocol() {
+        return this.encrypted ? "h2" : "h2c";
+    }
+    get originSet() {
+        return this.encrypted ? [this[kScheme] + "://" + this.authority] : undefined;
+    }
+
+    setLocalWindowSize(size) {
+        validateInteger(size, "windowSize", 0, 0x7fffffff);
+        native._setLocalWindowSize(this[kId], size);
+    }
+
+    setNextStreamID(id) {
+        validateInteger(id, "id", 1, 0x7fffffff);
+        native._setNextStreamID(this[kId], id);
+    }
+
+    settings(settings, callback) {
+        if (this.destroyed)
+            throw codedError("ERR_HTTP2_INVALID_SESSION", "The session has been destroyed");
+        if (callback !== undefined) validateFunction(callback, "callback");
+        const data = getPackedSettings(settings);
+        native._settings(this[kId], data);
+        const values = getUnpackedSettings(data);
+        if (values.customSettings)
+            this.localSettings.customSettings = {
+                ...this.localSettings.customSettings,
+                ...values.customSettings,
+            };
+        this._settingsQueue.push({ values, callback, start: Date.now() });
     }
 
     get closed() {
@@ -1126,12 +1450,17 @@ class Http2Session extends EventEmitter {
     }
 
     get socket() {
-        return this.remoteAddress
-            ? {
-                  remoteAddress: this.remoteAddress,
-                  remotePort: this.remotePort,
-              }
-            : null;
+        if (!this._socket) {
+            const socket = new (getBuiltin("node:net").Socket)();
+            socket._njsAttachAddresses(this);
+            socket.encrypted = this.encrypted;
+            socket.alpnProtocol = this.alpnProtocol;
+            socket.readyState = "open";
+            socket.on("close", () => this.destroy());
+            socket.setTimeout = (...args) => this.setTimeout(...args);
+            this._socket = socket;
+        }
+        return this._socket;
     }
 
     _open(hostname, port, tls) {
@@ -1223,6 +1552,9 @@ class Http2Session extends EventEmitter {
             for (const event of events) {
                 if (this[kDisposed] || this[kClosed]) break;
                 this._dispatch(event);
+                // Readable.push schedules delivery on nextTick. Let DATA reach
+                // the reader before dispatching subsequent trailers or resets.
+                if (event.type === "data") await new Promise((resolve) => nextTick(resolve));
             }
             if (this[kDisposed] || this[kClosed]) break;
         }
@@ -1231,7 +1563,52 @@ class Http2Session extends EventEmitter {
 
     _dispatch(event) {
         if (!event || typeof event.type !== "string") return;
+        resetTimeout(this);
+        const active = this[kStreams].get(event.streamId);
+        if (active) resetTimeout(active);
         switch (event.type) {
+            case "frameError":
+                (active ?? this).emit("frameError", event.frameType, event.code, event.streamId);
+                break;
+            case "ready":
+                if (active) {
+                    active.pending = false;
+                    active.emit("ready");
+                }
+                break;
+            case "altsvc":
+                this.emit("altsvc", event.alt, event.origin, event.streamId);
+                break;
+            case "settings": {
+                const item = event.ack ? this._settingsQueue.shift() : null;
+                const key = event.ack ? "localSettings" : "remoteSettings";
+                const values = item?.values ?? getUnpackedSettings(event.data);
+                if (values.customSettings) {
+                    const custom = { ...this[key].customSettings };
+                    for (const [id, value] of Object.entries(values.customSettings)) {
+                        if (event.ack || this._remoteCustom?.includes(Number(id)))
+                            custom[id] = value;
+                    }
+                    if (Object.keys(custom).length) values.customSettings = custom;
+                    else delete values.customSettings;
+                }
+                this[key] = Object.assign(Object.create(null), this[key], values);
+                item?.callback?.(null, this[key], Date.now() - item.start);
+                this.emit(key, this[key]);
+                break;
+            }
+            case "ping": {
+                const data = BufferCtor.from(event.data);
+                if (!event.ack) this.emit("ping", data);
+                else {
+                    const index = this._pings.findIndex((item) => item.data.equals(data));
+                    if (index !== -1) {
+                        const [item] = this._pings.splice(index, 1);
+                        item.callback(null, Date.now() - item.start, data);
+                    }
+                }
+                break;
+            }
             case "headers":
                 this._onHeaders(event);
                 break;
@@ -1255,6 +1632,7 @@ class Http2Session extends EventEmitter {
                 stream.rstCode = event.errorCode || 0;
                 if (event.errorCode) {
                     stream.aborted = true;
+                    stream.emit("aborted");
                     const error = codedError(
                         "ERR_HTTP2_STREAM_ERROR",
                         "Stream closed with error code NGHTTP2_" + errorName(event.errorCode)
@@ -1264,7 +1642,10 @@ class Http2Session extends EventEmitter {
                     // the job queue. Destroy after those jobs run so data is
                     // observed before the stream error and close.
                     nextTick(() => {
-                        if (!stream.destroyed) stream.destroy(error);
+                        if (!stream.destroyed)
+                            stream.destroy(
+                                event.errorCode === constants.NGHTTP2_CANCEL ? undefined : error
+                            );
                     });
                 } else {
                     const finish = () => {
@@ -1281,6 +1662,8 @@ class Http2Session extends EventEmitter {
                 break;
             }
             case "goaway": {
+                this.goawayCode = event.errorCode;
+                this.goawayLastStreamID = event.lastStreamId;
                 const debug = event.debugData ? BufferCtor.from(event.debugData) : undefined;
                 this.emit("goaway", event.errorCode, event.lastStreamId, debug);
                 break;
@@ -1306,6 +1689,15 @@ class Http2Session extends EventEmitter {
         const headers = headersFromPairs(event.headers);
         const rawHeaders = rawHeadersFromPairs(event.headers);
         let stream = this[kStreams].get(event.streamId);
+        if (event.push && this[kClient]) {
+            stream = new ClientHttp2Stream(this, event.streamId);
+            stream._headerOnly = true;
+            stream._pushed = true;
+            stream.end();
+            this[kStreams].set(event.streamId, stream);
+            this.emit("stream", stream, headers, event.flags, rawHeaders);
+            return;
+        }
         if (!stream && !this[kClient]) {
             stream = new ServerHttp2Stream(this, event.streamId);
             stream.headers = headers;
@@ -1318,53 +1710,21 @@ class Http2Session extends EventEmitter {
                     this.emit("streamError", error, stream);
                 }
             });
-            this.emit("stream", stream, headers);
-            // Compatibility convenience: the same stream is passed to
-            // listeners of both events. Node's `request` event normally
-            // supplies Http2ServerRequest/Response wrappers instead.
-            if (this.listenerCount("request") > 0) {
-                this.emit(
-                    "request",
-                    new Http2ServerRequest(stream, headers),
-                    new Http2ServerResponse(stream)
-                );
-            }
-            if (event.endStream) this._endStream(stream);
-            return;
-        }
-        if (!stream) return;
-        if (this[kClient]) {
-            if (event.category === 3 || stream[kHeadersSeen]) {
-                stream.emit(
-                    "trailers",
-                    headers,
-                    event.endStream ? constants.NGHTTP2_FLAG_END_STREAM : 0
-                );
-            } else {
-                stream[kHeadersSeen] = true;
-                stream.headers = headers;
-                stream.rawHeaders = rawHeaders;
-                stream[kResponseHeaders] = headers;
-                stream.emit(
-                    "response",
-                    headers,
-                    event.endStream ? constants.NGHTTP2_FLAG_END_STREAM : 0
-                );
-            }
-        } else if (stream[kHeadersSeen]) {
-            stream.emit("trailers", headers);
+            stream.endAfterHeaders = event.endStream;
+            this.emit("stream", stream, headers, event.flags, rawHeaders);
+        } else if (!stream) return;
+        else if (stream[kHeadersSeen]) {
+            stream.emit("trailers", headers, event.flags, rawHeaders);
+        } else if (headers[":status"] < 200) {
+            if (headers[":status"] === 100) stream.emit("continue");
+            stream.emit("headers", headers, event.flags, rawHeaders);
         } else {
             stream[kHeadersSeen] = true;
+            stream.endAfterHeaders = event.endStream;
             stream.headers = headers;
             stream.rawHeaders = rawHeaders;
-            this.emit("stream", stream, headers);
-            if (this.listenerCount("request") > 0) {
-                this.emit(
-                    "request",
-                    new Http2ServerRequest(stream, headers),
-                    new Http2ServerResponse(stream)
-                );
-            }
+            stream[kResponseHeaders] = headers;
+            stream.emit(stream._pushed ? "push" : "response", headers, event.flags, rawHeaders);
         }
         if (event.endStream) this._endStream(stream);
     }
@@ -1395,6 +1755,19 @@ class Http2Session extends EventEmitter {
         this[kConnected] = false;
         this[kConnecting] = false;
         this[kDestroyed] = true;
+        if (this._timer) clearTimeout(this._timer);
+        this._socket?.destroy();
+        for (const item of this._pings.splice(0))
+            nextTick(() =>
+                item.callback(codedError("ERR_HTTP2_PING_CANCEL", "HTTP2 ping cancelled"))
+            );
+        for (const item of this._settingsQueue.splice(0))
+            if (item.callback)
+                nextTick(() =>
+                    item.callback(
+                        codedError("ERR_HTTP2_SETTINGS_CANCEL", "HTTP2 settings cancelled")
+                    )
+                );
         const streams = Array.from(this[kStreams].values());
         this[kStreams].clear();
         for (const stream of streams) {
@@ -1426,20 +1799,27 @@ class Http2Session extends EventEmitter {
         const opts = options || {};
         const input = Object.assign({}, headers || {});
         if (input[HTTP2_HEADER_METHOD] === undefined) input[HTTP2_HEADER_METHOD] = "GET";
-        if (input[HTTP2_HEADER_PATH] === undefined) input[HTTP2_HEADER_PATH] = "/";
-        if (input[HTTP2_HEADER_SCHEME] === undefined) input[HTTP2_HEADER_SCHEME] = this[kScheme];
-        if (input[HTTP2_HEADER_AUTHORITY] === undefined)
+        if (input[HTTP2_HEADER_AUTHORITY] === undefined && input.host === undefined)
             input[HTTP2_HEADER_AUTHORITY] = this[kAuthority];
+        if (input[HTTP2_HEADER_SCHEME] === undefined) input[HTTP2_HEADER_SCHEME] = this[kScheme];
+        if (input[HTTP2_HEADER_PATH] === undefined) input[HTTP2_HEADER_PATH] = "/";
         const pairs = buildHeaderPairs(input, [
             HTTP2_HEADER_METHOD,
             HTTP2_HEADER_PATH,
             HTTP2_HEADER_SCHEME,
             HTTP2_HEADER_AUTHORITY,
         ]);
-        const id = native._request(this[kId], pairs);
+        const end = opts.endStream ?? ["GET", "HEAD", "DELETE"].includes(input[":method"]);
+        const id = native._request(this[kId], pairs, !!end && !opts.waitForTrailers);
         const stream = new ClientHttp2Stream(this, id);
         this[kStreams].set(id, stream);
-        if (opts.endStream) stream.end();
+        stream.sentHeaders = input;
+        stream[kRequestMethod] = input[":method"];
+        stream[kHeadersSent] = true;
+        stream._waitForTrailers = !!opts.waitForTrailers;
+        stream._headerOnly = !!end && !opts.waitForTrailers;
+        stream.pending = this.connecting;
+        if (end) stream.end();
         return stream;
     }
 
@@ -1481,25 +1861,49 @@ class Http2Session extends EventEmitter {
         }
     }
 
-    ping(callback, payload) {
-        if (typeof callback !== "function") {
-            throw codedError("ERR_INVALID_ARG_TYPE", "callback must be a function", TypeError);
+    ping(payload, callback) {
+        if (typeof payload === "function") {
+            callback = payload;
+            payload = undefined;
         }
-        const error = unsupported("Http2Session.ping()");
-        nextTick(() => callback(error, 0, payload || BufferCtor.alloc(8)));
+        if (payload !== undefined && !ArrayBuffer.isView(payload))
+            throw invalidArgType(
+                "payload",
+                "an instance of Buffer, TypedArray, or DataView",
+                payload
+            );
+        if (payload !== undefined && payload.byteLength !== 8)
+            throw codedError(
+                "ERR_HTTP2_PING_LENGTH",
+                "HTTP2 ping payload must be 8 bytes",
+                RangeError
+            );
+        validateFunction(callback, "callback");
+        if (this.destroyed || this._pings.length >= this._maxPings) {
+            nextTick(() => callback(codedError("ERR_HTTP2_PING_CANCEL", "HTTP2 ping cancelled")));
+            return false;
+        }
+        const data =
+            payload === undefined
+                ? BufferCtor.alloc(8)
+                : BufferCtor.from(new Uint8Array(payload.buffer, payload.byteOffset, 8));
+        if (payload === undefined) data.writeDoubleBE(Date.now());
+        native._ping(this[kId], data);
+        this._pings.push({ data, callback, start: Date.now() });
         return true;
     }
 
     ref() {
+        native._setRef(this[kId], false, true);
         return this;
     }
-
     unref() {
+        native._setRef(this[kId], false, false);
         return this;
     }
 
-    setTimeout() {
-        return this;
+    setTimeout(msecs, callback) {
+        return setIdleTimeout(this, msecs, callback);
     }
 }
 
@@ -1512,6 +1916,51 @@ class ClientHttp2Session extends Http2Session {
 }
 
 class ServerHttp2Session extends Http2Session {
+    altsvc(alt, originOrStream) {
+        validateString(alt, "alt");
+        if (/[^\t\x20-\x7e\x80-\xff]/.test(alt))
+            throw codedError("ERR_INVALID_CHAR", "Invalid character in alt", TypeError);
+        let id = 0,
+            origin = "";
+        if (typeof originOrStream === "number") {
+            if (
+                !Number.isInteger(originOrStream) ||
+                originOrStream <= 0 ||
+                originOrStream > 0xffffffff
+            )
+                throw codedError(
+                    "ERR_OUT_OF_RANGE",
+                    'The value of "originOrStream" is out of range. It must be > 0 && < 4294967296. Received ' +
+                        originOrStream,
+                    RangeError
+                );
+            id = originOrStream;
+            if (!this[kStreams].has(id)) return;
+        } else {
+            if (typeof originOrStream === "string") origin = new URLClass(originOrStream).origin;
+            else if (typeof originOrStream?.origin === "string") origin = originOrStream.origin;
+            else
+                throw invalidArgType(
+                    "originOrStream",
+                    "a URL, string or stream ID",
+                    originOrStream
+                );
+            if (!origin || origin === "null")
+                throw codedError(
+                    "ERR_HTTP2_ALTSVC_INVALID_ORIGIN",
+                    "HTTP/2 ALTSVC frames require a valid origin",
+                    TypeError
+                );
+        }
+        if (BufferCtor.byteLength(origin) + BufferCtor.byteLength(alt) > 16382)
+            throw codedError(
+                "ERR_HTTP2_ALTSVC_LENGTH",
+                "HTTP/2 ALTSVC frames are limited to 16382 bytes",
+                TypeError
+            );
+        native._altsvc(this[kId], id, origin, alt);
+    }
+
     constructor(id, server) {
         super(id, false);
         this.server = server;
@@ -1521,10 +1970,27 @@ class ServerHttp2Session extends Http2Session {
                 : "";
         this.authority = this[kAuthority];
         this[kConnected] = true;
-        this.on("stream", (stream, headers) => {
+        this[kScheme] = server instanceof Http2SecureServer ? "https" : "http";
+        this.on("stream", (stream, headers, flags, raw) => {
             if (!server) return;
-            server.emit("stream", stream, headers);
-            server.emit("request", stream, stream);
+            server.emit("stream", stream, headers, flags, raw);
+            if (
+                !server.listenerCount("request") &&
+                !server.listenerCount("checkContinue") &&
+                !server.listenerCount("checkExpectation")
+            )
+                return;
+            const req = new server._Request(stream, headers);
+            const res = new server._Response(stream);
+            res.req = req;
+            if (headers.expect === "100-continue") {
+                if (server.emit("checkContinue", req, res)) return;
+                res.writeContinue();
+            } else if (headers.expect) {
+                if (!server.emit("checkExpectation", req, res)) res.writeHead(417).end();
+                return;
+            }
+            server.emit("request", req, res);
         });
     }
 }
@@ -1533,6 +1999,14 @@ class ServerHttp2Session extends Http2Session {
 // Server
 // ---------------------------------------------------------------------------
 
+function headerLimits(options) {
+    const pairs = options?.maxHeaderListPairs ?? 256;
+    const send = options?.maxSendHeaderBlockLength ?? 65536;
+    validateInteger(pairs, "options.maxHeaderListPairs", 0, 0xffffffff);
+    validateInteger(send, "options.maxSendHeaderBlockLength", 0, 0xffffffff);
+    return [Math.min(pairs, 256), Math.min(send, 65536)];
+}
+
 class Http2Server extends EventEmitter {
     constructor(options, listener, secureTls) {
         super();
@@ -1540,7 +2014,14 @@ class Http2Server extends EventEmitter {
             listener = options;
             options = {};
         }
-        void options;
+        this.timeout = 0;
+        this._Request = options?.Http2ServerRequest ?? Http2ServerRequest;
+        this._Response = options?.Http2ServerResponse ?? Http2ServerResponse;
+        this._limits = headerLimits(options);
+        this._strictWhitespace = options?.strictFieldWhitespaceValidation !== false;
+        this._remoteCustom = options?.remoteCustomSettings;
+        this._maxPings = options?.maxOutstandingPings ?? 10;
+        this.updateSettings(options?.settings ?? {});
         this[kId] = secureTls
             ? native._createSecureServer(secureTls.cert, secureTls.key)
             : native._createServer();
@@ -1606,7 +2087,11 @@ class Http2Server extends EventEmitter {
         while (!this[kClosed]) {
             let connection;
             try {
-                connection = await native._accept(this[kId]);
+                connection = await native._accept(
+                    this[kId],
+                    this._strictWhitespace,
+                    ...this._limits
+                );
             } catch (error) {
                 if (!this[kClosed]) this.emit("error", wrapError(error));
                 break;
@@ -1629,6 +2114,13 @@ class Http2Server extends EventEmitter {
             if (connection.remoteAddress !== undefined)
                 session.remoteAddress = connection.remoteAddress;
             if (connection.remotePort !== undefined) session.remotePort = connection.remotePort;
+            session._remoteCustom = this._remoteCustom;
+            session._maxPings = this._maxPings;
+            session.settings(this._settings);
+            if (this.timeout)
+                session.setTimeout(this.timeout, () => {
+                    if (!this.emit("timeout", session)) session.destroy();
+                });
             this[kSessions].add(session);
             session.on("close", () => this[kSessions].delete(session));
             session.on("error", (error) => this.emit("sessionError", error));
@@ -1670,11 +2162,30 @@ class Http2Server extends EventEmitter {
         }
     }
 
-    ref() {
-        return this;
+    updateSettings(settings) {
+        getPackedSettings(settings);
+        this._settings = { ...this._settings, ...settings };
     }
 
+    getConnections(callback) {
+        validateFunction(callback, "callback");
+        nextTick(() => callback(null, this[kSessions].size));
+    }
+    setTimeout(msecs, callback) {
+        validateInteger(msecs, "msecs", 0);
+        if (callback !== undefined) this.on("timeout", callback);
+        this.timeout = msecs;
+        return this;
+    }
+    [Symbol.asyncDispose]() {
+        return new Promise((resolve) => this.close(resolve));
+    }
+    ref() {
+        native._setRef(this[kId], true, true);
+        return this;
+    }
     unref() {
+        native._setRef(this[kId], true, false);
         return this;
     }
 }
@@ -1722,7 +2233,18 @@ function connect(authority, options, listener) {
     }
     const parsed = parseAuthority(authority);
     const tls = parsed.secure ? normalizeClientTls(optionsArgument) : undefined;
-    const session = new ClientHttp2Session(native._createClient(), parsed.authority);
+    const settings = optionsArgument?.settings ?? {};
+    getPackedSettings(settings);
+    const session = new ClientHttp2Session(
+        native._createClient(
+            optionsArgument?.strictFieldWhitespaceValidation !== false,
+            ...headerLimits(optionsArgument)
+        ),
+        parsed.authority
+    );
+    session._remoteCustom = optionsArgument?.remoteCustomSettings;
+    session._maxPings = optionsArgument?.maxOutstandingPings ?? 10;
+    session.settings(settings);
     session[kScheme] = parsed.scheme;
     if (typeof listenerArgument === "function") {
         session.once("connect", listenerArgument);
@@ -1737,18 +2259,6 @@ function createServer(options, listener) {
 
 function createSecureServer(options, listener) {
     return new Http2SecureServer(options, listener);
-}
-
-function getDefaultSettings() {
-    return defaultSettings();
-}
-
-function getPackedSettings() {
-    throw unsupported("getPackedSettings()");
-}
-
-function getUnpackedSettings() {
-    throw unsupported("getUnpackedSettings()");
 }
 
 const sensitiveHeaders = Symbol("sensitiveHeaders");

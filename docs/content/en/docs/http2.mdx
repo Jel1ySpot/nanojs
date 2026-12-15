@@ -87,13 +87,15 @@ Both ends negotiate `h2` via ALPN. Clients verify against Mozilla roots by defau
 - Bound concurrent writes and payload sizes in application code, as outgoing byte queues and pending native events have no global byte cap.
 - Header blocks are capped at 64 KiB and 256 header pairs; native polls deliver up to 64 events per batch.
 
-## Supported surface & limits
+## Settings and stream control
 
-Exports session, stream, and server classes, `constants`, and `getDefaultSettings()`.
+- `getPackedSettings(settings)` encodes each setting in six bytes. `getUnpackedSettings(buffer, { validate: true })` checks values. Invalid lengths throw `ERR_HTTP2_INVALID_PACKED_SETTINGS_LENGTH` and out-of-range values throw `ERR_HTTP2_INVALID_SETTING_VALUE`.
+- Supply `options.settings` initially and use `session.settings(settings[, callback])` for updates. Read `localSettings`, `remoteSettings` and `pendingSettingsAck` or listen for the two settings events.
+- `session.ping([payload,] callback)` accepts eight bytes and calls back with the error, round-trip time in milliseconds and echoed payload. Inspect `session.state` and `stream.state` for snapshots. Use `setLocalWindowSize()` to adjust the session receive window.
+- With `{ waitForTrailers: true }`, call `sendTrailers(headers)` on `wantTrailers`. Servers can send informational responses with `additionalHeaders()` and push resources with `pushStream()` when `pushAllowed` is true.
+- `respondWithFile(path, headers, options)` and `respondWithFD(fd, headers, options)` support `offset` and `length` for regular files. Callers retain ownership of supplied file descriptors.
 
-- `session.ping()` reports `ERR_NANOJS_UNSUPPORTED` via callback; `getPackedSettings()` / `getUnpackedSettings()` throw `ERR_NANOJS_UNSUPPORTED`.
-- Live peer settings, `session.settings()`, sending trailers, server push, `CONNECT` / WebSockets over `CONNECT`, stream priority, padding, and `performServerHandshake()` on existing sockets are unsupported.
-- `options.settings`, `options.createConnection`, stream weights, and most per-request socket options are ignored.
+`performServerHandshake()` on existing sockets throws `ERR_NANOJS_UNSUPPORTED`. `CONNECT`, WebSockets over `CONNECT`, stream priority, padding and custom `createConnection` remain unsupported.
 
 ## Implementation notes
 

@@ -11,17 +11,19 @@ const httpsModule = createHttpModule({
     defaultPort: 443,
     secure: true,
     agentBase: http.Agent,
-    clientRequest(method, url, headers, body, tls, agentId, keepAlive) {
+    clientRequest(method, url, path, headers, body, tls, agentId, keepAlive, trailers) {
         return native.httpsClientRequest(
             method,
             url,
+            path,
             headers,
             body,
             tls && tls.servername,
             tls && tls.ca,
             !(tls && tls.rejectUnauthorized === false),
             agentId,
-            keepAlive
+            keepAlive,
+            trailers
         );
     },
     serverListen(id, port, host, tls) {

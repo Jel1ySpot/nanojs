@@ -381,7 +381,7 @@ if (typeof AbortController === "function") {
 // 17. server.requestTimeout is propagated to the native accept deadline.
 {
     const probe = http.createServer();
-    equal(probe.requestTimeout, 30000, "default server.requestTimeout");
+    equal(probe.requestTimeout, 300000, "default server.requestTimeout");
     probe.requestTimeout = 100;
     await listen(probe);
     const port = probe.address().port;

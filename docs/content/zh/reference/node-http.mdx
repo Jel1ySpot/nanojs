@@ -20,12 +20,12 @@ HTTP/1.1、HTTPS（`rustls`）与 HTTP/2（`nghttp2` + `rustls`）客户端与�
 
 ### 类与接口
 
-- **`Server`**（继承 `net.Server`）：`listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`setTimeout`、`requestTimeout`、`keepAliveTimeout`
-- **`ClientRequest`**（继承 `OutgoingMessage`）：`write`、`end`、`abort`、`destroy`、`setTimeout`、`setHeader`、`getHeader`、`removeHeader`、`flushHeaders`
-- **`IncomingMessage`**（继承 `Readable`）：`httpVersion`、`headers`、`rawHeaders`、`method`、`url`、`statusCode`、`statusMessage`、`socket`、`connection`、`complete`
-- **`ServerResponse`**（继承 `OutgoingMessage`）：`statusCode`、`statusMessage`、`writeHead`、`setHeader`、`getHeader`、`getHeaders`、`hasHeader`、`removeHeader`、`write`、`end`、`assignSocket`、`req`、`writable`
-- **`OutgoingMessage`**：传出 HTTP 消息基类
-- **`Agent`**：keep-alive 连接池（`maxSockets`、`keepAlive`、`destroy()`）
+- **`Server`** 提供 `listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`getConnections`、`ref`、`unref` 和 `setTimeout`。默认的 `requestTimeout`、`headersTimeout`、`keepAliveTimeout` 和 `keepAliveTimeoutBuffer` 分别为 300000、60000、5000 和 1000 毫秒。
+- **`OutgoingMessage`** 提供 `setHeader`、`setHeaders(Map | Headers)`、`appendHeader`、`getHeader`、`getHeaders`、`getHeaderNames`、`getRawHeaderNames`、`hasHeader`、`removeHeader`、`flushHeaders`、`addTrailers`、`cork`、`uncork` 和可写状态属性。
+- **`ClientRequest`** 继承 `OutgoingMessage`，支持直接构造以及 `write`、`end`、`abort`、`destroy`、`setTimeout` 和 `information` 事件。
+- **`IncomingMessage`** 继承 `Readable`，提供 `httpVersion`、`headers`、`rawHeaders`、`headersDistinct`、`trailers`、`rawTrailers`、`trailersDistinct`、`method`、`url`、`statusCode`、`statusMessage`、`socket`、`connection`、`signal` 和 `complete`。
+- **`ServerResponse`** 继承 `OutgoingMessage`，支持 `writeHead`、`writeContinue`、`writeProcessing`、`writeEarlyHints`、`write`、`end` 和 `assignSocket`。
+- **`Agent`** 按目标管理连接池，提供 `sockets`、`freeSockets`、`requests`、`totalSocketCount`、`maxSockets`、`maxTotalSockets`、`keepAlive` 和 `destroy()`。
 - **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`**
 
 ```ts
@@ -37,6 +37,9 @@ interface RequestOptions {
   method?: string;
   path?: string;
   headers?: Record<string, string | string[] | number>;
+  highWaterMark?: number;
+  joinDuplicateHeaders?: boolean;
+  uniqueHeaders?: string[];
   auth?: string;
   agent?: Agent | boolean;
   timeout?: number;
@@ -52,6 +55,10 @@ interface RequestOptions {
 - `globalAgent: Agent`
 
 支持 URL Basic 鉴权、重复请求头、分块响应解码、keep-alive 连接池、`AbortSignal`、`timeout` 以及明文 HTTP `Connection: upgrade` 移交 `net.Socket`。
+
+HTTP/1.1 分块传输支持请求和响应尾部标头。标头发送后修改会抛出 `ERR_HTTP_HEADERS_SENT`。运行时会缓冲消息体。服务端可通过 `flushHeaders()` 提前发送响应头，带正文的客户端请求在 `end()` 时发送。客户端在收到完整响应后才依次触发信息响应和最终响应事件。升级前的套接字由原生 HTTP 层管理。
+
+明文 HTTP 支持通过 `connect` 事件接管 `CONNECT` 隧道。服务端的 `shouldUpgradeCallback(request)` 可决定升级请求是否进入 `upgrade` 事件。普通请求的标头数量超过正数 `server.maxHeadersCount` 时，明文服务端通过 `clientError` 报告 `HPE_HEADER_OVERFLOW`。未注册监听器时返回 431。
 
 ## `node:https`
 
@@ -107,13 +114,16 @@ server.listen(8082, "127.0.0.1");
 - `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer`（TLS ALPN `h2`）
 - `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
 - `getDefaultSettings(): Http2Settings`
-- `getPackedSettings(settings?)`、`getUnpackedSettings(buf)`、`performServerHandshake(socket, options?)`（抛出 `ERR_NANOJS_UNSUPPORTED`）
+- `getPackedSettings(settings?): Buffer`
+- `getUnpackedSettings(buf, options?): Http2Settings`
+- `performServerHandshake(socket, options?)` 抛出 `ERR_NANOJS_UNSUPPORTED`
 
 ### 类与接口
 
-- **`Http2Session`**、**`ClientHttp2Session`**（`request(headers, options?)`）、**`ServerHttp2Session`**：`close`、`destroy`、`goaway`、`ref`、`unref`、`setTimeout`、`destroyed`、`closed`
-- **`Http2Stream`**、**`ClientHttp2Stream`**、**`ServerHttp2Stream`**（`respond(headers, options?)`）：`Duplex` 流，提供 `id`、`rstCode`、`closed`、`destroyed`、`close(code?)`、`destroy()`
-- **`Http2Server`**、**`Http2SecureServer`**：`listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`setTimeout`
+- **`Http2Session`**、**`ClientHttp2Session`**（`request(headers, options?)`）、**`ServerHttp2Session`**：`close`、`destroy`、`goaway`、`ref`、`unref`、`setTimeout`、`destroyed`、`closed`、`settings`、`ping`、`localSettings`、`remoteSettings`、`pendingSettingsAck`、`state`、`setLocalWindowSize`、`setNextStreamID`
+- **`Http2Stream`**、**`ClientHttp2Stream`**、**`ServerHttp2Stream`**（`respond(headers, options?)`）：`Duplex` 流，提供 `id`、`rstCode`、`closed`、`destroyed`、`close(code?)`、`destroy()`、`state`、`sentHeaders`、`sentTrailers`、`sendTrailers`、`setTimeout`
+- **`Http2Server`**、**`Http2SecureServer`**：`listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`setTimeout`、`ref`、`unref`、`getConnections`、`updateSettings`
+- **`ServerHttp2Stream`** 提供 `additionalHeaders`、`pushAllowed`、`pushStream`、`respondWithFile` 和 `respondWithFD`。
 - **`Http2ServerRequest`**、**`Http2ServerResponse`**：`request` 事件兼容包装对象
 
 ```ts
@@ -129,6 +139,9 @@ interface Http2Settings {
   maxFrameSize?: number;
   maxConcurrentStreams?: number;
   maxHeaderListSize?: number;
+  maxHeaderSize?: number;
+  enableConnectProtocol?: boolean;
+  customSettings?: Record<number, number>;
 }
 ```
 
@@ -137,4 +150,6 @@ interface Http2Settings {
 - `constants: Record<string, number | string>`（HTTP/2 状态码、错误码、伪头部与帧标志）
 - `sensitiveHeaders: symbol`
 
-头部块上限为 64 KiB 且最多 256 个头部键值对。`rejectUnauthorized: false` 抛出 `ERR_NOT_SUPPORTED`；`session.ping()` 通过回调报告 `ERR_NANOJS_UNSUPPORTED`。
+头部块上限为 64 KiB 且最多 256 个头部键值对。`rejectUnauthorized: false` 抛出 `ERR_NOT_SUPPORTED`。
+
+通过 `maxHeaderListPairs` 限制接收的标头数量，通过 `maxSendHeaderBlockLength` 限制发送的标头块大小。接收的列表超过设置的上限时，流以 `NGHTTP2_ENHANCE_YOUR_CALM` 重置。

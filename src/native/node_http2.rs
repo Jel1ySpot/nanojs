@@ -113,6 +113,7 @@ struct SessionEntry {
     events_rx: Receiver<()>,
     closed: Rc<std::cell::Cell<bool>>,
     driver: Rc<std::cell::Cell<bool>>,
+    tasks: Rc<super::promise::HandlePromises>,
     cancel: Cancel,
 }
 
@@ -121,6 +122,7 @@ struct ServerEntry {
     listener: Rc<RefCell<Option<TcpListener>>>,
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
     closed: Rc<std::cell::Cell<bool>>,
+    tasks: Rc<super::promise::HandlePromises>,
     cancel: Cancel,
 }
 
@@ -181,23 +183,41 @@ fn port_number(ctx: &Ctx<'_>, value: f64) -> Result<u16> {
 struct Outgoing {
     data: VecDeque<u8>,
     ended: bool,
+    trailers: Option<HeaderPairs>,
 }
 
 #[derive(Default)]
 struct Sink {
     events: VecDeque<Event>,
     header_pairs: HashMap<i32, Vec<(String, String)>>,
-    header_categories: HashMap<i32, u32>,
+    response_limits: HashMap<i32, usize>,
     header_bytes: HashMap<i32, usize>,
+    max_pairs: usize,
+    max_bytes: usize,
     outgoing: HashMap<i32, Outgoing>,
     locally_closed: HashSet<i32>,
 }
 
 enum Event {
+    Ready(i32),
+    FrameError(i32, u8, u32),
+    AltSvc {
+        stream_id: i32,
+        origin: String,
+        alt: String,
+    },
+    Settings {
+        ack: bool,
+        data: Vec<u8>,
+    },
+    Ping {
+        ack: bool,
+        data: [u8; 8],
+    },
     Headers {
         stream_id: i32,
-        category: u32,
-        end_stream: bool,
+        flags: u8,
+        push: bool,
         headers: Vec<(String, String)>,
     },
     Data {
@@ -231,7 +251,12 @@ struct Core {
 }
 
 impl Core {
-    fn new(client: bool) -> std::result::Result<Self, String> {
+    fn new(
+        client: bool,
+        strict_whitespace: bool,
+        max_pairs: usize,
+        max_send: usize,
+    ) -> std::result::Result<Self, String> {
         unsafe {
             let mut callbacks: *mut ng::nghttp2_session_callbacks = std::ptr::null_mut();
             let rc = ng::nghttp2_session_callbacks_new(&mut callbacks);
@@ -266,14 +291,40 @@ impl Core {
                 Some(on_frame_not_send),
             );
 
-            let sink = Box::into_raw(Box::new(Sink::default()));
+            let mut options = std::ptr::null_mut();
+            let rc = ng::nghttp2_option_new(&mut options);
+            if rc != 0 {
+                ng::nghttp2_session_callbacks_del(callbacks);
+                return Err(ng_error(rc));
+            }
+            ng::nghttp2_option_set_no_rfc9113_leading_and_trailing_ws_validation(
+                options,
+                i32::from(!strict_whitespace),
+            );
+            if client {
+                ng::nghttp2_option_set_builtin_recv_extension_type(
+                    options,
+                    ng::NGHTTP2_ALTSVC as u8,
+                );
+            }
+            ng::nghttp2_session_callbacks_set_on_frame_send_callback(
+                callbacks,
+                Some(on_frame_send),
+            );
+            ng::nghttp2_option_set_max_send_header_block_length(options, max_send);
+            let sink = Box::into_raw(Box::new(Sink {
+                max_pairs,
+                max_bytes: MAX_HEADER_BYTES,
+                ..Default::default()
+            }));
             let user_data = sink as *mut c_void;
             let mut session: *mut ng::nghttp2_session = std::ptr::null_mut();
             let rc = if client {
-                ng::nghttp2_session_client_new(&mut session, callbacks, user_data)
+                ng::nghttp2_session_client_new2(&mut session, callbacks, user_data, options)
             } else {
-                ng::nghttp2_session_server_new(&mut session, callbacks, user_data)
+                ng::nghttp2_session_server_new2(&mut session, callbacks, user_data, options)
             };
+            ng::nghttp2_option_del(options);
             ng::nghttp2_session_callbacks_del(callbacks);
             if rc != 0 {
                 drop(Box::from_raw(sink));
@@ -287,29 +338,6 @@ impl Core {
                 closed: false,
             };
 
-            let settings = [
-                ng::nghttp2_settings_entry {
-                    settings_id: ng::NGHTTP2_SETTINGS_ENABLE_PUSH as i32,
-                    value: 0,
-                },
-                ng::nghttp2_settings_entry {
-                    settings_id: ng::NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS as i32,
-                    value: 100,
-                },
-                ng::nghttp2_settings_entry {
-                    settings_id: ng::NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE as i32,
-                    value: 1024 * 1024,
-                },
-            ];
-            let rc = ng::nghttp2_submit_settings(
-                core.session,
-                ng::NGHTTP2_FLAG_NONE as u8,
-                settings.as_ptr(),
-                settings.len(),
-            );
-            if rc != 0 {
-                return Err(ng_error(rc));
-            }
             Ok(core)
         }
     }
@@ -395,6 +423,7 @@ fn register_session(
         events_rx,
         closed: Rc::new(std::cell::Cell::new(false)),
         driver: Rc::new(std::cell::Cell::new(false)),
+        tasks: Default::default(),
         cancel: Cancel::new(),
     };
     let id = {
@@ -413,6 +442,7 @@ fn register_server(
         listener: Rc::new(RefCell::new(None)),
         tls,
         closed: Rc::new(std::cell::Cell::new(false)),
+        tasks: Default::default(),
         cancel: Cancel::new(),
     };
     let id = {
@@ -448,17 +478,16 @@ unsafe extern "C" fn on_begin_headers(
 ) -> c_int {
     let sink = &mut *(user_data as *mut Sink);
     let header = (*frame).hd;
-    if header.type_ == ng::NGHTTP2_HEADERS as u8 {
-        let category = (*frame).headers.cat;
+    if header.type_ == ng::NGHTTP2_HEADERS as u8 || header.type_ == ng::NGHTTP2_PUSH_PROMISE as u8 {
         sink.header_pairs.insert(header.stream_id, Vec::new());
-        sink.header_categories.insert(header.stream_id, category);
+
         sink.header_bytes.insert(header.stream_id, 0);
     }
     0
 }
 
 unsafe extern "C" fn on_header(
-    _session: *mut ng::nghttp2_session,
+    session: *mut ng::nghttp2_session,
     frame: *const ng::nghttp2_frame,
     name: *const u8,
     name_length: usize,
@@ -473,21 +502,44 @@ unsafe extern "C" fn on_header(
     *total = total
         .saturating_add(name_length)
         .saturating_add(value_length);
-    if *total > MAX_HEADER_BYTES {
-        sink.header_pairs.remove(&stream_id);
-        return ng::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
-    }
     let Some(pairs) = sink.header_pairs.get_mut(&stream_id) else {
         return 0;
     };
-    if pairs.len() >= MAX_HEADER_PAIRS {
+    // SETTINGS_MAX_HEADER_LIST_SIZE counts 32 bytes per field in addition to its data.
+    let limit = sink
+        .response_limits
+        .get(&stream_id)
+        .copied()
+        .unwrap_or(sink.max_bytes);
+    if *total > MAX_HEADER_BYTES
+        || total.saturating_add((pairs.len() + 1) * 32) > limit
+        || pairs.len() >= sink.max_pairs.min(MAX_HEADER_PAIRS)
+    {
         sink.header_pairs.remove(&stream_id);
+        ng::nghttp2_submit_rst_stream(session, 0, stream_id, ng::NGHTTP2_ENHANCE_YOUR_CALM);
         return ng::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
     }
     let name = String::from_utf8_lossy(std::slice::from_raw_parts(name, name_length)).into_owned();
     let value =
         String::from_utf8_lossy(std::slice::from_raw_parts(value, value_length)).into_owned();
     pairs.push((name, value));
+    0
+}
+
+unsafe extern "C" fn on_frame_send(
+    _session: *mut ng::nghttp2_session,
+    frame: *const ng::nghttp2_frame,
+    user_data: *mut c_void,
+) -> c_int {
+    if (*frame).hd.type_ == ng::NGHTTP2_HEADERS as u8
+        && (*frame).headers.cat == ng::NGHTTP2_HCAT_REQUEST
+    {
+        let sink = &mut *(user_data as *mut Sink);
+        // A settings update must not invalidate a response already in flight.
+        let id = (*frame).hd.stream_id;
+        sink.response_limits.insert(id, sink.max_bytes);
+        sink.events.push_back(Event::Ready(id));
+    }
     0
 }
 
@@ -499,21 +551,21 @@ unsafe extern "C" fn on_frame_recv(
     let sink = &mut *(user_data as *mut Sink);
     let header = (*frame).hd;
     match header.type_ {
-        value if value == ng::NGHTTP2_HEADERS as u8 => {
-            let category = sink
-                .header_categories
-                .remove(&header.stream_id)
-                .unwrap_or(ng::NGHTTP2_HCAT_HEADERS);
+        value if value == ng::NGHTTP2_HEADERS as u8 || value == ng::NGHTTP2_PUSH_PROMISE as u8 => {
+            let push = value == ng::NGHTTP2_PUSH_PROMISE as u8;
             let headers = sink
                 .header_pairs
                 .remove(&header.stream_id)
                 .unwrap_or_default();
             sink.header_bytes.remove(&header.stream_id);
-            let end_stream = (header.flags & ng::NGHTTP2_FLAG_END_STREAM as u8) != 0;
             sink.events.push_back(Event::Headers {
-                stream_id: header.stream_id,
-                category,
-                end_stream,
+                stream_id: if push {
+                    (*frame).push_promise.promised_stream_id
+                } else {
+                    header.stream_id
+                },
+                push,
+                flags: header.flags,
                 headers,
             });
         }
@@ -523,6 +575,41 @@ unsafe extern "C" fn on_frame_recv(
                     stream_id: header.stream_id,
                 });
             }
+        }
+        value if value == ng::NGHTTP2_ALTSVC as u8 => {
+            if let Some(frame) = ((*frame).ext.payload as *const ng::nghttp2_ext_altsvc).as_ref() {
+                let copy = |ptr: *const u8, len: usize| {
+                    if ptr.is_null() || len == 0 {
+                        String::new()
+                    } else {
+                        String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned()
+                    }
+                };
+                sink.events.push_back(Event::AltSvc {
+                    stream_id: header.stream_id,
+                    origin: copy(frame.origin, frame.origin_len),
+                    alt: copy(frame.field_value, frame.field_value_len),
+                });
+            }
+        }
+        value if value == ng::NGHTTP2_SETTINGS as u8 => {
+            let settings = (*frame).settings;
+            let mut data = Vec::with_capacity(settings.niv * 6);
+            for i in 0..settings.niv {
+                let field = *settings.iv.add(i);
+                data.extend_from_slice(&(field.settings_id as u16).to_be_bytes());
+                data.extend_from_slice(&field.value.to_be_bytes());
+            }
+            sink.events.push_back(Event::Settings {
+                ack: header.flags & ng::NGHTTP2_FLAG_ACK as u8 != 0,
+                data,
+            });
+        }
+        value if value == ng::NGHTTP2_PING as u8 => {
+            sink.events.push_back(Event::Ping {
+                ack: header.flags & ng::NGHTTP2_FLAG_ACK as u8 != 0,
+                data: (*frame).ping.opaque_data,
+            });
         }
         value if value == ng::NGHTTP2_GOAWAY as u8 => {
             let goaway = (*frame).goaway;
@@ -573,7 +660,7 @@ unsafe extern "C" fn on_stream_close(
     let local = sink.locally_closed.remove(&stream_id);
     sink.outgoing.remove(&stream_id);
     sink.header_pairs.remove(&stream_id);
-    sink.header_categories.remove(&stream_id);
+    sink.response_limits.remove(&stream_id);
     sink.header_bytes.remove(&stream_id);
     sink.events.push_back(Event::StreamClose {
         stream_id,
@@ -608,6 +695,14 @@ unsafe extern "C" fn on_frame_not_send(
 ) -> c_int {
     let sink = &mut *(user_data as *mut Sink);
     let stream_id = (*frame).hd.stream_id;
+    if lib_error_code == ng::NGHTTP2_ERR_FRAME_SIZE_ERROR {
+        sink.events.push_back(Event::FrameError(
+            stream_id,
+            (*frame).hd.type_,
+            ng::NGHTTP2_FRAME_SIZE_ERROR,
+        ));
+        return 0;
+    }
     sink.events.push_back(Event::SessionError {
         code: "ERR_HTTP2_SESSION_ERROR".into(),
         message: format!(
@@ -619,7 +714,7 @@ unsafe extern "C" fn on_frame_not_send(
 }
 
 unsafe extern "C" fn data_read(
-    _session: *mut ng::nghttp2_session,
+    session: *mut ng::nghttp2_session,
     stream_id: i32,
     buffer: *mut u8,
     length: usize,
@@ -633,11 +728,7 @@ unsafe extern "C" fn data_read(
         *data_flags |= ng::NGHTTP2_DATA_FLAG_EOF as u32;
         return 0;
     };
-    if outgoing.data.is_empty() {
-        if outgoing.ended {
-            *data_flags |= ng::NGHTTP2_DATA_FLAG_EOF as u32;
-            return 0;
-        }
+    if outgoing.data.is_empty() && !outgoing.ended {
         return ng::NGHTTP2_ERR_DEFERRED as ng::nghttp2_ssize;
     }
     let count = length.min(outgoing.data.len());
@@ -656,6 +747,15 @@ unsafe extern "C" fn data_read(
     }
     if outgoing.data.is_empty() && outgoing.ended {
         *data_flags |= ng::NGHTTP2_DATA_FLAG_EOF as u32;
+        // The DATA provider may be called many times under flow control.
+        // Only the last read can enqueue trailers without overtaking DATA.
+        if let Some(mut pairs) = outgoing.trailers.take() {
+            *data_flags |= ng::NGHTTP2_DATA_FLAG_NO_END_STREAM as u32;
+            let fields = header_fields(&mut pairs);
+            if ng::nghttp2_submit_trailer(session, stream_id, fields.as_ptr(), fields.len()) != 0 {
+                return ng::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE as ng::nghttp2_ssize;
+            }
+        }
     }
     count as ng::nghttp2_ssize
 }
@@ -680,10 +780,20 @@ fn ng_error(code: c_int) -> String {
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let http2 = Object::new(ctx.clone())?;
     http2.set("_createClient", js_create_client)?;
+    http2.set("_settings", js_settings)?;
+    http2.set("_altsvc", js_altsvc)?;
+    http2.set("_ping", js_ping)?;
+    http2.set("_setRef", js_set_ref)?;
+    http2.set("_state", js_state)?;
+    http2.set("_setLocalWindowSize", js_set_local_window_size)?;
+    http2.set("_setNextStreamID", js_set_next_stream_id)?;
+    http2.set("_additionalHeaders", js_additional_headers)?;
+    http2.set("_trailers", js_trailers)?;
     http2.set("_connect", js_connect)?;
     http2.set("_startSession", js_start_session)?;
     http2.set("_readEvents", js_read_events)?;
     http2.set("_request", js_request)?;
+    http2.set("_push", js_push)?;
     http2.set("_respond", js_respond)?;
     http2.set("_write", js_write)?;
     http2.set("_closeStream", js_close_stream)?;
@@ -700,8 +810,234 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 }
 
 #[rquickjs::function]
-pub fn create_client(ctx: Ctx<'_>) -> Result<f64> {
-    let core = Core::new(true).map_err(|message| {
+pub fn set_ref(ctx: Ctx<'_>, id: f64, server: bool, refed: bool) -> Result<()> {
+    if server {
+        if let Some(entry) = find_server(&ctx, id) {
+            entry.tasks.set_ref(&ctx, refed)?;
+        }
+    } else if let Some(entry) = find_session(&ctx, id) {
+        entry.tasks.set_ref(&ctx, refed)?;
+    }
+    Ok(())
+}
+
+fn submit(ctx: &Ctx, entry: &SessionEntry, result: c_int) -> Result<()> {
+    if result < 0 {
+        return Err(http2_exception(
+            ctx,
+            "ERR_HTTP2_SESSION_ERROR",
+            &ng_error(result),
+        ));
+    }
+    entry.wake.try_send(()).ok();
+    Ok(())
+}
+
+#[rquickjs::function]
+pub fn altsvc(ctx: Ctx<'_>, id: f64, stream_id: i32, origin: String, alt: String) -> Result<()> {
+    let entry = session_entry(&ctx, id)?;
+    let core = entry.core.borrow();
+    submit(&ctx, &entry, unsafe {
+        ng::nghttp2_submit_altsvc(
+            core.session,
+            0,
+            stream_id,
+            origin.as_ptr(),
+            origin.len(),
+            alt.as_ptr(),
+            alt.len(),
+        )
+    })
+}
+
+#[rquickjs::function]
+pub fn settings(ctx: Ctx<'_>, id: f64, packed: TypedArray<'_, u8>) -> Result<()> {
+    let entry = session_entry(&ctx, id)?;
+    let data = super::copy_typed_bytes(&packed);
+    let fields: Vec<_> = data
+        .chunks_exact(6)
+        .map(|field| ng::nghttp2_settings_entry {
+            settings_id: u16::from_be_bytes([field[0], field[1]]) as i32,
+            value: u32::from_be_bytes([field[2], field[3], field[4], field[5]]),
+        })
+        .collect();
+    let mut core = entry.core.borrow_mut();
+    submit(&ctx, &entry, unsafe {
+        ng::nghttp2_submit_settings(core.session, 0, fields.as_ptr(), fields.len())
+    })?;
+    for field in fields {
+        if field.settings_id == ng::NGHTTP2_SETTINGS_MAX_HEADER_LIST_SIZE as i32 {
+            core.sink_mut().max_bytes = field.value as usize;
+        }
+    }
+    Ok(())
+}
+
+#[rquickjs::function]
+pub fn ping(ctx: Ctx<'_>, id: f64, payload: TypedArray<'_, u8>) -> Result<()> {
+    let entry = session_entry(&ctx, id)?;
+    let data = super::copy_typed_bytes(&payload);
+    if data.len() != 8 {
+        return Err(Exception::throw_type(&ctx, "Invalid ping size"));
+    }
+    let core = entry.core.borrow();
+    submit(&ctx, &entry, unsafe {
+        ng::nghttp2_submit_ping(core.session, 0, data.as_ptr())
+    })
+}
+
+#[rquickjs::function]
+pub fn additional_headers<'js>(
+    ctx: Ctx<'js>,
+    id: f64,
+    stream_id: i32,
+    headers: Array<'js>,
+) -> Result<()> {
+    let entry = session_entry(&ctx, id)?;
+    let mut pairs = copy_header_pairs(&ctx, &headers)?;
+    let fields = header_fields(&mut pairs);
+    let core = entry.core.borrow();
+    submit(&ctx, &entry, unsafe {
+        ng::nghttp2_submit_headers(
+            core.session,
+            0,
+            stream_id,
+            std::ptr::null(),
+            fields.as_ptr(),
+            fields.len(),
+            std::ptr::null_mut(),
+        )
+    })
+}
+
+#[rquickjs::function]
+pub fn trailers<'js>(ctx: Ctx<'js>, id: f64, stream_id: i32, headers: Array<'js>) -> Result<()> {
+    let entry = session_entry(&ctx, id)?;
+    let pairs = copy_header_pairs(&ctx, &headers)?;
+    let mut core = entry.core.borrow_mut();
+    let outgoing = core
+        .sink_mut()
+        .outgoing
+        .get_mut(&stream_id)
+        .filter(|out| !out.ended)
+        .ok_or_else(|| http2_exception(&ctx, "ERR_HTTP2_INVALID_STREAM", "The stream is closed"))?;
+    if !pairs.is_empty() {
+        outgoing.trailers = Some(pairs);
+    }
+    outgoing.ended = true;
+    unsafe {
+        ng::nghttp2_session_resume_data(core.session, stream_id);
+    }
+    entry.wake.try_send(()).ok();
+    Ok(())
+}
+
+#[rquickjs::function]
+pub fn set_local_window_size(ctx: Ctx<'_>, id: f64, size: i32) -> Result<()> {
+    let entry = session_entry(&ctx, id)?;
+    let core = entry.core.borrow();
+    submit(&ctx, &entry, unsafe {
+        ng::nghttp2_session_set_local_window_size(core.session, 0, 0, size)
+    })
+}
+
+#[rquickjs::function]
+pub fn set_next_stream_id(ctx: Ctx<'_>, id: f64, stream_id: i32) -> Result<()> {
+    let entry = session_entry(&ctx, id)?;
+    let core = entry.core.borrow();
+    submit(&ctx, &entry, unsafe {
+        ng::nghttp2_session_set_next_stream_id(core.session, stream_id)
+    })
+}
+
+#[rquickjs::function]
+pub fn state<'js>(ctx: Ctx<'js>, id: f64, stream_id: i32) -> Result<Object<'js>> {
+    let state = Object::new(ctx.clone())?;
+    let Some(entry) = find_session(&ctx, id) else {
+        return Ok(state);
+    };
+    let core = entry.core.borrow();
+    let session = core.session;
+    unsafe {
+        if stream_id == 0 {
+            state.set(
+                "effectiveLocalWindowSize",
+                ng::nghttp2_session_get_effective_local_window_size(session),
+            )?;
+            state.set(
+                "effectiveRecvDataLength",
+                ng::nghttp2_session_get_effective_recv_data_length(session),
+            )?;
+            state.set(
+                "nextStreamID",
+                ng::nghttp2_session_get_next_stream_id(session),
+            )?;
+            state.set(
+                "localWindowSize",
+                ng::nghttp2_session_get_local_window_size(session),
+            )?;
+            state.set(
+                "remoteWindowSize",
+                ng::nghttp2_session_get_remote_window_size(session),
+            )?;
+            state.set(
+                "lastProcStreamID",
+                ng::nghttp2_session_get_last_proc_stream_id(session),
+            )?;
+            state.set(
+                "outboundQueueSize",
+                ng::nghttp2_session_get_outbound_queue_size(session),
+            )?;
+            state.set(
+                "deflateDynamicTableSize",
+                ng::nghttp2_session_get_hd_deflate_dynamic_table_size(session),
+            )?;
+            state.set(
+                "inflateDynamicTableSize",
+                ng::nghttp2_session_get_hd_inflate_dynamic_table_size(session),
+            )?;
+        } else {
+            let stream = ng::nghttp2_session_find_stream(session, stream_id);
+            if !stream.is_null() {
+                state.set("state", ng::nghttp2_stream_get_state(stream))?;
+                state.set("weight", ng::nghttp2_stream_get_weight(stream))?;
+                state.set(
+                    "sumDependencyWeight",
+                    ng::nghttp2_stream_get_sum_dependency_weight(stream),
+                )?;
+                state.set(
+                    "localClose",
+                    ng::nghttp2_session_get_stream_local_close(session, stream_id),
+                )?;
+                state.set(
+                    "remoteClose",
+                    ng::nghttp2_session_get_stream_remote_close(session, stream_id),
+                )?;
+                state.set(
+                    "localWindowSize",
+                    ng::nghttp2_session_get_stream_local_window_size(session, stream_id),
+                )?;
+            }
+            state.set(
+                "bufferSize",
+                (*core.sink)
+                    .outgoing
+                    .get(&stream_id)
+                    .map_or(0, |out| out.data.len()),
+            )?;
+        }
+    }
+    Ok(state)
+}
+
+#[rquickjs::function]
+pub fn create_client(
+    ctx: Ctx<'_>,
+    strict_whitespace: bool,
+    max_pairs: usize,
+    max_send: usize,
+) -> Result<f64> {
+    let core = Core::new(true, strict_whitespace, max_pairs, max_send).map_err(|message| {
         Exception::throw_internal(&ctx, &format!("failed to create HTTP/2 client: {message}"))
     })?;
     let handles = http2_handles(&ctx);
@@ -814,7 +1150,7 @@ pub fn connect<'js>(
             }
         }
     };
-    super::promise::spawn_promise(&ctx, true, future).map(Some)
+    entry.tasks.spawn(&ctx, future).map(Some)
 }
 
 #[rquickjs::function]
@@ -827,8 +1163,8 @@ pub fn start_session<'js>(ctx: Ctx<'js>, session_id: f64) -> Result<Option<Promi
         return Ok(None);
     };
     entry.driver.set(true);
-    let future = drive_session(transport, entry);
-    super::promise::spawn_promise(&ctx, true, future).map(Some)
+    let future = drive_session(transport, entry.clone());
+    entry.tasks.spawn(&ctx, future).map(Some)
 }
 
 async fn drive_session(mut stream: Transport, entry: SessionEntry) -> TaskDelivery {
@@ -980,7 +1316,7 @@ pub fn read_events<'js>(ctx: Ctx<'js>, session_id: f64) -> Result<Promise<'js>> 
             let _ = events.recv().await;
         }
     };
-    super::promise::spawn_promise(&ctx, true, future)
+    entry.tasks.spawn(&ctx, future)
 }
 
 // ---------------------------------------------------------------------------
@@ -988,7 +1324,12 @@ pub fn read_events<'js>(ctx: Ctx<'js>, session_id: f64) -> Result<Promise<'js>> 
 // ---------------------------------------------------------------------------
 
 #[rquickjs::function]
-pub fn request<'js>(ctx: Ctx<'js>, session_id: f64, headers: Array<'js>) -> Result<f64> {
+pub fn request<'js>(
+    ctx: Ctx<'js>,
+    session_id: f64,
+    headers: Array<'js>,
+    end_stream: bool,
+) -> Result<f64> {
     let entry = session_entry(&ctx, session_id)?;
     let owned = copy_header_pairs(&ctx, &headers)?;
     let mut core = entry.core.borrow_mut();
@@ -1003,18 +1344,7 @@ pub fn request<'js>(ctx: Ctx<'js>, session_id: f64, headers: Array<'js>) -> Resu
     }
     let stream_id = unsafe {
         let mut owned = owned;
-        let mut nva: Vec<ng::nghttp2_nv> = Vec::with_capacity(owned.len());
-        for pair in owned.iter_mut() {
-            pair.0.push(0);
-            pair.1.push(0);
-            nva.push(ng::nghttp2_nv {
-                name: pair.0.as_mut_ptr(),
-                value: pair.1.as_mut_ptr(),
-                namelen: pair.0.len() - 1,
-                valuelen: pair.1.len() - 1,
-                flags: ng::NGHTTP2_NV_FLAG_NONE as u8,
-            });
-        }
+        let nva = header_fields(&mut owned);
         let provider = ng::nghttp2_data_provider2 {
             source: ng::nghttp2_data_source {
                 ptr: std::ptr::null_mut(),
@@ -1026,7 +1356,11 @@ pub fn request<'js>(ctx: Ctx<'js>, session_id: f64, headers: Array<'js>) -> Resu
             std::ptr::null(),
             nva.as_ptr(),
             nva.len(),
-            &provider,
+            if end_stream {
+                std::ptr::null()
+            } else {
+                &provider
+            },
             std::ptr::null_mut(),
         )
     };
@@ -1037,15 +1371,38 @@ pub fn request<'js>(ctx: Ctx<'js>, session_id: f64, headers: Array<'js>) -> Resu
             &ng_error(stream_id),
         ));
     }
-    core.sink_mut().outgoing.insert(
-        stream_id,
-        Outgoing {
-            data: VecDeque::new(),
-            ended: false,
-        },
-    );
+    if !end_stream {
+        core.sink_mut()
+            .outgoing
+            .insert(stream_id, Outgoing::default());
+    }
     entry.wake.try_send(()).ok();
     Ok(stream_id as f64)
+}
+
+#[rquickjs::function]
+pub fn push<'js>(
+    ctx: Ctx<'js>,
+    session_id: f64,
+    stream_id: i32,
+    headers: Array<'js>,
+) -> Result<i32> {
+    let entry = session_entry(&ctx, session_id)?;
+    let mut pairs = copy_header_pairs(&ctx, &headers)?;
+    let fields = header_fields(&mut pairs);
+    let core = entry.core.borrow();
+    let id = unsafe {
+        ng::nghttp2_submit_push_promise(
+            core.session,
+            0,
+            stream_id,
+            fields.as_ptr(),
+            fields.len(),
+            std::ptr::null_mut(),
+        )
+    };
+    submit(&ctx, &entry, id)?;
+    Ok(id)
 }
 
 #[rquickjs::function]
@@ -1054,6 +1411,7 @@ pub fn respond<'js>(
     session_id: f64,
     stream_id: f64,
     headers: Array<'js>,
+    end_stream: bool,
 ) -> Result<bool> {
     let entry = session_entry(&ctx, session_id)?;
     let stream_id = stream_id as i32;
@@ -1071,34 +1429,29 @@ pub fn respond<'js>(
     if core.closed {
         return Ok(false);
     }
-    core.sink_mut()
-        .outgoing
-        .entry(stream_id)
-        .or_insert_with(|| Outgoing {
-            data: VecDeque::new(),
-            ended: false,
-        });
+    if !end_stream {
+        core.sink_mut().outgoing.entry(stream_id).or_default();
+    }
     let result = unsafe {
         let mut owned = owned;
-        let mut nva: Vec<ng::nghttp2_nv> = Vec::with_capacity(owned.len());
-        for pair in owned.iter_mut() {
-            pair.0.push(0);
-            pair.1.push(0);
-            nva.push(ng::nghttp2_nv {
-                name: pair.0.as_mut_ptr(),
-                value: pair.1.as_mut_ptr(),
-                namelen: pair.0.len() - 1,
-                valuelen: pair.1.len() - 1,
-                flags: ng::NGHTTP2_NV_FLAG_NONE as u8,
-            });
-        }
+        let nva = header_fields(&mut owned);
         let provider = ng::nghttp2_data_provider2 {
             source: ng::nghttp2_data_source {
                 ptr: std::ptr::null_mut(),
             },
             read_callback: Some(data_read),
         };
-        ng::nghttp2_submit_response2(core.session, stream_id, nva.as_ptr(), nva.len(), &provider)
+        ng::nghttp2_submit_response2(
+            core.session,
+            stream_id,
+            nva.as_ptr(),
+            nva.len(),
+            if end_stream {
+                std::ptr::null()
+            } else {
+                &provider
+            },
+        )
     };
     if result != 0 {
         core.sink_mut().outgoing.remove(&stream_id);
@@ -1305,11 +1658,17 @@ pub fn listen<'js>(ctx: Ctx<'js>, server_id: f64, port: f64, host: String) -> Re
             }
         }
     };
-    super::promise::spawn_promise(&ctx, true, future)
+    entry.tasks.spawn(&ctx, future)
 }
 
 #[rquickjs::function]
-pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Option<Promise<'js>>> {
+pub fn accept<'js>(
+    ctx: Ctx<'js>,
+    server_id: f64,
+    strict_whitespace: bool,
+    max_pairs: usize,
+    max_send: usize,
+) -> Result<Option<Promise<'js>>> {
     let entry = server_entry(&ctx, server_id)?;
     if entry.closed.get() {
         return Ok(None);
@@ -1362,18 +1721,24 @@ pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Option<Promise<'js>>
                     }
                 };
                 match outcome {
-                    Ok(transport) => match Core::new(false) {
-                        Ok(core) => {
-                            let (id, _) =
-                                register_session(&handles, core, Some(transport), Some(shutdown));
-                            TaskDelivery::resolve(move |ctx| {
-                                connection_value(ctx, id, None, Some(peer))
-                            })
+                    Ok(transport) => {
+                        match Core::new(false, strict_whitespace, max_pairs, max_send) {
+                            Ok(core) => {
+                                let (id, _) = register_session(
+                                    &handles,
+                                    core,
+                                    Some(transport),
+                                    Some(shutdown),
+                                );
+                                TaskDelivery::resolve(move |ctx| {
+                                    connection_value(ctx, id, None, Some(peer))
+                                })
+                            }
+                            Err(message) => TaskDelivery::reject(move |ctx| {
+                                simple_error_value(ctx, "ERR_HTTP2_SESSION_ERROR", &message)
+                            }),
                         }
-                        Err(message) => TaskDelivery::reject(move |ctx| {
-                            simple_error_value(ctx, "ERR_HTTP2_SESSION_ERROR", &message)
-                        }),
-                    },
+                    }
                     Err((code, message)) => {
                         let _ = shutdown.shutdown(std::net::Shutdown::Both);
                         TaskDelivery::resolve(move |ctx| accept_error_value(ctx, &code, &message))
@@ -1386,7 +1751,7 @@ pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Option<Promise<'js>>
             Either::Right((_, _)) => TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))),
         }
     };
-    super::promise::spawn_promise(&ctx, true, future).map(Some)
+    entry.tasks.spawn(&ctx, future).map(Some)
 }
 
 #[rquickjs::function]
@@ -1412,7 +1777,24 @@ pub fn dispose_server(ctx: Ctx<'_>, server_id: f64) {
 // Value builders
 // ---------------------------------------------------------------------------
 
-fn copy_header_pairs<'js>(ctx: &Ctx<'js>, headers: &Array<'js>) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+type HeaderPairs = Vec<(Vec<u8>, Vec<u8>)>;
+
+// nghttp2 copies the fields during submission. The caller keeps the
+// backing pairs alive until the submit call returns.
+fn header_fields(pairs: &mut HeaderPairs) -> Vec<ng::nghttp2_nv> {
+    pairs
+        .iter_mut()
+        .map(|(name, value)| ng::nghttp2_nv {
+            name: name.as_mut_ptr(),
+            value: value.as_mut_ptr(),
+            namelen: name.len(),
+            valuelen: value.len(),
+            flags: ng::NGHTTP2_NV_FLAG_NONE as u8,
+        })
+        .collect()
+}
+
+fn copy_header_pairs<'js>(ctx: &Ctx<'js>, headers: &Array<'js>) -> Result<HeaderPairs> {
     let mut output = Vec::with_capacity(headers.len());
     let mut total = 0usize;
     for index in 0..headers.len() {
@@ -1477,16 +1859,47 @@ fn events_value<'js>(ctx: &Ctx<'js>, events: Vec<Event>) -> Result<Value<'js>> {
 fn event_value<'js>(ctx: &Ctx<'js>, event: Event) -> Result<Value<'js>> {
     let object = Object::new(ctx.clone())?;
     match event {
+        Event::Settings { ack, data } => {
+            object.set("type", "settings")?;
+            object.set("ack", ack)?;
+            object.set("data", TypedArray::new(ctx.clone(), data)?)?;
+        }
+        Event::FrameError(stream_id, frame_type, code) => {
+            object.set("type", "frameError")?;
+            object.set("streamId", stream_id)?;
+            object.set("frameType", frame_type)?;
+            object.set("code", code)?;
+        }
+        Event::Ready(stream_id) => {
+            object.set("type", "ready")?;
+            object.set("streamId", stream_id)?;
+        }
+        Event::AltSvc {
+            stream_id,
+            origin,
+            alt,
+        } => {
+            object.set("type", "altsvc")?;
+            object.set("streamId", stream_id)?;
+            object.set("origin", origin)?;
+            object.set("alt", alt)?;
+        }
+        Event::Ping { ack, data } => {
+            object.set("type", "ping")?;
+            object.set("ack", ack)?;
+            object.set("data", TypedArray::new(ctx.clone(), data.to_vec())?)?;
+        }
         Event::Headers {
             stream_id,
-            category,
-            end_stream,
+            flags,
+            push,
             headers,
         } => {
             object.set("type", "headers")?;
+            object.set("push", push)?;
             object.set("streamId", stream_id as f64)?;
-            object.set("category", category as f64)?;
-            object.set("endStream", end_stream)?;
+            object.set("flags", flags)?;
+            object.set("endStream", flags & ng::NGHTTP2_FLAG_END_STREAM as u8 != 0)?;
             let pairs = Array::new(ctx.clone())?;
             for (index, (name, value)) in headers.into_iter().enumerate() {
                 let pair = Array::new(ctx.clone())?;

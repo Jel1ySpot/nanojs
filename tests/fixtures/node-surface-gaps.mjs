@@ -172,6 +172,6 @@ check(response.statusCode === 200, "ServerResponse statusCode");
 check(typeof response.writeEarlyHints === "function", "ServerResponse writeEarlyHints");
 
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 });
-check(agent.getName({ host: "example.com", port: 80 }) === "http://example.com:80", "Agent.getName");
+check(agent.getName({ host: "example.com", port: 80 }) === "example.com:80:", "Agent.getName");
 
 process.stdout.write("node-surface-gaps: ok\n");

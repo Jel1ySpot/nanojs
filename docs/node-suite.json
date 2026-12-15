@@ -4,10 +4,10 @@
     {
       "name": "Total",
       "passed": 659,
-      "failed": 2116,
-      "ignored": 671,
+      "failed": 2115,
+      "ignored": 672,
       "skipped": 1300,
-      "rate": "23.7%"
+      "rate": "23.8%"
     },
     {
       "name": "assert",
@@ -164,10 +164,10 @@
     {
       "name": "net",
       "passed": 60,
-      "failed": 100,
-      "ignored": 11,
+      "failed": 99,
+      "ignored": 12,
       "skipped": 2,
-      "rate": "37.5%"
+      "rate": "37.7%"
     },
     {
       "name": "os",
@@ -370,5 +370,5 @@
       "rate": "35.6%"
     }
   ],
-  "reasons": "V8 memory flag (81), deprecation (62), error wording (86), node-gyp (3), private API (439)"
+  "reasons": "V8 memory flag (81), deprecation (62), error wording (87), node-gyp (3), private API (439)"
 }

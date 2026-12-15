@@ -128,7 +128,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 659 | 2116 | 671 | 1300 | 23.7% |
+| **Total** | 659 | 2115 | 672 | 1300 | 23.8% |
 | `assert` | 5 | 10 | 3 | 1 | 33.3% |
 | `async_hooks` | 11 | 30 | 13 | 2 | 26.8% |
 | `buffer` | 12 | 35 | 23 | 0 | 25.5% |
@@ -148,7 +148,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `https` | 0 | 0 | 2 | 69 | — |
 | `inspector` | 0 | 2 | 18 | 140 | 0.0% |
 | `module` | 14 | 49 | 12 | 11 | 22.2% |
-| `net` | 60 | 100 | 11 | 2 | 37.5% |
+| `net` | 60 | 99 | 12 | 2 | 37.7% |
 | `os` | 0 | 6 | 2 | 0 | 0.0% |
 | `other` | 48 | 228 | 152 | 58 | 17.4% |
 | `path` | 10 | 6 | 0 | 1 | 62.5% |
@@ -175,7 +175,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `worker_threads` | 18 | 103 | 21 | 7 | 14.9% |
 | `zlib` | 21 | 38 | 7 | 1 | 35.6% |
 
-Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (86), node-gyp (3), private API (439).
+Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (87), node-gyp (3), private API (439).
 Skipped files reported a skip from the upstream harness. Module names
 follow filename prefixes. `other` covers the remaining tests.
 

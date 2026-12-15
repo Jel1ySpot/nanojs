@@ -41,7 +41,7 @@ The engine fingerprint hashes the build target, endianness, pointer width, heap-
 
 An optional signature block (up to 64 KiB) can follow the payload. Each record contains an algorithm ID (`u16`), flags (`u16`), signature length (`u32`), a 32-byte key ID, and signature bytes, terminated by a 16-byte footer (`NJSSIG\0\0`, version `1` `u16`, record count `u16`, block length excluding footer `u32`). The loader validates record framing and preserves opaque algorithm IDs.
 
-`njx build` packages the index, NJC v2 archives and optional compressed assets in an NJSAP2 executable. Stack frames use logical package paths. File APIs use physical paths.
+[`njx build`](../njx/#standalone-executables-njx-build) packages the dependency index, NJC v2 archives, and optional compressed assets into an `NJSAP2` executable; stack traces report logical package paths while file APIs resolve against the physical path.
 
 ## Architecture
 

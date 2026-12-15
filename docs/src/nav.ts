@@ -24,6 +24,7 @@ export const pages = [
   { path: '', en: 'nanojs — Compact JavaScript runtime for always-on services', zh: 'nanojs — 面向常驻服务的轻量 JavaScript 运行时' },
   { path: 'docs', en: 'Get started', zh: '快速上手' },
   { path: 'docs/bundling', en: 'Bundling & deployment', zh: '打包与部署' },
+  { path: 'docs/njx', en: 'njx (nanojs box)', zh: 'njx 包与工具链', source: 'njx.md' },
   { path: 'docs/runtime', en: 'Runtime & features', zh: '运行时与特性' },
   { path: 'docs/internals', en: 'Internals', zh: '内部原理' },
   { path: 'docs/verification', en: 'Verification', zh: '测试与验证' },

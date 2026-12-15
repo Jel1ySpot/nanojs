@@ -85,7 +85,7 @@ With the `node` feature enabled, you can also evaluate CommonJS inline (`nanojs 
 
 ### Bundling dependencies
 
-The workspace also builds [njx (nanojs box)](docs/njx.md), an experimental package manager and application builder with workspace support, managed tools and [Sigstore verification](docs/njx.md#slsa-provenance). Run `njx sync` to compile locked dependencies locally, then run `nanojs app.mjs` or create a standalone executable with `njx build app.mjs -o app`. Treat the project, its `deps/locked` directory and compiler cache as trusted executable code.
+The workspace also builds [njx (nanojs box)](docs/njx.md), a package manager, toolchain manager, and application builder with workspace support and offline [Sigstore provenance verification](docs/njx.md#slsa-provenance). Run `njx sync` to compile locked dependencies into `deps/locked`, then execute `nanojs app.mjs` or package a standalone binary with `njx build app.mjs -o app`.
 
 For a single JavaScript bundle, run esbuild on your build machine:
 

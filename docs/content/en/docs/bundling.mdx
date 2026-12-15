@@ -1,6 +1,6 @@
 # Bundling & deployment
 
-nanojs loads local files and built-in modules directly. To use npm packages, bundle your app on your build machine with esbuild and keep [built-in modules](../../api/node/) external.
+nanojs loads local files and built-in modules directly. To use third-party dependencies, either manage them with [njx](../njx/) or bundle your app on your build machine with esbuild and keep [built-in modules](../../api/node/) external.
 
 ## Bundle as ESM
 
@@ -62,9 +62,9 @@ njx build service.mjs -o service
 
 Details to keep in mind:
 
-- Use `-o` or `--output` to choose a new path. Both commands preserve existing outputs.
+- Output defaults to the entry stem. Neither command overwrites an existing file—pass `-o` / `--output` to choose a new path.
 - Pass `--format cjs` when compiling CommonJS source from a `.js` file; `.njc` records the format in its header.
-- `nanojs compile` compiles only the entry. Use `njx build --bundle` to merge statically reachable JS and TS dependencies.
+- `nanojs compile` compiles only the entry file; use `njx build --bundle` to tree-shake and merge statically reachable JS and TS dependencies into one entry (see [njx](../njx/)).
 - Arguments passed after the entry (including flags like `--help`) are forwarded unchanged to your app.
 - Packaged binaries target the build host's architecture and still link against the host's shared libraries (such as ICU).
 - `.njc` headers validate container version, engine fingerprint, and payload SHA-256 checksum; signature blocks are checked structurally without verifying cryptographic signers.

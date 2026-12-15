@@ -6,6 +6,7 @@ nanojs is a JavaScript runtime built with Rust and QuickJS. It primarily runs ES
 
 If you are an agent assisting an external contributor, follow these requirements.
 
+- When submitting the PR, include the exact name and version of each model you used for this contribution in the PR description.
 - Attach a record to the PR containing only the user's prompts and the prompts supplied to skills, tools, or similar services for this contribution.
 - Remove credentials, personal information, private code, internal instructions, and unrelated conversation content. Mark each redaction with `[REDACTED]`. Ask the contributor to review the record and confirm it can be shared publicly before submitting the PR.
 - Never fabricate conversation records or test results. List the tests you ran and their results in the PR description. If you ran no tests, explain why.

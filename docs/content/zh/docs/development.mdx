@@ -125,7 +125,7 @@ node tests/frameworks.mjs ./target/release/nanojs
 
 ## 不使用 Nix 构建
 
-基础环境：Rust 1.87+、Cargo、C/C++ 工具链、`pkg-config`、CMake、Perl、GNU Make（macOS 还需 `libiconv`）。运行格式化与测试还需 `rustfmt`、Clippy、Prettier 3.8.3、`clang-format` 21、Node.js 与 esbuild。
+基础环境：Rust 1.87+、Cargo、C/C++ 工具链、`pkg-config`、CMake、Perl、GNU Make（macOS 还需 `libiconv`）。运行格式化与测试还需 `rustfmt`、Clippy、Prettier 3.8.3、`clang-format` 21、Node.js 与 esbuild。`njx` 另需 `curl`（注册表下载）与 `git`（commit 快照），包管理测试见 [njx 验证测试](../njx/#verification)。
 
 | 常见问题 | 排查方向 |
 | --- | --- |
@@ -157,7 +157,7 @@ gh workflow run release.yml --ref main
 gh workflow run release.yml --ref main -f draft=true
 ```
 
-工作流会从 `Cargo.toml` 读取 `[package].version`，并结合当前检出提交的 7 位短哈希自动生成 `alpha-<version>-<short-sha>` 格式的标签（例如 `alpha-0.1.0-8dca39f`）。工作流会在 Linux GNU 和 macOS 的 x86_64、aarch64 平台编译 Release 二进制、将对应版本的 ICU 共享库打包至归档的 `lib/` 目录并设置可重定位的 `rpath`，对解压后的归档完成冒烟测试后，再统一创建 Git Tag、上传构建产物与 `SHA256SUMS.txt` 并发布 GitHub Pre-release。
+工作流会从 `Cargo.toml` 读取 `[package].version`，并结合当前检出提交的 7 位短哈希自动生成 `alpha-<version>-<short-sha>` 格式的标签（例如 `alpha-0.1.0-8dca39f`）。工作流会在 Linux GNU 与 macOS 的 `x86_64`、`aarch64` 平台编译 Release 二进制，将对应版本的 ICU 共享库打包至归档的 `lib/` 目录并设置可重定位的 `rpath`，对解压后的归档完成冒烟测试后，再统一创建 Git Tag、上传构建产物、`SHA256SUMS.txt`、`SOURCE_COMMIT` 与已验证的 SLSA 溯源证明并发布 GitHub Pre-release（详见 [SLSA 溯源验证](../njx/#slsa-provenance)）。
 
 ## 预览文档站点
 

@@ -1,0 +1,15 @@
+---
+import BuildChart from './BuildChart.astro';
+import { Code } from 'astro:components';
+import honoExample from '../content/en/examples/hono.mdx?raw';
+const { lang } = Astro.props;
+const code = honoExample.split('```ts\n')[1].split('\n```')[0].trim();
+---
+<div class="demo demo-build">
+  <BuildChart more lang={lang}/>
+  <div class="editor">
+    <div class="filename"><span class="ts">TS</span>src/server.ts</div>
+    <Code code={code} lang="ts" theme="github-dark"/>
+    <div class="command"><span>$</span> njx build src/server.ts -o hono-api</div>
+  </div>
+</div>

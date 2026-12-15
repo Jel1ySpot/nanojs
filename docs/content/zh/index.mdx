@@ -14,7 +14,7 @@ projects:
 
 import Hero from '../../src/Hero.astro';
 import Demo from '../../src/Demo.astro';
-import BuildChart from '../../src/BuildChart.astro';
+import BuildDemo from '../../src/BuildDemo.astro';
 import Projects from '../../src/Projects.astro';
 
 <Hero lang={props.lang} headline="极简运行时" accent="时刻在线" primary="快速上手" secondary="查看示例" alt="nanojs 终端吉祥物">
@@ -25,6 +25,6 @@ import Projects from '../../src/Projects.astro';
 
 <Demo lang={props.lang} />
 
-<BuildChart lang={props.lang} more />
+<BuildDemo lang={props.lang} />
 
 <Projects lang={props.lang} title={frontmatter.title} projects={frontmatter.projects} />

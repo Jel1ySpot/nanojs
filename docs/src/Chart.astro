@@ -12,20 +12,10 @@ const max = Math.max(...runs.flatMap(row => tests.map(test => row[test])));
     <div class="toggle">{tests.map((test,i) => <button aria-pressed={i===0} data-test={test}>{test}</button>)}</div>
   </div>
   <p>{lang === 'zh' ? 'RSS 中位数' : 'Median RSS'} · {system} · {lang === 'zh' ? '5 次独立运行' : '5 runs'}</p>
-  {tests.map((test,i) => <div id={test} hidden={i!==0}>
+  {tests.map((test,i) => <div data-panel={test} hidden={i!==0}>
     <Bars rows={runs.map(row => ({ name: row.name, value: row[test] }))} unit="MiB" max={max}/>
   </div>)}
   {!more && <small>{runs.map(row => row.name + ' ' + row.version).join(' · ')}</small>}
   {more && <a class="more" href={url(lang,'benchmarks')}>{lang === 'zh' ? '测试方法' : 'Methodology'} <span>→</span></a>}
 </section>
-<script>
-  const buttons = document.querySelectorAll<HTMLButtonElement>('.toggle button');
-  buttons.forEach(button => button.onclick = () => {
-    buttons.forEach(item => {
-      const editor = document.querySelector<HTMLElement>(`[data-example="${item.dataset.test}"]`);
-      if (editor) editor.hidden = button !== item;
-      item.setAttribute('aria-pressed', String(button === item));
-      document.getElementById(item.dataset.test!)!.hidden = button !== item;
-    });
-  });
-</script>
+<script>import './chart';</script>

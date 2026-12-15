@@ -4,35 +4,21 @@ import Bars from './Bars.astro';
 import { url } from './nav';
 const { lang, more = false } = Astro.props;
 const zh = lang === 'zh';
+const metrics = [
+  { key: 'size', label: zh ? '体积' : 'Size', unit: 'MiB', rows: runs.map(row => ({ name: row.name, value: row.bytes / 1048576 })) },
+  { key: 'time', label: zh ? '耗时' : 'Time', unit: 'ms', rows: runs.map(row => ({ name: row.name, value: row.medianMs })) },
+] as const;
 ---
-<section id={more ? undefined : 'build'} class="chart builds">
+<section id={more ? undefined : 'build'} class="chart">
   <div class="chart-head">
-    <h2>{zh ? 'Hono 应用构建对比' : 'Building the Hono API'}</h2>
-    {more && <a class="more" href={url(lang, 'benchmarks') + '#build'}>{zh ? '测试方法' : 'Methodology'} <span>→</span></a>}
+    <h2>{zh ? 'Hono 构建' : 'Hono build'}</h2>
+    <div class="toggle">{metrics.map(({ key, label }, i) => <button aria-pressed={i===0} data-test={key}>{label}</button>)}</div>
   </div>
-  <p>
-    <a href={url(lang, 'examples/hono')}>{zh ? 'Hono 示例' : 'Hono example'}</a> · {system} ·
-    {zh ? ' nanojs 默认构建，使用系统 ICU4C' : ' nanojs default build with system ICU4C'}
-  </p>
-  <div class="metrics">
-    <div>
-      <h3>{zh ? '可执行文件大小' : 'Executable size'}</h3>
-      <Bars rows={runs.map(row => ({ name: row.name, value: row.bytes / 1048576 }))} unit="MiB"/>
-    </div>
-    <div>
-      <h3>{zh ? '构建耗时' : 'Build time'} <small>{zh ? '预热后 5 次构建的中位数' : 'Median of 5 warm builds'}</small></h3>
-      <Bars rows={runs.map(row => ({ name: row.name, value: row.medianMs }))} unit="ms"/>
-    </div>
-  </div>
-  <small>{runs.map(row => row.name + '\u00a0' + row.version).join(' · ')}</small>
+  <p><a href={url(lang, 'examples/hono')}>{zh ? 'Hono 示例' : 'Hono example'}</a> · {system} · {zh ? '5 次构建中位数' : '5 warm builds'}</p>
+  {metrics.map(({ key, unit, rows }, i) => <div data-panel={key} hidden={i!==0}>
+    <Bars rows={rows} unit={unit}/>
+  </div>)}
+  {!more && <small>{runs.map(row => row.name + ' ' + row.version).join(' · ')}</small>}
+  {more && <a class="more" href={url(lang, 'benchmarks') + '#build'}>{zh ? '测试方法' : 'Methodology'} <span>→</span></a>}
 </section>
-<style>
-  .builds { margin-top: 28px }
-  .chart-head { flex-wrap: wrap }
-  .more { margin: 0 }
-  p a { text-decoration: underline; text-underline-offset: 3px }
-  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 12px 5% }
-  h3 { margin: 0; font-size: 16px }
-  small { font: 12px/1.6 var(--mono); color: var(--muted) }
-  h3 small { display: inline-block; margin-left: 6px }
-</style>
+<script>import './chart';</script>

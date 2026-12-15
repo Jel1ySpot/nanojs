@@ -44,42 +44,24 @@ npm install --prefix .hono --save-exact --ignore-scripts hono@5.0.2
 创建 `src/server.ts`：
 
 ```ts
-import { Hono } from "hono";
 import { serve } from "@hono/node-server";
+import { Hono } from "hono";
 import { z } from "zod";
 
-const TaskInput = z.object({
-  title: z.string().min(1),
-  priority: z.enum(["low", "normal", "high"]).default("normal"),
-});
-
-const tasks: Array<{ id: number; title: string; priority: string }> = [];
-
+const User = z.object({ name: z.string().min(1) });
 const app = new Hono();
 
-app.onError((error, c) => {
-  if (error instanceof SyntaxError) return c.json({ error: "Invalid JSON" }, 400);
-  console.error(error);
-  return c.json({ error: "Internal Server Error" }, 500);
-});
+app.get("/ping", (c) => c.json({ ok: true }));
 
-app.get("/health", (c) => c.json({ status: "ok", runtime: process.versions.nanojs }));
-
-app.get("/tasks", (c) => c.json({ tasks }));
-
-app.post("/tasks", async (c) => {
-  const parsed = TaskInput.safeParse(await c.req.json());
+app.post("/user", async (c) => {
+  const parsed = User.safeParse(await c.req.json());
   if (!parsed.success) {
-    return c.json({ error: "Validation failed", issues: parsed.error.issues }, 400);
+    return c.json({ error: parsed.error.issues }, 400);
   }
-  const task = { id: tasks.length + 1, ...parsed.data };
-  tasks.push(task);
-  return c.json(task, 201);
+  return c.json(parsed.data, 201);
 });
 
-serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 8080 }, ({ port }) => {
-  console.log(`Hono API listening on http://127.0.0.1:${port}`);
-});
+serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 8080 });
 ```
 
 ## 4. 同步并运行
@@ -92,16 +74,13 @@ njx run src/server.ts
 在另一个终端测试接口：
 
 ```console
-$ curl http://127.0.0.1:8080/health
-{"status":"ok","runtime":"0.1.0"}
+$ curl http://127.0.0.1:8080/ping
+{"ok":true}
 
-$ curl -X POST http://127.0.0.1:8080/tasks \
+$ curl -X POST http://127.0.0.1:8080/user \
   -H "content-type: application/json" \
-  -d '{"title":"Check backups","priority":"high"}'
-{"id":1,"title":"Check backups","priority":"high"}
-
-$ curl http://127.0.0.1:8080/tasks
-{"tasks":[{"id":1,"title":"Check backups","priority":"high"}]}
+  -d '{"name":"nano"}'
+{"name":"nano"}
 ```
 
 ## 5. 构建独立可执行文件

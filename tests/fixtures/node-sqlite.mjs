@@ -46,6 +46,12 @@ for (const name of ['changeset', 'patchset', 'close']) {
 }
 
 const db = new DatabaseSync(':memory:');
+assert.deepEqual(Object.getOwnPropertyDescriptor(process.versions, 'sqlite'), {
+  value: db.prepare('SELECT sqlite_version() AS version').get().version,
+  writable: false,
+  enumerable: true,
+  configurable: true,
+});
 assert.equal(db.isOpen, true);
 assert.equal(db.isTransaction, false);
 assert.equal(db.location(), null);

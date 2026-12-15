@@ -12,6 +12,7 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 - `import`, `require()`, and `process.getBuiltinModule()` return the same built-in object within a realm.
 - Most built-in modules accept both bare specifiers (`fs`) and `node:` specifiers (`node:fs`). `node:sqlite` and `node:test` require the `node:` prefix.
 - `process.versions.nanojs` reports the nanojs version and `process.release.name` is `"nanojs"`. `process.version` reports `v18.0.0` (`process.versions.node === "18.0.0"`) for library compatibility checks.
+- `process.versions.openssl` reports the OpenSSL compatibility version used by `crypto.constants.OPENSSL_VERSION_NUMBER`. nanojs uses ring for cryptography and rustls for TLS. `process.versions.sqlite` reports the bundled SQLite version returned by `sqlite_version()`.
 
 ## Feature gate matrix
 

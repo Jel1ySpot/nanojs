@@ -2,6 +2,7 @@ import { outOfRange, codedError, invalidArgType } from "./errors.js";
 import native from "njs:native/crypto";
 import std from "njs:native/std";
 import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
+import { OPENSSL_VERSION_NUMBER } from "./openssl_version.js";
 import { crypto as webcrypto, cryptoKeyFromHandle, cryptoKeyStateOf } from "../webcrypto.js";
 import { keyObjectStates } from "./key_object.js";
 import { Buffer as BufferClass } from "./buffer.js";
@@ -3834,7 +3835,7 @@ crypto.parsePKCS12 = function parsePKCS12() {
 // OpenSSL 3.x build Node 24 reports.  The cipher lists are descriptive only;
 // node:tls is rustls-based and does not accept a `ciphers` option.
 crypto.constants = Object.freeze({
-    OPENSSL_VERSION_NUMBER: 0x30600050, // OpenSSL 3.6.5
+    OPENSSL_VERSION_NUMBER,
     SSL_OP_ALL: 0x80000850,
     SSL_OP_ALLOW_NO_DHE_KEX: 0x400,
     SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION: 0x40000,

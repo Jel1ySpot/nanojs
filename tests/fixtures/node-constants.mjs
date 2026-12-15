@@ -160,6 +160,17 @@ check(
     "named OPENSSL_VERSION_NUMBER export",
 );
 check(OPENSSL_VERSION_NUMBER >= 0x30000000, "OPENSSL_VERSION_NUMBER must describe OpenSSL 3.x");
+const openssl = Object.getOwnPropertyDescriptor(process.versions, "openssl");
+check(
+    openssl?.enumerable && openssl.configurable && !openssl.writable,
+    "process.versions.openssl descriptor",
+);
+const opensslVersion = [
+    OPENSSL_VERSION_NUMBER >>> 28,
+    (OPENSSL_VERSION_NUMBER >>> 20) & 0xff,
+    (OPENSSL_VERSION_NUMBER >>> 4) & 0xff,
+].join(".");
+check(openssl.value === opensslVersion, "process.versions.openssl must match OPENSSL_VERSION_NUMBER");
 check(constants.SSL_OP_ALL === 0x80000850, "SSL_OP_ALL");
 check(constants.SSL_OP_CRYPTOPRO_TLSEXT_BUG === 0x80000000, "SSL_OP_CRYPTOPRO_TLSEXT_BUG");
 check(constants.SSL_OP_NO_SSLv2 === 0, "SSL_OP_NO_SSLv2");

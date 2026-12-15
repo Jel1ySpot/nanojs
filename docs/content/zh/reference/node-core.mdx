@@ -20,6 +20,8 @@ Node.js 核心进程、操作系统、路径、URL 与查询字符串模块。�
 interface ProcessVersions {
   node: string;   // "18.0.0"
   nanojs: string; // 例如 "0.1.0"
+  readonly openssl: string; // OpenSSL 兼容版本，例如 "3.6.5"
+  readonly sqlite: string;  // 内置 SQLite 版本
   [key: string]: string;
 }
 

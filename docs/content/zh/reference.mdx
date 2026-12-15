@@ -12,6 +12,7 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 - 在同一 Realm 内，`import`、`require()` 与 `process.getBuiltinModule()` 返回同一个内置模块对象。
 - 大多数内置模块同时支持裸名称（`fs`）与 `node:` 前缀（`node:fs`）；`node:sqlite` 与 `node:test` 必须使用 `node:` 前缀。
 - `process.versions.nanojs` 报告当前 nanojs 版本，`process.release.name` 为 `"nanojs"`；为兼容第三方库检测，`process.version` 报告 `v18.0.0`（`process.versions.node === "18.0.0"`）。
+- `process.versions.openssl` 报告与 `crypto.constants.OPENSSL_VERSION_NUMBER` 对应的 OpenSSL 兼容版本。nanojs 使用 ring 实现加密，使用 rustls 实现 TLS。`process.versions.sqlite` 报告内置 SQLite 的版本，与 `sqlite_version()` 的返回值一致。
 
 ## Cargo 特性门控总览
 

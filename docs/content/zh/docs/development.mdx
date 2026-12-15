@@ -110,7 +110,7 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 
 - 每个测试文件在独立的 nanojs 进程中运行（先最多 8 并发执行 parallel，其余目录逐个文件执行），单文件限时 5 秒、地址空间上限 1 GiB、单输出文件上限 16 MiB。超时、信号终止或不支持的必需 CLI 参数均计为失败。
 - 启动器设置 `NODE_TEST_KNOWN_GLOBALS=0` 以兼容 nanojs 全局对象，并在加载 Node `common` 白名单期间临时注入基于 nanojs 序列化的克隆辅助函数，加载测试正文前即移除。
-- 上游特性探测（例如检测 `process.versions.openssl`）会正常跳过文件；源码规则与 `tests/node-suite/ignore.json` 用于归类忽略项（私有 API、V8 内存参数、`node-gyp`、废弃特性、报错文案差异）。错误码不符或缺失异常均计为失败。
+- 上游测试在所需特性不可用时可跳过文件。源码规则与 `tests/node-suite/ignore.json` 用于归类忽略项（私有 API、V8 内存参数、`node-gyp`、废弃特性、报错文案差异）。错误码不符或缺失异常均计为失败。
 - CI（Ubuntu 26.04）在运行时、引擎或测试集变动时自动触发，可直接通过 apt 安装原生依赖复现构建：
 
 ```sh

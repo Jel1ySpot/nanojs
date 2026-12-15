@@ -20,6 +20,8 @@ Import via `node:process` or `process` (same object as `globalThis.process`).
 interface ProcessVersions {
   node: string;   // "18.0.0"
   nanojs: string; // e.g. "0.1.0"
+  readonly openssl: string; // OpenSSL compatibility version, e.g. "3.6.5"
+  readonly sqlite: string;  // bundled SQLite version
   [key: string]: string;
 }
 

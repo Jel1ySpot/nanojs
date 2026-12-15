@@ -101,6 +101,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             obj.set("argv", shared.argv.clone())?;
             obj.set("entry", shared.entry_display.clone())?;
             obj.set("version", env!("CARGO_PKG_VERSION"))?;
+            #[cfg(feature = "node")]
+            obj.set("sqliteVersion", rusqlite::version())?;
             obj.set("web", cfg!(feature = "winter-tc"))?;
             obj.set("io", cfg!(feature = "async-io"))?;
             obj.set("node", cfg!(feature = "node"))?;

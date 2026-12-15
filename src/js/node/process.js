@@ -4,6 +4,7 @@ import signals from "njs:native/signals";
 import njs from "../std_api.js";
 import { getBuiltin, getBuiltinModule, moduleLoadList } from "../registry.js";
 import EventEmitter from "./events.js";
+import { OPENSSL_VERSION } from "./openssl_version.js";
 
 const nativeProcess = native.process;
 // Share the exitCode accessor, streams, and environment with std-api.
@@ -62,6 +63,10 @@ process.versions = {
     node: NODE_COMPATIBILITY_VERSION,
     nanojs: runtime.version,
 };
+Object.defineProperties(process.versions, {
+    openssl: { value: OPENSSL_VERSION, enumerable: true, configurable: true },
+    sqlite: { value: runtime.sqliteVersion, enumerable: true, configurable: true },
+});
 process.release = { name: "nanojs" };
 process.getBuiltinModule = getBuiltinModule;
 process.moduleLoadList = moduleLoadList;

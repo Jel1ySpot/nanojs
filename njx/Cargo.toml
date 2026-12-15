@@ -2,9 +2,17 @@
 name = "njx"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.87"
+rust-version = "1.89"
+description = "Package manager, toolchain manager, and standalone application builder for nanojs"
+license = "MIT"
+repository = "https://github.com/Jel1ySpot/nanojs"
+documentation = "https://jel1yspot.github.io/nanojs/docs/njx/"
+readme = "../docs/njx.md"
+keywords = ["nanojs", "javascript", "typescript", "package-manager", "quickjs"]
+categories = ["command-line-utilities", "development-tools::build-utils"]
 
 [dependencies]
+nanojs = { version = "=0.1.0", path = "..", default-features = false }
 anyhow = "1"
 serde_json = "1"
 toml = "0.8"
@@ -16,7 +24,7 @@ tempfile = "3"
 tar = "0.4"
 flate2 = "1"
 zstd = "0.14"
-time = {version="=0.3.41", features=["parsing","formatting"]}
+time = { version = "=0.3.41", features = ["parsing", "formatting"] }
 
 node-semver = "2.2"
 sigstore-verify = { version = "0.18", default-features = false }

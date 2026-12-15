@@ -126,7 +126,7 @@ node tests/frameworks.mjs ./target/release/nanojs
 
 ## 不使用 Nix 构建
 
-基础环境：Rust 1.88+、Cargo、C/C++ 工具链、`pkg-config`、CMake、Perl、GNU Make（macOS 还需 `libiconv`）。运行格式化与测试还需 `rustfmt`、Clippy、Prettier 3.8.3、clang-format 21、Node.js 与 esbuild。`njx` 另需 `curl`（注册表下载）与 `git`（commit 快照），包管理测试见 [njx 验证测试](../njx/#verification)。
+基础环境：Rust 1.89+、Cargo、C/C++ 工具链、`pkg-config`、CMake、Perl、GNU Make（macOS 还需 `libiconv`）。运行格式化与测试还需 `rustfmt`、Clippy、Prettier 3.8.3、clang-format 21、Node.js 与 esbuild。`njx` 另需 `curl`（注册表下载）与 `git`（commit 快照），包管理测试见 [njx 验证测试](../njx/#verification)。
 
 | 常见问题 | 排查方向 |
 | --- | --- |
@@ -175,6 +175,17 @@ nix flake check path:./nix --all-systems
 ```
 
 ## 发布版本
+
+### Cargo 包
+
+在干净的仓库根目录运行 `cargo publish --workspace --locked --dry-run`，一起验证各个发布包。运行 `cargo publish --workspace --locked` 时，Cargo 会按依赖顺序发布。
+
+1. `nanojs-quickjs` 打包带补丁的 QuickJS 源码，供字节码编译器和运行时共用。请将 `rquickjs-sys` 锁定到对应的上游版本。
+2. `nanojs-wasm` 提供 WebAssembly 和 WASI 绑定。
+3. `nanojs` 提供运行时、NJC 签名解析器和 CommonJS 导出扫描器。
+4. `njx` 通过关闭默认特性的 `nanojs` 库使用解析器和扫描器。
+
+### GitHub Releases
 
 Alpha 预发布版本通过 [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) 手动触发（`workflow_dispatch`）构建并发布，可在 GitHub Actions 页面触发或通过 GitHub CLI 执行：
 

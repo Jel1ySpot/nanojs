@@ -26,20 +26,7 @@ fn engine_fingerprint() {
         hash.update([0]);
     }
     hash.update([cfg!(feature = "std-api") as u8]);
-    for file in [
-        "build.rs",
-        "quickjs/quickjs.c",
-        "quickjs/quickjs.h",
-        "quickjs/quickjs-atom.h",
-        "quickjs/quickjs-opcode.h",
-        "quickjs/builtin-array-fromasync.h",
-        "quickjs/builtin-iterator-zip-keyed.h",
-        "quickjs/builtin-iterator-zip.h",
-    ] {
-        let path = format!("vendor/rquickjs-sys/{file}");
-        println!("cargo:rerun-if-changed={path}");
-        hash.update(std::fs::read(path).unwrap());
-    }
+    rquickjs_sys::hash_sources(&mut hash);
     std::fs::write(
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("engine.id"),
         &hash.finalize()[..8],

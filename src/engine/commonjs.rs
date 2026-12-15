@@ -25,10 +25,7 @@ pub(super) fn compile<'js>(
     ctx.eval_with_options(wrap(&source), options)
 }
 
-#[path = "cjs_exports.rs"]
-mod analysis;
-
 pub(super) fn exports(source: &str) -> (bool, std::collections::BTreeSet<&str>) {
-    let result = analysis::scan(source);
+    let result = crate::cjs_exports::scan(source);
     (result.common, result.names)
 }

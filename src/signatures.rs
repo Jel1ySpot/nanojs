@@ -1,8 +1,9 @@
+//! Parse the optional NJC signature block. Callers authenticate the signatures separately.
+
 pub const MAX_BLOCK: usize = 65536;
 pub const SIG_MAGIC: &[u8; 8] = b"NJSSIG\0\0";
 pub const FOOTER: usize = 16;
 #[derive(Debug)]
-#[allow(dead_code)]
 pub struct Signature<'a> {
     pub algorithm: u16,
     pub flags: u16,

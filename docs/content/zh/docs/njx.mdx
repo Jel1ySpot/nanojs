@@ -2,7 +2,16 @@
 
 `njx` 是 nanojs 配套的包管理、工具链管理与应用打包工具，支持从 Git Release、npm 和 JSR 解析锁定依赖、编译 NJC v2 包归档，以及构建独立可执行程序。
 
-构建当前 Cargo 工作区会同时产出 `nanojs` 与 `njx` 两个可执行文件：
+安装 `njx` 需要 Rust 1.89 或更高版本和 C 编译器：
+
+```sh
+cargo install njx --locked
+njx --help
+```
+
+使用 `njx build --profile` 时，请将 `NJX_NANOJS_SOURCE` 设为可信的 nanojs 源码仓库根目录。
+
+在仓库根目录执行以下命令可同时构建 `nanojs` 与 `njx`：
 
 ```sh
 nix develop path:./nix

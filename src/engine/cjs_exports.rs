@@ -1,6 +1,5 @@
-#[allow(dead_code)]
-// Recognize static CommonJS assignments without evaluating the module during
-// ESM linking. Only ASCII identifiers may enter the generated export list.
+//! Recognize static CommonJS assignments without evaluating the module during
+//! ESM linking. Only ASCII identifiers may enter the generated export list.
 pub struct Analysis<'a> {
     pub common: bool,
     pub names: std::collections::BTreeSet<&'a str>,
@@ -130,4 +129,29 @@ fn quoted(literal: &str) -> Option<&str> {
         return None;
     }
     literal.strip_prefix(quote)?.strip_suffix(quote)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scan;
+
+    #[test]
+    fn scan_collects_named_exports_and_reexports_without_execution() {
+        let result = scan(
+            r#"
+            // exports.ignored = true;
+            module.exports = require("./base");
+            exports.answer = 42;
+            Object.defineProperty(exports, "visible", {});
+            exports.default = null;
+        "#,
+        );
+        assert!(result.common);
+        assert_eq!(
+            result.names.into_iter().collect::<Vec<_>>(),
+            ["answer", "visible"]
+        );
+        assert_eq!(result.reexports, ["./base"]);
+        assert!(!scan("export default require('./base')").common);
+    }
 }

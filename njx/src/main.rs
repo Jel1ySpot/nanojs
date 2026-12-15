@@ -5,8 +5,6 @@ mod bundle;
 mod commands;
 mod provenance;
 mod registry;
-#[path = "../../src/signatures.rs"]
-mod signatures;
 mod verification;
 mod workspace;
 use anyhow::{bail, ensure, Context, Result};

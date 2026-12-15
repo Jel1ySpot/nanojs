@@ -1,7 +1,6 @@
 use super::*;
 
-#[path = "../../src/engine/cjs_exports.rs"]
-mod analysis;
+use nanojs::{cjs_exports, signatures};
 
 fn named_exports(files: &Files, entry: &str) -> String {
     use std::collections::BTreeSet;
@@ -15,7 +14,7 @@ fn named_exports(files: &Files, entry: &str) -> String {
         let Some(source) = files.get(&name).and_then(|b| std::str::from_utf8(b).ok()) else {
             continue;
         };
-        let exports = analysis::scan(source);
+        let exports = cjs_exports::scan(source);
         names.extend(exports.names);
         for spec in exports.reexports {
             if !spec.starts_with("./") && !spec.starts_with("../") {

@@ -33,7 +33,14 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 ## Quick start
 
-Build from source on Linux or macOS using the pinned [Nix devShell](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run), or follow the [manual build guide](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) for the Rust and native build prerequisites.
+Install the runtime and the package manager separately with [the native build prerequisites](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix). The default runtime also requires ICU4C 75+.
+
+```sh
+cargo install nanojs --locked
+cargo install njx --locked
+```
+
+To build from a checkout on Linux or macOS, use the pinned [Nix devShell](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run), or follow the [manual build guide](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) for the Rust and native build prerequisites.
 
 ```sh
 git clone https://github.com/Jel1ySpot/nanojs.git
@@ -43,7 +50,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-The default build links to system ICU4C 75+. Run `cargo build --release --locked --features full` to embed [ICU4X data](https://jel1yspot.github.io/nanojs/api/intl/) as in the prebuilt releases.
+Run `cargo build --release --locked --features full` to embed [ICU4X data](https://jel1yspot.github.io/nanojs/api/intl/) as in the prebuilt releases.
 
 Run `cargo build -p nanojs --release --no-default-features --features minimal` for async I/O and the `njs` system APIs. Replace `minimal` with `no-node` to add Web APIs and `Intl`. See [Runtime & features](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features).
 

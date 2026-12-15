@@ -118,7 +118,7 @@ Set `ESBUILD` to override the esbuild binary; omit the binary argument to test `
 
 ## Build without Nix
 
-Requirements: Rust 1.88+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU Make (plus `libiconv` on macOS). For formatting and tests, install `rustfmt`, Clippy, Prettier 3.8.3, clang-format 21, Node.js, and esbuild. `njx` also uses `curl` for registry transfers and `git` for commit snapshots; see [njx verification](../njx/#verification) for package tests.
+Requirements: Rust 1.89+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU Make (plus `libiconv` on macOS). For formatting and tests, install `rustfmt`, Clippy, Prettier 3.8.3, clang-format 21, Node.js, and esbuild. `njx` also uses `curl` for registry transfers and `git` for commit snapshots; see [njx verification](../njx/#verification) for package tests.
 
 | Issue | Fix |
 | --- | --- |
@@ -165,6 +165,17 @@ nix flake check path:./nix --all-systems
 ```
 
 ## Releases
+
+### Cargo packages
+
+Run `cargo publish --workspace --locked --dry-run` from a clean checkout to verify the archives together. Cargo publishes the packages in dependency order with `cargo publish --workspace --locked`.
+
+1. `nanojs-quickjs` packages the patched QuickJS source for both the bytecode compiler and the runtime. Keep the version of `rquickjs-sys` pinned to the matching upstream release.
+2. `nanojs-wasm` provides the WebAssembly and WASI bindings.
+3. `nanojs` provides the runtime, the NJC signature parser, and the CommonJS export scanner.
+4. `njx` uses the parser and scanner through the `nanojs` library with default features disabled.
+
+### GitHub Releases
 
 Alpha releases are published through [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) via manual workflow dispatch (`workflow_dispatch`) on GitHub Actions or with the GitHub CLI:
 

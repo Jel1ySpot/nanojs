@@ -1,0 +1,21 @@
+[package]
+name = "nanojs-quickjs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Patched QuickJS-NG engine and low-level bindings for nanojs"
+license = "MIT"
+repository = "https://github.com/Jel1ySpot/nanojs"
+links = "nanojs_quickjs"
+include = ["/src/**", "/build.rs", "/upstream-build.rs", "/engine/quickjs.c", "/engine/*.h", "/engine/LICENSE", "/LICENSE", "/LICENSE-rquickjs"]
+
+[features]
+nanojs-heap = []
+compiler = ["dep:sha2"]
+
+[dependencies]
+rquickjs-sys = "=0.14.0"
+sha2 = { version = "0.10.9", optional = true }
+
+[build-dependencies]
+cc = "1"

@@ -1,7 +1,7 @@
 //! Fixed-length QuickJS views of wasmi linear memory. The ArrayBuffer holds
 //! a GC-visible reference to its Machine, even if only a typed array survives.
 use super::*;
-use rquickjs::qjs;
+use nanojs_quickjs as qjs;
 
 extern "C" {
     fn njs_wasm_buffer(

@@ -2,18 +2,21 @@
 name = "nanojs-wasm"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.87"
-publish = false
+rust-version = "1.89"
+description = "WebAssembly and WASI bindings for the nanojs runtime"
+license = "MIT"
+repository = "https://github.com/Jel1ySpot/nanojs"
 
 [features]
 simd = ["wasmi/simd"]
 wasi = ["dep:wasi-common", "dep:wiggle", "dep:cap-std"]
 
 [dependencies]
+nanojs-quickjs = { version = "=0.1.0", path = "../quickjs" }
 smallvec = "1"
 async-channel = "2"
 blocking = "1"
-rquickjs = { version = "0.14", features = ["macro", "array-buffer"] }
+rquickjs = { version = "=0.14.0", features = ["macro", "array-buffer"] }
 wasmparser = { version = "0.228", default-features = false }
 wasmi = { version = "0.46", default-features = false, features = ["std"] }
 wasi-common = { version = "31", default-features = false, features = ["sync"], optional = true }

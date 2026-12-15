@@ -4,6 +4,8 @@
 //! CLI. Library users mainly need [`Engine`] and [`EngineOptions`].
 
 pub mod builtins;
+#[path = "engine/cjs_exports.rs"]
+pub mod cjs_exports;
 pub mod engine;
 pub mod info;
 #[cfg(any(feature = "std-api", feature = "winter-tc"))]

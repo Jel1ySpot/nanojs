@@ -2,7 +2,16 @@
 
 `njx` is the companion package manager, toolchain manager, and application builder for nanojs. It resolves locked dependencies from Git releases, npm, and JSR, compiles them into NJC v2 archives, and packages standalone executables.
 
-Building the Cargo workspace produces both `nanojs` and `njx`:
+Install `njx` with Rust 1.89 or later and a C compiler:
+
+```sh
+cargo install njx --locked
+njx --help
+```
+
+For `njx build --profile`, set `NJX_NANOJS_SOURCE` to the root of a trusted nanojs checkout.
+
+To build both `nanojs` and `njx` from the repository root:
 
 ```sh
 nix develop path:./nix

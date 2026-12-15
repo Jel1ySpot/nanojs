@@ -2,10 +2,15 @@
 name = "nanojs"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 build = "build.rs"
 description = "A small QuickJS-based JavaScript CLI with an async-io event loop and selected WinterTC/Node APIs"
 license = "MIT"
+repository = "https://github.com/Jel1ySpot/nanojs"
+documentation = "https://jel1yspot.github.io/nanojs/docs/"
+keywords = ["javascript", "quickjs", "runtime", "webassembly"]
+categories = ["command-line-utilities", "compilers"]
+include = ["/src/**", "/build/**", "/build.rs", "/README.md", "/LICENSE", "/vendor/web-streams-polyfill/LICENSE"]
 
 [[bin]]
 name = "nanojs"
@@ -82,18 +87,19 @@ cc = "1.11.2"
 pkg-config = "0.3.34"
 sha2 = "0.10.9"
 rquickjs = { version = "=0.14.0", features = ["loader"] }
+rquickjs-sys = { package = "nanojs-quickjs", version = "=0.1.0", path = "quickjs", features = ["compiler"] }
 
 [dependencies]
 icu = { version = "=2.4.0", features = ["unstable"], optional = true }
 fixed_decimal = { version = "0.7", features = ["ryu"], optional = true }
 writeable = { version = "0.6", optional = true }
 jiff = { version = "1", features = ["tzdb-bundle-always"], optional = true }
-nanojs-wasm = { path = "wasm", optional = true }
+nanojs-wasm = { version = "=0.1.0", path = "wasm", optional = true }
 memmap2 = "0.9"
 serde_json = "1"
 sha2 = "0.10.9"
-rquickjs = { version = "0.14.0", features = ["loader", "macro", "array-buffer"] }
-rquickjs-sys = "0.14.0"
+rquickjs = { version = "=0.14.0", features = ["loader", "macro", "array-buffer"] }
+rquickjs-sys = { package = "nanojs-quickjs", version = "=0.1.0", path = "quickjs" }
 
 async-io = { version = "2.6.0", optional = true }
 async-net = { version = "2.0.0", optional = true }
@@ -133,17 +139,11 @@ argon2 = { version = "0.5.3", default-features = false, features = ["alloc"], op
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "ecdh", "std"], optional = true }
 p384 = { version = "0.13.1", default-features = false, features = ["arithmetic", "ecdh", "std"], optional = true }
 
-[patch.crates-io]
-# The vendored copy adds the read-only QuickJS GC graph visitor used by
-# `njs.heap` (`rquickjs-sys/nanojs-heap`). Keep the version pinned to the
-# upstream release so Cargo still resolves the dependency graph exactly.
-rquickjs-sys = { path = "vendor/rquickjs-sys" }
-
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
 
 [workspace]
-members = ["njx", "wasm"]
+members = ["njx", "quickjs", "wasm"]
 default-members = [".", "njx"]

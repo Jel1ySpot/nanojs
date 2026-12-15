@@ -9,9 +9,9 @@ console.log(seconds.format(42)); // "42 seconds"
 
 ## 底层实现与数据
 
-构造函数、区域协商与 Unicode 扩展解析由 JavaScript 实现，语言/日历/排序规则/时区/货币数据来自 ICU4C（通过 `pkg-config icu-i18n` / `icu-uc` 链接）。Nix 开发环境锁定为 ICU 78.3（CLDR 48），与 Node 24 的主数据版本一致。
+JS 层实现 ECMA-402 构造函数、选项处理和原型方法。Rust 通过 `icu` crate 调用 ICU4X。启用 `node` 或 `winter-tc` 时，二进制内置 ICU4X 数据、Unicode CLDR 48 补充格式及 `jiff` 使用的时区数据库。部署时无需安装系统 ICU。
 
-ICU 共享库在运行期动态链接。零特性和仅 `std-api` 构建不链接 ICU，也不挂载 `Intl`。
+格式、排序、复数区间、显示名称和分词边界遵循 ICU4X。例如，`en-u-nu-arab` 将 `1234.5` 格式化为 `١,٢٣٤.٥`，英文时间在 AM 和 PM 前保留窄不换行空格。日期区间复用两端的格式化字段与 CLDR 区间分隔符，字段合并方式可能与 ICU4C 不同。超出 `jiff` 支持的年份范围时，命名时区使用最近可表示时刻的偏移量。
 
 ## 支持的 API
 
@@ -20,27 +20,12 @@ ICU 共享库在运行期动态链接。零特性和仅 `std-api` 构建不链�
 - **格式化与分词器**：`Intl.Collator`、`Intl.DateTimeFormat`、`Intl.DisplayNames`、`Intl.DurationFormat`、`Intl.ListFormat`、`Intl.NumberFormat`、`Intl.PluralRules`、`Intl.RelativeTimeFormat` 与 `Intl.Segmenter`（含 `NumberFormat` 与 `DateTimeFormat` 的 `IntlLegacyConstructedSymbol` 兼容构造）。
 - **原型集成**：`String.prototype.localeCompare` / `toLocaleLowerCase` / `toLocaleUpperCase`、`Number.prototype.toLocaleString`、`BigInt.prototype.toLocaleString`、`Date.prototype.toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`，以及 `Array` / `%TypedArray%` 的 `toLocaleString`。
 
-### `Intl.supportedValuesOf` 数量（ICU 78.3）
+### 区域数据
 
-所有列表均为按字典序去重的新数组，与当前链接的 ICU 版本实时一致：
-
-- `calendar` — 16 个规范 ECMA-402 日历标识（`islamic` 与 `islamic-rgsa` 规范化为 `islamic-civil`）。
-- `collation` — 11 种受 `Intl.Collator` 支持的排序规则。
-- `currency` — 307 个受 `Intl.DisplayNames` 支持的 ISO-4217 货币代码。
-- `numberingSystem` — 78 种非算法型 ICU 计数系统。
-- `timeZone` — 445 个主要规范时区 ID（遵循 ECMA-402 2026 `AvailablePrimaryTimeZoneIdentifiers`，含 `UTC` 与 `Etc/GMT±N`，排除 `SystemV/*`、`Etc/UTC`、`Etc/GMT`）。
-- `unit` — ECMA-402 标准单位白名单。
-
-不受支持的区域设置回退到进程默认区域（POSIX 环境下为 `en-US`）。
+`Intl.supportedValuesOf` 每次返回按字典序排序并去重的新数组。当前构建列出 16 种日历、9 种排序规则、307 种货币、78 种计数系统、445 个时区和 45 个单位。未匹配的区域设置回退到进程默认区域（POSIX 环境下为 `en-US`）。
 
 ## Test262 `intl402` 结果
 
-基于 Test262 提交 `2e58f87d8350ad51224617a041c6e041d52f8444` 与 ICU 78.3 的测试结果：
+使用 ICU4X 2.4.0 的 Linux 发布版在 [Test262 提交 2e58f87](https://github.com/tc39/test262/tree/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402) 上通过了 **1,244** 个文件，失败 **28** 个，跳过 **2,122** 个。每个执行的文件都在独立的 VM 上下文中分别以严格和非严格模式运行，两种模式下失败的文件相同。跳过的文件中，2,111 个涉及 Temporal，11 个依赖 Test262 宿主的跨领域接口。
 
-| 状态 | 数量 |
-| --- | ---: |
-| 通过 | 1,272 |
-| 失败 | 0 |
-| 跳过 | 2,122 |
-
-`Locale/`（189 通过，1 条 host-realm 跳过）与 `Intl/` 命名空间（66 通过）全部通过。跳过项为 `Temporal`（2,111）、跨 realm/agent 用例（11）以及需要 `module`/`async`/`raw` 标志的用例。
+28 个失败文件既包含德语搜索排序等 ICU4X 行为差异，也包含日期和货币区间合并字段等适配层问题。统计保留了所有未通过的断言结果。

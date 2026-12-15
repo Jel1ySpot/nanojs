@@ -91,24 +91,22 @@ jobs:
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install icu4c pkg-config
-          echo "PKG_CONFIG_PATH=$(brew --prefix icu4c)/lib/pkgconfig" >> "$GITHUB_ENV"
+          brew install pkg-config
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake libclang-dev libicu-dev patchelf perl pkg-config
+            build-essential cmake libclang-dev perl pkg-config
 
       - name: Build release binary
         run: |
           rustc --version
           cargo --version
-          pkg-config --print-errors --exists "icu-i18n >= 75"
           cargo build --release --locked
 
-      - name: Package macOS archive
-        if: runner.os == 'macOS'
+      - name: Package release archive
+        shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           TARGET: ${{ matrix.target }}
@@ -116,64 +114,11 @@ jobs:
           set -euo pipefail
           archive="nanojs-$TAG-$TARGET"
           stage="$RUNNER_TEMP/$archive"
-          mkdir -p "$stage/lib" dist
+          mkdir -p "$stage" dist
           cp target/release/{nanojs,njx} LICENSE README.md "$stage/"
-          for lib in i18n uc data; do
-            cp -L "$(brew --prefix icu4c)"/lib/libicu"$lib".[0-9][0-9].dylib "$stage/lib/"
-          done
-          for file in "$stage"/lib/*.dylib "$stage/nanojs"; do
-            chmod u+w "$file"
-            prefix=@loader_path
-            if [[ "$file" == "$stage/nanojs" ]]; then prefix=@loader_path/lib; fi
-            while read -r dep; do
-              install_name_tool -change "$dep" "$prefix/$(basename "$dep")" "$file"
-            done < <(otool -L "$file" | awk 'NR > 1 && /libicu(i18n|uc|data)\./ {print $1}')
-            codesign --force --sign - "$file"
-          done
+          cp src/native/intl/LICENSE-ICU4X "$stage/"
+          cp src/native/intl/data/LICENSE "$stage/LICENSE-CLDR"
           COPYFILE_DISABLE=1 tar -C "$RUNNER_TEMP" -czf "dist/$archive.tar.gz" "$archive"
-      - name: Package Linux archive
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          archive="nanojs-${TAG}-${TARGET}"
-          stage="${RUNNER_TEMP}/${archive}"
-          rm -rf "${stage}"
-          mkdir -p "${stage}/lib" dist
-
-          cp target/release/nanojs "${stage}/nanojs"
-          cp target/release/njx "${stage}/njx"
-          chmod 0755 "${stage}/nanojs" "${stage}/njx"
-          cp LICENSE README.md "${stage}/"
-
-          while read -r soname realpath; do
-            cp -L "${realpath}" "${stage}/lib/${soname}"
-            chmod 0644 "${stage}/lib/${soname}"
-            patchelf --set-rpath '$ORIGIN' "${stage}/lib/${soname}"
-          done < <(ldd target/release/nanojs | awk '/libicu(i18n|uc|data)\.so/ { print $1, $3 }')
-
-          for prefix in libicui18n libicuuc libicudata; do
-            compgen -G "${stage}/lib/${prefix}.so.*" >/dev/null || {
-              echo "::error::Missing bundled ICU library: ${prefix}"
-              exit 1
-            }
-          done
-
-          patchelf --set-rpath '$ORIGIN/lib' "${stage}/nanojs"
-
-          # Verify all ICU libraries resolve from the bundled lib directory
-          ldd "${stage}/nanojs"
-          while read -r soname resolved; do
-            if [[ "${resolved}" != "${stage}/lib/${soname}" ]]; then
-              echo "::error::${soname} resolved to ${resolved} instead of ${stage}/lib/${soname}"
-              exit 1
-            fi
-          done < <(ldd "${stage}/nanojs" | awk '/libicu(i18n|uc|data)\.so/ { print $1, $3 }')
-
-          tar -C "${RUNNER_TEMP}" -czf "dist/${archive}.tar.gz" "${archive}"
 
       - name: Smoke test extracted archive
         shell: bash
@@ -272,7 +217,7 @@ jobs:
           notes=$(cat <<EOF
           Alpha pre-release built from \`${COMMIT}\` (Cargo package version \`${VERSION}\`).
 
-          Each archive bundles the \`nanojs\` and \`njx\` executables alongside matching ICU shared libraries under \`lib/\`. Verify downloads with \`SHA256SUMS.txt\`.
+          Each archive bundles the \`nanojs\` and \`njx\` executables with embedded internationalization data. Verify downloads with \`SHA256SUMS.txt\`.
           EOF
           )
 

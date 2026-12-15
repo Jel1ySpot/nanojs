@@ -1,6 +1,6 @@
 // Core ECMA-402 coverage: canonicalization, matching helpers used by the
 // prototype hooks, Intl.Locale, supportedValuesOf, and locale case mapping.
-// Data values are checked against the ICU build pinned by the flake.
+// Data values are checked against ICU4X and the embedded CLDR data.
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -133,6 +133,10 @@ equals(
     ["en-US"],
     "array-like object",
 );
+
+equals(new Intl.NumberFormat("zh-TW").resolvedOptions().locale, "zh-TW",
+    "region with an implied script");
+equals("a\ud800ß".toLocaleUpperCase("de"), "A\ud800SS", "case mapping preserves lone surrogate");
 
 // Intl.Locale ---------------------------------------------------------------
 
@@ -282,7 +286,7 @@ assert(usZones[0] === "America/Adak", "en-US first time zone");
 equals(new Intl.Locale("en-GB").getTimeZones(), ["Europe/London"], "en-GB time zones");
 assert(new Intl.Locale("en").getTimeZones() === undefined, "no region -> undefined");
 equals(new Intl.Locale("zz-ZZ").getTimeZones(), [], "unknown region zones");
-assert(new Intl.Locale("en-001").getTimeZones().length === 41, "001 time zones");
+assert(new Intl.Locale("en-001").getTimeZones().length === 28, "CLDR world time zones");
 assert(
     new Intl.Locale("en").calendars[0] === "gregory",
     "legacy calendars accessor",
@@ -395,14 +399,14 @@ if (typeof Intl.Collator === "function") {
 
 if (typeof Intl.DateTimeFormat === "function") {
     const date = new Date(2020, 0, 1, 13, 5, 6);
-    equals(date.toLocaleString("en-US"), "1/1/2020, 1:05:06 PM", "date toLocaleString");
+    equals(date.toLocaleString("en-US"), "1/1/2020, 1:05:06\u202fPM", "date toLocaleString");
     equals(date.toLocaleDateString("en-US"), "1/1/2020", "date toLocaleDateString");
-    equals(date.toLocaleTimeString("en-US"), "1:05:06 PM", "date toLocaleTimeString");
+    equals(date.toLocaleTimeString("en-US"), "1:05:06\u202fPM", "date toLocaleTimeString");
     equals(date.toLocaleString("de-DE"), "1.1.2020, 13:05:06", "date de");
     equals(date.toLocaleString("en-US", { dateStyle: "long" }), "January 1, 2020",
         "date dateStyle");
     equals(date.toLocaleString("en-US", { year: "2-digit" }), "20", "date year only");
-    equals(date.toLocaleDateString("en-US", { hour: "numeric" }), "1/1/2020, 1 PM",
+    equals(date.toLocaleDateString("en-US", { hour: "numeric" }), "1/1/2020, 1\u202fPM",
         "date defaults with time option");
     equals(new Date(NaN).toLocaleString("en-US"), "Invalid Date", "invalid date");
 }

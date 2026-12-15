@@ -9,9 +9,9 @@ console.log(seconds.format(42)); // "42 seconds"
 
 ## Backing data
 
-Constructors, locale negotiation, and Unicode extension parsing are implemented in JavaScript on top of ICU4C (linked via `pkg-config icu-i18n` / `icu-uc`). The Nix devShell pins ICU 78.3 (CLDR 48), matching Node 24's major data version.
+The JS layer implements ECMA-402 constructors, option handling and prototype methods. Rust calls ICU4X through the `icu` crate. The executable embeds ICU4X data, supplemental Unicode CLDR 48 patterns and a time zone database for `jiff`. Builds with either `node` or `winter-tc` include this backend. Deployments need no system ICU installation.
 
-ICU shared libraries are linked dynamically at runtime. Featureless and `std-api`-only builds skip ICU and omit `Intl`.
+Formatting, collation, plural ranges, display names and word boundaries follow ICU4X. For example, `en-u-nu-arab` formats `1234.5` as `١,٢٣٤.٥`, and English time formats retain the narrow no-break space before AM and PM. Date ranges reuse formatted endpoint fields with CLDR interval separators. Field sharing can differ from ICU4C. Beyond the years supported by `jiff`, named zones use the offset at the nearest supported instant.
 
 ## Supported APIs
 
@@ -20,27 +20,12 @@ ICU shared libraries are linked dynamically at runtime. Featureless and `std-api
 - **Formatters & segmenters**: `Intl.Collator`, `Intl.DateTimeFormat`, `Intl.DisplayNames`, `Intl.DurationFormat`, `Intl.ListFormat`, `Intl.NumberFormat`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, and `Intl.Segmenter` (including legacy `IntlLegacyConstructedSymbol` construction for `NumberFormat` and `DateTimeFormat`).
 - **Prototype methods**: `String.prototype.localeCompare` / `toLocaleLowerCase` / `toLocaleUpperCase`, `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Date.prototype.toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`, and `Array` / `%TypedArray%` `toLocaleString`.
 
-### `Intl.supportedValuesOf` counts (ICU 78.3)
+### Locale data
 
-All lists are sorted, unique, fresh arrays driven directly by the linked ICU build:
-
-- `calendar` — 16 canonical ECMA-402 identifiers (`islamic` and `islamic-rgsa` canonicalize to `islamic-civil`).
-- `collation` — 11 collations supported by `Intl.Collator`.
-- `currency` — 307 ISO-4217 codes supported by `Intl.DisplayNames`.
-- `numberingSystem` — 78 non-algorithmic ICU systems.
-- `timeZone` — 445 primary canonical IDs (`AvailablePrimaryTimeZoneIdentifiers`, including `UTC` and `Etc/GMT±N`, excluding `SystemV/*`, `Etc/UTC`, `Etc/GMT`).
-- `unit` — standard ECMA-402 sanctioned units.
-
-Unsupported locales fall back to the process default locale (`en-US` when the host reports POSIX).
+`Intl.supportedValuesOf` returns a fresh, sorted array of unique identifiers. The current build lists 16 calendars, 9 collations, 307 currencies, 78 numbering systems, 445 time zones and 45 units. Unsupported locales fall back to the process default locale (`en-US` for POSIX).
 
 ## Test262 `intl402` results
 
-Tested against Test262 commit `2e58f87d8350ad51224617a041c6e041d52f8444` with ICU 78.3:
+With ICU4X 2.4.0, the Linux release build passed **1,244** files, failed **28** and skipped **2,122** at [Test262 commit 2e58f87](https://github.com/tc39/test262/tree/2e58f87d8350ad51224617a041c6e041d52f8444/test/intl402). Each file ran in a fresh VM context in both strict and non-strict mode. Both modes had the same failures. Skips cover 2,111 Temporal files and 11 files requiring the Test262 host's realm API.
 
-| Status | Count |
-| --- | ---: |
-| Pass | 1,272 |
-| Fail | 0 |
-| Skip | 2,122 |
-
-All `Locale/` (189 pass, 1 host-realm skip) and `Intl/` namespace (66 pass) tests pass. Skips cover `Temporal` (2,111), host-realm/agent tests (11), and runner flags (`module`/`async`/`raw`).
+The 28 failures include ICU4X behavior differences, such as German search collation, and gaps in the adapter, such as sharing fields across date and currency ranges. The counts retain all failed assertions regardless of cause.

@@ -6,21 +6,12 @@ if (typeof nativeCall !== "function") {
 
 const IntrinsicTypeError = TypeError;
 const IntrinsicRangeError = RangeError;
-const IntrinsicError = Error;
-const IntrinsicSyntaxError = SyntaxError;
-const errorConstructors = {
-    TypeError: IntrinsicTypeError,
-    RangeError: IntrinsicRangeError,
-    Error: IntrinsicError,
-    SyntaxError: IntrinsicSyntaxError,
-};
-
+const parseResponse = JSON.parse;
 const localeSlots = new WeakMap();
 const registry = Object.create(null);
 const fallbackSymbol = Symbol("IntlLegacyConstructedSymbol");
 const intrinsicSort = Array.prototype.sort;
 const intrinsicIndexOf = Array.prototype.indexOf;
-const hasOwn = Object.prototype.hasOwnProperty;
 
 function appendArray(list, value) {
     Object.defineProperty(list, list.length, {
@@ -109,41 +100,7 @@ function options(value) {
 }
 
 function call(group, op, args) {
-    if (typeof group !== "string" || typeof op !== "string") {
-        throw new IntrinsicTypeError("Intl backend call requires string group and operation");
-    }
-    if (args === undefined) args = [];
-    if (!Array.isArray(args)) {
-        throw new IntrinsicTypeError("Intl backend arguments must be an array");
-    }
-    const values = [];
-    for (let index = 0; index < args.length; index += 1) {
-        const value = args[index];
-        if (typeof value !== "string") {
-            throw new IntrinsicTypeError("Intl backend arguments must be strings");
-        }
-        // Avoid Array.prototype numeric setters installed by hostile code.
-        Object.defineProperty(values, index, {
-            value: value,
-            writable: true,
-            enumerable: true,
-            configurable: true,
-        });
-    }
-    const response = JSON.parse(nativeCall(group, op, values));
-    if (
-        response !== null &&
-        typeof response === "object" &&
-        !Array.isArray(response) &&
-        hasOwn.call(response, "$error")
-    ) {
-        const detail = response.$error;
-        const name = detail && typeof detail.name === "string" ? detail.name : "Error";
-        const message = detail && typeof detail.message === "string" ? detail.message : "";
-        const constructor = errorConstructors[name] || IntrinsicError;
-        throw new constructor(message);
-    }
-    return response;
+    return parseResponse(nativeCall(group, op, args || []));
 }
 
 function utf16Hex(value) {

@@ -1,8 +1,5 @@
 // Intl.ListFormat, Intl.RelativeTimeFormat and Intl.DisplayNames.
-//
-// Expected strings come from ECMA-402 2026 with CLDR 48 data (ICU 78), using
-// Node 24 as the data oracle where the specification leaves the text
-// implementation-defined.
+// Display names and relative time use ICU4X compiled data.
 
 function assert(condition, message) {
   if (!condition) {
@@ -519,13 +516,13 @@ assertEqual(languageNames.of("en-us"), "American English",
 assertEqual(languageNames.of("iw"), "Hebrew",
             "DisplayNames deprecated language alias");
 assertEqual(languageNames.of("he"), "Hebrew", "DisplayNames he");
-assertEqual(languageNames.of("zh-Hans-CN"), "Chinese (Simplified, China)",
+assertEqual(languageNames.of("zh-Hans-CN"), "Simplified Chinese (China)",
             "DisplayNames zh-Hans-CN");
-assertEqual(languageNames.of("zh-hans-cn"), "Chinese (Simplified, China)",
+assertEqual(languageNames.of("zh-hans-cn"), "Simplified Chinese (China)",
             "DisplayNames zh-hans-cn canonicalization");
 assertEqual(languageNames.of("xx"), "xx",
             "DisplayNames unknown language fallback code");
-assertEqual(languageNames.of("und"), "root", "DisplayNames und");
+assertEqual(languageNames.of("und"), "Unknown language", "DisplayNames und");
 assertEqual(languageNames.of("tl"), "Filipino", "DisplayNames language alias");
 assertEqual(
   new Intl.DisplayNames("en", { type: "language", fallback: "none" })

@@ -189,7 +189,7 @@ console.log(encodeBase64("nanojs"));
 - `[assets].embed`：将包内静态资源直接内嵌进 NJC v2 归档，通过 `import.meta.asset("data.txt")` 零解压读取。
 - `[assets].include` 与 `--include 'public/**'`：将磁盘资源以 zstd 压缩进 `NJSAP2` 容器，首次运行时按摘要幂等解压至 `NANOJS_EXTRACT_DIR`、`$XDG_CACHE_HOME/nanojs/extract`、`~/.cache/nanojs/extract` 或 Unix 下的 `$TMPDIR/nanojs-<uid>`（目录名取 16 位十六进制前缀，完整性按完整摘要校验）。未压缩磁盘资源超过 10 MiB 时会输出体积提示。
 
-纯字节码可执行文件启动时直接对尾部容器做只读 `mmap`，零磁盘解压并按需反序列化模块。产物与构建机架构一致，目标主机仍需配备匹配版本的 ICU 共享库。
+纯字节码可执行文件启动时直接对尾部容器做只读 `mmap`，零磁盘解压并按需反序列化模块。产物与构建机架构一致，并内置运行时的国际化数据。
 
 ## 编译器协议与 NJC 签名记录
 

@@ -66,7 +66,7 @@ njx build service.mjs -o service
 - 从 `.js` 文件编译 CommonJS 入口时传入 `--format cjs`，格式信息会写入 `.njc` 文件头。
 - `nanojs compile` 只编译单个入口文件；如需将静态可达的 JS/TS 依赖合并打包，请使用 `njx build --bundle`（详见 [njx 文档](../njx/)）。
 - 入口后的所有命令行参数（包括 `--help` 等标志）都会原样透传给应用。
-- 打包产物与构建机架构一致，运行时仍需匹配的系统共享库（如 ICU）。
+- 打包产物与构建机架构一致，内置 ICU4X 数据，其他系统库需与构建目标兼容。
 - 加载 `.njc` 时会校验容器版本、引擎指纹与 SHA-256 负载摘要；签名块仅校验结构边界，不执行签名者密码学验证。
 
 <span id="keep-it-running" />

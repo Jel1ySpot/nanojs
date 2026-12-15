@@ -1,90 +1,56 @@
-//! ICU-backed ECMA-402 integration.
-//!
-//! The C++ archive compiled by `build.rs` exposes one dispatcher.  JavaScript
-//! owns all option handling and error raising; this module only copies the
-//! call across the FFI boundary and installs the per-realm bootstrap.
-//!
-//! The module is declared from `engine` so it is available for both Node and
-//! WinterTC builds without adding feature gates to the generic native layer.
+//! Per-realm ECMA-402 bindings. Only ordinary Rust data is shared across realms.
+mod data;
+mod date;
+mod locale;
+mod names;
+mod number;
+mod parts;
+mod text;
 
-use std::ffi::CString;
-use std::os::raw::c_char;
+use icu::locale::Locale;
+use rquickjs::{Ctx, Exception};
+use serde_json::{json, Value};
 
-use rquickjs::{Array, Ctx, Exception, Result, Value};
+type Result<T = Value> = std::result::Result<T, &'static str>;
+fn parse(tag: &str) -> Result<Locale> {
+    tag.parse()
+        .map_err(|_| "Incorrect locale information provided")
+}
 
-extern "C" {
-    fn njs_intl_call(
-        group: *const c_char,
-        group_len: usize,
-        op: *const c_char,
-        op_len: usize,
-        args: *const *const c_char,
-        arg_lens: *const usize,
-        argc: usize,
-        out_len: *mut usize,
-    ) -> *const c_char;
-    fn njs_intl_free(pointer: *const c_char);
+// JS strings can contain lone surrogates. Keep these as UTF-16 code units
+// through segmentation, list interpolation and case conversion.
+fn utf16(hex: &str) -> Result<Vec<u16>> {
+    if !hex.is_ascii() || hex.len() % 4 != 0 {
+        return Err("Invalid UTF-16");
+    }
+    (0..hex.len())
+        .step_by(4)
+        .map(|i| u16::from_str_radix(&hex[i..i + 4], 16).map_err(|_| "Invalid UTF-16"))
+        .collect()
 }
 
 #[rquickjs::function]
-fn intl_call<'js>(ctx: Ctx<'js>, group: String, op: String, args: Array<'js>) -> Result<String> {
-    let group_c = CString::new(group)
-        .map_err(|_| Exception::throw_type(&ctx, "Intl bridge group must not contain NUL"))?;
-    let op_c = CString::new(op)
-        .map_err(|_| Exception::throw_type(&ctx, "Intl bridge operation must not contain NUL"))?;
-
-    let mut owned = Vec::with_capacity(args.len());
-    for index in 0..args.len() {
-        let value: Value = args.get(index)?;
-        let Some(string) = value.as_string() else {
-            return Err(Exception::throw_type(
-                &ctx,
-                "Intl bridge arguments must be strings",
-            ));
-        };
-        let text = string.to_string()?;
-        owned.push(CString::new(text).map_err(|_| {
-            Exception::throw_type(&ctx, "Intl bridge arguments must not contain NUL")
-        })?);
-    }
-
-    let mut pointers = Vec::with_capacity(owned.len());
-    let mut lengths = Vec::with_capacity(owned.len());
-    for value in &owned {
-        pointers.push(value.as_ptr());
-        lengths.push(value.as_bytes().len());
-    }
-    let mut out_len = 0usize;
-    // SAFETY: the pointers and lengths stay valid for the duration of the
-    // call.  The dispatcher copies its result into a malloc-owned buffer.
-    let pointer = unsafe {
-        njs_intl_call(
-            group_c.as_ptr(),
-            group_c.as_bytes().len(),
-            op_c.as_ptr(),
-            op_c.as_bytes().len(),
-            pointers.as_ptr(),
-            lengths.as_ptr(),
-            owned.len(),
-            &mut out_len,
-        )
+fn intl_call(
+    ctx: Ctx<'_>,
+    group: String,
+    op: String,
+    args: Vec<String>,
+) -> rquickjs::Result<String> {
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let handler = match group.as_str() {
+        "locale" => locale::call,
+        "number" => number::call,
+        "date" => date::call,
+        "names" => names::call,
+        "text" => text::call,
+        _ => return Err(Exception::throw_internal(&ctx, "Unknown Intl service")),
     };
-    if pointer.is_null() {
-        return Err(Exception::throw_message(
-            &ctx,
-            "Intl backend did not return a response",
-        ));
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(pointer as *const u8, out_len) }.to_vec();
-    unsafe { njs_intl_free(pointer) };
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    handler(&op, &args)
+        .map(|value| value.to_string())
+        .map_err(|message| Exception::throw_range(&ctx, message))
 }
 
-/// Install Intl into a QuickJS realm.
-///
-/// Used by the main engine bootstrap and by every `node:vm` context; each
-/// realm gets independent constructors and WeakMap slots.
-pub(crate) fn install(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     ctx.globals().set("__njs_intl_call", js_intl_call)?;
     crate::engine::internal::import(ctx, "intl/index.js").map(|_| ())
 }

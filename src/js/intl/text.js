@@ -275,8 +275,6 @@ function install() {
             return C.call("text", "collate", [
                 slots.dataLocale,
                 slots.selected,
-                slots.kn,
-                slots.kf,
                 slots.usage,
                 slots.sensitivity,
                 slots.ignorePunctuation ? "true" : "false",
@@ -378,8 +376,6 @@ function install() {
                 localeCaseFirst
             ),
             selected: result.co,
-            kn: result.kn,
-            kf: result.kf,
             usage,
             sensitivity,
             ignorePunctuation: result.ignorePunctuation,

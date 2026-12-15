@@ -1,7 +1,5 @@
-// Intl.Collator and Intl.Segmenter behavior.  Expected values were produced
-// with Node 24.22 (V8 + ICU 78), the same ICU version used by this runtime,
-// with the ECMA-402 2026 ResolveLocale rules from Test262 where V8 24 still
-// reflects option values in the resolved locale.
+// Intl.Collator and Intl.Segmenter with ICU4X compiled data.
+
 
 function fail(message) {
     throw new Error(message);
@@ -386,11 +384,11 @@ eq(new Intl.Collator("de", { collation: "phonebk" }).compare("ä", "ae"), 1,
    "phonebook collation differs from standard");
 eq(new Intl.Collator("de").compare("ä", "ae"), -1,
    "standard German collation");
-eq(new Intl.Collator("ja", { usage: "search" }).compare("あ", "ア"), -1,
+eq(new Intl.Collator("ja", { usage: "search" }).compare("あ", "ア"), 0,
    "search usage hiragana/katakana");
 eq(new Intl.Collator("ja").compare("あ", "ア"), 0,
    "sort usage hiragana/katakana");
-eq(new Intl.Collator("ja", { usage: "search" }).compare("漢", "字"), 1,
+eq(new Intl.Collator("ja", { usage: "search" }).compare("漢", "字"), -1,
    "search usage kanji order");
 
 // ---------------------------------------------------------------------------
@@ -498,9 +496,10 @@ eq(plainSegments("en", "word", wordInput), [
     { segment: "。", index: 35, isWordLike: false }
 ], "word segmentation and isWordLike");
 eq(plainSegments("en", "word", "สวัสดีครับ"), [
-    { segment: "สวัสดี", index: 0, isWordLike: true },
+    { segment: "สวัส", index: 0, isWordLike: true },
+    { segment: "ดี", index: 4, isWordLike: true },
     { segment: "ครับ", index: 6, isWordLike: true }
-], "Thai dictionary word segmentation");
+], "ICU4X Thai word segmentation");
 eq(plainSegments("en", "word", "漢字。"), [
     { segment: "漢字", index: 0, isWordLike: true },
     { segment: "。", index: 2, isWordLike: false }

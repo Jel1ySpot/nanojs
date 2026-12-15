@@ -93,6 +93,9 @@ function child(name, source) {
 const basicChild = child("basic.mjs", `
 import { parentPort, workerData, isMainThread, threadId, threadName } from "node:worker_threads";
 if (isMainThread) throw new Error("worker child saw isMainThread");
+if (new Intl.NumberFormat("de", { style: "unit", unit: "day", unitDisplay: "long" }).format(2) !== "2 Tage") {
+    throw new Error("worker Intl data unavailable");
+}
 const argv = process.argv.slice(2);
 const ready = { kind: "ready", threadId, threadName, argv };
 if (workerData !== undefined) ready.workerData = workerData;

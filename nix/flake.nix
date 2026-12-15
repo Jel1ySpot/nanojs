@@ -28,7 +28,6 @@
               rustc
               rustfmt
               clippy
-              clang-tools
               prettier
 
               # Nix/JS tooling used by tests and bundling
@@ -39,11 +38,8 @@
               direnv
 
               # Native build support for rquickjs and Rust TLS backends.
-              # ICU4C supplies the ECMA-402 data behind `Intl`; the Intl
-              # bridge probes `icu-i18n` with pkg-config at build time.
               stdenv.cc
               pkg-config
-              icu78
               cmake
               perl
               gnumake

@@ -1,6 +1,6 @@
-// Intl.DateTimeFormat: ECMA-402 option processing, ICU patterns, time zones,
-// calendars, ranges and Date.prototype locale hooks.  Expected strings were
-// produced with Node 24.22 / ICU 78.3.
+// Intl.DateTimeFormat: ECMA-402 option processing, CLDR patterns, time zones,
+// calendars, ranges and Date.prototype locale hooks.  ICU4X preserves the narrow
+// no-break space before the English day period.
 
 function assert(condition, message) {
     if (!condition) throw new Error("intl-date: " + message);
@@ -35,6 +35,19 @@ const summer = new Date(Date.UTC(2026, 6, 8, 15, 7, 8, 456));
 // ---------------------------------------------------------------------------
 // Basic formatting and resolved options.
 // ---------------------------------------------------------------------------
+
+const fraction = new Intl.DateTimeFormat("en", { timeZone: "UTC", fractionalSecondDigits: 3 });
+deepEqual(fraction.formatToParts(123), [
+    { type: "fractionalSecond", value: "123" },
+], "standalone fractional second");
+
+// A skeleton with gaps needs a locale-specific join between its fields.
+equal(new Intl.DateTimeFormat("en", {
+    year: "numeric", weekday: "long", timeZone: "UTC",
+}).format(0), "1970 Thursday", "weekday without month or day");
+equal(new Intl.DateTimeFormat("en", {
+    hour: "numeric", second: "2-digit", timeZone: "UTC",
+}).format(0), "12\u202fAM (second: 0)", "time without minute");
 
 const basic = new Intl.DateTimeFormat("en-US", { timeZone: "UTC" });
 equal(basic.format(date), "1/2/2026", "default date");
@@ -89,7 +102,7 @@ const timeFormat = new Intl.DateTimeFormat("en-US", {
     fractionalSecondDigits: 3,
     timeZoneName: "short",
 });
-equal(timeFormat.format(date), "1:04:05.123 PM UTC", "time fields");
+equal(timeFormat.format(date), "1:04:05.123\u202fPM UTC", "time fields");
 deepEqual(timeFormat.resolvedOptions(), {
     locale: "en-US",
     calendar: "gregory",
@@ -111,7 +124,7 @@ deepEqual(timeFormat.formatToParts(date), [
     { type: "second", value: "05" },
     { type: "literal", value: "." },
     { type: "fractionalSecond", value: "123" },
-    { type: "literal", value: " " },
+    { type: "literal", value: "\u202f" },
     { type: "dayPeriod", value: "PM" },
     { type: "literal", value: " " },
     { type: "timeZoneName", value: "UTC" },
@@ -126,7 +139,7 @@ const styled = new Intl.DateTimeFormat("en-US", {
     dateStyle: "full",
     timeStyle: "long",
 });
-equal(styled.format(date), "Friday, January 2, 2026 at 1:04:05 PM UTC", "styles");
+equal(styled.format(date), "Friday, January 2, 2026 at 1:04:05\u202fPM UTC", "styles");
 deepEqual(styled.resolvedOptions(), {
     locale: "en-US",
     calendar: "gregory",
@@ -159,12 +172,14 @@ deepEqual(h23.resolvedOptions(), {
 const h11 = new Intl.DateTimeFormat("en-US", {
     timeZone: "UTC", hour: "numeric", minute: "2-digit", hourCycle: "h11",
 });
-equal(h11.format(date), "1:04 PM", "h11");
+equal(h11.format(0), "0:00\u202fAM", "h11 midnight");
+equal(h11.format(date), "1:04\u202fPM", "h11");
 equal(h11.resolvedOptions().hourCycle, "h11", "h11 resolved");
 
 const h24 = new Intl.DateTimeFormat("en-US", {
     timeZone: "UTC", hour: "numeric", hourCycle: "h24",
 });
+equal(h24.format(0), "24", "h24 midnight");
 equal(h24.format(date), "13", "h24");
 equal(h24.resolvedOptions().hourCycle, "h24", "h24 resolved");
 equal(h24.resolvedOptions().hour, "2-digit", "h24 hour width");
@@ -182,8 +197,8 @@ equal(hour12False.format(date), "13:04", "hour12 false format");
 const newYork = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short",
 });
-equal(newYork.format(date), "Jan 2, 2026, 8:04 AM", "New York winter");
-equal(newYork.format(summer), "Jul 8, 2026, 11:07 AM", "New York summer");
+equal(newYork.format(date), "Jan 2, 2026, 8:04\u202fAM", "New York winter");
+equal(newYork.format(summer), "Jul 8, 2026, 11:07\u202fAM", "New York summer");
 equal(newYork.resolvedOptions().timeZone, "America/New_York", "zone id");
 
 const offset = new Intl.DateTimeFormat("en-US", {
@@ -319,16 +334,16 @@ deepEqual(rangeDay.formatRangeToParts(date, later), [
 const rangeTime = new Intl.DateTimeFormat("en-US", {
     timeZone: "UTC", hour: "numeric", minute: "2-digit",
 });
-equal(rangeTime.formatRange(date, date), "1:04 PM", "equal range collapses");
+equal(rangeTime.formatRange(date, date), "1:04\u202fPM", "equal range collapses");
 deepEqual(rangeTime.formatRangeToParts(date, date), [
     { type: "hour", value: "1", source: "shared" },
     { type: "literal", value: ":", source: "shared" },
     { type: "minute", value: "04", source: "shared" },
-    { type: "literal", value: " ", source: "shared" },
+    { type: "literal", value: "\u202f", source: "shared" },
     { type: "dayPeriod", value: "PM", source: "shared" },
 ], "equal range parts");
 equal(rangeTime.formatRange(later, date),
-    "1/4/2026, 3:07 PM\u2009\u2013\u20091/2/2026, 1:04 PM",
+    "1/4/2026, 3:07\u202fPM\u2009\u2013\u20091/2/2026, 1:04\u202fPM",
     "reversed range");
 equal(errorName(() => rangeTime.formatRange(undefined, date)),
     "TypeError", "undefined range endpoint");
@@ -481,7 +496,7 @@ for (const zone of ["ACT", "CST", "PST", "JST"]) {
     const hanidec = new Intl.DateTimeFormat("en-US-u-nu-hanidec", {
         timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit",
     });
-    equal(hanidec.format(date), "\u3007\u4e00:\u3007\u56db:\u3007\u4e94 PM",
+    equal(hanidec.format(date), "\u3007\u4e00:\u3007\u56db:\u3007\u4e94\u202fPM",
         "hanidec digits");
 }
 
@@ -593,10 +608,10 @@ equal(formatDescriptor.get.name, "get format", "format getter name");
 // ---------------------------------------------------------------------------
 
 equal(new Date(date.getTime()).toLocaleString("en-US", { timeZone: "UTC" }),
-    "1/2/2026, 1:04:05 PM", "Date.toLocaleString");
+    "1/2/2026, 1:04:05\u202fPM", "Date.toLocaleString");
 equal(new Date(date.getTime()).toLocaleDateString("en-US", { timeZone: "UTC" }),
     "1/2/2026", "Date.toLocaleDateString");
 equal(new Date(date.getTime()).toLocaleTimeString("en-US", { timeZone: "UTC" }),
-    "1:04:05 PM", "Date.toLocaleTimeString");
+    "1:04:05\u202fPM", "Date.toLocaleTimeString");
 equal(new Date(NaN).toLocaleString("en-US", { timeZone: "UTC" }), "Invalid Date",
     "invalid Date");

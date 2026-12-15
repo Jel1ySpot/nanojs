@@ -149,12 +149,21 @@ function install() {
         return list;
     }
 
-    function listFormatArguments(slots, list) {
+    function listParts(slots, list) {
         const args = [slots.locale, slots.type, slots.style];
         for (let index = 0; index < list.length; index++) {
             arrayAppend(args, C.utf16Hex(list[index]));
         }
-        return args;
+        // ICU chooses the separators from the text. Reuse the original JS
+        // elements so unpaired surrogates survive the UTF-8 boundary.
+        const parts = call("names", "lf-parts", args);
+        let item = 0;
+        for (let i = 0; i < parts.length; i++) {
+            if (parts[i].type !== "element") continue;
+            while (list[item] === "") item++;
+            parts[i].value = list[item++];
+        }
+        return parts;
     }
 
     function ListFormat(locales, options) {
@@ -186,7 +195,10 @@ function install() {
             "Method Intl.ListFormat.prototype.format called on " + "incompatible receiver"
         );
         const items = stringListFromIterable(list);
-        return call("names", "lf-format", listFormatArguments(slots, items)).value;
+        const parts = listParts(slots, items);
+        let result = "";
+        for (let i = 0; i < parts.length; i++) result += parts[i].value;
+        return result;
     }
 
     function formatToParts(list) {
@@ -196,7 +208,7 @@ function install() {
             "Method Intl.ListFormat.prototype.formatToParts called on " + "incompatible receiver"
         );
         const items = stringListFromIterable(list);
-        return call("names", "lf-parts", listFormatArguments(slots, items)).parts;
+        return listParts(slots, items);
     }
 
     function listFormatResolvedOptions() {
@@ -337,7 +349,6 @@ function install() {
             locale,
             style,
             numeric,
-            explicitNumberingSystem,
             numberingSystem,
         });
     }
@@ -388,7 +399,7 @@ function install() {
             slots.locale,
             slots.style,
             slots.numeric,
-            slots.explicitNumberingSystem,
+            slots.numberingSystem,
             valueString,
             canonicalUnit,
         ];

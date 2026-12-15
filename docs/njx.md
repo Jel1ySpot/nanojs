@@ -187,7 +187,7 @@ The reusable [pack workflow](https://github.com/Jel1ySpot/nanojs/blob/main/.gith
 - `[assets].embed` embeds package-relative bytes directly inside NJC v2 archives for zero-extraction reads via `import.meta.asset("data.txt")`.
 - `[assets].include` and `--include 'public/**'` compress disk assets into the `NJSAP2` container and extract them once by digest under `NANOJS_EXTRACT_DIR`, `$XDG_CACHE_HOME/nanojs/extract`, `~/.cache/nanojs/extract`, or `$TMPDIR/nanojs-<uid>` (Unix), using a 16-hex directory name and full-digest integrity check. `njx` warns when uncompressed disk assets exceed 10 MiB.
 
-Pure-bytecode executables run directly from a read-only `mmap` of the appended container with zero disk extraction, deserializing modules on demand. Deployed binaries target the build host architecture and require matching ICU shared libraries on the target host.
+Pure-bytecode executables run directly from a read-only `mmap` of the appended container with zero disk extraction, deserializing modules on demand. Deployed binaries target the build host architecture and include the runtime’s internationalization data.
 
 ## Compiler protocol and NJC signatures
 

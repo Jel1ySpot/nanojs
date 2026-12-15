@@ -581,11 +581,16 @@ function formatRangeToPartsDateTime(startDate, endDate) {
     }
     const start = toNumber(startDate);
     const end = toNumber(endDate);
-    return C.call(
+    const parts = C.call(
         "date",
         "rangeToParts",
         [timeString(start), timeString(end)].concat(slot.request)
     );
+    for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        parts[i] = { type: part[0], value: part[1], source: part[2] };
+    }
+    return parts;
 }
 
 function createDataProperty(object, key, value) {

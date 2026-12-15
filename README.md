@@ -33,7 +33,7 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 ## Quick start
 
-Build from source on Linux or macOS using the pinned [Nix devShell](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run), or follow the [manual build guide](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) if you already have Rust and ICU installed.
+Build from source on Linux or macOS using the pinned [Nix devShell](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run), or follow the [manual build guide](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) for the Rust and native build prerequisites.
 
 ```sh
 git clone https://github.com/Jel1ySpot/nanojs.git
@@ -108,7 +108,7 @@ njx build service.mjs -o service
 ./service
 ```
 
-`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable and ensure compatible [ICU shared libraries](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) are available. See the [bundling & deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running) for a systemd service unit.
+`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable. The executable includes [ICU4X internationalization data](https://jel1yspot.github.io/nanojs/api/intl/). See the [bundling & deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running) for a systemd service unit.
 
 ## Roadmap
 

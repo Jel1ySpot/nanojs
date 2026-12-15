@@ -10,6 +10,15 @@ const NumberFormatIntrinsic = C.get("NumberFormat");
 const CollatorIntrinsic = C.get("Collator");
 const DateTimeFormatIntrinsic = C.get("DateTimeFormat");
 
+const fromCharCode = String.fromCharCode;
+function caseMap(op, locales, text) {
+    const mapped = C.call("locale", op, [caseLocale(locales), C.utf16Hex(text)]);
+    if (typeof mapped === "string") return mapped;
+    let result = "";
+    for (let i = 0; i < mapped.length; i++) result += fromCharCode(mapped[i]);
+    return result;
+}
+
 const numberValueOf = Number.prototype.valueOf;
 const dateGetTime = Date.prototype.getTime;
 const bigintValueOf = typeof BigInt === "function" ? BigInt.prototype.valueOf : undefined;
@@ -70,11 +79,11 @@ const stringHooks = {
     },
     toLocaleLowerCase(locales) {
         const text = requireCoercible(this, "toLocaleLowerCase");
-        return C.call("locale", "toLower", [caseLocale(locales), C.utf16Hex(text)]);
+        return caseMap("toLower", locales, text);
     },
     toLocaleUpperCase(locales) {
         const text = requireCoercible(this, "toLocaleUpperCase");
-        return C.call("locale", "toUpper", [caseLocale(locales), C.utf16Hex(text)]);
+        return caseMap("toUpper", locales, text);
     },
 };
 

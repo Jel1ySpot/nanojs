@@ -1,6 +1,6 @@
 # 开发指南
 
-在仓库根目录直接通过 `nix/` 下锁定的开发环境即可一次性获得 Rust、ICU 以及全部原生构建与测试工具。
+在仓库根目录直接通过 `nix/` 下锁定的开发环境即可一次性获得 Rust 以及全部原生构建与测试工具。
 
 <span id="build-and-run" />
 
@@ -35,7 +35,6 @@ set +a
 
 - Rust 代码：`rustfmt`（`rustfmt.toml`）
 - 运行时 JS（`src/js/**/*.js`、`tests/*.mjs`）：Prettier（`.prettierrc.json`）
-- C++ Intl 绑定（`src/native/intl/`）：`clang-format`（`.clang-format`）
 
 第三方代码（`vendor/`、`src/js/web_streams.js`）、测试夹具与 `docs/` 保持原样。
 
@@ -93,8 +92,7 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 ```sh
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
-pkg-config --print-errors --exists "icu-i18n >= 75"
+  build-essential cmake libclang-dev perl pkg-config util-linux
 cargo build --release --locked
 ```
 
@@ -127,19 +125,24 @@ node tests/frameworks.mjs ./target/release/nanojs
 
 ## 不使用 Nix 构建
 
-基础环境：Rust 1.87+、Cargo、C/C++ 工具链、`pkg-config`、CMake、Perl、GNU Make（macOS 还需 `libiconv`）。运行格式化与测试还需 `rustfmt`、Clippy、Prettier 3.8.3、`clang-format` 21、Node.js 与 esbuild。`njx` 另需 `curl`（注册表下载）与 `git`（commit 快照），包管理测试见 [njx 验证测试](../njx/#verification)。
+基础环境：Rust 1.88+、Cargo、C/C++ 工具链、`pkg-config`、CMake、Perl、GNU Make（macOS 还需 `libiconv`）。运行格式化与测试还需 `rustfmt`、Clippy、Prettier 3.8.3、Node.js 与 esbuild。`njx` 另需 `curl`（注册表下载）与 `git`（commit 快照），包管理测试见 [njx 验证测试](../njx/#verification)。
 
 | 常见问题 | 排查方向 |
 | --- | --- |
 | SQLite 绑定生成失败 | 安装 `libclang` 并将 `LIBCLANG_PATH` 指向包含 `libclang.so` / `libclang.dylib` 的目录。 |
-| `pkg-config` 找不到 ICU | 安装 ICU 开发头文件，确保 `pkg-config` 能找到 `icu-i18n` 与 `icu-uc`。 |
-| 复制后的二进制无法加载 ICU | 随二进制分发匹配版本的 `libicui18n`、`libicuuc` 与 `libicudata` 共享库。 |
 
-`node` 与 `winter-tc` 特性启用 `Intl`，构建期与运行期均需要 ICU 75+（Nix 环境锁定为 ICU 78.3）。仅开启 `std-api` 或零特性构建不依赖 ICU。TLS 使用 rustls，无需安装 OpenSSL。
+`node` 与 `winter-tc` 特性启用内置数据的 Rust ICU4X 后端。TLS 使用 rustls。
 
 ## 开发 `Intl`
 
-入口在 `src/native/intl/bridge.hpp`。构建脚本显式编译 `bridge`、`locale`、`number`、`date`、`text` 与 `names` 后端；JS 侧依次加载 `core`、`number`、`date`、`text`、`names` 与 `duration`，最后加载 `locale_hooks.js` 以捕获已初始化的构造函数。修改后需在主上下文、`node:vm` 上下文和 Worker 中分别验证。
+入口在 `src/native/intl/mod.rs`。Rust 模块使用 `icu` 2.4 的内置数据，使用 `fixed_decimal` 舍入数字，使用 `jiff` 计算时区偏移。由于后端使用了实验性 API，项目锁定了 ICU4X 的精确版本。JS 最后加载 `locale_hooks.js` 以捕获已初始化的构造函数。修改后需验证主上下文、`node:vm` 和 Worker，在测试样例中保留 ICU4X 自身的输出差异。
+
+Cargo 会嵌入仓库中 `src/native/intl/data/` 下的文件。更新补充数据时，将 Unicode 官方 CLDR 48.0.0 的 `cldr-core`、`cldr-bcp47`、`cldr-dates-full`、`cldr-numbers-full`、`cldr-units-full` 和 `cldr-localenames-full` npm 归档解压到同一个目录，把合并后的 `package/` 目录传给生成脚本。
+
+```sh
+python3 scripts/intl_data.py /path/to/package
+cargo test --test cli intl
+```
 
 ## 更新 Nix 工具链
 
@@ -159,7 +162,7 @@ gh workflow run release.yml --ref main
 gh workflow run release.yml --ref main -f draft=true
 ```
 
-工作流会从 `Cargo.toml` 读取 `[package].version`，并结合当前检出提交的 7 位短哈希自动生成 `alpha-<version>-<short-sha>` 格式的标签（例如 `alpha-0.1.0-8dca39f`）。工作流会在 Linux GNU 与 macOS 的 `x86_64`、`aarch64` 平台编译 Release 二进制，将对应版本的 ICU 共享库打包至归档的 `lib/` 目录并设置可重定位的 `rpath`，对解压后的归档完成冒烟测试后，再统一创建 Git Tag、上传构建产物、`SHA256SUMS.txt`、`SOURCE_COMMIT` 与已验证的 SLSA 溯源证明并发布 GitHub Pre-release（详见 [SLSA 溯源验证](../njx/#slsa-provenance)）。
+工作流会从 `Cargo.toml` 读取 `[package].version`，并结合当前检出提交的 7 位短哈希自动生成 `alpha-<version>-<short-sha>` 格式的标签（例如 `alpha-0.1.0-8dca39f`）。工作流会在 Linux GNU 与 macOS 的 `x86_64`、`aarch64` 平台编译 Release 二进制，将可执行文件与 ICU4X 和 CLDR 的许可声明一同打包，对解压后的归档完成冒烟测试后，再统一创建 Git Tag、上传构建产物、`SHA256SUMS.txt`、`SOURCE_COMMIT` 与已验证的 SLSA 溯源证明并发布 GitHub Pre-release（详见 [SLSA 溯源验证](../njx/#slsa-provenance)）。
 
 ## 预览文档站点
 

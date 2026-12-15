@@ -70,6 +70,7 @@ checkParsed(parse("a&&&b", "&&"), [["a", ""], ["&b", ""]]);
 checkParsed(parse("a==1=b==2", undefined, "=="), [["a", "1=b==2"]]);
 checkParsed(parse("a=b==c"), [["a", "b==c"]]);
 checkParsed(parse("%6b%65%79=%76%61%6c"), [["key", "val"]]);
+checkParsed(parse("%C3%A4=café%"), [["ä", "café%"]]);
 checkParsed(parse("%20=%20"), [[" ", " "]]);
 checkParsed(parse("a=%26b=1"), [["a", "&b=1"]]);
 checkParsed(parse("a=1&b=2&&c=3", "&&"), [["a", "1&b=2"], ["c", "3"]]);

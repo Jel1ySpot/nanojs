@@ -978,8 +978,8 @@ function parse(qs, sep, eq, options) {
                     if (lastPos < i) key += qs.slice(lastPos, i);
                     key += plusChar;
                     lastPos = i + 1;
-                    continue;
                 }
+                continue;
             }
             if (code === 43 /* + */) {
                 if (lastPos < i) value += qs.slice(lastPos, i);

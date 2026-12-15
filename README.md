@@ -133,8 +133,8 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 674 | 2138 | 664 | 1300 | 24.0% |
-| `assert` | 5 | 10 | 3 | 1 | 33.3% |
+| **Total** | 676 | 2137 | 663 | 1300 | 24.0% |
+| `assert` | 4 | 11 | 3 | 1 | 26.7% |
 | `async_hooks` | 11 | 30 | 13 | 2 | 26.8% |
 | `buffer` | 12 | 35 | 23 | 0 | 25.5% |
 | `child_process` | 12 | 90 | 16 | 2 | 11.8% |
@@ -142,7 +142,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `console` | 7 | 13 | 2 | 0 | 35.0% |
 | `constants` | 0 | 0 | 1 | 0 | — |
 | `crypto` | 0 | 0 | 38 | 180 | — |
-| `dgram` | 22 | 47 | 15 | 0 | 31.9% |
+| `dgram` | 23 | 47 | 14 | 0 | 32.9% |
 | `diagnostics_channel` | 19 | 16 | 5 | 20 | 54.3% |
 | `dns` | 5 | 15 | 12 | 0 | 25.0% |
 | `domain` | 0 | 46 | 3 | 1 | 0.0% |
@@ -155,10 +155,10 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `module` | 14 | 49 | 12 | 11 | 22.2% |
 | `net` | 60 | 100 | 11 | 2 | 37.5% |
 | `os` | 0 | 6 | 2 | 0 | 0.0% |
-| `other` | 48 | 228 | 151 | 58 | 17.4% |
+| `other` | 47 | 229 | 151 | 58 | 17.0% |
 | `path` | 10 | 6 | 0 | 1 | 62.5% |
 | `perf_hooks` | 5 | 26 | 8 | 0 | 16.1% |
-| `process` | 29 | 105 | 28 | 21 | 21.6% |
+| `process` | 31 | 103 | 28 | 21 | 23.1% |
 | `querystring` | 4 | 0 | 0 | 0 | 100.0% |
 | `quic` | 0 | 3 | 5 | 246 | 0.0% |
 | `readline` | 6 | 9 | 7 | 0 | 40.0% |
@@ -173,7 +173,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `tls` | 0 | 1 | 16 | 225 | 0.0% |
 | `trace_events` | 0 | 20 | 5 | 4 | 0.0% |
 | `tty` | 1 | 1 | 1 | 0 | 50.0% |
-| `url` | 7 | 25 | 6 | 6 | 21.9% |
+| `url` | 8 | 24 | 6 | 6 | 25.0% |
 | `util` | 1 | 24 | 17 | 5 | 4.0% |
 | `v8` | 5 | 6 | 8 | 4 | 45.5% |
 | `vm` | 22 | 74 | 4 | 0 | 22.9% |
@@ -182,7 +182,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `worker_threads` | 19 | 101 | 20 | 7 | 15.8% |
 | `zlib` | 21 | 38 | 7 | 1 | 35.6% |
 
-Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (79), node-gyp (3), private API (439).
+Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (78), node-gyp (3), private API (439).
 Skipped files reported a skip from the upstream harness. The WASI suite and
 Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 

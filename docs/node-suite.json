@@ -3,19 +3,19 @@
   "results": [
     {
       "name": "Total",
-      "passed": 674,
-      "failed": 2138,
-      "ignored": 664,
+      "passed": 676,
+      "failed": 2137,
+      "ignored": 663,
       "skipped": 1300,
       "rate": "24.0%"
     },
     {
       "name": "assert",
-      "passed": 5,
-      "failed": 10,
+      "passed": 4,
+      "failed": 11,
       "ignored": 3,
       "skipped": 1,
-      "rate": "33.3%"
+      "rate": "26.7%"
     },
     {
       "name": "async_hooks",
@@ -75,11 +75,11 @@
     },
     {
       "name": "dgram",
-      "passed": 22,
+      "passed": 23,
       "failed": 47,
-      "ignored": 15,
+      "ignored": 14,
       "skipped": 0,
-      "rate": "31.9%"
+      "rate": "32.9%"
     },
     {
       "name": "diagnostics_channel",
@@ -179,11 +179,11 @@
     },
     {
       "name": "other",
-      "passed": 48,
-      "failed": 228,
+      "passed": 47,
+      "failed": 229,
       "ignored": 151,
       "skipped": 58,
-      "rate": "17.4%"
+      "rate": "17.0%"
     },
     {
       "name": "path",
@@ -203,11 +203,11 @@
     },
     {
       "name": "process",
-      "passed": 29,
-      "failed": 105,
+      "passed": 31,
+      "failed": 103,
       "ignored": 28,
       "skipped": 21,
-      "rate": "21.6%"
+      "rate": "23.1%"
     },
     {
       "name": "querystring",
@@ -323,11 +323,11 @@
     },
     {
       "name": "url",
-      "passed": 7,
-      "failed": 25,
+      "passed": 8,
+      "failed": 24,
       "ignored": 6,
       "skipped": 6,
-      "rate": "21.9%"
+      "rate": "25.0%"
     },
     {
       "name": "util",
@@ -386,5 +386,5 @@
       "rate": "35.6%"
     }
   ],
-  "reasons": "V8 memory flag (81), deprecation (62), error wording (79), node-gyp (3), private API (439)"
+  "reasons": "V8 memory flag (81), deprecation (62), error wording (78), node-gyp (3), private API (439)"
 }

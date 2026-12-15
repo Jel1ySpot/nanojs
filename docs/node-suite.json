@@ -3,11 +3,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 672,
-      "failed": 2141,
-      "ignored": 663,
+      "passed": 675,
+      "failed": 2137,
+      "ignored": 664,
       "skipped": 1300,
-      "rate": "23.9%"
+      "rate": "24.0%"
     },
     {
       "name": "assert",
@@ -156,10 +156,10 @@
     {
       "name": "module",
       "passed": 14,
-      "failed": 50,
-      "ignored": 11,
+      "failed": 49,
+      "ignored": 12,
       "skipped": 11,
-      "rate": "21.9%"
+      "rate": "22.2%"
     },
     {
       "name": "net",
@@ -179,11 +179,11 @@
     },
     {
       "name": "other",
-      "passed": 47,
-      "failed": 229,
+      "passed": 48,
+      "failed": 228,
       "ignored": 151,
       "skipped": 58,
-      "rate": "17.0%"
+      "rate": "17.4%"
     },
     {
       "name": "path",
@@ -363,19 +363,19 @@
     },
     {
       "name": "wasm",
-      "passed": 2,
-      "failed": 5,
+      "passed": 3,
+      "failed": 4,
       "ignored": 0,
       "skipped": 0,
-      "rate": "28.6%"
+      "rate": "42.9%"
     },
     {
       "name": "worker_threads",
-      "passed": 19,
-      "failed": 101,
+      "passed": 20,
+      "failed": 100,
       "ignored": 20,
       "skipped": 7,
-      "rate": "15.8%"
+      "rate": "16.7%"
     },
     {
       "name": "zlib",
@@ -386,5 +386,5 @@
       "rate": "35.6%"
     }
   ],
-  "reasons": "V8 memory flag (81), deprecation (62), error wording (78), node-gyp (3), private API (439)"
+  "reasons": "V8 memory flag (81), deprecation (62), error wording (79), node-gyp (3), private API (439)"
 }

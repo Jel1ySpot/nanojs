@@ -124,7 +124,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 672 | 2141 | 663 | 1300 | 23.9% |
+| **Total** | 675 | 2137 | 664 | 1300 | 24.0% |
 | `assert` | 5 | 10 | 3 | 1 | 33.3% |
 | `async_hooks` | 11 | 30 | 13 | 2 | 26.8% |
 | `buffer` | 12 | 35 | 23 | 0 | 25.5% |
@@ -143,10 +143,10 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `http2` | 0 | 0 | 40 | 255 | — |
 | `https` | 0 | 0 | 2 | 69 | — |
 | `inspector` | 0 | 2 | 18 | 140 | 0.0% |
-| `module` | 14 | 50 | 11 | 11 | 21.9% |
+| `module` | 14 | 49 | 12 | 11 | 22.2% |
 | `net` | 60 | 100 | 11 | 2 | 37.5% |
 | `os` | 0 | 6 | 2 | 0 | 0.0% |
-| `other` | 47 | 229 | 151 | 58 | 17.0% |
+| `other` | 48 | 228 | 151 | 58 | 17.4% |
 | `path` | 10 | 6 | 0 | 1 | 62.5% |
 | `perf_hooks` | 5 | 26 | 8 | 0 | 16.1% |
 | `process` | 29 | 105 | 28 | 21 | 21.6% |
@@ -169,11 +169,11 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `v8` | 5 | 6 | 8 | 4 | 45.5% |
 | `vm` | 22 | 74 | 4 | 0 | 22.9% |
 | `wasi` | 5 | 21 | 0 | 0 | 19.2% |
-| `wasm` | 2 | 5 | 0 | 0 | 28.6% |
-| `worker_threads` | 19 | 101 | 20 | 7 | 15.8% |
+| `wasm` | 3 | 4 | 0 | 0 | 42.9% |
+| `worker_threads` | 20 | 100 | 20 | 7 | 16.7% |
 | `zlib` | 21 | 38 | 7 | 1 | 35.6% |
 
-Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (78), node-gyp (3), private API (439).
+Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (79), node-gyp (3), private API (439).
 Skipped files reported a skip from the upstream harness. The WASI suite and
 Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 

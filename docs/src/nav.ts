@@ -182,8 +182,7 @@ export const sidebar: Record<SectionId, NavGroup[]> = {
       en: 'Benchmarks',
       zh: '基准测试',
       items: [
-        { path: 'benchmarks', en: 'Memory Benchmarks', zh: '内存基准测试' },
-        { path: 'benchmarks/build', en: 'Hono Builds', zh: 'Hono 应用构建' },
+        { path: 'benchmarks', en: 'Benchmarks', zh: '基准测试' },
       ],
     },
   ],

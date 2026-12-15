@@ -1,25 +1,15 @@
 import Chart from '../../src/Chart.astro';
+import BuildChart from '../../src/BuildChart.astro';
 
-# 内存基准测试
-
-一个常驻后台的轻量脚本会吃掉多少内存？我们在同一台 Linux x86_64 主机上，用各运行时执行完全相同的 JavaScript 脚本进行对比。
-
-## 测试负载
-
-- **Monitor**（`monitor.mjs`）：每秒读取一次 `/proc/uptime` 并输出整秒数。
-- **Timer**（`timer.mjs`）：每 100 ms 将计数器加一。
-
-每条柱状数据取 5 次独立启动的中位数。测试脚本会丢弃标准输出，等待 3 秒待启动稳定后，读取 `/proc/<pid>/status` 中的 `VmRSS`。
-
-## 本地复现
-
-在 Linux 上准备好 Python 3、Node.js 与 Bun（均在 `PATH` 中），在仓库根目录构建默认 Release 版本后运行[测试脚本](https://github.com/Jel1ySpot/nanojs/tree/main/docs/bench)：
-
-```sh
-cargo build --release --locked
-python3 docs/bench/rss.py
-```
-
-原始记录见 [`docs/bench/results.json`](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/results.json)。
+# 基准测试
 
 <Chart lang={props.lang} />
+
+- **Monitor**（`monitor.mjs`）：每秒读取 `/proc/uptime` 并输出整秒数。
+- **Timer**（`timer.mjs`）：每 100 ms 递增计数器。
+
+测试脚本：[`docs/bench/rss.py`](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/rss.py)
+
+<BuildChart lang={props.lang} />
+
+测试脚本：[`docs/bench/build.py`](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/build.py)

@@ -5,10 +5,10 @@ import { url } from './nav';
 const { lang, more = false } = Astro.props;
 const zh = lang === 'zh';
 ---
-<section class="chart builds">
+<section id={more ? undefined : 'build'} class="chart builds">
   <div class="chart-head">
     <h2>{zh ? 'Hono 应用构建对比' : 'Building the Hono API'}</h2>
-    {more && <a class="more" href={url(lang, 'benchmarks/build')}>{zh ? '测试方法' : 'Methodology'} <span>→</span></a>}
+    {more && <a class="more" href={url(lang, 'benchmarks') + '#build'}>{zh ? '测试方法' : 'Methodology'} <span>→</span></a>}
   </div>
   <p>
     <a href={url(lang, 'examples/hono')}>{zh ? 'Hono 示例' : 'Hono example'}</a> · {system} ·

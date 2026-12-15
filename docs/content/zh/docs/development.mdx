@@ -17,6 +17,26 @@ printf 'console.log(process.versions.nanojs)\n' > /tmp/nanojs-version.mjs
 
 执行 `cargo build --release` 可在 `target/release/nanojs` 生成优化后的二进制文件。无需进入交互式 shell 时，可直接运行 `nix develop path:./nix --command cargo test`。
 
+<span id="njx-modules" />
+
+## njx 模块分工
+
+在 `njx/src/` 下，`main.rs` 调用 `njx::run()`。库内各模块保持私有。新增命令时，在 `cli.rs` 声明语法，在 `commands.rs` 分派解析后的命令。
+
+| 职责 | 模块 |
+| --- | --- |
+| 项目输入 | `project` 选择入口、工作区和锁文件路径。`manifest` 读写清单。`workspace` 发现成员并解析成员引用。 |
+| 同步 | `sync` 协调各阶段。`lockfile` 读取和记录工具链版本与依赖路由。 |
+| 依赖选择 | `spec` 解析包标识。`version` 匹配版本范围、选择锁定版本并合并兼容版本。`resolve` 绑定 peer，返回包实例及其依赖关系。 |
+| 包来源 | `source` 选择本地路径、替换项或远程包。`registry` 将请求分派给 `registry/git`、`registry/npm` 和 `registry/jsr`。`transport` 访问镜像并解压归档。`cache` 缓存不可变源码。 |
+| 信任验证 | `provenance` 应用 Sigstore 验证策略。`verification` 提供密码学实现。 |
+| 编译 | `files` 枚举源码文件并计算摘要。`exports` 解析包入口。`compiler` 调用编译工具。`archive` 组装 NJC 归档。 |
+| 安装 | `artifact` 缓存编译产物。`graph` 将包 ID 转换为归档路由，写入各项目的索引。 |
+| 分发 | `bundle` 准备 esbuild 输入。`app` 生成独立可执行文件。`bins` 选择和安装包命令。`pack` 生成 NJP 发布包。 |
+| 本地环境 | `toolchain` 选择和安装工具。`setup` 配置链接和 shell 环境。 |
+
+版本选择完成后才开始编译。运行 `cargo test -p njx --locked` 执行单元测试。构建工作区后，运行 `bash tests/njx_commands.sh` 验证命令行行为。
+
 ## 自动激活环境（direnv）
 
 如果本机配置了 direnv，在仓库根目录执行 `direnv allow`（修改 `.envrc` 后需重新授权）。可将 `.env.example` 复制为 `.env` 保存本地配置（已加入 `.gitignore`）。

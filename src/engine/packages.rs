@@ -53,6 +53,7 @@ struct File {
 struct Package {
     logical: String,
     self_name: Option<String>,
+    missing_peers: Vec<String>,
     root: PathBuf,
     deps: Map,
     exports: [Map; 2],
@@ -62,6 +63,7 @@ struct Package {
 struct Archive {
     path: PathBuf,
     hash: String,
+    instance: String,
     sha: Option<String>,
     embedded: std::cell::Cell<Option<ArchiveBytes>>,
     package: std::cell::OnceCell<Checked<Package>>,
@@ -97,7 +99,7 @@ fn valid(path: &str) -> bool {
     !path.contains(['\\', ':', '\0']) && path.split('/').all(|p| !matches!(p, "" | "." | ".."))
 }
 impl Package {
-    fn parse(data: ArchiveBytes, src: &Path, hash: &str) -> Checked<Self> {
+    fn parse(data: ArchiveBytes, root: PathBuf, hash: &str) -> Checked<Self> {
         let b = &data[..];
         if &field::<10>(b, 0)? != b"NJSQBC\0\0\x02\0"
             || !matches!(field::<2>(b, 10)?, [0 | 2, 0])
@@ -197,12 +199,17 @@ impl Package {
             }
         }
         // A package can use its own public name only through its exports map.
+        let mut missing_peers = Vec::new();
         let self_name = files
             .get("package.json")
             .filter(|f| f.kind == 2)
             .and_then(|f| {
                 let manifest: serde_json::Value =
                     serde_json::from_slice(&data[f.range.clone()]).ok()?;
+                if let Some(peers) = manifest["peerDependencies"].as_object() {
+                    missing_peers
+                        .extend(peers.keys().filter(|key| !deps.contains_key(*key)).cloned());
+                }
                 if manifest["exports"].is_null() {
                     return None;
                 }
@@ -211,7 +218,8 @@ impl Package {
         Ok(Self {
             logical,
             self_name,
-            root: src.join(&hash[..16]),
+            missing_peers,
+            root,
             deps,
             exports,
             files,
@@ -250,9 +258,14 @@ impl Packages {
                 return Err("invalid NJC name".into());
             }
             let hash = meta["src_hash"].as_str().ok_or("missing src_hash")?;
-            if hash.len() != 64
-                || !hash.bytes().all(|c| c.is_ascii_hexdigit())
-                || by_hash.insert(hash[..16].into(), name.clone()).is_some()
+            // A source may have separate module identities under different peer providers.
+            let instance = meta["instance_hash"].as_str().unwrap_or(hash);
+            if [hash, instance]
+                .iter()
+                .any(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()))
+                || by_hash
+                    .insert(instance[..16].into(), name.clone())
+                    .is_some()
             {
                 return Err("invalid or ambiguous source directory".into());
             }
@@ -265,6 +278,7 @@ impl Packages {
                 Archive {
                     path: dir.join(name),
                     hash: hash.into(),
+                    instance: instance.into(),
                     sha: meta["sha256"].as_str().map(str::to_owned),
                     embedded: std::cell::Cell::new(embedded),
                     package: Default::default(),
@@ -283,7 +297,7 @@ impl Packages {
             hash.get(..16)
                 .and_then(|key| self.by_hash.get(key))
                 .and_then(|file| self.packages.get(file))
-                .filter(|a| a.hash == hash)
+                .filter(|a| a.instance == hash)
         } else {
             self.packages.get(id)
         }
@@ -300,7 +314,7 @@ impl Packages {
                 {
                     return Err("archive digest mismatch".into());
                 }
-                Package::parse(data, &self.src, &a.hash)
+                Package::parse(data, self.src.join(&a.instance[..16]), &a.hash)
             })
             .as_ref()
             .map_err(|_| "ERR_INVALID_NJC")
@@ -327,6 +341,10 @@ impl Packages {
     // A flattened npm install can expose a dependency of a child package.
     // Only accept a single unambiguous target in this package's own graph.
     fn hoisted(&self, parent: &Package, key: &str) -> std::result::Result<&Package, &'static str> {
+        // A child's private dependency cannot supply an absent optional peer.
+        if parent.missing_peers.iter().any(|name| name == key) {
+            return Err("MODULE_NOT_FOUND");
+        }
         let mut found: Option<&Package> = None;
         for id in parent.deps.values() {
             let child = self.open(id)?;

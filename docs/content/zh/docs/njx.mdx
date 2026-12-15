@@ -9,6 +9,8 @@ cargo install njx --locked
 njx --help
 ```
 
+运行 `njx <command> --help` 查看子命令选项。`run`、`task` 和 `bin` 会将入口文件或命令名之后的参数传给子进程。例如，`njx run --help` 显示 njx 的帮助，`njx run app.mjs --help` 则将 `--help` 传给脚本。
+
 使用 `njx build --profile` 时，请将 `NJX_NANOJS_SOURCE` 设为可信的 nanojs 源码仓库根目录。
 
 在仓库根目录执行以下命令可同时构建 `nanojs` 与 `njx`：
@@ -100,8 +102,10 @@ cooldown = "72h"
 - `njx add --dev --alias router npm:hono` 可向 `[dev-dependencies]` 写入开发期别名。
 - 首次解析时，`njx` 为每个 npm 依赖选择满足版本范围且符合条件的最高版本，包括 `package.json` 中声明的传递依赖。Git 和 JSR 的版本范围沿用最小版本选择（MVS）。
 - 三种来源在省略版本号、使用 `*` 或指定空范围时，都会选择符合条件的最新稳定版。同一主版本内的兼容依赖可以共用一个版本。
-- 锁文件记录解析出的版本、摘要和各包所需的 `runtime_features`。遇到 npm 循环依赖时，`njx` 使用祖先包的源码摘要来解析指向该包的引用。
-- npm 支持标准 semver 版本范围、条件导出、通配符模式、JSON 模块和传统深度导入。`njx` 会解析必需的 `peerDependencies` 和直接父包已声明的可选 peer 依赖，并按操作系统和 CPU 架构筛选纯 JavaScript 的 `optionalDependencies`。
+- 锁文件记录解析出的版本、摘要、依赖路由和各包所需的 `runtime_features`。遇到循环引用时，`njx` 会复用祖先包的实例。
+- npm 支持标准 semver 版本范围、条件导出、通配符模式、JSON 模块和传统深度导入。`njx` 会解析项目根目录的 `devDependencies`，并按操作系统和 CPU 架构筛选纯 JavaScript 的 `optionalDependencies`。
+- 对于 `peerDependencies` 中的每一项，`njx` 从父包的依赖开始，逐层向上查找最近的提供者。`host` 和 `npm:host` 都能提供名为 `host` 的 peer。插件与父包共享同一个宿主模块实例。同一个插件绑定不同宿主时，各自使用独立的实例。
+- 缺少必需的 peer 时，`njx` 会选择满足同层各包要求的版本。在 `peerDependenciesMeta` 中标记为 `"optional": true` 的 peer 仅在已提供时参与解析。版本范围冲突会导致同步失败。未声明版本的本地包会跳过版本检查。使用 `--frozen` 前，先运行 `njx sync` 更新旧锁文件。
 - 同时声明 `name` 和 `exports` 映射的包可以通过公开入口导入自身。对于包内私有引用，`njx` 会精确匹配 `package.json` 的 `imports` 映射中以 `#` 开头的键，解析到本地文件。`import` 和 `require` 可以分别指定目标文件。
 - 对于未声明模块类型的 `.js` 文件，`njx` 先按 CommonJS 编译，解析失败后再按 ESM 编译。包内 JavaScript 文件的语法错误会在加载该文件时抛出。
 - 通过 ESM 导入 CommonJS 归档时，可以访问默认导出和静态分析识别出的命名导出，包括通过 `module.exports = require("./file")` 转导出的名称。运行 `njx sync` 可重新生成包含这些元数据的归档。

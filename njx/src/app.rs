@@ -1,31 +1,33 @@
-use super::*;
-use archive::{align, put};
+//! Build a standalone NJSAP2 executable from an entry and its reachable archives.
+use crate::archive;
+use crate::archive::{align, put};
+use crate::bundle;
+use crate::files;
+use crate::files::{digest, files};
+use crate::manifest::load;
+use crate::toolchain::tool;
+use crate::util::{hex, output};
+use crate::{graph::Graph, Map};
+use anyhow::{Context, Result};
+use serde_json::{json, Value as V};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::Command;
 
-pub fn build(g: &Graph, path: &Path, args: &[String]) -> Result<()> {
-    build_at(g, &env::current_dir()?, path, args)
-}
-pub fn build_at(g: &Graph, cwd: &Path, path: &Path, args: &[String]) -> Result<()> {
+pub fn build(
+    g: &Graph,
+    cwd: &Path,
+    path: &Path,
+    output_path: &Path,
+    bundle: bool,
+    patterns: &[glob::Pattern],
+) -> Result<()> {
     let cwd = cwd.canonicalize()?;
-    let mut output_path = path.with_extension("");
-    let mut bundle = false;
-    let mut include = archive::patterns(&g.root, "include")?;
-    let mut args = args.iter().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-o" | "--output" => output_path = args.next().context("missing output")?.into(),
-            "--bundle" => bundle = true,
-            "--profile" => {
-                args.next().context("missing profile")?;
-            }
-            "--include" => include.push(glob::Pattern::new(args.next().context("missing glob")?)?),
-            "--target" => ensure!(
-                args.next().context("missing target")? == env!("NJX_TARGET"),
-                "cross-target runtime unavailable"
-            ),
-            "--frozen" | "--no-cooldown" => {}
-            _ => bail!("unsupported build option {arg}"),
-        }
-    }
+    let mut include = files::patterns(&g.root, "include")?;
+    include.extend_from_slice(patterns);
     let temp = tempfile::tempdir()?;
     let meta = temp.path().join("meta.json");
     let outfile = temp.path().join("bundle.mjs");
@@ -44,7 +46,7 @@ pub fn build_at(g: &Graph, cwd: &Path, path: &Path, args: &[String]) -> Result<(
             .arg(format!("--metafile={}", meta.display())),
     )?;
     let graph: V = serde_json::from_slice(&fs::read(meta)?)?;
-    let mut root = archive::Files::new();
+    let mut root = files::Files::new();
     let entry = if bundle {
         root.insert(
             "main.mjs".into(),
@@ -79,7 +81,7 @@ pub fn build_at(g: &Graph, cwd: &Path, path: &Path, args: &[String]) -> Result<(
         m["nano"] = json!(true);
     }
     m["exports"] = json!({".":format!("./{entry}")});
-    let embed = archive::patterns(&m, "embed")?;
+    let embed = files::patterns(&m, "embed")?;
     let mut assets = BTreeMap::new();
     if !include.is_empty() || !embed.is_empty() {
         for (k, v) in files(&cwd)? {
@@ -111,25 +113,11 @@ pub fn build_at(g: &Graph, cwd: &Path, path: &Path, args: &[String]) -> Result<(
                 .iter()
                 .any(|s| *s == name || s.strip_prefix(name).is_some_and(|r| r.starts_with('/')))
     });
-    let mut reachable: BTreeSet<_> = deps.values().cloned().collect();
-    loop {
-        let before = reachable.len();
-        for p in g.lock["package"].as_array().unwrap() {
-            if g.done
-                .get(p["id"].as_str().unwrap())
-                .is_some_and(|f| reachable.contains(f))
-            {
-                reachable.extend(
-                    p["deps"]
-                        .as_object()
-                        .unwrap()
-                        .values()
-                        .filter_map(|v| v.as_str().and_then(|id| g.done.get(id).cloned())),
-                )
-            }
-        }
-        if reachable.len() == before {
-            break;
+    let mut reachable = BTreeSet::new();
+    let mut pending: Vec<_> = deps.values().cloned().collect();
+    while let Some(file) = pending.pop() {
+        if reachable.insert(file.clone()) {
+            pending.extend(g.routes[&file].values().cloned());
         }
     }
     index["packages"]
@@ -142,18 +130,22 @@ pub fn build_at(g: &Graph, cwd: &Path, path: &Path, args: &[String]) -> Result<(
     index["root_deps"] = json!({"njx-root":"root.njc"});
     index["packages"]["root.njc"] = json!({"src_hash":root_hash});
     for name in reachable {
-        let hash = index["packages"][&name]["src_hash"].as_str().unwrap();
-        let dir = g.cache.join("src").join(&hash[..16]);
-        let manifest = manifest(&dir)?;
-        let inc = archive::patterns(&manifest, "include")?;
-        let emb = archive::patterns(&manifest, "embed")?;
+        let meta = &index["packages"][&name];
+        let hash = meta["instance_hash"]
+            .as_str()
+            .or_else(|| meta["src_hash"].as_str())
+            .unwrap();
+        let dir = g.source(&name)?;
+        let manifest = load(&dir)?;
+        let inc = files::patterns(&manifest, "include")?;
+        let emb = files::patterns(&manifest, "embed")?;
         for (k, v) in files(&dir)? {
             if emb.iter().any(|p| p.matches(&k)) {
                 continue;
             }
             if inc.iter().any(|p| p.matches(&k))
                 || manifest.get("nano").is_none()
-                    && !archive::js(&k)
+                    && !files::js(&k)
                     && !k.ends_with(".map")
                     && !k.ends_with(".d.ts")
                     && !k.ends_with(".json")

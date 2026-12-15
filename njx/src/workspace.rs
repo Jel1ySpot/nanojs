@@ -1,11 +1,20 @@
 //! Workspace members share a solver and lockfile. Each entry directory gets
 //! its own root routes so a sibling cannot supply undeclared dependencies.
-use super::*;
+use crate::manifest::load;
+use crate::util::safe;
+use crate::version;
+use anyhow::{ensure, Context, Result};
+use serde_json::Value as V;
+use std::collections::BTreeMap;
+use std::env;
+use std::path::PathBuf;
+
 #[derive(Default)]
 pub struct Workspace {
     pub root: PathBuf,
     pub members: BTreeMap<String, (PathBuf, V)>,
 }
+
 impl Workspace {
     pub fn discover() -> Result<Self> {
         let cwd = env::current_dir()?.canonicalize()?;
@@ -13,7 +22,7 @@ impl Workspace {
             if !dir.join("nano.toml").is_file() {
                 continue;
             }
-            let m = manifest(dir)?;
+            let m = load(dir)?;
             let Some(patterns) = m["workspace"]["members"].as_array() else {
                 continue;
             };
@@ -40,7 +49,7 @@ impl Workspace {
                         continue;
                     }
                     found = true;
-                    let member = manifest(&path)?;
+                    let member = load(&path)?;
                     let name = member["package"]["name"]
                         .as_str()
                         .or_else(|| member["name"].as_str())
@@ -86,61 +95,10 @@ impl Workspace {
                 .or_else(|| m["version"].as_str())
                 .context("workspace version required")?;
             ensure!(
-                registry::matches(range, &semver::Version::parse(version)?)?,
+                version::matches(range, &semver::Version::parse(version)?)?,
                 "workspace member {name}@{version} violates {range}"
             );
         }
         Ok(Some(dir.clone()))
-    }
-}
-impl Graph {
-    pub fn resolve_projects(&mut self, root: &V) -> Result<BTreeMap<PathBuf, Map>> {
-        let dir = self.workspace.root.clone();
-        let deps = self.deps(root, &dir, true)?;
-        self.lock["root"] = json!({"dependencies":self.locked_ids(&deps)});
-        let mut routes = BTreeMap::from([(dir.clone(), deps)]);
-        for (name, (path, m)) in self.workspace.members.clone() {
-            let deps = self.deps(&m, &path, true)?;
-            self.lock["workspace"][name] = json!({"path":path.strip_prefix(&dir)?,"manifest":hash(m.to_string()),"dependencies":self.locked_ids(&deps)});
-            routes.insert(path, deps);
-        }
-        Ok(routes)
-    }
-    pub fn install_indexes(
-        &mut self,
-        routes: BTreeMap<PathBuf, Map>,
-        entry: &Path,
-    ) -> Result<PathBuf> {
-        let mut selected = self.dir.clone();
-        let mut depth = 0;
-        for (path, deps) in routes {
-            let dir = if path == self.workspace.root {
-                self.dir.clone()
-            } else {
-                path.join("deps/locked")
-            };
-            fs::create_dir_all(&dir)?;
-            let mut index = self.index.clone();
-            index["root_deps"] = json!(deps);
-            if dir != self.dir {
-                for name in index["packages"].as_object().unwrap().keys() {
-                    let from = self.dir.join(name);
-                    let to = dir.join(name);
-                    if !to.exists() && fs::hard_link(&from, &to).is_err() {
-                        atomic(&to, &fs::read(from)?)?
-                    }
-                }
-            }
-            atomic(&dir.join("index.njl"), &serde_json::to_vec_pretty(&index)?)?;
-            if entry.starts_with(&path) && path.components().count() > depth {
-                depth = path.components().count();
-                selected = dir;
-                self.index["root_deps"] = index["root_deps"].clone();
-                if let Some((_, m)) = self.workspace.members.values().find(|(p, _)| p == &path) {
-                    self.root = m.clone()
-                }
-            }
-        }
-        Ok(selected)
     }
 }

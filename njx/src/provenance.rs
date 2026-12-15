@@ -1,5 +1,13 @@
 //! Offline verification against pinned Sigstore trust material.
-use super::*;
+use crate::util::{hash, safe};
+use crate::verification;
+use anyhow::{ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::Value as V;
+use std::env;
+use std::fs;
+use std::path::Path;
+
 pub const REPO: &str = "Jel1ySpot/nanojs";
 pub const PACK: &str = "Jel1ySpot/nanojs/.github/workflows/njx-pack.yml";
 pub const RELEASE: &str = "Jel1ySpot/nanojs/.github/workflows/release.yml";
@@ -14,12 +22,14 @@ use sigstore_verify::{
 fn documents(text: &str) -> impl Iterator<Item = serde_json::Result<V>> + '_ {
     serde_json::Deserializer::from_str(text).into_iter()
 }
+
 pub struct Policy<'a> {
     pub repo: &'a str,
     pub commit: &'a str,
     pub workflow: &'a str,
     pub reference: Option<&'a str>,
 }
+
 impl Policy<'_> {
     pub fn verify(&self, artifact: &Path, bundle: &Path) -> Result<String> {
         verification::init();
@@ -105,22 +115,8 @@ impl Policy<'_> {
     }
 }
 
-pub fn cli(args: &[String]) -> Result<()> {
-    let [file, bundle, repo, commit, workflow] = args else {
-        bail!("usage: njx verify FILE BUNDLE OWNER/REPO COMMIT OWNER/REPO/.github/workflows/FILE")
-    };
-    let policy = Policy {
-        repo,
-        commit,
-        workflow,
-        reference: None,
-    };
-    println!("{}", policy.verify(file.as_ref(), bundle.as_ref())?);
-    Ok(())
-}
-
 fn policy<'a>(
-    g: &'a Graph,
+    security: &'a V,
     repo: &'a str,
     reference: &'a str,
     release: &'a V,
@@ -133,22 +129,22 @@ fn policy<'a>(
         commit: release["commit"]
             .as_str()
             .context("missing release commit")?,
-        workflow: g.root["security"]["signer_workflow"]
-            .as_str()
-            .unwrap_or(PACK),
+        workflow: security["signer_workflow"].as_str().unwrap_or(PACK),
         reference: Some(reference),
     };
     Ok(policy)
 }
-pub fn metadata(g: &Graph, repo: &str, tag: &str, release: &V, proof: &Path) -> Result<String> {
-    policy(g, repo, &format!("refs/tags/{tag}"), release)?.verify(
+
+pub fn metadata(security: &V, repo: &str, tag: &str, release: &V, proof: &Path) -> Result<String> {
+    policy(security, repo, &format!("refs/tags/{tag}"), release)?.verify(
         &proof.join("nano-release.json"),
         &proof.join("provenance.intoto.jsonl"),
     )
 }
-pub fn package(g: &Graph, repo: &str, tag: &str, release: &V, proof: &Path) -> Result<String> {
+
+pub fn package(security: &V, repo: &str, tag: &str, release: &V, proof: &Path) -> Result<String> {
     let reference = format!("refs/tags/{tag}");
-    let policy = policy(g, repo, &reference, release)?;
+    let policy = policy(security, repo, &reference, release)?;
     let bundle = proof.join("provenance.intoto.jsonl");
     let ts = policy.verify(&proof.join("nano-release.json"), &bundle)?;
     let file = release["archive"]["file"]

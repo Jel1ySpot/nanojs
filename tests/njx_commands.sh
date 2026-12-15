@@ -6,6 +6,12 @@ trap 'rm -rf "$tmp"' EXIT
 export NJX_CACHE_DIR="$tmp/cache" NJX_ROOT="$tmp/root" HOME="$tmp/home"
 mkdir -p "$HOME" "$tmp/project/pkg" "$tmp/signatures"
 cd "$tmp/project"
+# Help and usage errors must not create a project or populate the cache.
+njx --help | grep -q toolchain
+njx build --help | grep -q -- '--profile'
+if njx sync --unknown 2>err; then exit 1; fi
+grep -q -- '--unknown' err
+test ! -e nano.lock && test ! -e deps && test ! -e "$NJX_CACHE_DIR"
 cat >nano.toml <<'TOML'
 schema = 1
 [tasks]
@@ -37,6 +43,11 @@ test "$(njx bin local-cli)" = 42
 printf 'import value from "%s";console.log(value)\n' "$(find "$NJX_CACHE_DIR/src" -name asset.txt)" >absolute.mjs
 test "$(nanojs absolute.mjs)" = 9
 test "$(njx bin hello world)" = '42 world'
+test "$(njx bin hello --help)" = '42 --help'
+test "$(njx task echo --help)" = '--help'
+echo 'console.log(JSON.stringify(process.argv.slice(2)))' >args.mjs
+test "$(njx args.mjs --help --frozen 'two words')" = '["--help","--frozen","two words"]'
+test "$(njx run args.mjs --no-cooldown)" = '["--no-cooldown"]'
 njx install lib
 njx install .
 test "$("$NJX_ROOT/bin/local-cli")" = 42
@@ -186,6 +197,7 @@ nanojs errors.cjs
 
 # A plugin can reference its host through a peer while the host imports the plugin.
 cd "$tmp"
+export NJX_PROXY=http://127.0.0.1:1
 mkdir -p cycle/{host,plugin}
 cd cycle
 cat >nano.toml <<'TOML'
@@ -193,9 +205,6 @@ schema=1
 [dependencies]
 host={path="host"}
 plugin={path="plugin"}
-[replace]
-"npm:host"={path="host"}
-"npm:plugin"={path="plugin"}
 TOML
 echo '{"peerDependencies":{"plugin":"*"},"peerDependenciesMeta":{"plugin":{"optional":true}}}' >host/package.json
 echo '{"peerDependencies":{"host":"*"}}' >plugin/package.json
@@ -205,4 +214,56 @@ echo 'console.log(require("host").y)' >main.cjs
 njx sync
 njx sync --frozen
 test "$(nanojs main.cjs)" = 42
+# The same transitive plugin can have different peer providers in each branch.
+# Resolve by the import key, even when the provider sorts after its consumer.
+cd "$tmp"
+mkdir -p contexts/{a,b,c,bridge,plugin,one,two}
+cd contexts
+cat >nano.toml <<'TOML'
+schema=1
+[dependencies]
+a={path="a"}
+b={path="b"}
+c={path="c"}
+TOML
+for app in a b c; do
+    version=one
+    if [[ $app == b ]]; then version=two; fi
+    printf '{"name":"%s","dependencies":{"bridge":{"path":"../bridge"},"host":{"path":"../%s"}}}\n' \
+        "$app" "$version" >"$app/package.json"
+    echo 'const plugin=require("bridge"); module.exports=plugin.host===require("host") && plugin' >"$app/index.js"
+done
+echo '{"dependencies":{"plugin":{"path":"../plugin"}}}' >bridge/package.json
+echo 'module.exports=require("plugin")' >bridge/index.js
+echo '{"name":"plugin","peerDependencies":{"host":"^1 || ^2","missing":"*"},"peerDependenciesMeta":{"missing":{"optional":true}}}' >plugin/package.json
+echo 'exports.host=require("host")' >plugin/index.js
+echo '{"version":"1.0.0"}' >one/package.json
+echo 'exports.value=1' >one/index.js
+echo '{"version":"2.0.0"}' >two/package.json
+echo 'exports.value=2' >two/index.js
+cat >main.mjs <<'JS'
+import a from "a";
+import b from "b";
+import c from "c";
+if (a !== c) throw Error("matching peer bindings should share an instance");
+console.log(a.host.value, b.host.value);
+JS
+njx sync
+njx sync --frozen
+test "$(nanojs main.mjs)" = "1 2"
+njx build main.mjs -o standalone
+test "$(./standalone)" = "1 2"
+njx build main.mjs --bundle -o bundled
+test "$(./bundled)" = "1 2"
+# Separate instances also need their own disk assets at runtime.
+echo asset >plugin/message.txt
+echo 'exports.asset=require("node:fs").readFileSync(__dirname+"/message.txt","utf8").trim()' >>plugin/index.js
+echo 'import a from "a"; import b from "b"; console.log(a.asset,b.asset)' >assets.mjs
+njx sync
+test "$(nanojs assets.mjs)" = "asset asset"
+njx build assets.mjs -o with-assets
+test "$(./with-assets)" = "asset asset"
+sed -i 's/\^1 || \^2/^1/' plugin/package.json
+if njx sync 2>err; then exit 1; fi
+grep -q 'peer.*host.*2.0.0' err
 echo 'njx commands passed'

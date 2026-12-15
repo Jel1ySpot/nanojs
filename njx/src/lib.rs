@@ -1,0 +1,37 @@
+//! njx (nanojs box) prepares immutable package graphs for nanojs.
+mod app;
+mod archive;
+mod artifact;
+mod bins;
+mod bundle;
+mod cache;
+mod cli;
+mod commands;
+mod compiler;
+mod exports;
+mod files;
+mod graph;
+mod lockfile;
+mod manifest;
+mod pack;
+mod project;
+mod provenance;
+mod registry;
+mod resolve;
+mod setup;
+mod source;
+mod spec;
+mod sync;
+mod toolchain;
+mod transport;
+mod util;
+mod verification;
+mod version;
+mod workspace;
+
+type Map = std::collections::BTreeMap<String, String>;
+
+/// Parse and execute an njx command.
+pub fn run() -> anyhow::Result<()> {
+    commands::execute(cli::parse())
+}

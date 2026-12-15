@@ -105,12 +105,12 @@ cd "$work/npm-client"
 python3 - "$work/mirror/npm" <<'PYREG'
 import base64, hashlib, io, json, pathlib, sys, tarfile
 root = pathlib.Path(sys.argv[1])
-def package(name, versions):
+def package(name, versions, **fields):
     directory = root / name / "-"
     directory.mkdir(parents=True)
     metadata = {}
     for version, (deps, code) in versions.items():
-        manifest = dict(name=name, version=version, dependencies=deps)
+        manifest = dict(name=name, version=version, dependencies=deps, **fields)
         path = directory / f"{name}-{version}.tgz"
         with tarfile.open(path, "w:gz") as tar:
             for filename, text in [("package.json", json.dumps(manifest)), ("index.js", code)]:
@@ -130,6 +130,16 @@ package("left", {"1.0.0": ({"leaf":"1.0.0"}, "")})
 package("right", {"1.0.0": ({"leaf":"2.0.0"}, "")})
 package("client", {"1.0.0": ({"left":"1.0.0"}, 'module.exports=require("leaf")')})
 package("ambiguous", {"1.0.0": ({"left":"1.0.0","right":"1.0.0"}, 'module.exports=require("leaf")')})
+for name, constraint in [("wide", "*"), ("narrow", ">=1 <1.0.10"), ("modern", "^2")]:
+    package(name, {"1.0.0": ({}, 'module.exports=require("leaf")')}, peerDependencies={"leaf":constraint})
+package("observer", {"1.0.0": ({}, 'module.exports=require("leaf")')},
+        peerDependencies={"leaf":"^1"}, peerDependenciesMeta={"leaf":{"optional":True}})
+package("isolated", {"1.0.0": ({"left":"*"}, 'module.exports=require("leaf")')},
+        peerDependencies={"leaf":"^1"}, peerDependenciesMeta={"leaf":{"optional":True}})
+package("limited", {"1.0.0": ({"leaf":"*", "narrow":"*"}, 'module.exports=require("leaf")')})
+package("unlimited", {"1.0.0": ({"leaf":"*"}, 'module.exports=require("leaf")')})
+package("older", {"1.0.0": ({"wide":"*", "leaf":"1.0.0"}, 'module.exports=require("wide")')})
+package("newer", {"1.0.0": ({"wide":"*", "leaf":"2.0.0"}, 'module.exports=require("wide")')})
 PYREG
 njx init
 njx add npm:client@1.0.0 npm:ambiguous@1.0.0
@@ -146,4 +156,51 @@ echo 'console.log(require("ranged"))' >main.cjs
 njx sync
 test "$(nanojs main.cjs)" = 10
 njx sync --frozen
+# Peers share the nearest provider, including npm: keys. An installed
+# optional peer constrains the host and an absent one causes no download.
+mkdir "$work/peers"
+cd "$work/peers"
+echo '{"dependencies":{"observer":"*"}}' >package.json
+njx sync
+if grep -q 'npm:leaf' nano.lock; then exit 1; fi
+echo '{"dependencies":{"wide":"*","observer":"*","npm:leaf":"1.0.0"}}' >package.json
+echo 'console.log(require("wide"),require("observer"),require("npm:leaf"))' >main.cjs
+njx sync
+test "$(nanojs main.cjs)" = "42 42 42"
+njx sync --frozen
+echo '{"dependencies":{"wide":"*","narrow":"*","observer":"*"}}' >package.json
+echo 'console.log(require("wide"),require("observer"),require("narrow"))' >main.cjs
+njx sync
+test "$(nanojs main.cjs)" = "9 9 9"
+njx sync --frozen
+echo '{"dependencies":{"narrow":"*","leaf":"*"}}' >package.json
+echo 'console.log(require("narrow"),require("leaf"))' >main.cjs
+njx sync
+test "$(nanojs main.cjs)" = "9 9"
+njx sync --frozen
+echo '{"dependencies":{"older":"*","newer":"*"}}' >package.json
+echo 'console.log(require("older"),require("newer"))' >main.cjs
+njx sync
+test "$(nanojs main.cjs)" = "42 24"
+NJX_PROXY=http://127.0.0.1:1 njx sync --frozen
+echo '{"dependencies":{"isolated":"*"}}' >package.json
+echo 'require("isolated")' >main.cjs
+njx sync
+if nanojs main.cjs 2>err; then exit 1; fi
+grep -q MODULE_NOT_FOUND err
+echo '{"dependencies":{"limited":"*","unlimited":"*"}}' >package.json
+echo 'console.log(require("limited"),require("unlimited"))' >main.cjs
+njx sync
+test "$(nanojs main.cjs)" = "9 24"
+NJX_PROXY=http://127.0.0.1:1 njx sync --frozen
+echo '{"peerDependencies":{"leaf":"^1"},"devDependencies":{"leaf":"1.0.0"},"dependencies":{"wide":"*"}}' >package.json
+echo 'console.log(require("leaf"),require("wide"))' >main.cjs
+njx sync
+test "$(nanojs main.cjs)" = "42 42"
+njx sync --frozen
+for conflict in narrow observer; do
+    echo '{"dependencies":{"modern":"*","'"$conflict"'":"*"}}' >package.json
+    if njx sync 2>err; then exit 1; fi
+    grep -q 'peer leaf' err
+done
 echo 'njx registry passed'

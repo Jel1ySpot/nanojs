@@ -1,9 +1,21 @@
-use super::*;
-
+//! Assemble NJC v2 modules, file tables, dependency routes and signature blocks.
+use crate::{
+    compiler::{transform, CompileError, Compiler},
+    exports::exports,
+    files::{digest, js, patterns, Files},
+    util::hash,
+    Map,
+};
+use anyhow::{ensure, Context, Result};
 use nanojs::{cjs_exports, signatures};
-
+use serde_json::Value as V;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    path::{Path, PathBuf},
+};
 fn named_exports(files: &Files, entry: &str) -> String {
-    use std::collections::BTreeSet;
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![entry.to_owned()];
@@ -42,150 +54,7 @@ fn named_exports(files: &Files, entry: &str) -> String {
     names.into_iter().collect::<Vec<_>>().join(",")
 }
 
-pub type Files = BTreeMap<String, Vec<u8>>;
-pub fn files(dir: &Path) -> Result<Files> {
-    fn visit(root: &Path, dir: &Path, out: &mut Files) -> Result<()> {
-        for e in fs::read_dir(dir)? {
-            let e = e?;
-            let p = e.path();
-            let ty = e.file_type()?;
-            if matches!(
-                e.file_name().to_str(),
-                Some(
-                    "node_modules"
-                        | ".git"
-                        | "target"
-                        | "deps"
-                        | "nano.lock"
-                        | "nano-release.json"
-                        | ".env"
-                )
-            ) || p.extension().is_some_and(|e| e == "njp" || e == "njc")
-            {
-                continue;
-            }
-            ensure!(!ty.is_symlink(), "symlink in package: {}", p.display());
-            if ty.is_dir() {
-                visit(root, &p, out)?
-            } else if ty.is_file() {
-                let name = p.strip_prefix(root)?.to_str().context("non-UTF8 path")?;
-                ensure!(safe(name), "invalid path {name}");
-                out.insert(name.into(), fs::read(p)?);
-            }
-        }
-        Ok(())
-    }
-    let mut out = Files::new();
-    visit(dir, dir, &mut out)?;
-    Ok(out)
-}
-pub fn digest(files: &Files) -> [u8; 32] {
-    let mut h = Sha256::new();
-    for (path, b) in files {
-        h.update(format!("{}  {path}\n", hex(&Sha256::digest(b))))
-    }
-    h.finalize().into()
-}
-pub fn patterns(m: &V, field: &str) -> Result<Vec<glob::Pattern>> {
-    m["assets"][field]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|p| {
-            Ok(glob::Pattern::new(
-                p.as_str().context("invalid asset pattern")?,
-            )?)
-        })
-        .collect()
-}
-pub fn js(name: &str) -> bool {
-    !name.ends_with(".d.ts")
-        && !name.ends_with(".d.mts")
-        && !name.ends_with(".d.cts")
-        && matches!(
-            name.rsplit('.').next(),
-            Some("js" | "jsx" | "cjs" | "mjs" | "ts" | "mts" | "tsx")
-        )
-}
-pub fn transform(path: &Path, bundle: bool) -> Result<Vec<u8>> {
-    let mut cmd = Command::new(tool("esbuild")?);
-    cmd.arg(path)
-        .args(["--target=es2022", "--platform=node", "--format=esm"]);
-    if bundle {
-        cmd.args(["--bundle", "--packages=external"]);
-    }
-    output(&mut cmd)
-}
-#[derive(Debug)]
-struct CompileError(String);
-impl std::fmt::Display for CompileError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-impl std::error::Error for CompileError {}
-
-struct Worker(std::process::Child);
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.0.stdin.take();
-        let _ = self.0.wait();
-    }
-}
-pub struct Compiler {
-    pub bin: PathBuf,
-    pub fp: Vec<u8>,
-    pub version: String,
-    pub features: Vec<String>,
-    worker: std::cell::RefCell<Option<Worker>>,
-}
 impl Compiler {
-    pub fn new(bin: PathBuf) -> Result<Self> {
-        let info: V = serde_json::from_slice(&output(Command::new(&bin).arg("--compiler-info"))?)?;
-        Ok(Self {
-            bin,
-            worker: Default::default(),
-            fp: serde_json::from_value(info["fingerprint"].clone())?,
-            version: serde_json::from_value(info["version"].clone())?,
-            features: serde_json::from_value(info["features"].clone())?,
-        })
-    }
-    fn compile(&self, src: &[u8], cjs: bool) -> Result<Vec<u8>> {
-        use std::{io::Read, process::Stdio};
-        let mut slot = self.worker.borrow_mut();
-        if slot.is_none() {
-            *slot = Some(Worker(
-                Command::new(&self.bin)
-                    .args(["compile", "--stdio"])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .spawn()?,
-            ));
-        }
-        let child = &mut slot.as_mut().unwrap().0;
-        let input = child.stdin.as_mut().unwrap();
-        input.write_all(&[cjs as u8])?;
-        input.write_all(&u32::try_from(src.len())?.to_le_bytes())?;
-        input.write_all(src)?;
-        let out = child.stdout.as_mut().unwrap();
-        let mut head = [0; 5];
-        out.read_exact(&mut head)
-            .context("expected nanojs compile --stdio response")?;
-        let mut b = vec![0; u32::from_le_bytes(head[1..].try_into()?) as usize];
-        out.read_exact(&mut b)?;
-        if head[0] == 1 {
-            return Err(CompileError(String::from_utf8(b)?).into());
-        }
-        ensure!(head[0] == 0, "invalid compiler status");
-        ensure!(
-            b.len() >= 64
-                && &b[..10] == b"NJSQBC\0\0\x01\0"
-                && (self.fp.is_empty() || b[24..32] == self.fp)
-                && Sha256::digest(&b[64..])[..] == b[32..64],
-            "invalid compiler output"
-        );
-        Ok(b)
-    }
     pub fn assemble(
         &self,
         id: &str,
@@ -361,13 +230,16 @@ pub fn attach(bytes: &mut Vec<u8>) -> Result<bool> {
     bytes.extend(block);
     Ok(true)
 }
+
 pub fn align(b: &mut Vec<u8>) {
     b.resize(b.len().next_multiple_of(8), 0)
 }
+
 pub fn put(b: &mut Vec<u8>, v: usize) -> Result<()> {
     b.extend(u32::try_from(v)?.to_le_bytes());
     Ok(())
 }
+
 fn commonjs(files: &Files, name: &str) -> Result<Option<bool>> {
     for dir in Path::new(name).ancestors().skip(1) {
         if let Some(bytes) = files.get(dir.join("package.json").to_str().unwrap()) {
@@ -379,144 +251,4 @@ fn commonjs(files: &Files, name: &str) -> Result<Option<bool>> {
         }
     }
     Ok(None)
-}
-fn select<'a>(v: &'a V, mode: &str) -> Option<&'a str> {
-    if let Some(a) = v.as_array() {
-        return a.iter().find_map(|x| select(x, mode));
-    }
-    if v.is_object() {
-        return ["nanojs", "node", mode, "default"]
-            .iter()
-            .find_map(|k| v.get(*k).and_then(|x| select(x, mode)));
-    }
-    v.as_str()
-}
-pub fn exports(
-    m: &V,
-    ids: &BTreeMap<String, usize>,
-    mode: &str,
-) -> Result<BTreeMap<String, usize>> {
-    let mut out = BTreeMap::new();
-    // Private keys occupy a disjoint namespace from public "." and "./..." keys.
-    if let Some(imports) = m["imports"].as_object() {
-        for (key, value) in imports {
-            if key.starts_with('#')
-                && key.len() > 1
-                && !key.starts_with("#/")
-                && !key.contains('\0')
-            {
-                if let Some(path) = select(value, mode).and_then(|v| v.strip_prefix("./")) {
-                    if let Some(&id) = ids.get(path) {
-                        out.insert(key.clone(), id);
-                    }
-                }
-            }
-        }
-    }
-    let e = &m["exports"];
-    if m.get("nano").is_none() && m.get("exports").is_none() {
-        for (k, &i) in ids {
-            out.insert(format!("./{k}"), i);
-            if let Some((stem, _)) = k.rsplit_once('.') {
-                out.entry(format!("./{stem}")).or_insert(i);
-            }
-        }
-        // Legacy directory imports search index files after exact and
-        // extensionless matches. Preserve the existing file precedence.
-        for suffix in ["/index.js", "/index.json", "/index.cjs", "/index.mjs"] {
-            for (k, &i) in ids {
-                if let Some(dir) = k.strip_suffix(suffix) {
-                    out.entry(format!("./{dir}")).or_insert(i);
-                    out.entry(format!("./{dir}/")).or_insert(i);
-                }
-            }
-        }
-        let main = m["main"]
-            .as_str()
-            .unwrap_or("index.js")
-            .trim_start_matches("./");
-        if let Some(i) = out
-            .get(&format!("./{main}"))
-            .copied()
-            .or_else(|| ids.get("index.js").copied())
-        {
-            out.insert(".".into(), i);
-        }
-        return Ok(out);
-    }
-    let entries = if let Some(o) = e
-        .as_object()
-        .filter(|o| o.keys().any(|k| k.starts_with('.')))
-    {
-        o.iter().map(|(k, v)| (k.as_str(), v)).collect()
-    } else {
-        vec![(".", e)]
-    };
-    let mut entries: Vec<_> = entries;
-    entries.sort_by_key(|(k, _)| (!k.contains('*'), k.len()));
-    for (k, v) in entries {
-        // Legacy npm folder mappings are ignored by modern Node.
-        if m.get("nano").is_none() && k.ends_with('/') {
-            continue;
-        }
-        ensure!(
-            k == "." || k.strip_prefix("./").is_some_and(safe),
-            "invalid export {k}"
-        );
-        let Some(path) = select(v, mode) else {
-            if v.is_null() {
-                let pat = glob::Pattern::new(k)?;
-                out.retain(|key, _| !pat.matches(key));
-            }
-            continue;
-        };
-        let path = path
-            .strip_prefix("./")
-            .context("export must start with ./")?;
-        ensure!(safe(path), "invalid export path");
-        if let Some((a, b)) = path.split_once('*') {
-            for (name, i) in ids {
-                if let Some(x) = name.strip_prefix(a).and_then(|s| s.strip_suffix(b)) {
-                    out.insert(k.replace('*', x), *i);
-                }
-            }
-        } else if let Some(i) = ids.get(path) {
-            out.insert(k.into(), *i);
-        } else if m.get("nano").is_some() {
-            bail!("missing export {path}")
-        }
-    }
-    Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn directory_entry_points() {
-        let m = json!({"main":"./source"});
-        let ids = BTreeMap::from([
-            ("source/index.js".into(), 0),
-            ("source/foo.js".into(), 1),
-            ("source/foo/index.js".into(), 2),
-        ]);
-        let map = exports(&m, &ids, "require").unwrap();
-        assert_eq!(map["."], 0);
-        assert_eq!(map["./source/foo"], 1);
-        assert_eq!(map["./source/foo/"], 2);
-    }
-    #[test]
-    fn conditional_exports_and_exclusions() {
-        let m = json!({"exports":{".":{"require":"./a.cjs","import":"./a.js"},"./*":"./*.js","./private":null}});
-        let ids = BTreeMap::from([
-            ("private.js".to_owned(), 0),
-            ("a.cjs".into(), 1),
-            ("a.js".into(), 2),
-        ]);
-        let esm = exports(&m, &ids, "import").unwrap();
-        assert_eq!(esm["."], 2);
-        assert_eq!(esm["./a"], 2);
-        assert!(!esm.contains_key("./private"));
-        assert_eq!(exports(&m, &ids, "require").unwrap()["."], 1);
-    }
 }

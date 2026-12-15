@@ -15,6 +15,24 @@ printf 'console.log(process.versions.nanojs)\n' > /tmp/nanojs-version.mjs
 
 Use `cargo build --release` for an optimized binary at `target/release/nanojs`. For a single command without entering an interactive shell, run `nix develop path:./nix --command cargo test`.
 
+## njx modules
+
+Under `njx/src/`, `main.rs` calls `njx::run()`. The library keeps its modules private. Add command syntax in `cli.rs` and dispatch the parsed command in `commands.rs`.
+
+| Responsibility | Modules |
+| --- | --- |
+| Project inputs | `project` selects the entry, workspace and lock path. `manifest` reads and edits manifests. `workspace` discovers members and resolves member references. |
+| Synchronization | `sync` coordinates the stages. `lockfile` reads and records toolchain pins and package routes. |
+| Dependency selection | `spec` parses package references. `version` matches ranges, selects pins and merges compatible versions. `resolve` binds peers and returns package instances and their dependency edges. |
+| Package sources | `source` chooses local paths, replacements or registry packages. `registry` dispatches to `registry/git`, `registry/npm` and `registry/jsr`. `transport` handles mirrors and extraction. `cache` stores immutable sources. |
+| Trust | `provenance` applies Sigstore policies. `verification` supplies the cryptographic provider. |
+| Compilation | `files` enumerates and hashes source trees. `exports` resolves entry points. `compiler` invokes the tools. `archive` assembles NJC files. |
+| Installation | `artifact` caches compiled files. `graph` translates package IDs into archive routes and writes each project's index. |
+| Distribution | `bundle` prepares esbuild inputs. `app` writes standalone executables. `bins` selects and installs package commands. `pack` creates NJP releases. |
+| Local environment | `toolchain` selects and installs tools. `setup` configures links and the shell. |
+
+Version selection finishes before compilation. Run `cargo test -p njx --locked` for unit tests and `bash tests/njx_commands.sh` after building the workspace for command-line checks.
+
 ## Automatic shell activation (direnv)
 
 With direnv hooked into your shell, run `direnv allow` in the repository root (and again after editing `.envrc`). Copy `.env.example` to `.env` for local overrides (gitignored).

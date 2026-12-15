@@ -1,6 +1,17 @@
 //! Present each locked package's own dependency routes to esbuild without
 //! mutating the shared source cache or using the project's node_modules.
-use super::*;
+use crate::files;
+use crate::files::files;
+use crate::manifest::load;
+use crate::toolchain::tool;
+use crate::util::{atomic, output, safe};
+use crate::{graph::Graph, Map};
+use anyhow::{ensure, Context, Result};
+use serde_json::{json, Value as V};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Result<Vec<u8>> {
     let root = temp.join("project");
@@ -25,7 +36,7 @@ pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Res
         for (key, file) in deps {
             let source = g.source(&file)?;
             let dest = temp.join(&file);
-            let m = manifest(&source)?;
+            let m = load(&source)?;
             if visited.insert(file.clone()) {
                 for (name, bytes) in files(&source)? {
                     if matches!(name.as_str(), "tsconfig.json" | "jsconfig.json") {
@@ -39,14 +50,14 @@ pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Res
                         &serde_json::to_vec(&json!({"type":"module","exports":m["exports"]}))?,
                     )?;
                 }
-                pending.push((dest.clone(), g.routes(&file)?));
+                pending.push((dest.clone(), g.routes[&file].clone()));
             }
             // esbuild treats the first slash in a URL-like key as a subpath.
             // Resolve scheme-prefixed keys through the same export map as NJC.
             if key.contains(':') {
                 let names: Vec<_> = files(&source)?
                     .into_keys()
-                    .filter(|k| archive::js(k) || k.ends_with(".json"))
+                    .filter(|k| files::js(k) || k.ends_with(".json"))
                     .collect();
                 let ids = names
                     .iter()
@@ -54,7 +65,7 @@ pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Res
                     .enumerate()
                     .map(|(i, k)| (k, i))
                     .collect();
-                for (sub, i) in archive::exports(&m, &ids, "import")? {
+                for (sub, i) in crate::exports::exports(&m, &ids, "import")? {
                     if let Some(suffix) = sub.strip_prefix('.') {
                         paths[format!("{key}{suffix}")] = json!([dest.join(&names[i])]);
                     }

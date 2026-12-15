@@ -1,8 +1,24 @@
 //! Only trusted toolchain code runs at install time. The native npm binaries
 //! are pinned by this build of njx and never use npm lifecycle scripts.
-use super::*;
+use crate::cache::cache_dir;
+use crate::files;
+use crate::provenance;
+use crate::transport;
+use crate::util::{atomic, hash, hex, output};
+use crate::version;
+use crate::Map;
+use anyhow::{bail, ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use semver::Version;
+use serde_json::Value as V;
+use sha2::Digest;
+use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
+
 pub const ESBUILD: &str = "0.27.2";
 pub const TSGO: &str = "7.0.0-dev.20260707.2";
 
@@ -11,6 +27,7 @@ fn base() -> Result<PathBuf> {
     fs::create_dir_all(&p)?;
     Ok(p)
 }
+
 fn local(name: &str) -> Option<PathBuf> {
     if let Some(p) = env::var_os(name.to_uppercase()) {
         return Some(p.into());
@@ -25,6 +42,7 @@ fn local(name: &str) -> Option<PathBuf> {
         .map(|p| p.join(name))
         .find(|p| p.is_file())
 }
+
 fn executable(path: &Path) -> Result<()> {
     ensure!(path.is_file(), "missing tool {}", path.display());
     #[cfg(unix)]
@@ -34,7 +52,8 @@ fn executable(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn install(dir: &Path, create: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+
+fn install_cached(dir: &Path, create: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     if !dir.exists() {
         let tmp = tempfile::tempdir_in(dir.parent().unwrap())?;
         create(tmp.path())?;
@@ -47,6 +66,7 @@ fn install(dir: &Path, create: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     }
     Ok(())
 }
+
 fn platform() -> Result<String> {
     let os = match env::consts::OS {
         "macos" => "darwin",
@@ -60,6 +80,7 @@ fn platform() -> Result<String> {
     };
     Ok(format!("{os}-{cpu}"))
 }
+
 fn npm(name: &str) -> Result<PathBuf> {
     let target = platform()?;
     let (pkg, version, path) = match name {
@@ -76,10 +97,10 @@ fn npm(name: &str) -> Result<PathBuf> {
         .get(&format!("{name}-{target}"))
         .context("no integrity pin for tool")?;
     let dest = base()?.join(format!("{name}-{version}-{target}"));
-    install(&dest, |tmp| {
+    install_cached(&dest, |tmp| {
         let file = format!("{}-{version}.tgz", pkg.split_once('/').unwrap().1);
         let rel = format!("{pkg}/-/{file}");
-        let bytes = registry::get(
+        let bytes = transport::get(
             &format!("npm/{rel}"),
             &format!("https://registry.npmjs.org/{rel}"),
         )?;
@@ -87,7 +108,7 @@ fn npm(name: &str) -> Result<PathBuf> {
             &format!("sha512-{}", STANDARD.encode(sha2::Sha512::digest(&bytes))) == sri,
             "{name} archive integrity mismatch"
         );
-        registry::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
+        transport::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
         executable(&tmp.join(path))?;
         atomic(
             &tmp.join(".sha256"),
@@ -102,6 +123,7 @@ fn npm(name: &str) -> Result<PathBuf> {
     );
     Ok(bin)
 }
+
 pub fn tool(name: &str) -> Result<PathBuf> {
     static JS: OnceLock<PathBuf> = OnceLock::new();
     if name == "esbuild" {
@@ -140,6 +162,7 @@ fn parse_tag(tag: &str) -> Result<(Version, &str)> {
     );
     Ok((Version::parse(v)?, sha))
 }
+
 fn select(range: &str) -> Result<String> {
     let suffix = format!("-{}-{}", env::consts::OS, env::consts::ARCH);
     let mut existing = vec![];
@@ -152,7 +175,7 @@ fn select(range: &str) -> Result<String> {
             .and_then(|s| s.strip_suffix(&suffix))
         {
             if let Ok((version, _)) = parse_tag(tag) {
-                if registry::matches(range, &version)? {
+                if version::matches(range, &version)? {
                     existing.push((version, tag.to_owned()))
                 }
             }
@@ -169,7 +192,7 @@ fn select(range: &str) -> Result<String> {
         } else {
             format!("toolchains/nanojs/releases.json?page={page}")
         };
-        let data = registry::get(
+        let data = transport::get(
             &rel,
             &format!(
                 "https://api.github.com/repos/{}/releases?per_page=100&page={page}",
@@ -196,7 +219,7 @@ fn select(range: &str) -> Result<String> {
                 continue;
             }
             if let Ok((v, _)) = parse_tag(tag) {
-                if registry::matches(range, &v)? {
+                if version::matches(range, &v)? {
                     return Ok(tag.into());
                 }
             }
@@ -207,6 +230,7 @@ fn select(range: &str) -> Result<String> {
     }
     bail!("no signed nanojs release matches {range}")
 }
+
 fn runtime(tag: &str) -> Result<PathBuf> {
     let (version, prefix) = parse_tag(tag)?;
     ensure!(
@@ -218,9 +242,9 @@ fn runtime(tag: &str) -> Result<PathBuf> {
     );
     let target = format!("{}-{}", env::consts::OS, env::consts::ARCH);
     let dest = base()?.join(format!("nanojs-{tag}-{target}"));
-    install(&dest, |tmp| {
+    install_cached(&dest, |tmp| {
         let get = |file: &str| {
-            registry::get(
+            transport::get(
                 &format!("toolchains/nanojs/{tag}/{file}"),
                 &format!(
                     "https://github.com/{}/releases/download/{tag}/{file}",
@@ -247,7 +271,7 @@ fn runtime(tag: &str) -> Result<PathBuf> {
         let archive = tmp.join(&name);
         atomic(&archive, &bytes)?;
         policy.verify(&archive, &bundle)?;
-        registry::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
+        transport::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
         fs::remove_file(archive)?;
         let bin = tmp.join("nanojs");
         executable(&bin)?;
@@ -257,27 +281,29 @@ fn runtime(tag: &str) -> Result<PathBuf> {
             "downloaded runtime version mismatch"
         );
         atomic(&tmp.join(".commit"), commit.as_bytes())?;
-        let digest = hex(&archive::digest(&archive::files(tmp)?));
+        let digest = hex(&files::digest(&files::files(tmp)?));
         atomic(&tmp.join(".sha256"), digest.as_bytes())?;
         Ok(())
     })?;
     let bin = dest.join("nanojs");
-    let mut files = archive::files(&dest)?;
+    let mut files = files::files(&dest)?;
     let expected = files
         .remove(".sha256")
         .context("missing runtime integrity record")?;
     ensure!(
-        hex(&archive::digest(&files)).as_bytes() == expected,
+        hex(&files::digest(&files)).as_bytes() == expected,
         "corrupt cached nanojs"
     );
     Ok(bin)
 }
+
 fn compiler_version(p: &Path) -> Result<Version> {
     let v: V = serde_json::from_slice(&output(Command::new(p).arg("--compiler-info"))?)?;
     Ok(Version::parse(
         v["version"].as_str().context("invalid runtime version")?,
     )?)
 }
+
 pub fn compiler(root: &V, previous: &V, frozen: bool) -> Result<(PathBuf, Option<String>)> {
     let range = root["runtime"]["nanojs"].as_str().unwrap_or("*");
     let pinned = previous["toolchain"]["nanojs"]
@@ -285,13 +311,13 @@ pub fn compiler(root: &V, previous: &V, frozen: bool) -> Result<(PathBuf, Option
         .map(Version::parse)
         .transpose()?;
     let range = match pinned {
-        Some(v) if registry::matches(range, &v)? => v.to_string(),
+        Some(v) if version::matches(range, &v)? => v.to_string(),
         Some(_) if frozen => bail!("locked runtime violates manifest"),
         _ => range.to_owned(),
     };
     let tag = root["toolchain"]["release"].as_str().or_else(|| {
         previous["toolchain"]["release"].as_str().filter(|t| {
-            parse_tag(t).is_ok_and(|(v, _)| registry::matches(&range, &v).unwrap_or(false))
+            parse_tag(t).is_ok_and(|(v, _)| version::matches(&range, &v).unwrap_or(false))
         })
     });
     if let Some(tag) = tag {
@@ -300,13 +326,13 @@ pub fn compiler(root: &V, previous: &V, frozen: bool) -> Result<(PathBuf, Option
             "release differs from lock"
         );
         ensure!(
-            registry::matches(&range, &parse_tag(tag)?.0)?,
+            version::matches(&range, &parse_tag(tag)?.0)?,
             "toolchain release violates nanojs version"
         );
         return Ok((runtime(tag)?, Some(tag.into())));
     }
     if let Some(p) = local("nanojs") {
-        if compiler_version(&p).is_ok_and(|v| registry::matches(&range, &v).unwrap_or(false)) {
+        if compiler_version(&p).is_ok_and(|v| version::matches(&range, &v).unwrap_or(false)) {
             return Ok((p, None));
         }
         ensure!(
@@ -317,40 +343,70 @@ pub fn compiler(root: &V, previous: &V, frozen: bool) -> Result<(PathBuf, Option
     let tag = select(&range)?;
     Ok((runtime(&tag)?, Some(tag)))
 }
-pub fn cli(args: &[String]) -> Result<()> {
-    match args {
-        [cmd] if cmd == "list" => {
-            for p in fs::read_dir(base()?)? {
-                println!("{}", p?.path().display())
+
+pub fn list() -> Result<()> {
+    for p in fs::read_dir(base()?)? {
+        println!("{}", p?.path().display())
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub enum Tool {
+    Tsgo,
+    Esbuild,
+    Runtime(Option<String>),
+}
+
+impl std::str::FromStr for Tool {
+    type Err = anyhow::Error;
+    fn from_str(value: &str) -> Result<Self> {
+        Ok(match value {
+            "tsgo" | "tsc" => Self::Tsgo,
+            "esbuild" => Self::Esbuild,
+            "nanojs" => Self::Runtime(None),
+            _ => {
+                let tag = value
+                    .strip_prefix("nanojs@")
+                    .context("expected nanojs[@TAG], esbuild or tsgo")?;
+                parse_tag(tag)?;
+                Self::Runtime(Some(tag.to_owned()))
             }
-        }
-        [cmd, names @ ..] if cmd == "install" && !names.is_empty() => {
-            for item in names {
-                let path = match item.as_str() {
-                    "tsgo" | "tsc" => npm("tsgo")?,
-                    "esbuild" => npm("esbuild")?,
-                    "nanojs" => runtime(&select("*")?)?,
-                    _ => runtime(
-                        item.strip_prefix("nanojs@")
-                            .context("expected nanojs@alpha-VERSION-SHA, esbuild or tsgo")?,
-                    )?,
-                };
-                println!("{}", path.display())
-            }
-        }
-        _ => bail!("usage: njx toolchain list | install nanojs[@TAG] esbuild tsgo"),
+        })
+    }
+}
+
+pub fn install(tools: &[Tool]) -> Result<()> {
+    for tool in tools {
+        let path = match tool {
+            Tool::Tsgo => npm("tsgo")?,
+            Tool::Esbuild => npm("esbuild")?,
+            Tool::Runtime(None) => runtime(&select("*")?)?,
+            Tool::Runtime(Some(tag)) => runtime(tag)?,
+        };
+        println!("{}", path.display())
     }
     Ok(())
 }
 
-pub fn profile(name: &str) -> Result<PathBuf> {
-    let features = match name {
-        "node-io" => "node,async-io",
-        "node" => "node",
-        "winter-tc" => "winter-tc",
-        "wasm" => "wasm",
-        "full" | "default" => "node,async-io,winter-tc,std-api,wasm",
-        _ => bail!("unknown profile {name}"),
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum Profile {
+    #[value(alias = "default")]
+    Full,
+    NodeIo,
+    Node,
+    WinterTc,
+    Wasm,
+}
+
+pub fn profile(profile: Profile) -> Result<PathBuf> {
+    let (name, features) = match profile {
+        Profile::NodeIo => ("node-io", "node,async-io"),
+        Profile::Node => ("node", "node"),
+        Profile::WinterTc => ("winter-tc", "winter-tc"),
+        Profile::Wasm => ("wasm", "wasm"),
+        Profile::Full => ("full", "node,async-io,winter-tc,std-api,wasm"),
     };
     let source = env::var_os("NJX_NANOJS_SOURCE")
         .map(PathBuf::from)

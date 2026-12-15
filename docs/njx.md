@@ -9,6 +9,8 @@ cargo install njx --locked
 njx --help
 ```
 
+Use `njx <command> --help` for command-specific options. After the entry file or command name, `run`, `task` and `bin` forward arguments to the child process. For example, `njx run --help` shows njx help and `njx run app.mjs --help` passes `--help` to the script.
+
 For `njx build --profile`, set `NJX_NANOJS_SOURCE` to the root of a trusted nanojs checkout.
 
 To build both `nanojs` and `njx` from the repository root:
@@ -100,8 +102,10 @@ Key resolution rules:
 - `njx add --dev --alias router npm:hono` writes a development alias under `[dev-dependencies]`.
 - On first resolution, `njx` picks the highest eligible version that satisfies each npm range, including transitive dependencies from `package.json`. Git and JSR ranges use Minimum Version Selection (MVS).
 - For all three sources, an omitted version, `*`, or an empty range selects the latest eligible stable release. Compatible dependencies within a major version can share a single release.
-- Locks pin resolved versions, hashes, and required `runtime_features`. When an npm dependency refers back to an ancestor, `njx` resolves the reference using the ancestor’s source digest.
-- npm support covers standard semver ranges, conditional exports, wildcard patterns, JSON modules, and legacy deep imports. `njx` resolves required `peerDependencies` and optional peers declared by the immediate parent. It filters pure-JS `optionalDependencies` by OS and CPU.
+- Locks pin resolved versions, hashes, dependency routes and required `runtime_features`. Cyclic references use the ancestor’s package instance.
+- npm support covers standard semver ranges, conditional exports, wildcard patterns, JSON modules and legacy deep imports. `njx` includes `devDependencies` at the project root and filters pure-JS `optionalDependencies` by OS and CPU.
+- For each `peerDependencies` entry, `njx` looks for the nearest provider in the parent’s dependencies and then in ancestor scopes. Both `host` and `npm:host` can supply the peer named `host`. The plugin and its parent share the same module instance. Different providers give the same plugin separate instances.
+- When a required peer is missing, `njx` selects a version that satisfies the sibling packages’ peer ranges. A peer marked `"optional": true` in `peerDependenciesMeta` participates only when present. Conflicting ranges fail synchronization. Local packages without a version skip the version check. Run `njx sync` to refresh older locks before using `--frozen`.
 - A package with a `name` and an `exports` map can import itself through its public entry points. For package-private specifiers, `njx` resolves exact `#` keys in `package.json`’s `imports` map to local files, including separate `import` and `require` conditions.
 - For `.js` files without a declared module type, `njx` first compiles as CommonJS and retries as ESM on a parse error. A syntax error in a packaged JavaScript file surfaces when that file is loaded.
 - ESM imports of CommonJS archives expose the default value and statically detected named exports, including relative `module.exports = require("./file")` re-exports. Run `njx sync` to regenerate existing archives with this metadata.

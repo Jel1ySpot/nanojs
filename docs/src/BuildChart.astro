@@ -11,7 +11,7 @@ const metrics = [
 ---
 <section id={more ? undefined : 'build'} class="chart">
   <div class="chart-head">
-    <h2>{zh ? 'Hono 构建' : 'Hono build'}</h2>
+    <h2>{zh ? '编译可执行文件' : 'Compile executable'}</h2>
     <div class="toggle">{metrics.map(({ key, label }, i) => <button aria-pressed={i===0} data-test={key}>{label}</button>)}</div>
   </div>
   <p><a href={url(lang, 'examples/hono')}>{zh ? 'Hono 示例' : 'Hono example'}</a> · {system} · {zh ? '5 次构建中位数' : '5 warm builds'}</p>

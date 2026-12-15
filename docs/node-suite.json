@@ -3,11 +3,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 1127,
-      "failed": 2550,
+      "passed": 1129,
+      "failed": 2549,
       "ignored": 703,
-      "skipped": 530,
-      "rate": "30.6%"
+      "skipped": 529,
+      "rate": "30.7%"
     },
     {
       "name": "assert",
@@ -35,11 +35,11 @@
     },
     {
       "name": "child_process",
-      "passed": 37,
-      "failed": 65,
+      "passed": 38,
+      "failed": 64,
       "ignored": 17,
       "skipped": 2,
-      "rate": "36.3%"
+      "rate": "37.3%"
     },
     {
       "name": "cluster",
@@ -76,10 +76,10 @@
     {
       "name": "dgram",
       "passed": 40,
-      "failed": 28,
+      "failed": 29,
       "ignored": 15,
-      "skipped": 1,
-      "rate": "58.8%"
+      "skipped": 0,
+      "rate": "58.0%"
     },
     {
       "name": "diagnostics_channel",
@@ -123,11 +123,11 @@
     },
     {
       "name": "http",
-      "passed": 135,
+      "passed": 136,
       "failed": 260,
       "ignored": 29,
-      "skipped": 1,
-      "rate": "34.2%"
+      "skipped": 0,
+      "rate": "34.3%"
     },
     {
       "name": "http2",
@@ -180,10 +180,10 @@
     {
       "name": "other",
       "passed": 60,
-      "failed": 231,
+      "failed": 230,
       "ignored": 154,
-      "skipped": 46,
-      "rate": "20.6%"
+      "skipped": 47,
+      "rate": "20.7%"
     },
     {
       "name": "path",

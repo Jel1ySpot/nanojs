@@ -47,18 +47,19 @@ function concat(left, right) {
     return output;
 }
 
-class StringDecoder {
-    constructor(encoding) {
-        let normalized;
-        try {
-            normalized = codec.normalizeEncoding(encoding);
-        } catch (_) {
-            throw decoderError("ERR_UNKNOWN_ENCODING", "Unknown encoding: " + encoding, TypeError);
-        }
-        this.encoding = normalized;
-        this._pending = null;
+function StringDecoder(encoding) {
+    if (this == null) return new StringDecoder(encoding);
+    let normalized;
+    try {
+        normalized = codec.normalizeEncoding(encoding);
+    } catch (_) {
+        throw decoderError("ERR_UNKNOWN_ENCODING", "Unknown encoding: " + encoding, TypeError);
     }
+    this.encoding = normalized;
+    this._pending = null;
+}
 
+class DecoderMethods {
     get lastChar() {
         if (!this._pending || this._pending.length === 0) return new Uint8Array(0);
         return this._pending.slice();
@@ -160,6 +161,8 @@ class StringDecoder {
     }
 }
 
+StringDecoder.prototype = DecoderMethods.prototype;
+StringDecoder.prototype.constructor = StringDecoder;
 Object.defineProperty(StringDecoder.prototype, Symbol.toStringTag, {
     value: "StringDecoder",
     configurable: true,

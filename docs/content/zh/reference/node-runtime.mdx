@@ -95,6 +95,8 @@ interface SpawnOptions {
 - **`Worker`**（继承 `EventEmitter`）：`new Worker(filename, options?: WorkerOptions)`、`threadId`、`postMessage(value, transferList?)`、`terminate(): Promise<number>`、`ref()`、`unref()`（支持 `{ eval: true }`，启用 `wasm` 时可传递 `WebAssembly.Module`）
 - **`MessageChannel`**：`{ port1: MessagePort; port2: MessagePort }`
 - **`MessagePort`**：`postMessage`、`start`、`close`、`ref`、`unref`
+
+全局 `MessageChannel` 和 `MessagePort` 与模块导出共用构造函数。使用 `new MessageChannel()` 创建一对端口。省略 `new` 调用 `MessageChannel()` 会触发 `ERR_CONSTRUCT_CALL_REQUIRED`。直接调用或构造 `MessagePort` 会触发 `ERR_CONSTRUCT_CALL_INVALID`。通道端口的 `.on('message', listener)` 接收克隆后的值，`onmessage` 和 `addEventListener` 接收 `MessageEvent`。通道端口可转移 ArrayBuffer 和其他端口。Worker 和父端口消息沿用支持端口转移的 JSON 子集。
 - **`BroadcastChannel`**：跨线程广播频道（`name`、`postMessage`、`close`、`ref`、`unref`）
 
 ```ts

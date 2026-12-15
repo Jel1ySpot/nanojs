@@ -106,11 +106,11 @@ def run(path):
         return dict(result, status="ignored", reason=reason)
     with tempfile.TemporaryDirectory(dir=path.parents[2]) as cwd, tempfile.TemporaryFile() as log:
         env = dict(PATH=os.environ["PATH"], HOME=cwd, TMPDIR=cwd, NODE_TEST_DIR=cwd,
-                   NODE_TEST_KNOWN_GLOBALS="0", LANG="C.UTF-8")
+                   NODE_TEST_KNOWN_GLOBALS="0", NODE_SKIP_FLAG_CHECK="1", LANG="C.UTF-8")
         for values in re.findall(r"(?m)^// Env: (.+)", source):
             env.update(pair.split("=", 1) for pair in values.split())
         command = ["prlimit", "--core=0", "--as=1073741824", "--fsize=16777216",
-                   "--", BINARY, HERE / "entry.mjs", path]
+                   "--", BINARY, path]
         with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
                               stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
             try:

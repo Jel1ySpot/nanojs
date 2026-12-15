@@ -1,3 +1,4 @@
+import { validateInteger } from "../errors.js";
 import native from "njs:native/std";
 import codec from "../../codec.js";
 import { Buffer } from "../buffer.js";
@@ -5,11 +6,9 @@ import { process } from "../process.js";
 import { Blob } from "../../blob.js";
 import {
     asView,
-    asBufferList,
     normalizeOffset,
     normalizePosition,
     normalizeOpenMode,
-    normalizeVectoredPosition,
     toUnixTimestamp,
     toDate,
     toPath,
@@ -21,7 +20,7 @@ import {
     Dirent,
     constants,
 } from "./common.js";
-import { FileHandle } from "./handle.js";
+import { FileHandle, vectorIO } from "./handle.js";
 import { globCollect } from "./glob.js";
 import { Dir } from "./directory.js";
 import { copyAsync } from "./copy.js";
@@ -157,7 +156,10 @@ export function asyncApis() {
     promises.readlink = (file) => nativeFs._readlink(toPath(file));
     promises.link = (existing, path) => nativeFs._link(toPath(existing), toPath(path));
     promises.mkdtemp = (prefix) => nativeFs._mkdtemp(toPath(prefix));
-    promises.access = (file, mode = 0) => nativeFs._accessMode(toPath(file), Number(mode) || 0);
+    promises.access = async (file, mode = 0) => {
+        validateInteger(mode, "mode", 0, 7);
+        await nativeFs._accessMode(toPath(file), mode);
+    };
     promises.stat = async (file) => {
         const data = await nativeFs._stat(toPath(file), true);
         return new Stats(data);
@@ -259,37 +261,10 @@ export function asyncApis() {
         if (typeof callback !== "function") {
             throw new TypeError("The callback argument must be a function");
         }
-        const views = asBufferList(buffers, "buffers");
-        let offset = normalizeVectoredPosition(position);
-        let index = 0;
-        let total = 0;
-        const finish = (error) => {
-            if (error) callbackResult(callback, error);
-            else callbackResult(callback, null, total, buffers);
-        };
-        const next = () => {
-            while (index < views.length) {
-                const view = views[index];
-                if (view.length === 0) {
-                    index += 1;
-                    continue;
-                }
-                nativeFs._read(Number(fd), view.length, offset === null ? -1 : offset).then(
-                    (bytes) => {
-                        if (bytes.length > 0) view.set(bytes, 0);
-                        total += bytes.length;
-                        index += 1;
-                        if (offset !== null) offset += bytes.length;
-                        if (bytes.length < view.length) finish();
-                        else next();
-                    },
-                    (error) => finish(error)
-                );
-                return;
-            }
-            finish();
-        };
-        next();
+        vectorIO(Number(fd), buffers, position, false).then(
+            (count) => callbackResult(callback, null, count, buffers),
+            (error) => callbackResult(callback, error)
+        );
     };
     fs.writev = function writev(fd, buffers, position, callback) {
         if (typeof position === "function") {
@@ -299,36 +274,10 @@ export function asyncApis() {
         if (typeof callback !== "function") {
             throw new TypeError("The callback argument must be a function");
         }
-        const views = asBufferList(buffers, "buffers");
-        let offset = normalizeVectoredPosition(position);
-        let index = 0;
-        let total = 0;
-        const finish = (error) => {
-            if (error) callbackResult(callback, error);
-            else callbackResult(callback, null, total, buffers);
-        };
-        const next = () => {
-            while (index < views.length) {
-                const view = views[index];
-                if (view.length === 0) {
-                    index += 1;
-                    continue;
-                }
-                nativeFs._write(Number(fd), view, offset === null ? -1 : offset).then(
-                    (count) => {
-                        total += count;
-                        index += 1;
-                        if (offset !== null) offset += count;
-                        if (count < view.length) finish();
-                        else next();
-                    },
-                    (error) => finish(error)
-                );
-                return;
-            }
-            finish();
-        };
-        next();
+        vectorIO(Number(fd), buffers, position, true).then(
+            (count) => callbackResult(callback, null, count, buffers),
+            (error) => callbackResult(callback, error)
+        );
     };
 
     fs.open = function open(file, flags, mode, callback) {

@@ -1,3 +1,4 @@
+import { callableConstructor } from "./compat_helpers.js";
 import codec from "../codec.js";
 import { Blob, File, resolveObjectURL } from "../blob.js";
 import { invalidArgType, outOfRange, validateInteger } from "./errors.js";
@@ -901,6 +902,11 @@ Buffer.copyBytesFrom = function copyBytesFrom(view, offset, length) {
 // ---------------------------------------------------------------------------
 
 function byteInput(input) {
+    if (
+        (input instanceof ArrayBuffer && input.detached) ||
+        (ArrayBuffer.isView(input) && !(input instanceof DataView) && input.buffer.detached)
+    )
+        return new Uint8Array(0);
     if (input instanceof ArrayBuffer) {
         return new Uint8Array(input);
     }
@@ -1213,8 +1219,9 @@ function transcode(source, fromEnc, toEnc) {
 }
 
 const constants = { MAX_LENGTH: 0x7fffffff, MAX_STRING_LENGTH: 0x1fffffe8 };
+const publicBuffer = callableConstructor(Buffer);
 const bufferModule = {
-    Buffer,
+    Buffer: publicBuffer,
     constants,
     atob: codec.atob,
     btoa: codec.btoa,
@@ -1229,5 +1236,5 @@ const bufferModule = {
     isUtf8: utf8Bytes,
     transcode,
 };
-export { Buffer, bufferModule };
+export { publicBuffer as Buffer, bufferModule };
 export default bufferModule;

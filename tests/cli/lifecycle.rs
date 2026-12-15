@@ -123,3 +123,45 @@ process.stdout.write("done");
         stderr(&output)
     );
 }
+
+#[test]
+fn datagram_lists_and_message_port_identity() {
+    run_node_fixture(
+        "datagram-list",
+        r#"
+import assert from 'node:assert/strict';
+import { Socket } from 'node:dgram';
+import { once } from 'node:events';
+import * as workers from 'node:worker_threads';
+assert.equal(MessageChannel, workers.MessageChannel);
+assert.equal(MessagePort, workers.MessagePort);
+assert.throws(() => MessageChannel(), {code:'ERR_CONSTRUCT_CALL_REQUIRED'});
+assert.throws(() => MessagePort(), {code:'ERR_CONSTRUCT_CALL_INVALID'});
+assert.throws(() => new MessagePort(), {code:'ERR_CONSTRUCT_CALL_INVALID'});
+const { port1, port2 } = new MessageChannel();
+assert.equal(port1.constructor, MessagePort);
+assert.throws(() => port1.postMessage(null, [port1]), {name:'DataCloneError',code:25});
+port1.postMessage('ok');
+assert.equal(workers.receiveMessageOnPort(port2).message, 'ok');
+port1.close();
+port2.close();
+const receiver = Socket('udp4');
+const sender = new Socket('udp4');
+assert(receiver instanceof Socket);
+receiver.bind(0, '127.0.0.1');
+await once(receiver, 'listening');
+const port = receiver.address().port;
+assert.throws(() => sender.send(['a', 1], port), {code:'ERR_INVALID_ARG_TYPE'});
+assert.throws(() => sender.send(['a'], 0, 1, port), {code:'ERR_INVALID_ARG_TYPE'});
+const data = new Uint8Array([0, 65, 0]);
+for (const [msg, expected] of [[['é', Buffer.from('b'), new DataView(data.buffer,1,1)], 'ébA'], [[], '']]) {
+    const result = once(receiver, 'message');
+    const count = await new Promise((resolve, reject) => sender.send(msg, port, '127.0.0.1', (err,n) => err ? reject(err) : resolve(n)));
+    assert.equal(count, Buffer.byteLength(expected));
+    assert.equal((await result)[0].toString(), expected);
+}
+sender.close();
+receiver.close();
+"#,
+    );
+}

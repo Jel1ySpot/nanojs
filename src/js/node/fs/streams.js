@@ -1,3 +1,5 @@
+import { FileHandle, abortError } from "./handle.js";
+import { validateInteger, outOfRange, codedError } from "../errors.js";
 import * as fs from "./sync.js";
 import { process } from "../process.js";
 import codec from "../../codec.js";
@@ -203,48 +205,69 @@ export class Utf8Stream extends EventEmitter {
 }
 
 export function fileStreams(promises) {
-    const { Readable, Writable } = getBuiltin("node:stream");
-    class ReadStream extends Readable {
-        constructor(options) {
-            super(options || {});
-            this.pending = true;
+    const { Readable, Writable, addAbortSignal } = getBuiltin("node:stream");
+    function attach(stream, options, handle) {
+        if (handle && options.fs)
+            throw codedError(
+                "ERR_METHOD_NOT_IMPLEMENTED",
+                "The FileHandle with fs method is not implemented"
+            );
+        if (options.signal !== undefined)
+            addAbortSignal(options.signal, stream, { error: () => abortError(options.signal) });
+        if (handle) {
+            const stop = () => stream.destroy();
+            handle.once("close", stop);
+            stream.once("close", () => handle.off("close", stop));
+            return () => handle.off("close", stop);
         }
     }
 
-    class WriteStream extends Writable {
-        constructor(options) {
-            super(options || {});
-            this.pending = true;
-        }
+    function createReadStream(file, options) {
+        return new ReadStream(file, options);
+    }
+    function createWriteStream(file, options) {
+        return new WriteStream(file, options);
     }
 
-    function createReadStream(file, options = {}) {
+    function ReadStream(file, options = {}) {
+        if (!(this instanceof ReadStream)) return new ReadStream(file, options);
         options = options || {};
-        const path = toPath(file);
+        const supplied = options.fd instanceof FileHandle;
+        const path = supplied ? undefined : toPath(file);
         const highWaterMark =
             Number(options.highWaterMark) > 0 ? Number(options.highWaterMark) : 64 * 1024;
         const autoClose = options.autoClose !== false;
         const start = options.start === undefined ? null : Number(options.start);
         const end = options.end === undefined ? null : Number(options.end);
-        let offset = start === null ? null : start;
+        if (start !== null) validateInteger(options.start, "start", 0);
+        if (end !== null && end !== Infinity) validateInteger(options.end, "end", 0);
+        if (start !== null && end !== null && start > end)
+            throw outOfRange("start", "<= end", start);
+        let offset = start;
         let pumping = false;
         let ended = false;
-        let handle = null;
+        let handle = supplied ? options.fd : null;
         let destroyed = false;
+        let detach;
 
-        const stream = new ReadStream({
+        const stream = this;
+        Readable.call(stream, {
+            emitClose: options.emitClose,
             highWaterMark,
             read() {
                 pump();
             },
         });
         stream.path = path;
-        stream.fd = null;
-        stream.pending = true;
+        stream.fd = handle?.fd ?? null;
+        stream.pending = !supplied;
         stream.bytesRead = 0;
         if (options.encoding) stream.setEncoding(options.encoding);
 
-        const openPromise = promises.open(path, options.flags || "r", options.mode);
+        detach = attach(stream, options, handle);
+        const openPromise = supplied
+            ? Promise.resolve(handle)
+            : promises.open(path, options.flags || "r", options.mode);
         openPromise.then(
             (opened) => {
                 handle = opened;
@@ -254,8 +277,10 @@ export function fileStreams(promises) {
                     if (autoClose) opened.close().catch(() => {});
                     return;
                 }
-                stream.emit("open", opened.fd);
-                stream.emit("ready");
+                if (!supplied) {
+                    stream.emit("open", opened.fd);
+                    stream.emit("ready");
+                }
                 pump();
             },
             (error) => {
@@ -270,19 +295,18 @@ export function fileStreams(promises) {
             try {
                 for (;;) {
                     if (ended || destroyed) break;
-                    let size = highWaterMark;
-                    let position = null;
-                    if (offset !== null) {
-                        if (end !== null && offset > end) {
-                            ended = true;
-                            stream.push(null);
-                            break;
-                        }
-                        position = offset;
-                        if (end !== null) size = Math.min(size, end - offset + 1);
+                    const position = offset;
+                    const remaining =
+                        end === null ? Infinity : end - (offset ?? stream.bytesRead) + 1;
+                    if (remaining <= 0) {
+                        ended = true;
+                        stream.push(null);
+                        break;
                     }
+                    const size = Math.min(highWaterMark, remaining);
                     const buffer = Buffer.allocUnsafe(size);
                     const result = await handle.read(buffer, 0, size, position);
+                    if (destroyed) break;
                     if (result.bytesRead === 0) {
                         ended = true;
                         stream.push(null);
@@ -302,9 +326,10 @@ export function fileStreams(promises) {
 
         stream._destroy = function destroy(error, callback) {
             destroyed = true;
+            detach?.();
             const finish = () => callback(error);
             if (handle && autoClose) {
-                handle.close().then(finish, finish);
+                handle.close().then(finish, (err) => callback(error || err));
             } else {
                 finish();
             }
@@ -317,40 +342,53 @@ export function fileStreams(promises) {
         return stream;
     }
 
-    function createWriteStream(file, options = {}) {
+    function WriteStream(file, options = {}) {
+        if (!(this instanceof WriteStream)) return new WriteStream(file, options);
         options = options || {};
-        const path = toPath(file);
+        const supplied = options.fd instanceof FileHandle;
+        const path = supplied ? undefined : toPath(file);
         const autoClose = options.autoClose !== false;
-        let handle = null;
+        let handle = supplied ? options.fd : null;
         let destroyed = false;
-
-        const stream = new WriteStream({
+        let detach;
+        let position = options.start ?? null;
+        if (position !== null) validateInteger(position, "start", 0);
+        const stream = this;
+        Writable.call(stream, {
+            emitClose: options.emitClose,
+            highWaterMark: options.highWaterMark,
             decodeStrings: options.decodeStrings !== false,
             write(chunk, encoding, callback) {
-                const writePromise =
-                    handle === null
-                        ? openPromise.then((opened) => {
-                              handle = opened;
-                              return handle.write(chunk);
-                          })
-                        : handle.write(chunk);
-                writePromise.then(
-                    (result) => {
+                async function writeAll() {
+                    const opened = handle || (await openPromise);
+                    const bytes = typeof chunk === "string" ? Buffer.from(chunk, encoding) : chunk;
+                    let written = 0;
+                    while (written < bytes.byteLength) {
+                        const result = await opened.write(
+                            bytes,
+                            written,
+                            bytes.byteLength - written,
+                            position
+                        );
+                        if (!result.bytesWritten) throw new Error("write returned zero bytes");
+                        written += result.bytesWritten;
                         stream.bytesWritten += result.bytesWritten;
-                        callback();
-                    },
-                    (error) => callback(error)
-                );
+                        if (position !== null) position += result.bytesWritten;
+                    }
+                }
+                writeAll().then(() => callback(), callback);
             },
             final(callback) {
-                if (handle && autoClose) {
-                    handle.close().then(() => callback(), callback);
+                if (autoClose) {
+                    detach?.();
+                    openPromise.then((opened) => opened.close()).then(() => callback(), callback);
                 } else {
                     callback();
                 }
             },
             destroy(error, callback) {
                 destroyed = true;
+                detach?.();
                 if (handle && autoClose) {
                     handle.close().then(
                         () => callback(error),
@@ -362,11 +400,14 @@ export function fileStreams(promises) {
             },
         });
         stream.path = path;
-        stream.fd = null;
-        stream.pending = true;
+        stream.fd = handle?.fd ?? null;
+        stream.pending = !supplied;
         stream.bytesWritten = 0;
 
-        const openPromise = promises.open(path, options.flags || "w", options.mode);
+        detach = attach(stream, options, handle);
+        const openPromise = supplied
+            ? Promise.resolve(handle)
+            : promises.open(path, options.flags || "w", options.mode);
         openPromise.then(
             (opened) => {
                 handle = opened;
@@ -376,8 +417,10 @@ export function fileStreams(promises) {
                     if (autoClose) opened.close().catch(() => {});
                     return;
                 }
-                stream.emit("open", opened.fd);
-                stream.emit("ready");
+                if (!supplied) {
+                    stream.emit("open", opened.fd);
+                    stream.emit("ready");
+                }
             },
             (error) => {
                 stream.pending = false;
@@ -386,6 +429,19 @@ export function fileStreams(promises) {
         );
 
         return stream;
+    }
+
+    for (const [Type, Base] of [
+        [ReadStream, Readable],
+        [WriteStream, Writable],
+    ]) {
+        Object.setPrototypeOf(Type.prototype, Base.prototype);
+        Object.setPrototypeOf(Type, Base);
+        Type.prototype.close = function close(callback) {
+            if (callback) this.once("close", callback);
+            if (Type === WriteStream) this.end();
+            else this.destroy();
+        };
     }
 
     return {

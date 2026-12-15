@@ -4,6 +4,8 @@ Binary buffers, Node.js and Web streams, streaming string decoding, and gzip/def
 
 ## `node:buffer`
 
+Legacy calls such as `Buffer('abc')`, `StringDecoder.call(receiver, 'utf8')` and `Deflate()` are supported. The zlib stream constructors also initialize inherited receivers through `.call()`.
+
 Import via `node:buffer` or `buffer`. `Buffer` is also mounted globally.
 
 ### Functions

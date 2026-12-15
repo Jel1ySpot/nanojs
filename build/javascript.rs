@@ -25,7 +25,12 @@ fn entries() -> BTreeSet<&'static str> {
         files.insert("wintertc.js");
     }
     if cfg!(any(feature = "winter-tc", feature = "node")) {
-        files.extend(["web_platform.js", "webcrypto.js", "intl/index.js"]);
+        files.extend([
+            "web_platform.js",
+            "webcrypto.js",
+            "structured_clone.js",
+            "intl/index.js",
+        ]);
     }
     if cfg!(feature = "node") {
         files.insert("node/bootstrap.js");

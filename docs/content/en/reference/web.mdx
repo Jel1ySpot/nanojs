@@ -2,6 +2,12 @@
 
 The `winter-tc` feature (enabled by default, implies `async-io`) installs WinterTC Web globals including `fetch`, timers, events, Web Streams, URLs, `Blob`/`File`, `FormData`, and `Intl`.
 
+## Structured cloning and messaging
+
+`structuredClone(value, { transfer })` is available with `winter-tc` or `node`. It preserves cycles and shared references in objects, arrays, maps, sets and buffer views. It also copies dates, regular expressions, errors, blobs and files. The optional transfer list moves ArrayBuffers, message ports and unlocked Web Streams within the same context. Functions, symbols, proxies, SharedArrayBuffers and invalid transfers raise `DataCloneError`.
+
+With `winter-tc` or `node` plus `async-io`, `new MessageChannel()` creates a pair of `MessagePort` endpoints. `postMessage(value, transferList)` accepts a list or an options object with a `transfer` member. Assigning `onmessage` starts delivery. For event listeners, call `start()` to receive queued `MessageEvent` objects. Use `close()` to release a port.
+
 ## Fetch
 
 ### Functions

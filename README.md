@@ -91,7 +91,7 @@ Read the [benchmark methodology](https://jel1yspot.github.io/nanojs/benchmarks/)
 
 ## Running & deploying services
 
-`.js` and `.mjs` files run as ES modules by default, `.cjs` runs as CommonJS, and `--format cjs` overrides the default for `.js` entries. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent.
+For `.js` entries, nanojs detects CommonJS syntax such as `require()`, `module.exports` assignments and top-level `return`. Static ES module syntax takes precedence. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent.
 
 Run `nanojs` in a terminal for an interactive prompt. Each line runs in a fresh context. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. See the [CLI guide](docs/content/en/docs/runtime.mdx).
 

@@ -789,55 +789,56 @@ function makeStreamClass(codecName, operation, className) {
     const auto = codecName === "auto";
     const nativeCodec = auto ? "deflate" : codecName;
 
-    const StreamClass = class extends Transform {
-        constructor(options) {
-            super({
-                highWaterMark: options?.highWaterMark,
-                readableHighWaterMark: options?.readableHighWaterMark,
-                writableHighWaterMark: options?.writableHighWaterMark,
-            });
-            const resolved = resolveOptions(nativeCodec, operation, options);
-            this._operation = operation;
-            this._codec = nativeCodec;
-            this._level = resolved.level;
-            this._lgwin = resolved.lgwin;
-            this._chunkSize = resolved.chunkSize;
-            this._maxOutput = resolved.maxOutput;
-            this._params = resolved.params;
-            this._pledgedSrcSize = resolved.pledgedSrcSize;
-            this._transformFlush = resolved.flush;
-            this._finishFlush = resolved.finishFlush;
-            this._native = auto
-                ? null
-                : native.streamCreate(
-                      nativeCodec,
-                      operation,
-                      resolved.level,
-                      resolved.lgwin,
-                      resolved.chunkSize,
-                      resolved.maxOutput,
-                      resolved.params,
-                      resolved.pledgedSrcSize
-                  );
-            this._autoBuffer = [];
-            this._pendingChunks = [];
-            this._draining = false;
-            this._transformCallback = null;
-            this._activeFlush = null;
-            this._flushRequest = null;
-            this._finishCallback = null;
-            this._finalizing = false;
-            this._finalDraining = false;
-            this._finalPushed = false;
-            this._bytesWritten = 0;
+    function StreamClass(options) {
+        if (!(this instanceof StreamClass)) return new StreamClass(options);
+        Transform.call(this, {
+            highWaterMark: options?.highWaterMark,
+            readableHighWaterMark: options?.readableHighWaterMark,
+            writableHighWaterMark: options?.writableHighWaterMark,
+        });
+        const resolved = resolveOptions(nativeCodec, operation, options);
+        this._operation = operation;
+        this._codec = nativeCodec;
+        this._level = resolved.level;
+        this._lgwin = resolved.lgwin;
+        this._chunkSize = resolved.chunkSize;
+        this._maxOutput = resolved.maxOutput;
+        this._params = resolved.params;
+        this._pledgedSrcSize = resolved.pledgedSrcSize;
+        this._transformFlush = resolved.flush;
+        this._finishFlush = resolved.finishFlush;
+        this._native = auto
+            ? null
+            : native.streamCreate(
+                  nativeCodec,
+                  operation,
+                  resolved.level,
+                  resolved.lgwin,
+                  resolved.chunkSize,
+                  resolved.maxOutput,
+                  resolved.params,
+                  resolved.pledgedSrcSize
+              );
+        this._autoBuffer = [];
+        this._pendingChunks = [];
+        this._draining = false;
+        this._transformCallback = null;
+        this._activeFlush = null;
+        this._flushRequest = null;
+        this._finishCallback = null;
+        this._finalizing = false;
+        this._finalDraining = false;
+        this._finalPushed = false;
+        this._bytesWritten = 0;
 
-            Object.defineProperty(this, "bytesWritten", {
-                enumerable: true,
-                configurable: true,
-                get: () => (this._native ? this._native.bytesWritten() : this._bytesWritten),
-            });
-        }
+        Object.defineProperty(this, "bytesWritten", {
+            enumerable: true,
+            configurable: true,
+            get: () => (this._native ? this._native.bytesWritten() : this._bytesWritten),
+        });
+    }
 
+    class StreamMethods extends Transform {
         _createNative(selected) {
             this._codec = selected;
             this._bytesWritten = 0;
@@ -1109,11 +1110,14 @@ function makeStreamClass(codecName, operation, className) {
             }
             callback(error);
         }
-    };
+    }
     Object.defineProperty(StreamClass, "name", {
         value: className,
         configurable: true,
     });
+    StreamClass.prototype = StreamMethods.prototype;
+    StreamClass.prototype.constructor = StreamClass;
+    Object.setPrototypeOf(StreamClass, Transform);
     return StreamClass;
 }
 

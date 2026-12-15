@@ -2,7 +2,7 @@ import native from "njs:native/std";
 import codec from "../../codec.js";
 import urlClasses from "../../url.js";
 import { getBuiltin } from "../../registry.js";
-import { ERRNO, codedError } from "../errors.js";
+import { ERRNO, codedError, invalidArgType } from "../errors.js";
 const { URL } = urlClasses;
 const { nativeFs } = native;
 function toPath(value) {
@@ -246,9 +246,8 @@ class StatFs {
 }
 
 function asBufferList(buffers, name) {
-    if (!Array.isArray(buffers)) {
-        throw new TypeError("The '" + name + "' argument must be an array of Buffers");
-    }
+    if (!Array.isArray(buffers) || !Array.from(buffers).every(ArrayBuffer.isView))
+        throw invalidArgType(name, "an ArrayBufferView[]", buffers);
     return buffers.map((buffer) => asView(buffer, name));
 }
 

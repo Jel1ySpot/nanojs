@@ -2,6 +2,12 @@
 
 `winter-tc` 特性（默认启用，隐式包含 `async-io`）安装 WinterTC 标准 Web 全局对象，包括 `fetch`、定时器、事件、Web Streams、URL、`Blob`/`File`、`FormData` 与 `Intl`。
 
+## 结构化克隆与消息传递
+
+启用 `winter-tc` 或 `node` 后可使用 `structuredClone(value, { transfer })`。它保留对象、数组、Map、Set 和缓冲区视图中的循环与共享引用，也可复制日期、正则表达式、错误、Blob 和 File。可选的转移列表支持在同一上下文中转移 ArrayBuffer、消息端口和未锁定的 Web Streams。函数、符号、代理、SharedArrayBuffer 和非法转移会触发 `DataCloneError`。
+
+启用 `winter-tc` 或同时启用 `node` 和 `async-io` 后，`new MessageChannel()` 创建一对 `MessagePort`。`postMessage(value, transferList)` 接受转移列表或带有 `transfer` 的选项对象。设置 `onmessage` 会启动接收。使用事件监听器时可调用 `start()` 接收队列中的 `MessageEvent`。调用 `close()` 释放端口。
+
 ## Fetch
 
 ### 函数

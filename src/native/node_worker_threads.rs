@@ -378,6 +378,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     bridge.set("nextPortEvent", js_next_port_event)?;
     bridge.set("closePort", js_close_port)?;
     bridge.set("detachPort", js_detach_port)?;
+    bridge.set("resetPortWait", js_reset_port_wait)?;
     bridge.set("takePort", js_take_port)?;
     bridge.set("setPortRef", js_set_port_ref)?;
     bridge.set("parentPost", js_parent_post)?;
@@ -472,12 +473,6 @@ fn resolve_lexical(path: PathBuf) -> PathBuf {
 fn format_for(path: &std::path::Path) -> Format {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("cjs") => Format::Cjs,
-        Some("js")
-            if std::fs::read_to_string(path)
-                .is_ok_and(|text| crate::engine::is_commonjs(&text)) =>
-        {
-            Format::Cjs
-        }
         Some("mjs") | Some("js") => Format::Esm,
         _ => Format::Cjs,
     }
@@ -608,6 +603,9 @@ fn worker_main(
         };
         let engine = match source {
             Some(code) => Engine::from_source(options, code),
+            None if options.entry.extension().is_some_and(|ext| ext == "js") => {
+                Engine::new(options).and_then(Engine::detect_entry_format)
+            }
             None => Engine::new(options),
         }
         .map_err(|error| error.message().to_string())?;
@@ -845,21 +843,14 @@ fn next_port_event<'js>(
     let (receiver, cancel) = port_endpoint(&ctx, id)?;
     let (promise, task_id) = super::promise::spawn_tracked(&ctx, refed, async move {
         loop {
-            let received = select(Box::pin(receiver.recv()), Box::pin(cancel.recv())).await;
-            match received {
-                Either::Left((Ok(PortEvent::Ports(ports)), _)) => {
-                    store_ports(&owner, ports);
-                }
-                Either::Left((Ok(PortEvent::Message(data)), _)) => {
-                    return port_event_delivery(PortEvent::Message(data));
-                }
-                Either::Left((Ok(PortEvent::Close), _)) => {
+            // A transferred endpoint can have both a pending message and a
+            // cancelled wait. Leave that message queued for the new owner.
+            match select(Box::pin(cancel.recv()), Box::pin(receiver.recv())).await {
+                Either::Left(_) | Either::Right((Err(_), _)) => {
                     return port_event_delivery(PortEvent::Close);
                 }
-                Either::Left((Err(_), _)) => {
-                    return port_event_delivery(PortEvent::Close);
-                }
-                Either::Right((_, _)) => return port_event_delivery(PortEvent::Close),
+                Either::Right((Ok(PortEvent::Ports(ports)), _)) => store_ports(&owner, ports),
+                Either::Right((Ok(event), _)) => return port_event_delivery(event),
             }
         }
     })?;
@@ -889,13 +880,28 @@ fn close_port(ctx: Ctx<'_>, port_id: f64) {
     }
 }
 
+// A transferred port retains its receive queue but starts with no listener.
+// Cancel the old owner's wait independently of the new endpoint's waits.
+#[rquickjs::function]
+fn reset_port_wait(ctx: Ctx<'_>, port_id: f64) {
+    let owner = super::state::<Workers>(&ctx);
+    let mut ports = owner.ports.borrow_mut();
+    if let Some(slot) = ports.get_mut(&(port_id as u64)) {
+        slot.wait_task = None;
+        if let Some(endpoint) = &mut slot.endpoint {
+            let _ = endpoint.cancel.tx.try_send(());
+            endpoint.cancel = CancelToken::new();
+        }
+    }
+}
+
 #[rquickjs::function]
 fn detach_port<'js>(ctx: Ctx<'js>, port_id: f64, pump_active: bool) -> Result<f64> {
     let entry = super::state::<Workers>(&ctx)
         .ports
         .borrow_mut()
         .remove(&(port_id as u64));
-    let endpoint = entry.and_then(|entry| entry.endpoint).ok_or_else(|| {
+    let mut endpoint = entry.and_then(|entry| entry.endpoint).ok_or_else(|| {
         throw_code(
             &ctx,
             "ERR_INVALID_STATE",
@@ -908,6 +914,7 @@ fn detach_port<'js>(ctx: Ctx<'js>, port_id: f64, pump_active: bool) -> Result<f6
     // endpoint is transferred to another thread.
     if pump_active {
         let _ = endpoint.cancel.tx.try_send(());
+        endpoint.cancel = CancelToken::new();
     }
     super::state::<Workers>(&ctx)
         .transfer_stage

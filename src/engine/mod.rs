@@ -172,6 +172,19 @@ impl Engine {
         Self::initialize(options, None)
     }
 
+    /// Use the same source for format detection and evaluation. Unlike an
+    /// inline source, a file keeps its canonical filename in argv.
+    pub fn detect_entry_format(mut self) -> Result<Self, EngineError> {
+        let source = self.entry_source()?;
+        self.options.format = if is_commonjs(&source) {
+            Format::Cjs
+        } else {
+            Format::Esm
+        };
+        self.source = Some(source);
+        Ok(self)
+    }
+
     /// Run source supplied by the caller with a virtual filename relative to cwd.
     pub fn from_source(mut options: EngineOptions, source: String) -> Result<Self, EngineError> {
         options.entry = std::env::current_dir()

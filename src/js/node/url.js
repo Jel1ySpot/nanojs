@@ -83,6 +83,10 @@ function pathToFileURL(path, options) {
     return windows ? pathToFileURLWindows(path) : pathToFileURLPosix(path);
 }
 
+function invalidFilePath(input, message) {
+    return Object.assign(typeError("ERR_INVALID_FILE_URL_PATH", message), { input });
+}
+
 function getPathFromURLPosix(value) {
     const hostname = value.hostname;
     if (hostname !== "" && hostname !== "localhost") {
@@ -93,10 +97,7 @@ function getPathFromURLPosix(value) {
     }
     const pathname = value.pathname;
     if (/%2f/i.test(pathname)) {
-        throw typeError(
-            "ERR_INVALID_FILE_URL_PATH",
-            "File URL path must not include encoded / characters"
-        );
+        throw invalidFilePath(value, "File URL path must not include encoded / characters");
     }
     return pathname.includes("%") ? decodeURIComponent(pathname) : pathname;
 }
@@ -105,10 +106,7 @@ function getPathFromURLWindows(value) {
     const hostname = value.hostname === "localhost" ? "" : value.hostname;
     let pathname = value.pathname;
     if (/%2f|%5c/i.test(pathname)) {
-        throw typeError(
-            "ERR_INVALID_FILE_URL_PATH",
-            "File URL path must not include encoded \\ or / characters"
-        );
+        throw invalidFilePath(value, "File URL path must not include encoded \\ or / characters");
     }
     pathname = pathname.replace(/\//g, "\\");
     if (pathname.includes("%")) pathname = decodeURIComponent(pathname);
@@ -118,7 +116,7 @@ function getPathFromURLWindows(value) {
     const letter = pathname.charCodeAt(1) | 0x20;
     const separator = pathname.charAt(2);
     if (letter < 97 || letter > 122 || separator !== ":") {
-        throw typeError("ERR_INVALID_FILE_URL_PATH", "File URL path must be absolute");
+        throw invalidFilePath(value, "File URL path must be absolute");
     }
     return pathname.slice(1);
 }
@@ -139,10 +137,14 @@ function fileURLToPath(value, options) {
 }
 
 function domainToASCII(domain) {
+    if (!arguments.length)
+        throw typeError("ERR_MISSING_ARGS", 'The "domain" argument must be specified');
     return nativeUrl.url_domain_to_ascii(String(domain));
 }
 
 function domainToUnicode(domain) {
+    if (!arguments.length)
+        throw typeError("ERR_MISSING_ARGS", 'The "domain" argument must be specified');
     return nativeUrl.url_domain_to_unicode(String(domain));
 }
 
@@ -205,13 +207,15 @@ function parseQueryObject(source) {
 }
 
 function parseFields(input, parseQueryString, slashesDenoteHost) {
-    const source = String(input);
+    if (typeof input !== "string") throw invalidArgType("url", "of type string", input);
+    const source = input;
     const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/.exec(source);
     if (scheme) {
         let parsed;
         try {
             parsed = new URL(source);
-        } catch (_) {
+        } catch (error) {
+            if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*[\[\]]/i.test(source)) throw error;
             const result = {
                 protocol: source.slice(0, source.indexOf(":") + 1),
                 slashes: null,
@@ -322,6 +326,7 @@ function decodeMaybe(value) {
 }
 
 function format(urlObject) {
+    if (typeof urlObject === "string") return parse(urlObject).format();
     if (urlObject instanceof URL) return urlObject.href;
     if (!urlObject || typeof urlObject !== "object") {
         throw invalidArgType("urlObject", "an object", urlObject);
@@ -461,6 +466,7 @@ class Url {
 }
 
 function parse(input, parseQueryString, slashesDenoteHost) {
+    if (input instanceof Url) return input;
     return new Url().parse(input, parseQueryString, slashesDenoteHost);
 }
 

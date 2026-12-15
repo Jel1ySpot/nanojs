@@ -224,3 +224,78 @@ fn native_modules_are_private_in_every_build() {
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(any(feature = "node", feature = "winter-tc"))]
+#[test]
+fn structured_clone_graph_and_transfer() {
+    run_node_fixture(
+        "clone",
+        r#"
+const buffer = new ArrayBuffer(8);
+const bytes = new Uint8Array(buffer, 2, 3);
+bytes[0] = 42;
+const root = { bytes, buffer, map: new Map(), big: 3n, date: new Date(42), re: /x/gi, err: new DOMException('x', 'DataCloneError') };
+root.map.set(root, new Set([bytes]));
+root.self = root;
+for (const bad of [Symbol(), () => {}, Promise.resolve(), new WeakMap(), new Proxy({}, {})]) {
+    try { structuredClone({bad}, {transfer:[buffer]}); throw Error("accepted"); }
+    catch(e) { if (!(e instanceof DOMException) || e.code !== 25 || buffer.byteLength !== 8) throw e; }
+}
+const c = structuredClone(root, {transfer: [buffer]});
+if (buffer.byteLength || c === root || c.self !== c || !c.map.get(c).has(c.bytes) ||
+    c.bytes.buffer !== c.buffer || c.bytes[0] !== 42 || c.big !== 3n || +c.date !== 42 ||
+    c.re.flags !== 'gi' || !(c.err instanceof DOMException) || c.err.code !== 25) throw Error('clone');
+"#,
+    );
+}
+
+#[cfg(any(feature = "winter-tc", all(feature = "node", feature = "async-io")))]
+#[test]
+fn channel_globals_clone_before_delivery() {
+    run_node_fixture(
+        "channel",
+        r#"
+const {port1,port2} = new MessageChannel();
+if (!(port1 instanceof MessagePort)) throw Error('port');
+const message = { value: 42 };
+port1.postMessage(message, {transfer: []});
+message.value = 0;
+const event = await new Promise(resolve => port2.onmessage = resolve);
+if (event.type !== 'message' || event.target !== port2 || event.data.value !== 42) throw Error('event');
+port2.onmessage = null;
+const moved = structuredClone(port1, {transfer:[port1]});
+const buffer = new Uint8Array([7,8]);
+const next = new Promise(resolve => port2.addEventListener("message",resolve,{once:true}));
+port2.start();
+const sent = {buffer};
+sent.self = sent;
+moved.postMessage(sent, [buffer.buffer]);
+const received = await next;
+if (!(received instanceof MessageEvent) || received.data.self !== received.data ||
+    received.data.buffer[1] !== 8 || buffer.byteLength) throw Error("port transfer");
+moved.onmessage = () => { throw Error("message delivered to previous owner"); };
+port2.postMessage("queued");
+const receiver = structuredClone(moved, {transfer:[moved]});
+const pending = new Promise(resolve => receiver.onmessage = resolve);
+port2.postMessage("after");
+if ((await pending).data !== "queued") throw Error("lost queued message on transfer");
+receiver.close();
+port2.close();
+"#,
+    );
+}
+
+#[cfg(feature = "winter-tc")]
+#[test]
+fn structured_clone_web_streams_and_files() {
+    run_node_fixture(
+        "web-clone",
+        r#"
+const file = structuredClone(new File(['abc'],'test.txt',{lastModified:123}));
+if (file.name !== 'test.txt' || file.lastModified !== 123 || await file.text() !== 'abc') throw Error("File");
+const input = new ReadableStream({start(controller){ controller.enqueue("ok"); controller.close(); }});
+const output = structuredClone(input,{transfer: [input]});
+if (!input.locked || (await output.getReader().read()).value !== "ok") throw Error("ReadableStream");
+"#,
+    );
+}

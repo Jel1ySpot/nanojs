@@ -28,7 +28,8 @@ nanojs --compiler-info
 
 | Extension | Default format |
 | --- | --- |
-| `.mjs`, `.js` | ES module (`.js` can be overridden with `--format cjs`) |
+| `.mjs` | ES module |
+| `.js` | Running and compiling use the same syntax scan. Static `import`, `export` and `import.meta` select ESM. Otherwise, `require()`, CommonJS export assignments or a top-level `return` select CommonJS. The fallback is ESM. Use `--format esm` or `--format cjs` to override detection. |
 | `.cjs` | CommonJS |
 | `.njc` | Precompiled QuickJS bytecode (entry format stored in header) |
 

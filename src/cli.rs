@@ -11,7 +11,7 @@ use std::path::PathBuf;
     args_conflicts_with_subcommands = true,
     disable_version_flag = true,
     propagate_version = true,
-    after_help = "Formats:\n  .mjs, .js  ES module\n  .cjs       CommonJS\n  .njc       Trusted QuickJS bytecode (signatures unverified)\n\nUse njx sync for locked packages. Trust the entry and its dependency archives."
+    after_help = "Formats:\n  .mjs       ES module\n  .js        Detect CommonJS or ES module\n  .cjs       CommonJS\n  .njc       Trusted QuickJS bytecode (signatures unverified)\n\nUse njx sync for locked packages. Trust the entry and its dependency archives."
 )]
 pub struct Cli {
     #[command(subcommand)]

@@ -4,6 +4,8 @@
 
 ## `node:buffer`
 
+支持 `Buffer('abc')`、`StringDecoder.call(receiver, 'utf8')` 和 `Deflate()` 等旧式调用。zlib 流构造函数也可通过 `.call()` 初始化继承其原型的实例。
+
 可通过 `node:buffer` 或 `buffer` 导入，`Buffer` 同时挂载在全局。
 
 ### 函数

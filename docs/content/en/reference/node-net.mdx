@@ -80,6 +80,8 @@ interface TlsConnectionOptions {
 
 Import via `node:dgram` or `dgram`.
 
+`Socket(typeOrOptions, callback?)` also works without `new`. `socket.send()` accepts an array of strings, Buffers, typed arrays and DataViews as a single datagram, including an empty array for a zero-byte datagram. The callback receives the combined byte count. Offset and length apply to single payloads. Invalid elements raise `ERR_INVALID_ARG_TYPE`.
+
 ### Functions
 
 - `createSocket(typeOrOptions: SocketType | SocketOptions, callback?): Socket`

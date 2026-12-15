@@ -28,7 +28,8 @@ nanojs --compiler-info
 
 | 扩展名 | 默认格式 |
 | --- | --- |
-| `.mjs`、`.js` | ES 模块（`.js` 可通过 `--format cjs` 覆盖） |
+| `.mjs` | ES 模块 |
+| `.js` | 运行和编译共用语法检测。静态 `import`、`export` 和 `import.meta` 优先选择 ESM。其余文件中，`require()`、CommonJS 导出赋值或顶层 `return` 会选择 CommonJS。未识别到这些语法时使用 ESM。可用 `--format esm` 或 `--format cjs` 显式指定。 |
 | `.cjs` | CommonJS |
 | `.njc` | 预编译 QuickJS 字节码（入口格式保存在文件头中） |
 

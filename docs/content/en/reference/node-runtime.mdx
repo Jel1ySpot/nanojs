@@ -95,6 +95,8 @@ Import via `node:worker_threads` or `worker_threads`. Requires `node` + `async-i
 - **`Worker`** (extends `EventEmitter`): `new Worker(filename, options?: WorkerOptions)`, `threadId`, `postMessage(value, transferList?)`, `terminate(): Promise<number>`, `ref()`, `unref()` (supports `{ eval: true }` and passing `WebAssembly.Module` when `wasm` is enabled)
 - **`MessageChannel`**: `{ port1: MessagePort; port2: MessagePort }`
 - **`MessagePort`**: `postMessage`, `start`, `close`, `ref`, `unref`
+
+The global `MessageChannel` and `MessagePort` constructors are identical to the module exports. Use `new MessageChannel()` to create the two endpoints. Calling `MessageChannel()` without `new` throws `ERR_CONSTRUCT_CALL_REQUIRED`. Calling or constructing `MessagePort` directly throws `ERR_CONSTRUCT_CALL_INVALID`. A channel port delivers the cloned value to `.on('message', listener)` and a `MessageEvent` to `onmessage` and `addEventListener`. Channel ports support transferring ArrayBuffers and other ports. Worker and parent-port messages use the existing JSON subset with port transfer.
 - **`BroadcastChannel`**: cross-thread broadcast (`name`, `postMessage`, `close`, `ref`, `unref`)
 
 ```ts

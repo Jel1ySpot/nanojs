@@ -343,3 +343,39 @@ check(rejected, "CommonJS filename exposed internal imports");
     let output = run(&entry);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
 }
+
+#[test]
+fn url_error_codes_and_legacy_constructors() {
+    run_node_fixture(
+        "url-errors",
+        r#"
+import assert from 'node:assert/strict';
+import { URL, URLSearchParams, fileURLToPath, parse, domainToASCII } from 'node:url';
+import { StringDecoder } from 'node:string_decoder';
+import { Deflate } from 'node:zlib';
+for (const fn of [() => new URL(), () => URL.parse(), () => URL.canParse(), () => domainToASCII(),
+    () => new URLSearchParams().append('x'), () => new URLSearchParams().get()]) {
+    assert.throws(fn, {code:'ERR_MISSING_ARGS'});
+}
+assert.throws(() => URL.prototype.toJSON.call({href:'fake'}), TypeError);
+assert.throws(() => Reflect.get(URL.prototype, 'searchParams', {}), TypeError);
+const parsed = URL.parse('https://example.org/');
+assert.throws(() => { parsed.hash = Symbol(); }, TypeError);
+parsed.searchParams.set('k', 'v');
+assert.equal(parsed.href, 'https://example.org/?k=v');
+assert.throws(() => URLSearchParams.prototype.entries.call({}), {code:'ERR_INVALID_THIS'});
+assert.throws(() => new URLSearchParams([['a']]), {code:'ERR_INVALID_TUPLE'});
+assert.throws(() => parse(3), {code:'ERR_INVALID_ARG_TYPE'});
+const input = new URL("file:///a%2Fb");
+assert.throws(() => fileURLToPath(input), e => e.code === 'ERR_INVALID_FILE_URL_PATH' && e.input === input);
+assert.equal(Buffer('abc').toString(), 'abc');
+assert(Buffer(3) instanceof Buffer);
+const obj = {};
+StringDecoder.call(obj);
+assert.equal(obj.encoding, 'utf8');
+const zip = Deflate();
+assert(zip instanceof Deflate);
+zip.destroy();
+"#,
+    );
+}

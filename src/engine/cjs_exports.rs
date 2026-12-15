@@ -68,13 +68,39 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
             names.insert(name);
         }
     };
+    // Returns in control-flow blocks are still top-level. Keep track of
+    // parameter lists so function and method bodies suppress that signal.
+    let mut parens = Vec::new();
+    let mut blocks = Vec::new();
+    let mut control = false;
+    let mut in_function = false;
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 && tokens[index - 1] == "." {
             continue;
         }
         let rest = &tokens[index..];
-        if *token == "export" || (*token == "import" && rest.get(1) != Some(&"(")) {
-            esm = true;
+        let before = &tokens[..index];
+        match *token {
+            "(" => parens.push(matches!(
+                before.last(),
+                Some(&("if" | "for" | "while" | "switch" | "catch" | "with"))
+            )),
+            ")" => control = parens.pop().unwrap_or(false),
+            "{" => {
+                blocks.push(in_function);
+                in_function |=
+                    matches!(before, [.., "=", ">"]) || (before.last() == Some(&")") && !control);
+            }
+            "}" => in_function = blocks.pop().unwrap_or(false),
+            "return" if !in_function && rest.get(1) != Some(&":") => common = true,
+            "export" if blocks.is_empty() => esm = true,
+            "import"
+                if matches!(rest, ["import", ".", "meta", ..])
+                    || (blocks.is_empty() && rest.get(1) != Some(&"(")) =>
+            {
+                esm = true
+            }
+            _ => {}
         }
         match rest {
             ["Object", ".", "defineProperty", "(", "exports", ",", literal, ..] => {
@@ -83,7 +109,10 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
                     add(name);
                 }
             }
-            ["require", "(", ..] => common = true,
+            ["require", "(" | ".", ..]
+            | ["module", ".", "require" | "parent" | "filename", ..]
+            | ["exports", "[", ..]
+            | ["module", ".", "exports", "[", ..] => common = true,
             ["module", ".", "exports", ".", key, "=", ..] | ["exports", ".", key, "=", ..] => {
                 common = true;
                 add(key);
@@ -153,5 +182,9 @@ mod tests {
         );
         assert_eq!(result.reexports, ["./base"]);
         assert!(!scan("export default require('./base')").common);
+        assert!(scan("if (ok()) { return; }").common);
+        assert!(!scan("function f() { if (ok) { return 1; } }").common);
+        assert!(!scan("const o = {return: 1, f(){return 1}};").common);
+        assert!(!scan("const f = () => {return import.meta.url}; require('x');").common);
     }
 }

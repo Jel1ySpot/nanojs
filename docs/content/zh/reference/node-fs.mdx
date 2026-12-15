@@ -24,8 +24,12 @@
 - **`Stats`**：`isFile()`、`isDirectory()`、`isSymbolicLink()`、`isBlockDevice()`、`isCharacterDevice()`、`isFIFO()`、`isSocket()`、`size`、`mode`、`uid`、`gid`、`dev`、`ino`、`nlink`、`rdev`、`blksize`、`blocks`、`atimeMs`、`mtimeMs`、`ctimeMs`、`birthtimeMs`、`atime`、`mtime`、`ctime`、`birthtime`
 - **`Dirent`**：`name`、`parentPath`、`isFile()`、`isDirectory()`、`isSymbolicLink()`、`isBlockDevice()`、`isCharacterDevice()`、`isFIFO()`、`isSocket()`
 - **`Dir`**：`path`、`read()`、`readSync()`、`close()`、`closeSync()`、`[Symbol.asyncIterator]()`
-- **`FileHandle`**：`fd`、`read()`、`readv()`、`write()`、`writev()`、`readFile()`、`writeFile()`、`appendFile()`、`stat()`、`chmod()`、`chown()`、`truncate()`、`utimes()`、`sync()`、`datasync()`、`createReadStream()`、`createWriteStream()`、`readableWebStream()`、`close()`
+- **`FileHandle`**：`fd`、`getAsyncId()`、`readLines()`、`read()`、`readv()`、`write()`、`writev()`、`readFile()`、`writeFile()`、`appendFile()`、`stat()`、`chmod()`、`chown()`、`truncate()`、`utimes()`、`sync()`、`datasync()`、`createReadStream()`、`createWriteStream()`、`readableWebStream()`、`close()`
 - **`ReadStream`**（`FileReadStream`）、**`WriteStream`**（`FileWriteStream`）、**`Utf8Stream`**
+
+`ReadStream` 和 `WriteStream` 可省略 `new`。将 FileHandle 作为 `options.fd` 传入，或直接调用句柄上的流方法，可复用已打开的文件描述符。Node 流和 `readLines()` 默认自动关闭句柄，设置 `autoClose: false` 可继续使用句柄。`readableWebStream()` 返回支持 BYOB 的字节流，默认 `autoClose: false`。重复调用或句柄已关闭时触发 `ERR_INVALID_STATE`。
+
+`readv(buffers, position?)` 与 `writev(buffers, position?)` 返回原数组和 `bytesRead` 或 `bytesWritten`。显式指定位置时保留当前文件偏移量。`close()` 等待进行中的操作完成，且只触发一次 `close` 事件。关闭后的 I/O 以 `EBADF` 和对应的系统调用名称拒绝。
 
 ### 类型
 

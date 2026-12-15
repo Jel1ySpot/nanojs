@@ -150,7 +150,7 @@ class Event {
         this._canceled = false;
         this._dispatching = false;
         this._inPassive = false;
-        this._timeStamp = performance.now();
+        this._timeStamp = globalThis.performance?.now() ?? Date.now();
     }
 
     get type() {
@@ -460,6 +460,7 @@ export function isCryptoKey(value) {
 }
 
 defineGlobal("DOMException", DOMException);
+lazyGlobal("structuredClone", () => runtime.load("structured_clone.js").structuredClone, true);
 for (const name of ["Crypto", "CryptoKey", "SubtleCrypto", "crypto"]) {
     lazyGlobal(name, () => runtime.load("webcrypto.js")[name]);
 }

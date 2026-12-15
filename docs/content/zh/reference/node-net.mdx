@@ -80,6 +80,8 @@ interface TlsConnectionOptions {
 
 可通过 `node:dgram` 或 `dgram` 导入。
 
+`Socket(typeOrOptions, callback?)` 可省略 `new`。`socket.send()` 可把字符串、Buffer、类型化数组和 DataView 组成的数组作为单个数据报发送。空数组发送零字节数据报。回调接收总字节数。偏移量和长度参数适用于单个载荷。非法数组元素会触发 `ERR_INVALID_ARG_TYPE`。
+
 ### 函数
 
 - `createSocket(typeOrOptions: SocketType | SocketOptions, callback?): Socket`

@@ -1,3 +1,10 @@
+import web from "../web_platform.js";
+import { MessageEvent, PortEvents, transferList as getTransferList } from "../messaging.js";
+import { markedUncloneable, markedUntransferable, portTransfers } from "../clone_state.js";
+import {
+    encodeMessage as encodePortMessage,
+    decodeMessage as decodePortMessage,
+} from "../structured_clone.js";
 import native from "njs:native/worker_threads";
 import { modules as wasmModules } from "../wasm_modules.js";
 import urlClasses from "../url.js";
@@ -9,8 +16,8 @@ import { getBuiltin } from "../registry.js";
 // Rust thread. Only JSON text, numeric ids, and async-channel endpoints cross
 // the thread boundary; JavaScript values are never shared.
 //
-// Serialization intentionally implements a JSON-compatible subset instead of
-// pretending to be structured clone. Functions, symbols, bigints, undefined,
+// MessageChannel uses structured clone. Worker and BroadcastChannel use a
+// JSON-compatible subset. Functions, symbols, bigints, undefined,
 // non-finite numbers, circular graphs, sparse arrays, Date, Map, Set, RegExp,
 // ArrayBuffer and typed arrays throw a DataCloneError-like error instead of
 // silently changing shape. MessagePorts are the only transferable objects.
@@ -32,8 +39,6 @@ const WASM_TAG = "__njs$wasm";
 const PORT_TAG = "__njs$port";
 const RESERVED_PREFIX = "__njs$";
 const SHARE_ENV = Symbol("nodejs.worker_threads.SHARE_ENV");
-const markedUncloneable = new WeakSet();
-const markedUntransferable = new WeakSet();
 
 function typeError(code, message) {
     const error = new TypeError(message);
@@ -179,13 +184,7 @@ function serializeForPost(value, transferList) {
     const json = serializeValue(value, ports);
     // The value tree is encoded before any endpoint moves, so a serialization
     // failure leaves every port usable.
-    for (const port of ports) {
-        const id = port._nativeId;
-        native.detachPort(id, port._pumping === true);
-        port._nativeId = 0;
-        port._detached = true;
-        port._refed = false;
-    }
+    for (const port of ports) portTransfers.get(port).move(true);
     return json;
 }
 
@@ -202,8 +201,7 @@ function decodeValue(value) {
         if (keys.length === 1 && keys[0] === WASM_TAG)
             return new WebAssembly.Module(Buffer.from(value[WASM_TAG], "base64"));
         if (keys.length === 1 && keys[0] === PORT_TAG) {
-            const id = native.takePort(Number(value[PORT_TAG]));
-            return new MessagePort(PORT_TOKEN, id, "port");
+            return takePort(Number(value[PORT_TAG]));
         }
         const output = {};
         for (const key of keys) {
@@ -232,12 +230,22 @@ const scheduleThrow =
 // MessagePort / MessageChannel
 // ---------------------------------------------------------------------------
 
-class MessagePort extends EventEmitter {
+function takePort(id) {
+    return new MessagePort(PORT_TOKEN, native.takePort(id), "port");
+}
+
+class NodePortEvents extends PortEvents {
+    constructor() {
+        super();
+        EventEmitter.init.call(this);
+    }
+}
+Object.assign(NodePortEvents.prototype, EventEmitter.prototype);
+
+class MessagePort extends NodePortEvents {
     constructor(token, nativeId, kind) {
         if (token !== PORT_TOKEN) {
-            throw new TypeError(
-                "MessagePort cannot be constructed directly; use new MessageChannel()"
-            );
+            throw typeError("ERR_CONSTRUCT_CALL_INVALID", "Constructor cannot be called");
         }
         super();
         this._nativeId = Number(nativeId) || 0;
@@ -248,17 +256,27 @@ class MessagePort extends EventEmitter {
         this._detached = false;
         this._refed = false;
         this._pumping = false;
-        this._onmessage = null;
-        this._onmessageerror = null;
+        portTransfers.set(this, {
+            active: () => this._transferable && !this._detached && !this._closed,
+            move: (wire) => {
+                const id = this._nativeId;
+                if (wire) native.detachPort(id, this._pumping);
+                else if (this._pumping) native.resetPortWait(id);
+                this._detached = true;
+                this._nativeId = 0;
+                this._refed = false;
+                return wire ? id : new MessagePort(PORT_TOKEN, id, "port");
+            },
+        });
     }
 
     postMessage(value, transferList) {
         // Node silently drops messages sent through a detached or closed
         // port; it does not validate or clone them.
         if (this._detached || this._closed) return;
-        const json = serializeForPost(value, transferList);
-        if (this._kind === "parent") native.parentPost(json);
-        else native.postPort(this._nativeId, json);
+        const list = getTransferList(transferList);
+        if (this._kind === "parent") native.parentPost(serializeForPost(value, list));
+        else native.postPort(this._nativeId, encodePortMessage(value, list, this));
     }
 
     start() {
@@ -267,12 +285,14 @@ class MessagePort extends EventEmitter {
         this._pump();
     }
 
-    close() {
+    close(callback) {
         if (this._closed) return;
+        if (callback) this.once("close", callback);
         this._closed = true;
         if (this._kind === "parent") native.closeParent();
         else if (!this._detached) native.closePort(this._nativeId);
         this.emit("close");
+        this.dispatchEvent(new web.Event("close"));
     }
 
     ref() {
@@ -295,21 +315,36 @@ class MessagePort extends EventEmitter {
         return !this._closed && !this._detached && this._refed;
     }
 
-    get onmessageerror() {
-        return this._onmessageerror;
+    [Symbol.for("nodejs.util.inspect.custom")](depth, options, inspect) {
+        const state = { active: !this._closed && !this._detached };
+        if (state.active) state.refed = this.hasRef();
+        return "MessagePort [EventTarget] " + inspect(state, options);
     }
 
-    set onmessageerror(handler) {
-        if (this._onmessageerror) this.off("messageerror", this._onmessageerror);
-        this._onmessageerror = typeof handler === "function" ? handler : null;
-        if (this._onmessageerror) this.on("messageerror", this._onmessageerror);
+    _messageCount() {
+        return this.listenerCount("message") + (this.__listeners.get("message")?.length ?? 0);
+    }
+
+    addEventListener(type, listener, options) {
+        const previous = this._messageCount();
+        super.addEventListener(type, listener, options);
+        if (!previous && this._messageCount()) {
+            this.ref();
+            this.start();
+        }
+    }
+
+    removeEventListener(type, listener, options) {
+        const previous = this._messageCount();
+        super.removeEventListener(type, listener, options);
+        if (previous && !this._messageCount()) this.unref();
     }
 
     // EventEmitter.once removes its wrapper before invoking the listener.
     // Release the native wait then, so a final reply can finish the worker.
     _startListening(type) {
         if (type !== "message") return;
-        if (this.listenerCount(type) === 1) this.ref();
+        if (this._messageCount() === 1) this.ref();
         this.start();
     }
 
@@ -332,22 +367,12 @@ class MessagePort extends EventEmitter {
     removeListener(type, listener) {
         const wasListening = type === "message" && this.listenerCount(type) > 0;
         super.removeListener(type, listener);
-        if (wasListening && !this.listenerCount(type)) this.unref();
+        if (wasListening && !this._messageCount()) this.unref();
         return this;
     }
 
     off(type, listener) {
         return this.removeListener(type, listener);
-    }
-
-    get onmessage() {
-        return this._onmessage;
-    }
-
-    set onmessage(handler) {
-        if (this._onmessage) this.off("message", this._onmessage);
-        this._onmessage = typeof handler === "function" ? handler : null;
-        if (this._onmessage) this.on("message", this._onmessage);
     }
 
     _next(refed) {
@@ -373,21 +398,24 @@ class MessagePort extends EventEmitter {
                 }
                 if (event.type === "close") {
                     this._pumping = false;
-                    if (!this._closed && !this._detached) {
-                        this._closed = true;
-                        this.emit("close");
-                    }
+                    if (!this._closed && !this._detached) this.close();
                     return;
                 }
                 if (event.type !== "message") continue;
-                let data;
+                if (this._closed || this._detached) break;
+                let message;
                 try {
-                    data = decodeMessage(event.data);
+                    message =
+                        this._kind === "parent"
+                            ? { data: decodeMessage(event.data) }
+                            : decodePortMessage(event.data, takePort);
                 } catch (error) {
                     this.emit("messageerror", error);
+                    this.dispatchEvent(new MessageEvent("messageerror", { data: error }));
                     continue;
                 }
-                this.emit("message", data);
+                this.emit("message", message.data);
+                this.dispatchEvent(new MessageEvent("message", message));
             }
             this._pumping = false;
         };
@@ -399,12 +427,27 @@ class MessagePort extends EventEmitter {
     }
 }
 
-class MessageChannel {
-    constructor() {
-        const ids = native.createChannel();
-        this.port1 = new MessagePort(PORT_TOKEN, ids[0], "port");
-        this.port2 = new MessagePort(PORT_TOKEN, ids[1], "port");
-    }
+for (const name of ["onmessage", "onmessageerror"]) {
+    Object.defineProperty(
+        MessagePort.prototype,
+        name,
+        Object.getOwnPropertyDescriptor(PortEvents.prototype, name)
+    );
+}
+
+const publicMessagePort = new Proxy(MessagePort, {
+    apply() {
+        throw typeError("ERR_CONSTRUCT_CALL_INVALID", "Constructor cannot be called");
+    },
+});
+MessagePort.prototype.constructor = publicMessagePort;
+
+function MessageChannel() {
+    if (!new.target)
+        throw typeError("ERR_CONSTRUCT_CALL_REQUIRED", "Cannot call constructor without `new`");
+    const ids = native.createChannel();
+    this.port1 = new MessagePort(PORT_TOKEN, ids[0], "port");
+    this.port2 = new MessagePort(PORT_TOKEN, ids[1], "port");
 }
 
 // ---------------------------------------------------------------------------
@@ -640,17 +683,6 @@ class Worker extends EventEmitter {
 // BroadcastChannel
 // ---------------------------------------------------------------------------
 
-class MessageEvent {
-    constructor(type, init) {
-        this.type = type;
-        this.data = init && init.data;
-        this.origin = (init && init.origin) || "";
-        this.lastEventId = (init && init.lastEventId) || "";
-        this.source = (init && init.source) || null;
-        this.ports = (init && init.ports) || [];
-    }
-}
-
 class BroadcastChannel {
     constructor(name) {
         if (arguments.length === 0) {
@@ -783,14 +815,17 @@ function receiveMessageOnPort(port) {
     if (!(port instanceof MessagePort)) {
         throw typeError(
             "ERR_INVALID_ARG_TYPE",
-            'The "port" argument must be an instance of MessagePort or BroadcastChannel'
+            'The "port" argument must be a MessagePort instance'
         );
     }
     if (port._closed || port._detached) return undefined;
     const raw =
         port._kind === "parent" ? native.tryReceiveParent() : native.tryReceivePort(port._nativeId);
     if (raw === undefined) return undefined;
-    return { message: decodeMessage(raw) };
+    return {
+        message:
+            port._kind === "parent" ? decodeMessage(raw) : decodePortMessage(raw, takePort).data,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -1146,7 +1181,7 @@ function workerControlUnsupported(capability) {
 const workerThreads = {
     Worker,
     MessageChannel,
-    MessagePort,
+    MessagePort: publicMessagePort,
     BroadcastChannel,
     isMainThread,
     parentPort,

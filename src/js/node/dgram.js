@@ -1,3 +1,4 @@
+import { callableConstructor } from "./compat_helpers.js";
 import { codedError as dgramError, invalidArgOfType as invalidArgType } from "./errors.js";
 import native from "njs:native/dgram";
 import util from "./util.js";
@@ -159,15 +160,11 @@ function loopbackAddress(type) {
 
 function toBuffer(message) {
     if (typeof message === "string") return BufferCtor.from(message, "utf8");
-    if (message instanceof BufferCtor) return message;
-    if (BufferCtor.isBuffer && BufferCtor.isBuffer(message)) return message;
-    if (message instanceof ArrayBuffer) return BufferCtor.from(message);
+    if (BufferCtor.isBuffer(message)) return message;
     if (ArrayBuffer.isView(message)) {
         return BufferCtor.from(message.buffer, message.byteOffset, message.byteLength);
     }
-    throw new TypeError(
-        'The "msg" argument must be a string, Buffer, TypedArray, DataView, or ArrayBuffer'
-    );
+    throw invalidArgType("buffer", ["string", "Buffer", "TypedArray", "DataView"], message);
 }
 
 function slicePayload(payload, offset, length) {
@@ -555,7 +552,10 @@ class Socket extends EventEmitter {
         const message = arguments[0];
         if (this._closed) throw notRunning();
 
-        const payload = toBuffer(message);
+        const payload =
+            Array.isArray(message) && parsed.offset === undefined
+                ? BufferCtor.concat(Array.from(message, toBuffer))
+                : toBuffer(message);
         const data = slicePayload(payload, parsed.offset, parsed.length);
 
         if (parsed.port !== undefined && this._connected) throw alreadyConnected();
@@ -1177,7 +1177,7 @@ function createSocket(options, callback) {
 const dgram = {
     _createSocketHandle: deprecatedCreateSocketHandle,
     createSocket: createSocket,
-    Socket: Socket,
+    Socket: callableConstructor(Socket),
 };
 
 export default dgram;

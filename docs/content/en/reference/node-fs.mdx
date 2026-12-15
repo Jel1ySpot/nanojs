@@ -24,8 +24,12 @@ Import via `node:fs` or `fs`.
 - **`Stats`**: `isFile()`, `isDirectory()`, `isSymbolicLink()`, `isBlockDevice()`, `isCharacterDevice()`, `isFIFO()`, `isSocket()`, `size`, `mode`, `uid`, `gid`, `dev`, `ino`, `nlink`, `rdev`, `blksize`, `blocks`, `atimeMs`, `mtimeMs`, `ctimeMs`, `birthtimeMs`, `atime`, `mtime`, `ctime`, `birthtime`
 - **`Dirent`**: `name`, `parentPath`, `isFile()`, `isDirectory()`, `isSymbolicLink()`, `isBlockDevice()`, `isCharacterDevice()`, `isFIFO()`, `isSocket()`
 - **`Dir`**: `path`, `read()`, `readSync()`, `close()`, `closeSync()`, `[Symbol.asyncIterator]()`
-- **`FileHandle`**: `fd`, `read()`, `readv()`, `write()`, `writev()`, `readFile()`, `writeFile()`, `appendFile()`, `stat()`, `chmod()`, `chown()`, `truncate()`, `utimes()`, `sync()`, `datasync()`, `createReadStream()`, `createWriteStream()`, `readableWebStream()`, `close()`
+- **`FileHandle`**: `fd`, `getAsyncId()`, `readLines()`, `read()`, `readv()`, `write()`, `writev()`, `readFile()`, `writeFile()`, `appendFile()`, `stat()`, `chmod()`, `chown()`, `truncate()`, `utimes()`, `sync()`, `datasync()`, `createReadStream()`, `createWriteStream()`, `readableWebStream()`, `close()`
 - **`ReadStream`** (`FileReadStream`), **`WriteStream`** (`FileWriteStream`), **`Utf8Stream`**
+
+`ReadStream` and `WriteStream` accept calls with or without `new`. Pass a FileHandle as `options.fd` or call its stream methods to use the open descriptor. Node streams and `readLines()` close the handle by default. Set `autoClose: false` to reuse it. `readableWebStream()` returns a byte stream with BYOB support and defaults to `autoClose: false`. A second call or a closed handle raises `ERR_INVALID_STATE`.
+
+`readv(buffers, position?)` and `writev(buffers, position?)` return the original array with `bytesRead` or `bytesWritten`. An explicit position preserves the current file offset. `close()` waits for pending operations and emits `close` once. Subsequent I/O rejects with `EBADF` and the operation’s syscall name.
 
 ### Types
 

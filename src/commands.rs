@@ -67,11 +67,15 @@ fn compile_command(options: Compile) -> Result<i32, String> {
     if entry.extension().is_some_and(|ext| ext == "njc") {
         return Err("compile expects JavaScript source".into());
     }
-    let format = options
-        .format
-        .and_then(ModuleFormat::explicit)
-        .map_or_else(|| infer_format(&entry), Ok)?;
-    let bytes = compile(&read(&entry)?, format)?;
+    let source = read(&entry)?;
+    let format = match options.format.and_then(ModuleFormat::explicit) {
+        Some(format) => format,
+        None if entry.extension().is_some_and(|ext| ext == "js") => {
+            detect(std::str::from_utf8(&source).map_err(|e| e.to_string())?)
+        }
+        None => infer_format(&entry)?,
+    };
+    let bytes = compile(&source, format)?;
     let output = options
         .output
         .unwrap_or_else(|| entry.with_extension("njc"));
@@ -199,6 +203,7 @@ fn file_entry(
     }
     let bytes = compiled.then(|| read(&entry)).transpose()?;
     let record = bytes.as_deref().map(njc::parse).transpose()?;
+    let detect_js = format.is_none() && entry.extension().is_some_and(|ext| ext == "js");
     let format = match &record {
         Some(record) => record.format,
         None => format.map_or_else(|| infer_format(&entry), Ok)?,
@@ -219,6 +224,11 @@ fn file_entry(
         program,
     })
     .map_err(|e| e.to_string())?;
+    let engine = if detect_js {
+        engine.detect_entry_format().map_err(|e| e.to_string())?
+    } else {
+        engine
+    };
     let engine = with_dependencies(engine, deps.as_deref())?;
     match record {
         // SAFETY: the CLI requires trusted NJC programs, like native executables.
@@ -263,13 +273,6 @@ fn run_tests(
         if !seen.insert(entry.clone()) {
             continue;
         }
-        let format = if format.is_none() && entry.extension().is_some_and(|ext| ext == "js") {
-            Some(detect(
-                &fs::read_to_string(&entry).map_err(|e| format!("{}: {e}", entry.display()))?,
-            ))
-        } else {
-            format
-        };
         match file_entry(program.to_owned(), entry, vec![], format, deps) {
             Ok(0) => {}
             Ok(code) => status = code,

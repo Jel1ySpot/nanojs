@@ -136,6 +136,8 @@ interface FormatInputPathObject {
 
 Import via `node:url` or `url`. Shares WHATWG `URL` and `URLSearchParams` identity with `winter-tc` globals.
 
+Missing required URL arguments raise `ERR_MISSING_ARGS`. Invalid URLs report `ERR_INVALID_URL` with `input` and the supplied `base`. `fileURLToPath()` includes the URL in `error.input` for `ERR_INVALID_FILE_URL_PATH`. Calling URL accessors on an invalid receiver throws a TypeError. URLSearchParams reports `ERR_INVALID_THIS` for invalid receivers and `ERR_INVALID_TUPLE` for malformed pairs.
+
 ### Functions
 
 - `pathToFileURL(path: string, options?: { windows?: boolean }): URL`

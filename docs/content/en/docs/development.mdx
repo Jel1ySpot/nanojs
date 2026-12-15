@@ -103,7 +103,7 @@ Filtered runs print JSON and exit nonzero on failure without overwriting `target
 ### Harness details
 
 - Spawns a fresh nanojs process per test file (up to 8 in parallel, then the remaining suites one file at a time) with a 5-second timeout, 1 GiB address-space cap, and 16 MiB output cap per file. Timeouts, signals, and unsupported required CLI flags count as failures.
-- Sets `NODE_TEST_KNOWN_GLOBALS=0` for nanojs globals and supplies a temporary serializer-backed clone helper while loading Node's `common` allowlist, removing it before running the test.
+- Runs each file directly with the runtime’s global `structuredClone`. The runner sets `NODE_TEST_KNOWN_GLOBALS=0` for nanojs globals and `NODE_SKIP_FLAG_CHECK=1` to keep flag handling in the runner. It applies the declared environment variables and counts required Node CLI flags as failures.
 - Upstream tests can skip files when a feature is unavailable. Source checks and `tests/node-suite/ignore.json` classify ignored files (private APIs, V8 memory flags, `node-gyp`, deprecation expectations, error-wording mismatches). Error-code and missing-exception mismatches count as failures.
 - On CI (Ubuntu 26.04), the workflow runs on runtime/engine/suite changes using the runner's Rust toolchain and apt packages:
 

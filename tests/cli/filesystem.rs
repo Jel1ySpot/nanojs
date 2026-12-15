@@ -198,3 +198,74 @@ for (const copy of copies) {
     assert_eq!(fs::read_to_string(src).unwrap(), "original");
     assert_eq!(fs::read_to_string(dest).unwrap(), "preserve");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn file_handle_vectors_streams_and_close() {
+    let dir = TempDir::new("handle");
+    let entry = dir.write(
+        "handle.mjs",
+        r#"
+import assert from "node:assert/strict";
+import { open, rename } from "node:fs/promises";
+import { once } from "node:events";
+const path = process.argv[1] + ".tmp";
+const h = await open(path, "w+");
+await rename(path, path + ".moved");
+let closed = 0;
+h.on("close", () => closed++);
+const buffers = [Buffer.from("ab"), new Uint8Array([10,99,100])];
+await assert.rejects(h.readv([1]), {code:"ERR_INVALID_ARG_TYPE"});
+await assert.rejects(h.utimes(null,5), {code:"ERR_INVALID_ARG_TYPE"});
+const out = await h.writev(buffers, 0);
+assert.equal(out.buffers, buffers);
+assert.equal(out.bytesWritten, 5);
+const views = [Buffer.alloc(2), new DataView(new ArrayBuffer(5))];
+const input = await h.readv(views, 1);
+assert.equal(input.buffers, views);
+assert.equal(input.bytesRead, 4);
+assert.equal(views[0].toString(), "b\n");
+assert.equal(views[1].getUint8(1), 100);
+await h.utimes(100, 123);
+assert.equal((await h.stat()).mtimeMs, 123000);
+const output = h.createWriteStream({ start: 3, autoClose: false });
+const finished = once(output, 'finish');
+output.end("ef");
+await finished;
+let text = "";
+for await (const chunk of h.createReadStream({start:1,end:3,autoClose:false})) text += chunk;
+assert.equal(text,"b\ne");
+const lines = [];
+for await (const line of h.readLines({start:0, autoClose:false})) lines.push(line);
+assert.deepEqual(lines, ["ab","ef"]);
+const web = h.readableWebStream({autoClose:true});
+assert.throws(() => h.readableWebStream(), {code:"ERR_INVALID_STATE"});
+const reader = web.getReader({mode:"byob"});
+text = "";
+for (;;) {
+    const {done,value} = await reader.read(new Uint8Array(2));
+    if (done) break;
+    text += Buffer.from(value).toString();
+}
+assert.equal(text, "ab\nef");
+await h.close();
+assert.equal(h.fd, -1);
+assert.equal(closed, 1);
+await assert.rejects(h.stat(), {code:"EBADF",syscall:"fstat"});
+await assert.rejects(h.writev([]), {code:"EBADF",syscall:"writev"});
+const h2 = await open(path + ".moved");
+const r = h2.readableWebStream().getReader();
+await Promise.all([h2.close(), h2.close(), r.closed]);
+const h3 = await open(path + ".moved");
+const pending = h3.readv([Buffer.alloc(2), Buffer.alloc(3)]);
+const closing = h3.close();
+assert.equal((await pending).bytesRead, 5);
+await closing;
+const h4 = await open(path + ".moved");
+await h4.readableWebStream({autoClose:true}).cancel();
+assert.equal(h4.fd, -1);
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

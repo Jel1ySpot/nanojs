@@ -136,6 +136,8 @@ interface FormatInputPathObject {
 
 可通过 `node:url` 或 `url` 导入。与 `winter-tc` 全局 `URL`、`URLSearchParams` 共享构造器引用。
 
+缺少 URL 必填参数会触发 `ERR_MISSING_ARGS`。非法 URL 会触发 `ERR_INVALID_URL`，携带 `input` 和调用者提供的 `base`。`fileURLToPath()` 触发 `ERR_INVALID_FILE_URL_PATH` 时，`error.input` 保存 URL 对象。URL 访问器的接收者非法时抛出 TypeError。URLSearchParams 的接收者非法时触发 `ERR_INVALID_THIS`，键值对格式错误时触发 `ERR_INVALID_TUPLE`。
+
 ### 函数
 
 - `pathToFileURL(path: string, options?: { windows?: boolean }): URL`

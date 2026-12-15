@@ -96,6 +96,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
         "runtime" => {
             let obj = Object::new(ctx.clone())?;
             obj.set("load", js_load_internal)?;
+            #[cfg(any(feature = "node", feature = "winter-tc"))]
+            obj.set("isProxy", js_is_proxy)?;
             obj.set("setHook", state::js_set_hook)?;
             let shared = shared(ctx)?;
             obj.set("argv", shared.argv.clone())?;
@@ -242,7 +244,7 @@ pub fn is_proxy(value: rquickjs::Value<'_>) -> bool {
     unsafe { rquickjs::qjs::JS_IsProxy(value.as_raw()) }
 }
 
-#[cfg(feature = "node")]
+#[cfg(any(feature = "node", feature = "winter-tc"))]
 #[rquickjs::function]
 pub fn file_url_to_path<'js>(ctx: Ctx<'js>, href: String) -> Result<Object<'js>> {
     let output = Object::new(ctx)?;

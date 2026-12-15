@@ -1,3 +1,4 @@
+import * as messaging from "./messaging.js";
 import runtime from "njs:native/runtime";
 import web from "njs:native/web";
 import nativeTimers from "njs:native/timers";
@@ -212,6 +213,10 @@ defineGlobal("btoa", codec.btoa, true);
 // Web globals.
 if (!urlClasses) {
     throw new Error("nanojs:winter-tc bootstrap requires nanojs:url");
+}
+if (!runtime.node) {
+    for (const name of ["MessageChannel", "MessagePort", "MessageEvent"])
+        defineGlobal(name, messaging[name]);
 }
 defineGlobal("URL", urlClasses.URL);
 defineGlobal("URLSearchParams", urlClasses.URLSearchParams);

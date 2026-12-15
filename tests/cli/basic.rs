@@ -165,3 +165,31 @@ process.on("exit", () => process.stdout.write(order.join(",")));
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "tick,promise,handled,handled,before");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn js_entry_detects_commonjs_and_preserves_esm_overrides() {
+    let dir = TempDir::new("js-format");
+    let entry = dir.write(
+        "entry.js",
+        r#"
+        const assert = require("node:assert");
+        assert.equal(__filename, process.argv[1]);
+        assert.equal(require.main, module);
+        if (module.exports === exports) return;
+        throw Error("wrong exports");
+    "#,
+    );
+    for path in [&entry, &dir.write("return.js", "return; throw Error('unreachable')"),
+        &dir.write("module.js", "import assert from 'node:assert'; const require = () => 1; assert.equal(require(), 1); await 0;"),
+        &dir.write("plain.js", "/* require('x') */ function f(){return 'require()'} await f()")] {
+        let output = run(path);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let forced = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args(["--format", "esm"])
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(!forced.status.success());
+}

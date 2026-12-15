@@ -98,7 +98,8 @@ Local path packages use either a `nano.toml` (`schema = 1` with `[exports]`, e.g
 Key resolution rules:
 
 - `njx add --dev --alias router npm:hono` writes a development alias under `[dev-dependencies]`.
-- An omitted version, `*`, or empty range picks the latest eligible stable release on first resolution; other ranges use Minimum Version Selection (MVS) and merge compatible minima within a major version.
+- On first resolution, `njx` picks the highest eligible version that satisfies each npm range, including transitive dependencies from `package.json`. Git and JSR ranges use Minimum Version Selection (MVS).
+- For all three sources, an omitted version, `*`, or an empty range selects the latest eligible stable release. Compatible dependencies within a major version can share a single release.
 - Locks pin resolved versions, hashes, and required `runtime_features`. When an npm dependency refers back to an ancestor, `njx` resolves the reference using the ancestor’s source digest.
 - npm support covers standard semver ranges, conditional exports, wildcard patterns, JSON modules, and legacy deep imports. `njx` resolves required `peerDependencies` and optional peers declared by the immediate parent. It filters pure-JS `optionalDependencies` by OS and CPU.
 - A package with a `name` and an `exports` map can import itself through its public entry points. For package-private specifiers, `njx` resolves exact `#` keys in `package.json`’s `imports` map to local files, including separate `import` and `require` conditions.

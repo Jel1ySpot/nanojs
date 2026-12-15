@@ -67,7 +67,8 @@ shared = { workspace = "shared", version = "^1" }
 ```
 
 Key resolution behavior:
-- Omitted versions or `*` pick the latest eligible stable release on first resolution; semver ranges use Minimum Version Selection (MVS) and unify compatible minima within a major version.
+- On first resolution, `njx` picks the highest eligible version that satisfies each npm range, including transitive dependencies from `package.json`. Git and JSR ranges use Minimum Version Selection (MVS).
+- For all three sources, an omitted version, `*`, or an empty range selects the latest eligible stable release. Compatible dependencies within a major version can share a single release.
 - Package lifecycle scripts are skipped during installation.
 - `[security].cooldown` (for example `"72h"`) skips newly published releases unless explicitly pinned or overridden with `--no-cooldown`.
 

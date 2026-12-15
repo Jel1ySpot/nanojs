@@ -98,7 +98,8 @@ cooldown = "72h"
 主要解析规则：
 
 - `njx add --dev --alias router npm:hono` 可向 `[dev-dependencies]` 写入开发期别名。
-- 省略版本号、传入 `*` 或空范围时，首次解析会选择最新的符合条件的稳定版；其余范围采用最小版本选择（MVS），并在同一主版本内合并兼容的最小版本。
+- 首次解析时，`njx` 为每个 npm 依赖选择满足版本范围且符合条件的最高版本，包括 `package.json` 中声明的传递依赖。Git 和 JSR 的版本范围沿用最小版本选择（MVS）。
+- 三种来源在省略版本号、使用 `*` 或指定空范围时，都会选择符合条件的最新稳定版。同一主版本内的兼容依赖可以共用一个版本。
 - 锁文件记录解析出的版本、摘要和各包所需的 `runtime_features`。遇到 npm 循环依赖时，`njx` 使用祖先包的源码摘要来解析指向该包的引用。
 - npm 支持标准 semver 版本范围、条件导出、通配符模式、JSON 模块和传统深度导入。`njx` 会解析必需的 `peerDependencies` 和直接父包已声明的可选 peer 依赖，并按操作系统和 CPU 架构筛选纯 JavaScript 的 `optionalDependencies`。
 - 同时声明 `name` 和 `exports` 映射的包可以通过公开入口导入自身。对于包内私有引用，`njx` 会精确匹配 `package.json` 的 `imports` 映射中以 `#` 开头的键，解析到本地文件。`import` 和 `require` 可以分别指定目标文件。

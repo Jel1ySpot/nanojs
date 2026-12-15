@@ -186,7 +186,7 @@ fn eligible(g: &Graph, source: &str, published: Option<&str>) -> Result<bool> {
     )?;
     Ok((time::OffsetDateTime::now_utc() - t).whole_hours() >= hours)
 }
-fn versions(value: &V, range: &str) -> Result<Vec<Version>> {
+fn latest_versions(value: &V, range: &str) -> Result<Vec<Version>> {
     let mut candidates = vec![];
     for k in value
         .as_object()
@@ -199,8 +199,13 @@ fn versions(value: &V, range: &str) -> Result<Vec<Version>> {
             }
         }
     }
-    candidates.sort();
-    if matches!(range.trim(), "*" | "") {
+    candidates.sort_by(|a, b| b.cmp(a));
+    Ok(candidates)
+}
+// Git and JSR use minimum version selection for explicit constraints.
+fn mvs_versions(value: &V, range: &str) -> Result<Vec<Version>> {
+    let mut candidates = latest_versions(value, range)?;
+    if !matches!(range.trim(), "*" | "") {
         candidates.reverse()
     }
     Ok(candidates)
@@ -458,7 +463,7 @@ pub fn fetch(
             if !g.frozen {
                 // Refresh withdrawal notices on sync. Frozen builds remain offline.
                 if let Ok(all) = releases(name, tag) {
-                    if let Some(latest) = versions(&all, "*")?.first() {
+                    if let Some(latest) = latest_versions(&all, "*")?.first() {
                         let v = latest.to_string();
                         let url = release_url(name, &all, &v);
                         if let Ok(raw) = get(
@@ -496,7 +501,7 @@ pub fn fetch(
             let url = format!("https://registry.npmjs.org/{name}");
             let doc: V = serde_json::from_slice(&get(&format!("npm/{name}"), &url)?)?;
             let mut found = None;
-            for v in versions(&doc["versions"], pin)? {
+            for v in latest_versions(&doc["versions"], pin)? {
                 let version = v.to_string();
                 if prior.is_some()
                     || platform_matches(&doc["versions"][&version])
@@ -543,8 +548,8 @@ pub fn fetch(
             let all = releases(name, tag)?;
             let mut found = None;
             let mut latest_doc = V::Null;
-            let mut order = versions(&all, pin)?;
-            if let Some(latest) = versions(&all, "*")?.into_iter().next() {
+            let mut order = mvs_versions(&all, pin)?;
+            if let Some(latest) = latest_versions(&all, "*")?.into_iter().next() {
                 order.insert(0, latest)
             }
             let mut latest_metadata = None;
@@ -673,7 +678,7 @@ pub fn fetch(
             };
             let doc: V = serde_json::from_slice(&fetch("meta.json")?)?;
             let mut found = None;
-            for v in versions(&doc["versions"], pin)? {
+            for v in mvs_versions(&doc["versions"], pin)? {
                 let v = v.to_string();
                 let info = &doc["versions"][&v];
                 if prior.is_some()
@@ -991,12 +996,23 @@ mod tests {
         for r in ["1.2.0 - 2.3.4", ">= 1.0.0", "v1.2.3", "", "1.2.x"] {
             assert!(matches(r, &version).unwrap(), "{r}")
         }
-        let versions_doc = json!({"0.0.1":{},"1.2.3":{},"1.3.0-beta.1":{}});
-        assert_eq!(versions(&versions_doc, "*").unwrap()[0], version);
+        let versions_doc = json!({"1.2.0":{},"1.2.3":{},"1.3.0-beta.1":{}});
+        for range in ["*", "", ">=0", "^1", "~1.2", "1.2.x", ">=1.2 <2"] {
+            assert_eq!(
+                latest_versions(&versions_doc, range).unwrap()[0],
+                version,
+                "{range}"
+            );
+        }
         assert_eq!(
-            versions(&versions_doc, ">=0").unwrap()[0].to_string(),
-            "0.0.1"
+            latest_versions(&versions_doc, "1.2.0").unwrap()[0].to_string(),
+            "1.2.0"
         );
+        assert_eq!(
+            mvs_versions(&versions_doc, "^1").unwrap()[0].to_string(),
+            "1.2.0"
+        );
+        assert_eq!(mvs_versions(&versions_doc, "*").unwrap()[0], version);
         assert!(spec("owner/repo", &json!("*")).is_err());
         assert!(spec("@owner/repo", &json!("*")).is_ok());
     }

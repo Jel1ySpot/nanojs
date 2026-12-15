@@ -121,7 +121,11 @@ def package(name, versions):
         integrity = "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
         metadata[version] = dict(manifest, dist=dict(integrity=integrity))
     (directory.parent / "index.html").write_text(json.dumps(dict(versions=metadata)))
-package("leaf", {"1.0.0": ({}, "module.exports=42"), "2.0.0": ({}, "module.exports=24")})
+package("leaf", {"1.0.0": ({}, "module.exports=42"), "1.0.9": ({}, "module.exports=9"),
+                 "1.0.10": ({}, "module.exports=10"), "2.0.0": ({}, "module.exports=24")})
+package("ranged", {"1.0.0": ({}, "module.exports=0"),
+                   "1.2.0": ({"leaf":"~1.0.0"}, 'module.exports=require("leaf")'),
+                   "1.3.0-beta.1": ({}, "module.exports=13"), "2.0.0": ({}, "module.exports=20")})
 package("left", {"1.0.0": ({"leaf":"1.0.0"}, "")})
 package("right", {"1.0.0": ({"leaf":"2.0.0"}, "")})
 package("client", {"1.0.0": ({"left":"1.0.0"}, 'module.exports=require("leaf")')})
@@ -134,4 +138,12 @@ test "$(nanojs main.cjs)" = 42
 echo 'require("npm:ambiguous")' >bad.cjs
 if nanojs bad.cjs 2>err; then exit 1; fi
 grep -q MODULE_NOT_FOUND err
+# Both the root package.json and its npm dependencies pick the highest match.
+mkdir "$work/ranges"
+cd "$work/ranges"
+echo '{"dependencies":{"ranged":"^1.0.0"}}' >package.json
+echo 'console.log(require("ranged"))' >main.cjs
+njx sync
+test "$(nanojs main.cjs)" = 10
+njx sync --frozen
 echo 'njx registry passed'

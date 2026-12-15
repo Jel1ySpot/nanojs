@@ -662,7 +662,7 @@ fn main() -> Result<()> {
     }
     fs::create_dir_all(&dir)?;
     let mut routes = g.resolve_projects(&root)?;
-    // Compatible edges can share the highest of their minimum versions.
+    // Compatible edges can share the highest selected version within each major.
     // Revisit transitive edges when an upgrade changes the dependency graph.
     for pass in 0..32 {
         let Some(selection) = registry::unify(&g.lock)? else {

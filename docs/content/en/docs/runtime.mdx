@@ -28,7 +28,9 @@ nanojs --compiler-info
 - **Tests** — With the `node` feature, `--test` discovers tests recursively from the current directory or accepts multiple files and directories. See [test discovery](../test/#cli-test-discovery).
 - **Dependencies** — For stdin, inline code and the prompt, pass `--deps-dir DIR` to load a dependency index. Automatic ancestor discovery applies only to file entries.
 
-`--format auto` uses the defaults for each input. The aliases `module` and `commonjs` select `esm` and `cjs`. Supply a format for source files with other extensions. An `.njc` file always uses its header format.
+`--format auto` uses the defaults for each input. The aliases `module` and `commonjs` select `esm` and `cjs`. Supply a format for source files with other extensions. An `.njc` file always uses its header format. `--input-type` is an alias for `--format`. Inline `-e` and `-p` entries also provide lazy built-in names such as `os` and `path`.
+
+File modules expose `import.meta.filename` and `import.meta.dirname` in Node builds. Import JSON with `import config from "./config.json" with { type: "json" }`. The `--experimental-vm-modules` flag is accepted for applications using the built-in `vm.SourceTextModule`.
 
 | Extension | Default format |
 | --- | --- |

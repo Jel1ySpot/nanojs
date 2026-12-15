@@ -8,14 +8,16 @@
 
 ### 函数
 
-- `once(emitter, name, options?): Promise<unknown[]>`
+- `once(emitterOrTarget, name, options?: { signal?: AbortSignal }): Promise<unknown[]>`
 - `on(emitter, name, options?): AsyncIterableIterator<unknown[]>`（支持 `signal` 与 `close`）
 - `getEventListeners(emitterOrTarget, name): Function[]`
 - `listenerCount(emitterOrTarget, eventName): number`
-- `getMaxListeners(emitter): number`
+- `getMaxListeners(emitterOrTarget): number`
 - `setMaxListeners(n, ...eventTargets): void`
 - `addAbortListener(signal, listener): Disposable`
 - `init()`
+
+`emitter.listenerCount(name, listener?)` 會計算一般與單次監聽器。超出上限時，每份監聽器清單只會發出一次 `MaxListenersExceededWarning`。`addAbortListener` 在 `stopImmediatePropagation()` 後仍會執行，並回傳可用 `[Symbol.dispose]()` 取消的控制物件。
 
 ### 类与接口
 
@@ -44,7 +46,7 @@
 
 - **格式化与检查**：`format(format, ...param)`、`formatWithOptions(options, format, ...param)`、`inspect(object, options?)`、`styleText(format, text)`、`stripVTControlCharacters(str)`、`diff(actual, expected)`、`toUSVString(str)`
 - **异步与包装**：`promisify(fn)`、`callbackify(fn)`、`deprecate(fn, msg, code?)`、`debuglog(section, callback?)`、`debug(section)`、`inherits(ctor, superCtor)`、`aborted(signal, resource)`、`markPromiseAsHandled(promise)`
-- **解析与错误**：`parseArgs(config?)`、`parseEnv(content)`、`getSystemErrorName(err)`、`getSystemErrorMap()`、`getSystemErrorMessage(err)`、`convertProcessSignalToExitCode(signal)`、`getCallSites(frameCount?)`、`setTraceSigInt(enable)`
+- **解析与错误**：`parseArgs(config?)`、`parseEnv(content)`、`getSystemErrorName(err)`、`getSystemErrorMap()`、`getSystemErrorMessage(err)`、`convertProcessSignalToExitCode(signal)`、`getCallSites(frameCount?, { sourceMap }?)`、`setTraceSigInt(enable)`
 - **相等性与限流**：`isDeepStrictEqual(val1, val2)`、`isPartialDeepStrictEqual(actual, expected)`、`isArray(object)`、`transferableAbortController()`、`transferableAbortSignal(signal)`，以及（需 `async-io`）`debounce(fn, delay)`、`throttle(fn, delay)`
 
 ### 函数（`node:util/types`）
@@ -102,10 +104,12 @@ interface ParseArgsConfig {
 ### 类与接口
 
 - **`AssertionError`**（继承 `Error`）：`actual`、`expected`、`operator`、`generatedMessage`、`code: "ERR_ASSERTION"`
-- **`Assert`**：可配置的断言实例
+- **`Assert`**：`new Assert({ strict, diff, skipPrototype })`。預設使用嚴格比較別名。`diff` 可選擇 `simple` 或 `full`，`skipPrototype` 會在嚴格深層比較時遞迴略過原型檢查。取出方法單獨呼叫時使用預設比較與差異顯示設定。
 - **`CallTracker`**：`calls(fn?, exact?)`、`getCalls(fn)`、`report()`、`reset(fn?)`、`verify()`
 
 ## `node:console`
+
+同時啟用 `winter-tc` 與 `node` 時，全域 console 與 `node:console` 共用物件。`log`、`info`、`debug`、`warn` 和 `error` 會在格式化之前，將引數陣列發佈至 `console.<method>` 診斷通道。
 
 可通过 `node:console` 或 `console` 导入。
 

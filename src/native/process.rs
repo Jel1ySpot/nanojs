@@ -1363,10 +1363,7 @@ pub fn network_interfaces<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
 
 #[rquickjs::function]
 pub fn get_priority<'js>(ctx: Ctx<'js>, pid: f64) -> Result<f64> {
-    if pid < 0.0 {
-        return Err(Exception::throw_range(&ctx, "pid must not be negative"));
-    }
-    match read_proc_stat(pid) {
+    match (pid >= 0.0).then(|| read_proc_stat(pid)).flatten() {
         Some(stat) => Ok(stat.nice as f64),
         None => Err(throw(
             &ctx,

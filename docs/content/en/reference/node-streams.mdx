@@ -19,7 +19,7 @@ Import via `node:buffer` or `buffer`. `Buffer` is also mounted globally.
 
 ### Classes & Interfaces
 
-- **`Buffer`** (extends `Uint8Array`): static `from`, `of`, `alloc`, `allocUnsafe`, `allocUnsafeSlow`, `byteLength`, `concat`, `copyBytesFrom`, `isBuffer`, `isEncoding`, `compare`, `poolSize`; prototype `toString`, `write`, `slice`, `subarray`, `copy`, `equals`, `compare`, `fill`, `indexOf`, `lastIndexOf`, `includes`, `swap16`/`swap32`/`swap64`, integer/float/BigInt `read*`/`write*` (`BE`/`LE`)
+- **`Buffer`** (extends `Uint8Array`): static `from`, `of`, `alloc`, `allocUnsafe`, `allocUnsafeSlow`, `byteLength`, `stringLength`, `concat`, `copyBytesFrom`, `isBuffer`, `isEncoding`, `compare`, `poolSize`; prototype `toString`, `write`, `slice`, `subarray`, `copy`, `equals`, `compare`, `fill`, `indexOf`, `lastIndexOf`, `includes`, `swap16`/`swap32`/`swap64`, integer/float/BigInt `read*`/`write*` (`BE`/`LE`). `Buffer.stringLength(view, encoding)` counts decoded UTF-16 code units. Small pooled buffers share a non-transferable backing store. `Buffer.from(view)` copies indexed elements; use `Buffer.from(view.buffer, view.byteOffset, view.byteLength)` to share bytes.
 - **`SlowBuffer`**
 - **`Blob`**, **`File`**: shared with `winter-tc` globals when enabled
 

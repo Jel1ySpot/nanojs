@@ -1,7 +1,16 @@
 import nativeTimers from "njs:native/timers";
+import { abortError, invalidThis, codedError } from "./errors.js";
+import {
+    validateFunction,
+    validateObject,
+    validateBoolean,
+    validateAbortSignal,
+} from "./validators.js";
+let warnedNaN = false,
+    warnedNegative = false;
 // One implementation for globals, node:timers and node:timers/promises.
 // The native registry owns scheduling, cancellation and loop liveness.
-function timerDelay(delay) {
+function timerDelay(delay = 1) {
     const value = Number(delay);
     if (value > 2147483647) {
         process.emitWarning(
@@ -9,6 +18,19 @@ function timerDelay(delay) {
                 " does not fit into a 32-bit signed integer.\n" +
                 "Timeout duration was set to 1.",
             "TimeoutOverflowWarning"
+        );
+    }
+    if (Number.isNaN(value) && !warnedNaN) {
+        warnedNaN = true;
+        process.emitWarning(
+            "NaN is not a number.\nTimeout duration was set to 1.",
+            "TimeoutNaNWarning"
+        );
+    } else if (value < 0 && !warnedNegative) {
+        warnedNegative = true;
+        process.emitWarning(
+            value + " is a negative number.\nTimeout duration was set to 1.",
+            "TimeoutNegativeWarning"
         );
     }
     return value >= 1 && value <= 2147483647 ? Math.trunc(value) : 1;
@@ -22,21 +44,22 @@ class Timeout {
     constructor(kind, delay, callback, args) {
         this._id = 0;
         this._kind = kind;
-        this._delay = delay;
-        this._callback = callback;
+        this._idleTimeout = delay;
+        this._repeat = kind === 1 ? delay : null;
+        this._onTimeout = callback;
         this._args = args;
         this._refed = true;
         this._destroyed = false;
     }
 
     ref() {
-        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, true);
+        if (this._id && !this._destroyed) nativeTimers.timer_set_ref(this._id, true);
         this._refed = true;
         return this;
     }
 
     unref() {
-        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, false);
+        if (this._id && !this._destroyed) nativeTimers.timer_set_ref(this._id, false);
         this._refed = false;
         return this;
     }
@@ -48,13 +71,14 @@ class Timeout {
     }
 
     refresh() {
-        if (!this._destroyed) {
+        if (this._onTimeout && this._idleTimeout >= 0) {
+            this._destroyed = false;
             const active = activeTimeouts.has(this._id);
             activeTimeouts.set(this._id, this);
             nativeTimers.timer_refresh(
                 this._id,
                 this._kind,
-                this._delay,
+                this._idleTimeout,
                 this._nativeCallback,
                 this._refed,
                 active
@@ -80,20 +104,20 @@ class Timeout {
 class Immediate {
     constructor(callback, args) {
         this._id = 0;
-        this._callback = callback;
+        this._onTimeout = callback;
         this._args = args;
         this._refed = true;
         this._destroyed = false;
     }
 
     ref() {
-        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, true);
+        if (this._id && !this._destroyed) nativeTimers.timer_set_ref(this._id, true);
         this._refed = true;
         return this;
     }
 
     unref() {
-        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, false);
+        if (this._id && !this._destroyed) nativeTimers.timer_set_ref(this._id, false);
         this._refed = false;
         return this;
     }
@@ -118,18 +142,38 @@ class Immediate {
 }
 
 function startTimer(kind, delay, callback, args) {
-    if (typeof callback !== "function") {
-        throw new TypeError(
-            kind === 0 ? "setTimeout expects a function" : "setInterval expects a function"
-        );
-    }
+    validateFunction(callback, "callback");
     const handle =
         kind === 2 ? new Immediate(callback, args) : new Timeout(kind, delay, callback, args);
     handle._nativeCallback = () => {
-        // Node binds the callback's `this` to the handle, including for
-        // setImmediate.
-        if (kind === 0) activeTimeouts.delete(handle._id);
-        handle._callback.apply(handle, handle._args);
+        if (kind === 2) {
+            handle._destroyed = true;
+            Reflect.apply(handle._onTimeout, handle, handle._args);
+            return;
+        }
+        if (!handle._onTimeout || handle._idleTimeout < 0) {
+            clearTimer(handle);
+            return;
+        }
+        if (handle._kind === 0) activeTimeouts.delete(handle._id);
+        try {
+            Reflect.apply(handle._onTimeout, handle, handle._args);
+        } finally {
+            if (
+                handle._idleTimeout < 0 ||
+                !handle._onTimeout ||
+                (handle._kind === 1 && !handle._repeat)
+            )
+                clearTimer(handle);
+            else if (
+                handle._repeat &&
+                (handle._kind !== 1 || handle._idleTimeout !== handle._repeat)
+            ) {
+                handle._kind = 1;
+                handle._idleTimeout = handle._repeat;
+                handle.refresh();
+            } else if (!activeTimeouts.has(handle._id)) handle._destroyed = true;
+        }
     };
     handle._id = nativeTimers.timer_start(kind, delay, handle._nativeCallback);
     if (kind !== 2) activeTimeouts.set(handle._id, handle);
@@ -145,34 +189,29 @@ function nodeSetInterval(callback, delay = 0, ...args) {
 }
 
 function nodeSetImmediate(callback, ...args) {
-    if (typeof callback !== "function") {
-        throw new TypeError("setImmediate expects a function");
-    }
     return startTimer(2, 0, callback, args);
 }
 
 function clearTimer(handle) {
-    if (handle === undefined || handle === null) return;
-    if (typeof handle !== "object") handle = activeTimeouts.get(Number(handle)) ?? handle;
-    if (typeof handle === "object") {
-        activeTimeouts.delete(handle._id);
-        if (handle._destroyed) return;
-        nativeTimers.timer_clear(handle._id);
-        handle._destroyed = true;
-        return;
-    }
-    nativeTimers.timer_clear(Number(handle));
+    if (typeof handle === "number" || typeof handle === "string")
+        handle = activeTimeouts.get(Number(handle));
+    if (!(handle instanceof Timeout || handle instanceof Immediate)) return;
+    activeTimeouts.delete(handle._id);
+    if (!handle._destroyed) nativeTimers.timer_clear(handle._id);
+    handle._onTimeout = null;
+    handle._idleTimeout = -1;
+    handle._destroyed = true;
 }
-
-function abortError() {
-    const error = new Error("The operation was aborted");
-    error.name = "AbortError";
-    error.code = "ABORT_ERR";
-    return error;
+function rejectionFor(signal) {
+    return abortError(signal.reason);
 }
-
-function rejectionFor(_signal) {
-    return abortError();
+function timerSignal(options) {
+    if (options === undefined) return;
+    validateObject(options, "options");
+    if (options.ref !== undefined) validateBoolean(options.ref, "options.ref");
+    const signal = options.signal;
+    validateAbortSignal(signal, "options.signal");
+    return signal;
 }
 
 function applyRef(id, options) {
@@ -183,7 +222,7 @@ function applyRef(id, options) {
 
 function timerPromise(ms, value, options) {
     return new Promise((resolve, reject) => {
-        const signal = options && options.signal;
+        const signal = timerSignal(options);
         if (signal && signal.aborted) {
             reject(rejectionFor(signal));
             return;
@@ -204,7 +243,7 @@ function timerPromise(ms, value, options) {
 
 function immediatePromise(value, options) {
     return new Promise((resolve, reject) => {
-        const signal = options && options.signal;
+        const signal = timerSignal(options);
         if (signal && signal.aborted) {
             reject(rejectionFor(signal));
             return;
@@ -224,7 +263,7 @@ function immediatePromise(value, options) {
 }
 
 function intervalPromise(ms, value, options) {
-    const signal = options && options.signal;
+    const signal = timerSignal(options);
     let done = false;
     let abortErrorValue = null;
     let pendingTicks = 0;
@@ -289,30 +328,57 @@ function intervalPromise(ms, value, options) {
     };
 }
 
+Object.defineProperties(nodeSetTimeout, {
+    name: { value: "setTimeout" },
+    [Symbol.for("nodejs.util.promisify.custom")]: {
+        value: function setTimeout(ms, value, options) {
+            return timerPromise(timerDelay(ms), value, options);
+        },
+    },
+});
+Object.defineProperties(nodeSetImmediate, {
+    name: { value: "setImmediate" },
+    [Symbol.for("nodejs.util.promisify.custom")]: { value: immediatePromise },
+});
+Object.defineProperty(immediatePromise, "name", { value: "setImmediate" });
+Object.defineProperty(nodeSetInterval, "name", { value: "setInterval" });
 const timers = {
     setTimeout: nodeSetTimeout,
     clearTimeout(handle) {
-        clearTimer(handle);
+        if (!(handle instanceof Immediate)) clearTimer(handle);
     },
     setInterval: nodeSetInterval,
     clearInterval(handle) {
-        clearTimer(handle);
+        if (!(handle instanceof Immediate)) clearTimer(handle);
     },
     setImmediate: nodeSetImmediate,
     clearImmediate(handle) {
-        clearTimer(handle);
+        if (handle instanceof Immediate) clearTimer(handle);
     },
 };
 Object.assign(globalThis, timers);
 
+const token = Symbol("Scheduler");
+class Scheduler {
+    constructor(key) {
+        if (key !== token)
+            throw codedError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor", TypeError);
+    }
+    wait(ms, options) {
+        if (this !== scheduler) throw invalidThis("Scheduler");
+        return timerPromise(timerDelay(ms), undefined, options);
+    }
+    yield() {
+        if (this !== scheduler) throw invalidThis("Scheduler");
+        return immediatePromise();
+    }
+}
+const scheduler = new Scheduler(token);
 timers.promises = {
-    setTimeout: (ms, value, options) => timerPromise(timerDelay(ms), value, options),
+    setTimeout: nodeSetTimeout[Symbol.for("nodejs.util.promisify.custom")],
     setImmediate: immediatePromise,
     setInterval: (ms, value, options) => intervalPromise(timerDelay(ms), value, options),
-    scheduler: {
-        wait: (ms, options) => timerPromise(timerDelay(ms), undefined, options),
-        yield: () => immediatePromise(),
-    },
+    scheduler,
 };
 
 export default timers;

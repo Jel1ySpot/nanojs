@@ -1,13 +1,11 @@
 import { codedError } from "./errors.js";
 import { validateInteger, validateOneOf, validateArray, validateObject } from "./validators.js";
 import processObject from "./process.js";
+import bridge from "njs:native/registry";
 import util from "./util.js";
 import { getBuiltin } from "../registry.js";
 
-// node:console. Loaded for node builds after node:util and node:process.
-// The module object is a Console instance whose stdout/stderr follow the
-// current process streams. node-only builds do not publish a global console;
-// a WinterTC build keeps the global console created by nanojs:winter-tc.
+// The singleton resolves process streams at write time.
 
 if (!util || typeof util.formatWithOptions !== "function" || typeof util.inspect !== "function") {
     throw new Error("nanojs:node:console requires node:util");
@@ -71,7 +69,7 @@ function isStackOverflowError(error) {
     return Boolean(
         error &&
         (error.name === "InternalError" || error.name === "RangeError") &&
-        /stack overflow/i.test(String(error.message || ""))
+        /stack overflow|maximum call stack size exceeded/i.test(String(error.message || ""))
     );
 }
 
@@ -312,24 +310,33 @@ Object.defineProperty(Console, Symbol.hasInstance, {
     },
 });
 
+function publish(method, args) {
+    const channel = getBuiltin("diagnostics_channel").channel("console." + method);
+    if (channel.hasSubscribers) channel.publish(args);
+}
 const consoleMethods = {
     log(...args) {
+        publish("log", args);
         writeToConsole(this, true, formatArgs(this, this._stdout, args));
     },
 
     info(...args) {
+        publish("info", args);
         writeToConsole(this, true, formatArgs(this, this._stdout, args));
     },
 
     debug(...args) {
+        publish("debug", args);
         writeToConsole(this, true, formatArgs(this, this._stdout, args));
     },
 
     warn(...args) {
+        publish("warn", args);
         writeToConsole(this, false, formatArgs(this, this._stderr, args));
     },
 
     error(...args) {
+        publish("error", args);
         writeToConsole(this, false, formatArgs(this, this._stderr, args));
     },
 
@@ -785,7 +792,7 @@ function tableIteratorKind(value) {
         return null;
     }
     const tag = Object.prototype.toString.call(value);
-    if (tag === "[object Map Iterator]") return "map";
+    if (tag === "[object Map Iterator]") return bridge.mapEntries(value) ? "map" : "set";
     if (tag === "[object Set Iterator]") return "set";
     return null;
 }

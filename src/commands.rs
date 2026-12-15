@@ -106,14 +106,18 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn execute(program: String, options: Run) -> Result<i32, String> {
+fn execute(program: String, mut options: Run) -> Result<i32, String> {
     options.validate()?;
     if options.test_update_snapshots {
         std::env::set_var("NANOJS_TEST_UPDATE_SNAPSHOTS", "1");
     }
     let format = options.format.and_then(ModuleFormat::explicit);
     let deps = options.deps_dir.as_deref();
-    let startup = &options.startup;
+    let startup = &mut options.startup;
+    #[cfg(feature = "node")]
+    {
+        startup.inline_builtins = !options.print.is_empty() || !options.eval.is_empty();
+    }
     if startup.check {
         let source = match options.argv.first() {
             Some(path) if path.as_os_str() != "-" => {

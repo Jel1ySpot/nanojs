@@ -199,7 +199,12 @@ njs.process.nextTick = function nextTick(callback, ...args) {
     if (typeof callback !== "function") {
         throw new TypeError("The callback argument must be a function");
     }
-    nativeNextTick(() => callback(...args));
+    const tick = {
+        ["process.processTicksAndRejections"]() {
+            return callback(...args);
+        },
+    };
+    nativeNextTick(tick["process.processTicksAndRejections"]);
 };
 
 function makeStream(writeNative) {

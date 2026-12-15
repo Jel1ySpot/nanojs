@@ -81,7 +81,7 @@ interface RequestInit {
 ### 类与接口
 
 - **`TextEncoder`**：`encoding`、`encode(input?)`、`encodeInto(source, destination)`
-- **`TextDecoder`**：`encoding`、`fatal`、`ignoreBOM`、`decode(input?, options?: { stream?: boolean })`（UTF-8）
+- **`TextDecoder`**：`encoding`、`fatal`、`ignoreBOM`、`decode(input?, options?: { stream?: boolean })`（WHATWG 編碼，包含 UTF-8、UTF-16LE、UTF-16BE 和傳統單位元組編碼）
 - **`URL`**：`href`、`origin`、`protocol`、`username`、`password`、`host`、`hostname`、`port`、`pathname`、`search`、`searchParams`、`hash`、`toString()`、`toJSON()`，以及静态方法 `URL.parse()`、`URL.canParse()`、`URL.createObjectURL()`、`URL.revokeObjectURL()`
 - **`URLSearchParams`**：`size`、`append`、`delete`、`get`、`getAll`、`has`、`set`、`sort`、`entries`、`keys`、`values`、`forEach`、`toString`
 - **`Blob`**：`size`、`type`、`slice(start?, end?, contentType?)`、`arrayBuffer()`、`bytes()`、`text()`、`stream()`

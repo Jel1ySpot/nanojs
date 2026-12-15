@@ -132,7 +132,7 @@ impl Loader for NanoLoader {
         &mut self,
         ctx: &Ctx<'js>,
         name: &str,
-        _attributes: Option<ImportAttributes<'js>>,
+        attributes: Option<ImportAttributes<'js>>,
     ) -> Result<Module<'js, rquickjs::module::Declared>> {
         if name.starts_with("njs:native/") {
             return Module::declare_def::<super::internal::Native, _>(ctx.clone(), name);
@@ -166,6 +166,29 @@ impl Loader for NanoLoader {
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
 
         let ext = path.extension().and_then(|e| e.to_str());
+        if ext == Some("json") {
+            let kind = attributes
+                .as_ref()
+                .map(ImportAttributes::get_type)
+                .transpose()?
+                .flatten();
+            if kind.as_deref() != Some("json") {
+                let error = rquickjs::Exception::from_message(
+                    ctx.clone(),
+                    "JSON imports require type: 'json'",
+                )?;
+                error
+                    .as_object()
+                    .set("code", "ERR_IMPORT_ATTRIBUTE_MISSING")?;
+                return Err(error.throw());
+            }
+            let module =
+                declare_file_module(ctx, name, "export default import.meta.data;".to_string())?;
+            module
+                .meta()?
+                .set("data", ctx.json_parse(text.as_bytes())?)?;
+            return Ok(module);
+        }
         if ext == Some("cjs")
             || (cfg!(feature = "node")
                 && ext == Some("js")
@@ -213,7 +236,12 @@ pub(super) fn declare_file_module<'js>(
     {
         let url = crate::node_url::from_file_path(Path::new(name))
             .map_err(|error| Error::new_loading_message(name, error.message().to_string()))?;
-        module.meta()?.set("url", url)?;
+        let meta = module.meta()?;
+        meta.set("url", url)?;
+        meta.set("filename", name)?;
+        if let Some(parent) = Path::new(name).parent() {
+            meta.set("dirname", parent.to_string_lossy().as_ref())?;
+        }
     }
     Ok(module)
 }

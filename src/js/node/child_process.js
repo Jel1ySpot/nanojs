@@ -294,6 +294,11 @@ class ChildProcess extends EventEmitter {
         this._njsSending = false;
     }
 
+    [Symbol.dispose]() {
+        if (!this.killed && this.exitCode === null && this.signalCode === null)
+            this.kill("SIGTERM");
+    }
+
     kill(signal) {
         if (!this._njsId || this._closed) return false;
         const normalized = normalizeSignal(signal);

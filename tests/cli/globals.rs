@@ -2,6 +2,26 @@ use super::common::*;
 
 #[cfg(feature = "winter-tc")]
 #[test]
+fn streaming_decoders_preserve_code_unit_boundaries() {
+    let dir = TempDir::new("decoders");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+const decoder=new TextDecoder('utf-16be',{fatal:true});
+if(decoder.decode(Uint8Array.of(0xfe,0xff,0xd8),{stream:true})!=='')throw Error('early decode');
+if(decoder.decode(Uint8Array.of(0x3d,0xde,0))!=='😀')throw Error('surrogate pair');
+if(new TextDecoder('windows-1252').decode(Uint8Array.of(0x80))!=='€')throw Error('single byte');
+let code;
+try{decoder.decode(Uint8Array.of(0xd8));}catch(e){code=e.code;}
+if(code!=='ERR_ENCODING_INVALID_ENCODED_DATA')throw Error('fatal decode');
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "winter-tc")]
+#[test]
 fn url_searchparams_eventtarget_and_codecs() {
     let dir = TempDir::new("web");
     let entry = dir.write(

@@ -33,30 +33,7 @@ function binaryStringToBytes(text) {
 }
 
 function bytesToBase64(bytes, urlSafe) {
-    const alphabet = urlSafe ? BASE64URL : BASE64;
-    let out = "";
-    let index = 0;
-    for (; index + 2 < bytes.length; index += 3) {
-        const value = (bytes[index] << 16) | (bytes[index + 1] << 8) | bytes[index + 2];
-        out += alphabet[(value >>> 18) & 63];
-        out += alphabet[(value >>> 12) & 63];
-        out += alphabet[(value >>> 6) & 63];
-        out += alphabet[value & 63];
-    }
-    const remaining = bytes.length - index;
-    if (remaining === 1) {
-        const value = bytes[index] << 16;
-        out += alphabet[(value >>> 18) & 63];
-        out += alphabet[(value >>> 12) & 63];
-        if (!urlSafe) out += "==";
-    } else if (remaining === 2) {
-        const value = (bytes[index] << 16) | (bytes[index + 1] << 8);
-        out += alphabet[(value >>> 18) & 63];
-        out += alphabet[(value >>> 12) & 63];
-        out += alphabet[(value >>> 6) & 63];
-        if (!urlSafe) out += "=";
-    }
-    return out;
+    return bytes.toBase64(urlSafe ? { alphabet: "base64url", omitPadding: true } : undefined);
 }
 
 function base64ToBytes(input, urlSafe) {
@@ -108,12 +85,9 @@ function utf16leDecode(bytes) {
 }
 
 function hexDecode(text) {
-    const cleaned = String(text).replace(/[^0-9a-fA-F]/g, "");
-    const bytes = new Uint8Array(Math.floor(cleaned.length / 2));
-    for (let index = 0; index < bytes.length; index += 1) {
-        bytes[index] = parseInt(cleaned.slice(index * 2, index * 2 + 2), 16);
-    }
-    return bytes;
+    const invalid = text.search(/[^a-f0-9]/i);
+    const end = invalid < 0 ? text.length : invalid;
+    return Uint8Array.fromHex(text.slice(0, end - (end % 2)));
 }
 
 function normalizeEncoding(label) {
@@ -140,7 +114,9 @@ function normalizeEncoding(label) {
         case "hex":
             return "hex";
         default:
-            throw new TypeError("Unknown encoding: " + label);
+            throw Object.assign(new TypeError("Unknown encoding: " + label), {
+                code: "ERR_UNKNOWN_ENCODING",
+            });
     }
 }
 
@@ -148,7 +124,7 @@ function encodeString(text, encoding) {
     const normalized = normalizeEncoding(encoding);
     switch (normalized) {
         case "utf8":
-            return utf8.encode(String(text));
+            return utf8.encode(String(text).toWellFormed());
         case "utf16le":
             return utf16leEncode(String(text));
         case "latin1":
@@ -156,7 +132,7 @@ function encodeString(text, encoding) {
             const source = String(text);
             const bytes = new Uint8Array(source.length);
             for (let index = 0; index < source.length; index += 1) {
-                bytes[index] = source.charCodeAt(index) & (normalized === "ascii" ? 0x7f : 0xff);
+                bytes[index] = source.charCodeAt(index) & 0xff;
             }
             return bytes;
         }
@@ -193,11 +169,8 @@ function decodeBytes(bytes, encoding, start, end) {
             return bytesToBase64(view, false);
         case "base64url":
             return bytesToBase64(view, true);
-        case "hex": {
-            let out = "";
-            for (const byte of view) out += byte.toString(16).padStart(2, "0");
-            return out;
-        }
+        case "hex":
+            return view.toHex();
         default:
             throw new TypeError("Unknown encoding: " + encoding);
     }

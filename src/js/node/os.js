@@ -1,17 +1,35 @@
 import nativeConstants from "njs:native/constants";
 import native from "njs:native/std";
+import { ERRNO_TABLE } from "./errors.js";
+import { validateInt32 } from "./validators.js";
+import { getBuiltin } from "../registry.js";
 
 const nativeOs = native.os;
 const os = {
-    EOL: nativeOs.eol(),
     devNull: nativeOs.devNull(),
     platform: nativeOs.platform,
     arch: nativeOs.arch,
     type: nativeOs.type,
     release: nativeOs.release,
     hostname: nativeOs.hostname,
-    homedir: nativeOs.homedir,
-    tmpdir: nativeOs.tmpdir,
+    homedir() {
+        return process.env.HOME || nativeOs.userInfo().homedir;
+    },
+    tmpdir() {
+        if (process.platform === "win32") return nativeOs.tmpdir();
+        const dir = process.env.TMPDIR || process.env.TMP || process.env.TEMP || "/tmp";
+        return dir.length > 1 && dir.endsWith("/") ? dir.slice(0, -1) : dir;
+    },
+    userInfo(options) {
+        const encoding = options?.encoding;
+        const info = Object.assign(Object.create(null), nativeOs.userInfo());
+        if (encoding === "buffer") {
+            const { Buffer } = getBuiltin("buffer");
+            for (const key of ["username", "homedir", "shell"])
+                if (info[key] != null) info[key] = Buffer.from(info[key]);
+        }
+        return info;
+    },
     endianness: nativeOs.endianness,
 };
 function netmaskPrefix(netmask, family) {
@@ -53,7 +71,6 @@ for (const name of [
     "uptime",
     "loadavg",
     "cpus",
-    "userInfo",
     "machine",
     "version",
 ]) {
@@ -76,12 +93,63 @@ os.networkInterfaces = () => {
     }
     return interfaces;
 };
-if (typeof nativeOs.getPriority === "function") {
-    os.getPriority = (pid = 0) => nativeOs.getPriority(pid);
+Object.defineProperty(os, "EOL", { value: nativeOs.eol(), enumerable: true, configurable: true });
+for (const name of [
+    "arch",
+    "platform",
+    "release",
+    "version",
+    "type",
+    "hostname",
+    "homedir",
+    "tmpdir",
+    "machine",
+    "endianness",
+    "availableParallelism",
+    "totalmem",
+    "freemem",
+    "uptime",
+]) {
+    const value = os[name];
+    if (value)
+        Object.defineProperty(value, Symbol.toPrimitive, {
+            value: () => value(),
+            configurable: true,
+        });
 }
-if (typeof nativeOs.setPriority === "function") {
-    os.setPriority = (priority, pid = 0) => nativeOs.setPriority(priority, pid);
+function priorityCall(pid, priority) {
+    validateInt32(pid, "pid");
+    const read = priority === undefined;
+    try {
+        return read ? nativeOs.getPriority(pid) : nativeOs.setPriority(priority, pid);
+    } catch (error) {
+        if (!error.code) throw error;
+        const syscall = read ? "uv_os_getpriority" : "uv_os_setpriority";
+        const { code, errno } = error;
+        const message = ERRNO_TABLE.get(errno)?.[1] ?? error.message;
+        throw Object.assign(
+            new Error(
+                "A system error occurred: " + syscall + " returned " + code + " (" + message + ")"
+            ),
+            {
+                name: "SystemError",
+                code: "ERR_SYSTEM_ERROR",
+                info: { code, errno, message, syscall },
+                errno,
+                syscall,
+            }
+        );
+    }
 }
+os.getPriority = (pid = 0) => priorityCall(pid);
+os.setPriority = function setPriority(pid, priority) {
+    if (arguments.length === 1) {
+        priority = pid;
+        pid = 0;
+    }
+    validateInt32(priority, "priority", -20, 19);
+    priorityCall(pid, priority);
+};
 
 os.constants = {
     UV_UDP_REUSEADDR: 4,
@@ -132,5 +200,14 @@ os.constants.priority = {
     PRIORITY_HIGHEST: -20,
 };
 
+for (const group of [
+    os.constants,
+    os.constants.signals,
+    os.constants.errno,
+    os.constants.priority,
+    os.constants.dlopen,
+])
+    Object.setPrototypeOf(group, null);
+Object.freeze(os.constants.signals);
 export { os };
 export default os;

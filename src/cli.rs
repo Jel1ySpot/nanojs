@@ -61,7 +61,7 @@ pub struct Run {
     #[arg(num_args = 1.., trailing_var_arg = true, value_name = "ENTRY")]
     pub argv: Vec<PathBuf>,
     /// Override the source format.
-    #[arg(long, help_heading = "Execution")]
+    #[arg(long, visible_alias = "input-type", help_heading = "Execution")]
     pub format: Option<ModuleFormat>,
     /// Load a locked dependency index from DIR.
     #[arg(long, value_name = "DIR", help_heading = "Execution")]
@@ -86,6 +86,9 @@ pub struct Run {
 
 #[derive(Args, Debug)]
 pub struct Startup {
+    #[cfg(feature = "node")]
+    #[arg(skip)]
+    pub inline_builtins: bool,
     /// Start the interactive prompt even with piped input.
     #[arg(short, long, conflicts_with_all = ["argv", "eval", "print"])]
     pub interactive: bool,
@@ -116,6 +119,10 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long)]
     pub abort_on_uncaught_exception: bool,
+    /// Request VM module support (already enabled in Node builds).
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub experimental_vm_modules: bool,
     /// Enable the experimental stream/iter module.
     #[cfg(feature = "node")]
     #[arg(long)]
@@ -133,6 +140,8 @@ impl Startup {
             abort_on_uncaught_exception: self.abort_on_uncaught_exception,
             unhandled_rejections: self.unhandled_rejections.clone(),
             stream_iter: self.experimental_stream_iter,
+            vm_modules: self.experimental_vm_modules,
+            inline_builtins: self.inline_builtins,
         })?;
         Ok(engine)
     }

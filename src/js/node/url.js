@@ -1,4 +1,6 @@
 import nativeUrl from "njs:native/url";
+import { resolve } from "./url/resolve.js";
+import { parse, format, resolveObject, Url } from "./url/legacy.js";
 import utf8 from "njs:native/codec";
 import { invalidArgType, invalidArgValue } from "./errors.js";
 import urlClasses from "../url.js";
@@ -20,7 +22,10 @@ function typeError(code, message) {
 function encodeFilePath(path) {
     // Percent-encode a filesystem path without letting URL syntax characters
     // start a query/fragment. Preserve separators and the drive colon.
-    return encodeURI(String(path)).replace(/#/g, "%23").replace(/\?/g, "%3F");
+    return encodeURI(String(path).toWellFormed())
+        .replace(/#/g, "%23")
+        .replace(/\?/g, "%3F")
+        .replace(/~/g, "%7E");
 }
 
 function createFileURL(href) {
@@ -45,7 +50,11 @@ function pathToFileURLWindows(filepath) {
         );
     }
     const uncInput = filepath.startsWith("\\\\") || filepath.startsWith("//");
-    let resolved = uncInput ? filepath.replace(/\//g, "\\") : win32.resolve(filepath);
+    let resolved = uncInput
+        ? filepath.startsWith("//")
+            ? filepath.replace(/\//g, "\\")
+            : filepath
+        : win32.resolve(filepath);
     if ((filepath.endsWith("\\") || filepath.endsWith("/")) && !resolved.endsWith("/")) {
         resolved += "/";
     }
@@ -64,7 +73,10 @@ function pathToFileURLWindows(filepath) {
         if (hostnameEnd === 2) {
             throw invalidArgValue("path", resolved, "has an empty UNC servername");
         }
-        const hostname = resolved.slice(2, hostnameEnd);
+        const hostname = resolved
+            .slice(2, hostnameEnd)
+            .split(/[?#/]/, 1)[0]
+            .replace(/[\n\r\t]/g, "");
         let tail = resolved.slice(hostnameEnd).replace(/\\/g, "/");
         if (!tail.startsWith("/")) tail = "/" + tail;
         return createFileURL("file://" + hostname + encodeFilePath(tail));
@@ -150,10 +162,12 @@ function domainToUnicode(domain) {
 
 function urlToHttpOptions(value) {
     if (value === null || typeof value !== "object") {
-        throw invalidArgType("url", "an object", value);
+        throw invalidArgType("url", "object", value);
     }
     const hostname = value.hostname;
     const options = {
+        __proto__: null,
+        ...value,
         protocol: value.protocol,
         hostname: hostname && hostname[0] === "[" ? hostname.slice(1, -1) : hostname,
         hash: value.hash,
@@ -168,310 +182,6 @@ function urlToHttpOptions(value) {
             decodeURIComponent(value.username) + ":" + decodeURIComponent(value.password);
     }
     return options;
-}
-
-function encodeQueryValue(value) {
-    return encodeURIComponent(String(value));
-}
-
-function encodeQuery(query) {
-    const parts = [];
-    if (typeof query === "string") return query;
-    if (query instanceof URLSearchParams) return query.toString();
-    for (const key of Object.keys(query)) {
-        const value = query[key];
-        if (Array.isArray(value)) {
-            for (const item of value) {
-                parts.push(encodeQueryValue(key) + "=" + encodeQueryValue(item));
-            }
-        } else {
-            parts.push(encodeQueryValue(key) + "=" + encodeQueryValue(value));
-        }
-    }
-    return parts.join("&");
-}
-
-const SPECIAL_PROTOCOLS = new Set(["http:", "https:", "ftp:", "file:", "ws:", "wss:"]);
-
-function parseQueryObject(source) {
-    const output = {};
-    for (const [name, value] of new URLSearchParams(source)) {
-        if (Object.prototype.hasOwnProperty.call(output, name)) {
-            if (Array.isArray(output[name])) output[name].push(value);
-            else output[name] = [output[name], value];
-        } else {
-            output[name] = value;
-        }
-    }
-    return output;
-}
-
-function parseFields(input, parseQueryString, slashesDenoteHost) {
-    if (typeof input !== "string") throw invalidArgType("url", "of type string", input);
-    const source = input;
-    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/.exec(source);
-    if (scheme) {
-        let parsed;
-        try {
-            parsed = new URL(source);
-        } catch (error) {
-            if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*[\[\]]/i.test(source)) throw error;
-            const result = {
-                protocol: source.slice(0, source.indexOf(":") + 1),
-                slashes: null,
-                auth: null,
-                host: null,
-                port: null,
-                hostname: null,
-                hash: null,
-                search: null,
-                query: null,
-                pathname: source,
-                path: source,
-                href: source,
-            };
-            return result;
-        }
-        const auth =
-            parsed.username !== "" || parsed.password !== ""
-                ? decodeMaybe(parsed.username) + ":" + decodeMaybe(parsed.password)
-                : null;
-        const query =
-            parsed.search === ""
-                ? parseQueryString
-                    ? {}
-                    : null
-                : parseQueryString
-                  ? parseQueryObject(parsed.search.slice(1))
-                  : parsed.search.slice(1);
-        return {
-            protocol: parsed.protocol,
-            slashes: SPECIAL_PROTOCOLS.has(parsed.protocol) || null,
-            auth,
-            host: parsed.host || null,
-            port: parsed.port || null,
-            hostname: parsed.hostname || null,
-            hash: parsed.hash || null,
-            search: parsed.search || null,
-            query,
-            pathname: parsed.pathname || null,
-            path: parsed.pathname ? parsed.pathname + parsed.search : parsed.search || null,
-            href: parsed.href,
-        };
-    }
-
-    if (slashesDenoteHost && source.startsWith("//")) {
-        const parsed = new URL("http:" + source);
-        const query =
-            parsed.search === ""
-                ? parseQueryString
-                    ? {}
-                    : null
-                : parseQueryString
-                  ? parseQueryObject(parsed.search.slice(1))
-                  : parsed.search.slice(1);
-        return {
-            protocol: null,
-            slashes: true,
-            auth: null,
-            host: parsed.host,
-            port: parsed.port || null,
-            hostname: parsed.hostname,
-            hash: parsed.hash || null,
-            search: parsed.search || null,
-            query,
-            pathname: parsed.pathname,
-            path: parsed.pathname + parsed.search,
-            href: source,
-        };
-    }
-
-    const hashIndex = source.indexOf("#");
-    const hash = hashIndex >= 0 ? source.slice(hashIndex) : null;
-    const beforeHash = hashIndex >= 0 ? source.slice(0, hashIndex) : source;
-    const searchIndex = beforeHash.indexOf("?");
-    const search = searchIndex >= 0 ? beforeHash.slice(searchIndex) : null;
-    const pathname = searchIndex >= 0 ? beforeHash.slice(0, searchIndex) : beforeHash;
-    const query =
-        search === null
-            ? parseQueryString
-                ? {}
-                : null
-            : parseQueryString
-              ? parseQueryObject(search.slice(1))
-              : search.slice(1);
-    const encodedPathname = pathname ? encodeURI(pathname).replace(/%25/g, "%") : "";
-    return {
-        protocol: null,
-        slashes: null,
-        auth: null,
-        host: null,
-        port: null,
-        hostname: null,
-        hash,
-        search,
-        query,
-        pathname: encodedPathname || null,
-        path: encodedPathname ? encodedPathname + (search || "") : search || null,
-        href: encodedPathname + (search || "") + (hash || ""),
-    };
-}
-
-function decodeMaybe(value) {
-    try {
-        return decodeURIComponent(value);
-    } catch (_) {
-        return value;
-    }
-}
-
-function format(urlObject) {
-    if (typeof urlObject === "string") return parse(urlObject).format();
-    if (urlObject instanceof URL) return urlObject.href;
-    if (!urlObject || typeof urlObject !== "object") {
-        throw invalidArgType("urlObject", "an object", urlObject);
-    }
-
-    let protocol = urlObject.protocol ? String(urlObject.protocol) : "";
-    if (protocol && !protocol.endsWith(":")) protocol += ":";
-
-    let auth = urlObject.auth;
-    if (auth === undefined) {
-        const username = urlObject.username !== undefined ? String(urlObject.username) : "";
-        const password = urlObject.password !== undefined ? String(urlObject.password) : "";
-        if (username || password) auth = username + ":" + password;
-    } else if (auth !== null) {
-        auth = String(auth);
-    }
-    auth = auth ? auth + "@" : "";
-
-    let pathname = urlObject.pathname ? String(urlObject.pathname) : "";
-    if (pathname.includes("#")) pathname = pathname.replace(/#/g, "%23");
-    if (pathname.includes("?")) pathname = pathname.replace(/\?/g, "%3F");
-
-    let hash = urlObject.hash;
-    if (hash === undefined || hash === null) hash = "";
-    else hash = String(hash);
-    if (hash && !hash.startsWith("#")) hash = "#" + hash;
-
-    let host = "";
-    if (urlObject.host) {
-        host = auth + String(urlObject.host);
-    } else if (urlObject.hostname) {
-        let hostname = String(urlObject.hostname);
-        if (hostname.includes(":") && !hostname.startsWith("[")) {
-            hostname = "[" + hostname + "]";
-        }
-        host = auth + hostname;
-        if (urlObject.port !== undefined && urlObject.port !== null && urlObject.port !== "") {
-            host += ":" + urlObject.port;
-        }
-    }
-
-    let query = "";
-    if (
-        urlObject.query !== null &&
-        urlObject.query !== undefined &&
-        typeof urlObject.query === "object"
-    ) {
-        query = encodeQuery(urlObject.query);
-    }
-    let search = urlObject.search || (query ? "?" + query : "") || "";
-    if (search.includes("#")) search = search.replace(/#/g, "%23");
-    if (search && !search.startsWith("?")) search = "?" + search;
-
-    const slashes = urlObject.slashes !== undefined ? Boolean(urlObject.slashes) : false;
-    if (slashes || SPECIAL_PROTOCOLS.has(protocol)) {
-        if (slashes || host) {
-            if (pathname && !pathname.startsWith("/")) pathname = "/" + pathname;
-            host = "//" + host;
-        } else if (protocol === "file:") {
-            host = "//";
-        }
-    }
-    return protocol + host + pathname + search + hash;
-}
-
-function resolve(from, to) {
-    from = String(from);
-    to = String(to);
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(to)) {
-        return new URL(to).href;
-    }
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(from)) {
-        return new URL(to, from).href;
-    }
-    if (from.startsWith("//")) {
-        const joined = new URL(to, "http:" + from).href;
-        return joined.startsWith("http:") ? joined.slice("http:".length) : joined;
-    }
-    const absolute = from.startsWith("/");
-    const joined = new URL(to, "file://" + (absolute ? "" : "/") + from).href;
-    let result = joined.replace(/^file:\/\//, "");
-    if (!absolute && !to.startsWith("/") && result.startsWith("/")) {
-        result = result.slice(1);
-    }
-    return result;
-}
-
-const URL_KEYS = [
-    "protocol",
-    "slashes",
-    "auth",
-    "host",
-    "port",
-    "hostname",
-    "hash",
-    "search",
-    "query",
-    "pathname",
-    "path",
-    "href",
-];
-
-class Url {
-    constructor() {
-        for (const key of URL_KEYS) this[key] = null;
-    }
-
-    parse(input, parseQueryString, slashesDenoteHost) {
-        const fields = parseFields(input, parseQueryString, slashesDenoteHost);
-        for (const key of URL_KEYS) {
-            this[key] = fields[key] === undefined ? null : fields[key];
-        }
-        return this;
-    }
-
-    format() {
-        return format(this);
-    }
-
-    resolve(to) {
-        return resolve(this.href === null ? this.format() : this.href, to);
-    }
-
-    resolveObject(to) {
-        return resolveObject(this.href === null ? this.format() : this.href, to);
-    }
-
-    parseHost() {
-        let host = this.host === null || this.host === undefined ? "" : String(this.host);
-        const port = /:\d+$/.exec(host);
-        if (port) {
-            if (port[0] !== ":") this.port = port[0].slice(1);
-            host = host.slice(0, host.length - port[0].length);
-        }
-        if (host) this.hostname = host;
-    }
-}
-
-function parse(input, parseQueryString, slashesDenoteHost) {
-    if (input instanceof Url) return input;
-    return new Url().parse(input, parseQueryString, slashesDenoteHost);
-}
-
-function resolveObject(from, to) {
-    return parse(resolve(from, to));
 }
 
 function fileURLToPathBuffer(value, options) {

@@ -91,9 +91,11 @@ Read the [benchmark methodology](https://jel1yspot.github.io/nanojs/benchmarks/)
 
 ## Running & deploying services
 
-For `.js` entries, nanojs detects CommonJS syntax such as `require()`, `module.exports` assignments and top-level `return`. Static ES module syntax takes precedence. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent.
+For `.js` entries, nanojs detects CommonJS syntax such as `require()`, `module.exports` assignments and top-level `return`. Static ES module syntax takes precedence. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent. For inline code, `--input-type module` and `--input-type commonjs` select the same formats.
 
 Run `nanojs` in a terminal for an interactive prompt. Each line runs in a fresh context. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. See the [CLI guide](docs/content/en/docs/runtime.mdx).
+
+Node builds support JSON imports with `with { type: "json" }` and `Buffer.stringLength()`. With WinterTC enabled, the global `console` shares the Node console object and `TextDecoder` supports streaming WHATWG encodings.
 
 With the `node` feature, run `nanojs --test` to discover tests or pass files and directories explicitly. See the [`node:test` guide](docs/content/en/docs/test.mdx) and [reporters](docs/content/en/reference/node-test.mdx).
 

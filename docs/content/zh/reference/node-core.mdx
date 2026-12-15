@@ -58,7 +58,7 @@ interface CpuUsage {
 ### 函数
 
 - **宿主机与系统**：`platform()`、`arch()`、`type()`、`release()`、`machine()`、`version()`、`hostname()`、`endianness()`、`uptime()`、`loadavg()`
-- **目录与用户**：`homedir()`、`tmpdir()`、`userInfo(options?)`
+- **目录与用户**：`homedir()`、`tmpdir()`、`userInfo(options?)`。指定 `encoding: "buffer"` 時，`userInfo()` 會以 Buffer 回傳使用者名稱、家目錄和命令殼層。
 - **硬件与网络**：`availableParallelism()`、`cpus()`、`totalmem()`、`freemem()`、`networkInterfaces()`（Linux 返回真实网卡信息，其余平台返回 `{}`）
 - **进程优先级**：`getPriority(pid?)`、`setPriority(pidOrPriority, priority?)`
 

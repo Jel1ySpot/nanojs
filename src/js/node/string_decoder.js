@@ -1,27 +1,7 @@
 import codec from "../codec.js";
-if (!codec) {
-    throw new Error("nanojs:node:string_decoder requires the codec bootstrap");
-}
-
-function decoderError(code, message, Type) {
-    const Constructor = Type || TypeError;
-    const error = new Constructor(message);
-    error.code = code;
-    return error;
-}
-
-function isView(value) {
-    return typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(value);
-}
-
-function toBytes(value) {
-    if (value instanceof Uint8Array) return value;
-    if (isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    throw decoderError(
-        "ERR_INVALID_ARG_TYPE",
-        'The "buf" argument must be an instance of Buffer, TypedArray, or DataView'
-    );
-}
+import { Buffer } from "./buffer.js";
+import { invalidThis, codedError } from "./errors.js";
+import { validateBuffer } from "./validators.js";
 
 function trailingUtf8Bytes(bytes) {
     let index = bytes.length - 1;
@@ -30,9 +10,9 @@ function trailingUtf8Bytes(bytes) {
     const lead = bytes[index];
     let needed;
     if (lead < 0x80) return 0;
-    if (lead >= 0xc2 && lead <= 0xdf) needed = 2;
+    if (lead >= 0xc0 && lead <= 0xdf) needed = 2;
     else if (lead >= 0xe0 && lead <= 0xef) needed = 3;
-    else if (lead >= 0xf0 && lead <= 0xf4) needed = 4;
+    else if (lead >= 0xf0 && lead <= 0xf7) needed = 4;
     else return 0;
     const available = bytes.length - index;
     return available < needed ? available : 0;
@@ -49,42 +29,35 @@ function concat(left, right) {
 
 function StringDecoder(encoding) {
     if (this == null) return new StringDecoder(encoding);
-    let normalized;
-    try {
-        normalized = codec.normalizeEncoding(encoding);
-    } catch (_) {
-        throw decoderError("ERR_UNKNOWN_ENCODING", "Unknown encoding: " + encoding, TypeError);
-    }
-    this.encoding = normalized;
+    this.encoding = codec.normalizeEncoding(encoding || "utf8");
     this._pending = null;
 }
 
 class DecoderMethods {
     get lastChar() {
-        if (!this._pending || this._pending.length === 0) return new Uint8Array(0);
-        return this._pending.slice();
+        const result = Buffer.alloc(4);
+        if (this._pending) result.set(this._pending);
+        return result;
     }
-
     get lastNeed() {
-        if (!this._pending || this._pending.length === 0) return 0;
-        if (this.encoding !== "utf8") return 0;
-        const lead = this._pending[0];
-        let needed;
-        if (lead >= 0xc2 && lead <= 0xdf) needed = 2;
-        else if (lead >= 0xe0 && lead <= 0xef) needed = 3;
-        else if (lead >= 0xf0 && lead <= 0xf4) needed = 4;
-        else needed = this._pending.length;
-        return Math.max(0, needed - this._pending.length);
+        return this.lastTotal - (this._pending?.length ?? 0);
     }
-
     get lastTotal() {
-        if (!this._pending || this._pending.length === 0) return 0;
-        return this._pending.length + this.lastNeed;
+        if (!this._pending) return 0;
+        if (this.encoding === "utf16le") return this._pending.length > 1 ? 4 : 2;
+        if (this.encoding !== "utf8") return 3;
+        return this._pending[0] < 0xe0 ? 2 : this._pending[0] < 0xf0 ? 3 : 4;
     }
-
     write(buffer) {
+        if (!Object.hasOwn(this, "_pending")) throw invalidThis("StringDecoder");
         if (typeof buffer === "string") return buffer;
-        const bytes = toBytes(buffer);
+        validateBuffer(buffer, "buf");
+        const bytes = codec.asUint8Array(buffer);
+        if (bytes.length > 0x1fffffe8 && Buffer.stringLength(bytes, this.encoding) > 0x1fffffe8)
+            throw codedError(
+                "ERR_STRING_TOO_LONG",
+                "Cannot create a string longer than 0x1fffffe8 characters"
+            );
         return this._decode(bytes);
     }
 
@@ -117,22 +90,34 @@ class DecoderMethods {
                     return codec.decodeBytes(combined, "utf8");
                 }
                 const prefixLength = combined.length - cut;
-                this._pending = combined.slice(prefixLength);
+                this._pending = Uint8Array.prototype.slice.call(combined, prefixLength);
                 return prefixLength === 0
                     ? ""
                     : codec.decodeBytes(combined.subarray(0, prefixLength), "utf8");
             }
             case "utf16le": {
                 const combined = concat(this._pending, bytes);
-                const even = combined.length - (combined.length % 2);
-                this._pending = even === combined.length ? null : combined.slice(even);
+                let even = combined.length - (combined.length % 2);
+                if (
+                    even >= 2 &&
+                    (even === combined.length || this._pending?.length === 2) &&
+                    (combined[even - 1] & 0xfc) === 0xd8
+                )
+                    even -= 2;
+                this._pending =
+                    even === combined.length
+                        ? null
+                        : Uint8Array.prototype.slice.call(combined, even);
                 return even === 0 ? "" : codec.decodeBytes(combined.subarray(0, even), "utf16le");
             }
             case "base64":
             case "base64url": {
                 const combined = concat(this._pending, bytes);
                 const usable = combined.length - (combined.length % 3);
-                this._pending = usable === combined.length ? null : combined.slice(usable);
+                this._pending =
+                    usable === combined.length
+                        ? null
+                        : Uint8Array.prototype.slice.call(combined, usable);
                 return usable === 0
                     ? ""
                     : codec.decodeBytes(combined.subarray(0, usable), this.encoding);
@@ -150,8 +135,7 @@ class DecoderMethods {
             case "utf8":
                 return codec.decodeBytes(pending, "utf8");
             case "utf16le":
-                // Node drops a trailing odd byte for utf16le.
-                return "";
+                return codec.decodeBytes(pending, "utf16le");
             case "base64":
             case "base64url":
                 return codec.decodeBytes(pending, this.encoding);

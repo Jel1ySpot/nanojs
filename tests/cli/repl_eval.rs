@@ -32,6 +32,32 @@ fn syntax_check_and_forced_prompt() {
 
 #[cfg(feature = "node")]
 #[test]
+fn inline_builtins_and_path_boundaries() {
+    let output = cli(
+        &[
+            "-e",
+            r#"
+const a=require('assert/strict');
+a.equal(os,require('os'));
+a.equal(path.dirname('//host'),'//');
+a.equal(path.basename('.js','.js'),'');
+a.equal(path.format(path.parse('/a//b.ext')),'/a//b.ext');
+a.equal(path.extname('..'),'');
+a.throws(()=>path.resolve(12),{code:'ERR_INVALID_ARG_TYPE'});
+a.throws(()=>os.getPriority(NaN),{code:'ERR_OUT_OF_RANGE'});
+a.throws(()=>os.setPriority(0,20),{code:'ERR_OUT_OF_RANGE'});
+a(Buffer.isBuffer(os.userInfo({encoding:'buffer'}).username));
+"#,
+        ],
+        "",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let stdin = cli(&["--format", "cjs", "-"], "console.log(typeof os)");
+    assert_eq!(stdout(&stdin).trim(), "undefined");
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn node_startup_flags() {
     let dir = TempDir::new("preload");
     let cjs = dir.write("first.cjs", "globalThis.order = ['require'];");

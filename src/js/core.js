@@ -24,92 +24,77 @@ function normalizeParts(path) {
 }
 
 function currentDirectory() {
-    const proc = std?.process;
-    if (proc && typeof proc.cwd === "function") {
-        try {
-            return proc.cwd();
-        } catch (_) {
-            return "/";
-        }
-    }
-    return "/";
+    return globalThis.process?.cwd?.() ?? std.process.cwd();
 }
 
 function isAbsolute(path) {
-    return String(path).startsWith("/");
+    cjsHooks.validateString?.(path, "path");
+    return path.startsWith("/");
 }
 
 function normalizePath(path) {
+    cjsHooks.validateString?.(path, "path");
     const result = normalizeParts(path);
     return result !== "/" && path.endsWith("/") ? result + "/" : result;
 }
 
 function joinPath(...parts) {
-    const filtered = parts.map(String).filter((part) => part.length > 0);
-    if (!filtered.length) return ".";
-    return normalizePath(filtered.join("/"));
+    for (const part of parts) cjsHooks.validateString?.(part, "path");
+    return normalizePath(parts.filter(Boolean).join("/"));
 }
 
 function resolvePath(...parts) {
     let resolved = "";
-    for (let index = parts.length - 1; index >= 0; index -= 1) {
-        const part = String(parts[index]);
+    for (let i = parts.length - 1; i >= -1; i--) {
+        const part = i >= 0 ? parts[i] : currentDirectory();
+        cjsHooks.validateString?.(part, "paths[" + i + "]");
         if (!part) continue;
         resolved = part + "/" + resolved;
         if (part.startsWith("/")) break;
-    }
-    if (!resolved.startsWith("/")) {
-        resolved = currentDirectory().replace(/\/+$/, "") + "/" + resolved;
     }
     return normalizeParts(resolved);
 }
 
 function dirnamePath(path) {
-    path = normalizeParts(String(path));
-    if (path === "/") return "/";
-    const index = path.lastIndexOf("/");
-    if (index < 0) return ".";
-    if (index === 0) return "/";
-    return path.slice(0, index);
+    cjsHooks.validateString?.(path, "path");
+    const slash = path.replace(/\/+$/, "").lastIndexOf("/");
+    if (slash <= 0) return path.startsWith("/") ? "/" : ".";
+    if (slash === 1 && path.startsWith("/")) return "//";
+    return path.slice(0, slash);
 }
 
 function basenamePath(path, ext) {
-    path = String(path);
-    if (path === "/") return "";
+    if (ext !== undefined) cjsHooks.validateString?.(ext, "suffix");
+    cjsHooks.validateString?.(path, "path");
+    if (path === ext) return "";
     const stripped = path.replace(/\/+$/, "");
-    const index = stripped.lastIndexOf("/");
-    let base = index < 0 ? stripped : stripped.slice(index + 1);
-    if (ext && base.endsWith(ext) && base !== ext) base = base.slice(0, -ext.length);
-    return base;
+    const base = stripped.slice(stripped.lastIndexOf("/") + 1);
+    return ext && base !== ext && base.endsWith(ext) ? base.slice(0, -ext.length) : base;
 }
 
 function extnamePath(path) {
     const base = basenamePath(path);
-    const index = base.lastIndexOf(".");
-    if (index <= 0) return "";
-    return base.slice(index);
+    const dot = base.lastIndexOf(".");
+    return dot <= 0 || base === ".." ? "" : base.slice(dot);
 }
 
 function parsePath(path) {
     const root = isAbsolute(path) ? "/" : "";
-    const dir = dirnamePath(path);
-    const base = basenamePath(path);
-    const ext = extnamePath(base);
-    return {
-        root,
-        dir: dir === "." ? "" : dir,
-        base,
-        ext,
-        name: ext ? base.slice(0, -ext.length) : base,
-    };
+    const stripped = path.replace(/\/+$/, "");
+    const slash = stripped.lastIndexOf("/");
+    const dir = slash > 0 ? stripped.slice(0, slash) : root;
+    const base = stripped.slice(slash + 1);
+    const ext = slash === 0 && base === ".." ? "." : extnamePath(base);
+    return { root, dir, base, ext, name: base.slice(0, base.length - ext.length) };
 }
 
 function formatPath(object) {
-    const dir = object.dir || object.root || "";
-    const base = object.base || (object.name || "") + (object.ext || "");
+    cjsHooks.validateObject?.(object, "pathObject");
+    const dir = object.dir || object.root;
+    const ext = object.ext || "";
+    const base = object.base || (object.name || "") + (ext && ext[0] !== "." ? "." : "") + ext;
     if (!dir) return base;
-    if (dir === "/") return "/" + base;
-    return dir.replace(/\/+$/, "") + "/" + base;
+    return dir === object.root ? dir + base : dir + "/" + base;
 }
 
 // Glob matching used by `path.matchesGlob()`.  Node delegates to minimatch

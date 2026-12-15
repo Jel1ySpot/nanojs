@@ -8,14 +8,16 @@ Import via `node:events` or `events`. Default export is callable (`EventEmitter`
 
 ### Functions
 
-- `once(emitter, name, options?): Promise<unknown[]>`
+- `once(emitterOrTarget, name, options?: { signal?: AbortSignal }): Promise<unknown[]>`
 - `on(emitter, name, options?): AsyncIterableIterator<unknown[]>` (supports `signal` and `close`)
 - `getEventListeners(emitterOrTarget, name): Function[]`
 - `listenerCount(emitterOrTarget, eventName): number`
-- `getMaxListeners(emitter): number`
+- `getMaxListeners(emitterOrTarget): number`
 - `setMaxListeners(n, ...eventTargets): void`
 - `addAbortListener(signal, listener): Disposable`
 - `init()`
+
+`emitter.listenerCount(name, listener?)` counts both direct and one-time registrations. Exceeding the limit emits `MaxListenersExceededWarning` once per listener list. `addAbortListener` survives `stopImmediatePropagation()` and returns a handle with `[Symbol.dispose]()`.
 
 ### Classes & Interfaces
 
@@ -44,7 +46,7 @@ Import via `node:util`, `util`, `node:util/types`, or `util/types` (`util.types 
 
 - **Formatting & inspection**: `format(format, ...param)`, `formatWithOptions(options, format, ...param)`, `inspect(object, options?)`, `styleText(format, text)`, `stripVTControlCharacters(str)`, `diff(actual, expected)`, `toUSVString(str)`
 - **Async & wrappers**: `promisify(fn)`, `callbackify(fn)`, `deprecate(fn, msg, code?)`, `debuglog(section, callback?)`, `debug(section)`, `inherits(ctor, superCtor)`, `aborted(signal, resource)`, `markPromiseAsHandled(promise)`
-- **Parsing & errors**: `parseArgs(config?)`, `parseEnv(content)`, `getSystemErrorName(err)`, `getSystemErrorMap()`, `getSystemErrorMessage(err)`, `convertProcessSignalToExitCode(signal)`, `getCallSites(frameCount?)`, `setTraceSigInt(enable)`
+- **Parsing & errors**: `parseArgs(config?)`, `parseEnv(content)`, `getSystemErrorName(err)`, `getSystemErrorMap()`, `getSystemErrorMessage(err)`, `convertProcessSignalToExitCode(signal)`, `getCallSites(frameCount?, { sourceMap }?)`, `setTraceSigInt(enable)`
 - **Equality & rate-limiting**: `isDeepStrictEqual(val1, val2)`, `isPartialDeepStrictEqual(actual, expected)`, `isArray(object)`, `transferableAbortController()`, `transferableAbortSignal(signal)`, plus (`async-io`) `debounce(fn, delay)`, `throttle(fn, delay)`
 
 ### Functions (`node:util/types`)
@@ -102,10 +104,12 @@ Import via `node:assert`, `assert`, `node:assert/strict`, or `assert/strict`. De
 ### Classes & Interfaces
 
 - **`AssertionError`** (extends `Error`): `actual`, `expected`, `operator`, `generatedMessage`, `code: "ERR_ASSERTION"`
-- **`Assert`**: configurable assertion instance
+- **`Assert`**: `new Assert({ strict, diff, skipPrototype })`. Strict aliases are enabled by default. `diff` selects `simple` or `full` output. `skipPrototype` applies recursively in strict deep comparisons. Detached methods use default comparison and diff settings.
 - **`CallTracker`**: `calls(fn?, exact?)`, `getCalls(fn)`, `report()`, `reset(fn?)`, `verify()`
 
 ## `node:console`
+
+With `winter-tc` and `node`, the global console shares the `node:console` singleton. `log`, `info`, `debug`, `warn` and `error` publish their argument arrays to `console.<method>` diagnostics channels before formatting.
 
 Import via `node:console` or `console`.
 

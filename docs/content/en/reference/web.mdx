@@ -81,7 +81,7 @@ Capabilities & scope:
 ### Classes & Interfaces
 
 - **`TextEncoder`**: `encoding`, `encode(input?)`, `encodeInto(source, destination)`
-- **`TextDecoder`**: `encoding`, `fatal`, `ignoreBOM`, `decode(input?, options?: { stream?: boolean })` (UTF-8)
+- **`TextDecoder`**: `encoding`, `fatal`, `ignoreBOM`, `decode(input?, options?: { stream?: boolean })` (WHATWG encodings, including UTF-8, UTF-16LE, UTF-16BE and legacy single-byte encodings)
 - **`URL`**: `href`, `origin`, `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search`, `searchParams`, `hash`, `toString()`, `toJSON()`, static `URL.parse()`, `URL.canParse()`, `URL.createObjectURL()`, `URL.revokeObjectURL()`
 - **`URLSearchParams`**: `size`, `append`, `delete`, `get`, `getAll`, `has`, `set`, `sort`, `entries`, `keys`, `values`, `forEach`, `toString`
 - **`Blob`**: `size`, `type`, `slice(start?, end?, contentType?)`, `arrayBuffer()`, `bytes()`, `text()`, `stream()`

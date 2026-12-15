@@ -28,7 +28,9 @@ nanojs --compiler-info
 - **测试**　启用 `node` 时，`--test` 递归查找测试，默认从当前目录开始，也可指定多个文件和目录。详见 [测试发现规则](../test/)。
 - **依赖**　标准输入、内联与交互模式可用 `--deps-dir DIR` 加载依赖索引。自动向上查找索引仅适用于文件入口。
 
-`--format auto` 使用各入口的默认规则。`esm` 和 `cjs` 也可写作 `module` 和 `commonjs`。其他扩展名的源码文件需显式指定格式。`.njc` 始终使用文件头中的格式。
+`--format auto` 使用各入口的默认规则。`esm` 和 `cjs` 也可写作 `module` 和 `commonjs`。其他扩展名的源码文件需显式指定格式。`.njc` 始终使用文件头中的格式。 `--input-type` 是 `--format` 的別名。 使用 `-e` 和 `-p` 時，也可以直接存取延遲載入的內建模組，例如 `os` 和 `path`。
+
+啟用 Node 時，檔案模組提供 `import.meta.filename` 與 `import.meta.dirname`。可使用 `import config from "./config.json" with { type: "json" }` 匯入 JSON。使用內建 `vm.SourceTextModule` 的應用程式可傳入 `--experimental-vm-modules`。
 
 | 扩展名 | 默认格式 |
 | --- | --- |

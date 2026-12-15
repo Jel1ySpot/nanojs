@@ -2,8 +2,10 @@
 //! and distinguishing module frames from eval and Function constructors.
 use rquickjs::{context::EvalOptions, Ctx, Function, Result};
 
+const PREFIX: &str = "(function(exports, require, module, __filename, __dirname){";
+
 pub(super) fn wrap(source: &str) -> String {
-    let mut input = String::from("(function(exports, require, module, __filename, __dirname){");
+    let mut input = String::from(PREFIX);
     if let Some(rest) = source.strip_prefix("#!") {
         input.push_str("//");
         input.push_str(rest);
@@ -52,6 +54,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
             Function::new(ctx.clone(), packages::cjs_read)?,
         )?;
     }
+    hooks.set("wrapperOffset", PREFIX.len())?;
     hooks.set("compile", Function::new(ctx.clone(), compile)?)?;
     Ok(hooks)
 }

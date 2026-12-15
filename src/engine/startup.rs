@@ -7,6 +7,8 @@ pub struct Startup {
     pub require: Vec<String>,
     pub import: Vec<String>,
     pub stream_iter: bool,
+    pub vm_modules: bool,
+    pub inline_builtins: bool,
     pub no_warnings: bool,
     pub enable_source_maps: bool,
     pub abort_on_uncaught_exception: bool,

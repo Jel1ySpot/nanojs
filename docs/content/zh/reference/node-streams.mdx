@@ -19,7 +19,7 @@
 
 ### 类与接口
 
-- **`Buffer`**（继承 `Uint8Array`）：静态方法 `from`、`of`、`alloc`、`allocUnsafe`、`allocUnsafeSlow`、`byteLength`、`concat`、`copyBytesFrom`、`isBuffer`、`isEncoding`、`compare`、`poolSize`；原型方法 `toString`、`write`、`slice`、`subarray`、`copy`、`equals`、`compare`、`fill`、`indexOf`、`lastIndexOf`、`includes`、`swap16`/`swap32`/`swap64` 以及整数/浮点/BigInt 读写（`BE`/`LE`）
+- **`Buffer`**（继承 `Uint8Array`）：静态方法 `from`、`of`、`alloc`、`allocUnsafe`、`allocUnsafeSlow`、`byteLength`、`stringLength`、`concat`、`copyBytesFrom`、`isBuffer`、`isEncoding`、`compare`、`poolSize`；原型方法 `toString`、`write`、`slice`、`subarray`、`copy`、`equals`、`compare`、`fill`、`indexOf`、`lastIndexOf`、`includes`、`swap16`/`swap32`/`swap64` 以及整数/浮点/BigInt 读写（`BE`/`LE`）。`Buffer.stringLength(view, encoding)` 計算解碼後的 UTF-16 單元數。小型緩衝區可共用不可移轉的記憶體。`Buffer.from(view)` 複製索引元素；若要共用位元組，請用 `Buffer.from(view.buffer, view.byteOffset, view.byteLength)`。
 - **`SlowBuffer`**
 - **`Blob`**、**`File`**：启用 `winter-tc` 时与全局共享引用
 

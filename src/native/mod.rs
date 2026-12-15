@@ -60,6 +60,8 @@ pub(crate) mod node_worker_threads;
 mod node_zlib;
 #[cfg(all(feature = "node", feature = "async-io", unix))]
 mod signals;
+#[cfg(any(feature = "winter-tc", feature = "node"))]
+mod text_decoder;
 #[cfg(feature = "async-io")]
 mod timers;
 #[cfg(any(feature = "node", feature = "winter-tc"))]
@@ -106,6 +108,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             #[cfg(feature = "node")]
             if let Some(options) = ctx.userdata::<crate::engine::Startup>() {
                 obj.set("noWarnings", options.no_warnings)?;
+                obj.set("inlineBuiltins", options.inline_builtins)?;
                 obj.set("enableSourceMaps", options.enable_source_maps)?;
                 obj.set(
                     "abortOnUncaughtException",
@@ -121,6 +124,9 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 }
                 if options.abort_on_uncaught_exception {
                     flags.push("--abort-on-uncaught-exception".to_owned());
+                }
+                if options.vm_modules {
+                    flags.push("--experimental-vm-modules".to_owned());
                 }
                 if options.stream_iter {
                     flags.push("--experimental-stream-iter".to_owned());
@@ -154,6 +160,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             let obj = Object::new(ctx.clone())?;
             obj.set("encode", js_utf8_encode)?;
             obj.set("decode", js_utf8_decode)?;
+            #[cfg(any(feature = "winter-tc", feature = "node"))]
+            obj.set("decoder", text_decoder::js_decoder)?;
+            #[cfg(feature = "node")]
+            obj.set("stringLength", js_utf8_length)?;
             obj
         }
         "commonjs" => crate::engine::commonjs::bindings(ctx)?,
@@ -340,6 +350,36 @@ pub(crate) fn copy_typed_bytes(data: &TypedArray<u8>) -> Vec<u8> {
 #[rquickjs::function]
 pub fn utf8_encode<'js>(ctx: Ctx<'js>, value: String) -> Result<TypedArray<'js, u8>> {
     TypedArray::new(ctx, value.into_bytes())
+}
+
+#[cfg(feature = "node")]
+#[rquickjs::function]
+fn utf8_length(data: TypedArray<'_, u8>) -> usize {
+    // SAFETY: the view is borrowed only while no JS can execute.
+    let mut input = unsafe { data.as_bytes() }.unwrap_or_default();
+    if input.is_ascii() {
+        return input.len();
+    }
+    let mut units = 0;
+    while !input.is_empty() {
+        match std::str::from_utf8(input) {
+            Ok(text) => {
+                units += text.encode_utf16().count();
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                // SAFETY: from_utf8 validated this prefix.
+                let prefix = unsafe { std::str::from_utf8_unchecked(&input[..valid]) };
+                units += prefix.encode_utf16().count() + 1;
+                let Some(skip) = error.error_len() else {
+                    break;
+                };
+                input = &input[valid + skip..];
+            }
+        }
+    }
+    units
 }
 
 #[rquickjs::function]

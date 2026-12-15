@@ -317,6 +317,9 @@ function Stream(options) {
 
 Stream.prototype = Object.create(emitterPrototype);
 Stream.prototype.constructor = Stream;
+Stream.prototype.eventNames = function eventNames() {
+    return emitterPrototype.eventNames.call(this);
+};
 
 Object.defineProperties(Stream.prototype, {
     destroyed: {
@@ -1955,6 +1958,8 @@ function clearWritableBuffer(stream, state) {
     try {
         stream._write(entry.chunk, entry.encoding, onwrite);
     } catch (error) {
+        if (error instanceof RangeError && error.message === "Maximum call stack size exceeded")
+            throw error;
         onwrite(error);
     }
     if (!called) sync = false;
@@ -3286,15 +3291,6 @@ Stream.prototype.pipe = function pipe(destination, options) {
     destination.emit("pipe", source);
     return destination;
 };
-
-Object.defineProperty(Stream.prototype, "eventNames", {
-    enumerable: false,
-    configurable: true,
-    writable: true,
-    value: function eventNames() {
-        return Object.keys(emitterEvents(this));
-    },
-});
 
 export default Stream;
 export { Readable, Writable, Duplex, Transform, promisesModule as promises };

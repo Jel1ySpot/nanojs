@@ -1,4 +1,12 @@
-import { ERRNO_TABLE } from "./errors.js";
+import { ERRNO_TABLE, invalidArgValue } from "./errors.js";
+import { formatters } from "./util/format.js";
+import { parseEnv } from "./util/env.js";
+import { INSPECT_COLORS, styleText, stripVTControlCharacters } from "./util/styles.js";
+import { callbackify, promisify, promisifyCustom, inherits } from "./util/functions.js";
+import { validateString } from "./validators.js";
+import { deepEqual, partialEqual } from "./util/comparisons.js";
+import { expanded } from "./util/expanded.js";
+import { getCallSites } from "./util/call_sites.js";
 import registry from "njs:native/registry";
 import nativeTimers from "njs:native/timers";
 
@@ -6,10 +14,10 @@ import { isKeyObject } from "./key_object.js";
 import webPlatform, { isCryptoKey } from "../web_platform.js";
 import { getBuiltin } from "../registry.js";
 
+const objectKeys = Object.keys;
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const tagOf = (value) => Object.prototype.toString.call(value);
 const inspectCustom = Symbol.for("nodejs.util.inspect.custom");
-const promisifyCustom = Symbol.for("nodejs.util.promisify.custom");
 
 function isObjectLike(value) {
     return value !== null && (typeof value === "object" || typeof value === "function");
@@ -23,316 +31,6 @@ function enumerableKeys(value) {
     return keys;
 }
 
-function samePrimitive(left, right, strict) {
-    if (Object.is(left, right)) return true;
-    return !strict && left == right; // eslint-disable-line eqeqeq
-}
-
-function sameBytes(left, right) {
-    const a = new Uint8Array(left.buffer || left, left.byteOffset || 0, left.byteLength);
-    const b = new Uint8Array(right.buffer || right, right.byteOffset || 0, right.byteLength);
-    if (a.length !== b.length) return false;
-    for (let index = 0; index < a.length; index += 1) {
-        if (a[index] !== b[index]) return false;
-    }
-    return true;
-}
-
-function pairIsActive(state, left, right) {
-    const partners = state.get(left);
-    return Boolean(partners && partners.has(right));
-}
-
-function markPair(state, left, right) {
-    let partners = state.get(left);
-    if (!partners) {
-        partners = new Set();
-        state.set(left, partners);
-    }
-    partners.add(right);
-}
-
-function unmarkPair(state, left, right) {
-    const partners = state.get(left);
-    if (!partners) return;
-    partners.delete(right);
-    if (partners.size === 0) state.delete(left);
-}
-
-function mapEntriesEqual(left, right, strict, state) {
-    if (left.size !== right.size) return false;
-    const rightEntries = Array.from(right.entries());
-    const used = new Array(rightEntries.length).fill(false);
-    for (const [leftKey, leftValue] of left.entries()) {
-        let matched = false;
-        for (let index = 0; index < rightEntries.length; index += 1) {
-            if (used[index]) continue;
-            const [rightKey, rightValue] = rightEntries[index];
-            if (
-                deepEqual(leftKey, rightKey, strict, state) &&
-                deepEqual(leftValue, rightValue, strict, state)
-            ) {
-                used[index] = true;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) return false;
-    }
-    return true;
-}
-
-function setValuesEqual(left, right, strict, state) {
-    if (left.size !== right.size) return false;
-    const rightValues = Array.from(right.values());
-    const used = new Array(rightValues.length).fill(false);
-    for (const leftValue of left.values()) {
-        let matched = false;
-        for (let index = 0; index < rightValues.length; index += 1) {
-            if (used[index]) continue;
-            if (deepEqual(leftValue, rightValues[index], strict, state)) {
-                used[index] = true;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) return false;
-    }
-    return true;
-}
-
-function deepEqual(left, right, strict, state) {
-    if (Object.is(left, right)) return true;
-    if (!strict && left == right) return true; // eslint-disable-line eqeqeq
-    if (!isObjectLike(left) || !isObjectLike(right)) return false;
-    if (typeof left === "function" || typeof right === "function") return false;
-
-    if (!state) state = new Map();
-    if (pairIsActive(state, left, right)) return true;
-    markPair(state, left, right);
-    try {
-        return deepEqualValue(left, right, strict, state);
-    } finally {
-        unmarkPair(state, left, right);
-    }
-}
-
-function deepEqualValue(left, right, strict, state) {
-    const tagLeft = tagOf(left);
-    const tagRight = tagOf(right);
-    if (tagLeft !== tagRight) return false;
-    if (strict && Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
-
-    switch (tagLeft) {
-        case "[object Number]":
-        case "[object String]":
-        case "[object Boolean]":
-        case "[object BigInt]":
-        case "[object Symbol]":
-            return samePrimitive(left.valueOf(), right.valueOf(), strict);
-        case "[object Date]":
-            return Object.is(left.getTime(), right.getTime());
-        case "[object RegExp]":
-            if (left.source !== right.source || left.flags !== right.flags) return false;
-            return !strict || left.lastIndex === right.lastIndex;
-        case "[object ArrayBuffer]":
-        case "[object SharedArrayBuffer]":
-            return sameBytes(left, right);
-        case "[object DataView]":
-            if (left.byteLength !== right.byteLength) return false;
-            return sameBytes(
-                new Uint8Array(left.buffer, left.byteOffset, left.byteLength),
-                new Uint8Array(right.buffer, right.byteOffset, right.byteLength)
-            );
-        case "[object Map]":
-            if (!mapEntriesEqual(left, right, strict, state)) return false;
-            break;
-        case "[object Set]":
-            if (!setValuesEqual(left, right, strict, state)) return false;
-            break;
-        case "[object Error]": {
-            if (left.name !== right.name || left.message !== right.message) return false;
-            const leftCause = hasOwn(left, "cause");
-            const rightCause = hasOwn(right, "cause");
-            if (leftCause !== rightCause) return false;
-            if (leftCause && !deepEqual(left.cause, right.cause, strict, state)) return false;
-            const leftErrors = hasOwn(left, "errors");
-            const rightErrors = hasOwn(right, "errors");
-            if (leftErrors !== rightErrors) return false;
-            if (leftErrors && !deepEqual(left.errors, right.errors, strict, state)) return false;
-            break;
-        }
-        case "[object Promise]":
-        case "[object WeakMap]":
-        case "[object WeakSet]":
-            return false;
-        case "[object Array]":
-            if (left.length !== right.length) return false;
-            for (let index = 0; index < left.length; index += 1) {
-                if (hasOwn(left, index) !== hasOwn(right, index)) return false;
-            }
-            break;
-        default:
-            if (ArrayBuffer.isView(left) && ArrayBuffer.isView(right)) {
-                if (left.length !== right.length) return false;
-                for (let index = 0; index < left.length; index += 1) {
-                    if (!samePrimitive(left[index], right[index], strict)) return false;
-                }
-                return true;
-            }
-            break;
-    }
-
-    const leftKeys = enumerableKeys(left);
-    const rightKeys = enumerableKeys(right);
-    if (leftKeys.length !== rightKeys.length) return false;
-    for (const key of leftKeys) {
-        if (!hasOwn(right, key)) return false;
-    }
-    for (const key of leftKeys) {
-        if (!deepEqual(left[key], right[key], strict, state)) return false;
-    }
-    return true;
-}
-
-function partialEqual(actual, expected, state) {
-    if (Object.is(actual, expected)) return true;
-    if (!isObjectLike(actual) || !isObjectLike(expected)) return false;
-    if (typeof actual === "function" || typeof expected === "function") return false;
-
-    if (!state) state = new Map();
-    if (pairIsActive(state, actual, expected)) return true;
-    markPair(state, actual, expected);
-    try {
-        return partialEqualValue(actual, expected, state);
-    } finally {
-        unmarkPair(state, actual, expected);
-    }
-}
-
-function partialArrayMatch(actual, expected, state) {
-    if (expected.length > actual.length) return false;
-    let cursor = 0;
-    for (let expectedIndex = 0; expectedIndex < expected.length; expectedIndex += 1) {
-        let matched = false;
-        for (let actualIndex = cursor; actualIndex < actual.length; actualIndex += 1) {
-            if (partialEqual(actual[actualIndex], expected[expectedIndex], state)) {
-                cursor = actualIndex + 1;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) return false;
-    }
-    return true;
-}
-
-function partialEqualValue(actual, expected, state) {
-    const tagActual = tagOf(actual);
-    const tagExpected = tagOf(expected);
-    if (tagActual !== tagExpected) return false;
-
-    switch (tagExpected) {
-        case "[object Number]":
-        case "[object String]":
-        case "[object Boolean]":
-        case "[object BigInt]":
-        case "[object Symbol]":
-            return Object.is(actual.valueOf(), expected.valueOf());
-        case "[object Date]":
-            return Object.is(actual.getTime(), expected.getTime());
-        case "[object RegExp]":
-            return actual.source === expected.source && actual.flags === expected.flags;
-        case "[object ArrayBuffer]":
-        case "[object SharedArrayBuffer]":
-            return (
-                expected.byteLength <= actual.byteLength &&
-                sameBytes(new Uint8Array(actual, 0, expected.byteLength), new Uint8Array(expected))
-            );
-        case "[object DataView]":
-            return (
-                expected.byteLength <= actual.byteLength &&
-                sameBytes(
-                    new Uint8Array(actual.buffer, actual.byteOffset, expected.byteLength),
-                    new Uint8Array(expected.buffer, expected.byteOffset, expected.byteLength)
-                )
-            );
-        case "[object Map]": {
-            if (expected.size > actual.size) return false;
-            const actualEntries = Array.from(actual.entries());
-            const used = new Array(actualEntries.length).fill(false);
-            for (const [expectedKey, expectedValue] of expected.entries()) {
-                let matched = false;
-                for (let index = 0; index < actualEntries.length; index += 1) {
-                    if (used[index]) continue;
-                    const [actualKey, actualValue] = actualEntries[index];
-                    if (
-                        partialEqual(actualKey, expectedKey, state) &&
-                        partialEqual(actualValue, expectedValue, state)
-                    ) {
-                        used[index] = true;
-                        matched = true;
-                        break;
-                    }
-                }
-                if (!matched) return false;
-            }
-            return true;
-        }
-        case "[object Set]": {
-            if (expected.size > actual.size) return false;
-            const actualValues = Array.from(actual.values());
-            const used = new Array(actualValues.length).fill(false);
-            for (const expectedValue of expected.values()) {
-                let matched = false;
-                for (let index = 0; index < actualValues.length; index += 1) {
-                    if (used[index]) continue;
-                    if (partialEqual(actualValues[index], expectedValue, state)) {
-                        used[index] = true;
-                        matched = true;
-                        break;
-                    }
-                }
-                if (!matched) return false;
-            }
-            return true;
-        }
-        case "[object Error]": {
-            if (actual.name !== expected.name || actual.message !== expected.message) {
-                return false;
-            }
-            if (hasOwn(expected, "cause") && !partialEqual(actual.cause, expected.cause, state)) {
-                return false;
-            }
-            if (
-                hasOwn(expected, "errors") &&
-                !partialEqual(actual.errors, expected.errors, state)
-            ) {
-                return false;
-            }
-            break;
-        }
-        case "[object Promise]":
-        case "[object WeakMap]":
-        case "[object WeakSet]":
-            return false;
-        case "[object Array]":
-            if (!Array.isArray(actual) || !Array.isArray(expected)) return false;
-            return partialArrayMatch(actual, expected, state);
-        default:
-            if (ArrayBuffer.isView(actual) && ArrayBuffer.isView(expected)) {
-                if (!partialArrayMatch(actual, expected, state)) return false;
-                return true;
-            }
-            break;
-    }
-
-    for (const key of enumerableKeys(expected)) {
-        if (!partialEqual(actual[key], expected[key], state)) return false;
-    }
-    return true;
-}
-
 function circularMarker(context, value) {
     let id = context.seen.get(value);
     if (id === undefined) {
@@ -340,6 +38,7 @@ function circularMarker(context, value) {
         context.seen.set(value, id);
         return null;
     }
+    context.references.add(value);
     return "[Circular *" + id + "]";
 }
 
@@ -353,10 +52,11 @@ function truncateString(value, options) {
 
 function quoteString(value, options) {
     value = truncateString(value, options);
-    let output = "'";
+    const quote = value.includes("'") && !value.includes('"') ? '"' : "'";
+    let output = quote;
     for (const character of value) {
         const code = character.codePointAt(0);
-        if (character === "'") output += "\\'";
+        if (character === quote) output += "\\" + quote;
         else if (character === "\\") output += "\\\\";
         else if (character === "\n") output += "\\n";
         else if (character === "\r") output += "\\r";
@@ -369,11 +69,11 @@ function quoteString(value, options) {
             output += character;
         }
     }
-    return output + "'";
+    return output + quote;
 }
 
 function formatKey(key, options) {
-    if (typeof key === "symbol") return "[" + String(key) + "]";
+    if (typeof key === "symbol") return String(key);
     if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)) return key;
     return quoteString(key, options);
 }
@@ -398,9 +98,13 @@ function inspect(value, options) {
         options = Object.assign({}, defaults);
     }
 
+    if (options.compact === false) return expanded(value, options, inspect);
     const context = {
         seen: new Map(),
+        references: new Set(),
+        functionCount: 0,
         counter: 0,
+        visits: 0,
         options,
         depthLimit:
             options.depth === null
@@ -426,25 +130,82 @@ function inspect(value, options) {
         customInspect: options.customInspect !== false,
     };
 
+    const style = (text, kind) => {
+        if (!options.colors) return text;
+        const codes = INSPECT_COLORS[INSPECT_STYLES[kind]];
+        return codes ? "\x1b[" + codes[0] + "m" + text + "\x1b[" + codes[1] + "m" : text;
+    };
+    function group(current, depth, prefix, parts, bracket = false) {
+        const reference = context.references.has(current)
+            ? "<ref *" + context.seen.get(current) + "> "
+            : "";
+        const begin = reference + prefix + (bracket ? "[" : "{"),
+            end = bracket ? "]" : "}";
+        if (!parts.length) return begin + end;
+        const flat = begin + " " + parts.join(", ") + " " + end;
+        if (!flat.includes("\n") && flat.length + depth * 2 + 2 < (options.breakLength ?? 80))
+            return flat;
+        const indent = "  ".repeat(depth);
+        return (
+            begin + "\n" + indent + "  " + parts.join(",\n" + indent + "  ") + "\n" + indent + end
+        );
+    }
     function formatWithDepth(current, depth) {
-        if (current === null) return "null";
+        if (depth > 100 || ++context.visits > 100000) return "[Object]";
+        if (current === null) return style("null", "null");
         const kind = typeof current;
-        if (kind === "undefined") return "undefined";
-        if (kind === "string") return quoteString(current, context);
-        if (kind === "number") return formatNumber(current);
-        if (kind === "bigint") return String(current) + "n";
-        if (kind === "boolean") return String(current);
-        if (kind === "symbol") return String(current);
+        if (kind === "undefined") return style("undefined", kind);
+        if (kind === "string") return style(quoteString(current, context), kind);
+        if (kind === "number")
+            return options.colors
+                ? "\x1b[33m" + formatNumber(current) + "\x1b[39m"
+                : formatNumber(current);
+        if (kind === "bigint") return style(String(current) + "n", kind);
+        if (kind === "boolean") return style(String(current), kind);
+        if (kind === "symbol") return style(String(current), kind);
         if (kind === "function") {
             const name = current.name ? ": " + current.name : " (anonymous)";
-            return "[Function" + name + "]";
+            const label = "[Function" + name + "]";
+            if (
+                !context.showHidden ||
+                !current.prototype ||
+                current.prototype.constructor !== current
+            )
+                return label;
+            const id = ++context.functionCount;
+            return group(current, depth, "<ref *" + id + "> " + label + " ", [
+                "[length]: " + current.length,
+                "[name]: " + quoteString(current.name, context),
+                "[prototype]: { [constructor]: [Circular *" + id + "] }",
+            ]);
         }
         if (!isObjectLike(current)) return String(current);
 
-        if (context.customInspect && typeof current[inspectCustom] === "function") {
+        if (registry.isProxy(current)) {
             try {
-                return String(current[inspectCustom](depth, options, inspect));
-            } catch (_) {}
+                Object.getPrototypeOf(current);
+            } catch (error) {
+                if (error instanceof TypeError) return "<Revoked Proxy>";
+                throw error;
+            }
+        }
+        if (tagOf(current) === "[object Module]") {
+            const parts = [];
+            for (const key of Object.getOwnPropertyNames(current)) {
+                let item;
+                try {
+                    item = current[key];
+                } catch (error) {
+                    if (!(error instanceof ReferenceError)) throw error;
+                    parts.push(key + ": <uninitialized>");
+                    continue;
+                }
+                parts.push(key + ": " + formatWithDepth(item, depth + 1));
+            }
+            return "[Module: null prototype] { " + parts.join(", ") + " }";
+        }
+        if (context.customInspect && typeof current[inspectCustom] === "function") {
+            return String(current[inspectCustom](depth, options, inspect));
         }
 
         const marker = circularMarker(context, current);
@@ -468,7 +229,9 @@ function inspect(value, options) {
             if (tagOf(current) === "[object Date]") {
                 return isNaN(current.getTime()) ? "Invalid Date" : current.toISOString();
             }
-            if (tagOf(current) === "[object RegExp]") return String(current);
+            if (tagOf(current) === "[object RegExp]") return style(String(current), "regexp");
+            if (current instanceof Error && !Error.isError(current))
+                return "[" + Error.prototype.toString.call(current) + "]";
             if (tagOf(current) === "[object Error]") {
                 const header = (current.name || "Error") + ": " + (current.message || "");
                 const keys = enumerableKeys(current);
@@ -479,8 +242,24 @@ function inspect(value, options) {
                 );
                 return header + " { " + parts.join(", ") + " }";
             }
-            if (tagOf(current) === "[object ArrayBuffer]") {
-                return "ArrayBuffer { byteLength: " + current.byteLength + " }";
+            if (
+                current instanceof ArrayBuffer ||
+                (typeof SharedArrayBuffer !== "undefined" && current instanceof SharedArrayBuffer)
+            ) {
+                const view = new Uint8Array(
+                    current,
+                    0,
+                    Math.min(current.byteLength, context.maxArrayLength)
+                );
+                const hex = Array.from(view, (x) => x.toString(16).padStart(2, "0")).join(" ");
+                return (
+                    current.constructor.name +
+                    " { [Uint8Contents]: <" +
+                    hex +
+                    ">, [byteLength]: " +
+                    current.byteLength +
+                    " }"
+                );
             }
             if (current instanceof Map) {
                 if (depth > context.depthLimit) return "[Map]";
@@ -517,20 +296,38 @@ function inspect(value, options) {
 
             if (Array.isArray(current)) {
                 if (depth > context.depthLimit) return "[Array]";
-                if (current.length === 0) return "[]";
-                const limit = Math.min(current.length, context.maxArrayLength);
                 const parts = [];
-                for (let index = 0; index < limit; index += 1) {
+                let cursor = 0;
+                const gap = (n) => {
+                    if (n) parts.push("<" + n + " empty item" + (n === 1 ? "" : "s") + ">");
+                };
+                const extra = [];
+                for (const key of objectKeys(current)) {
+                    if (String(key >>> 0) !== key || Number(key) >= current.length) {
+                        extra.push(key);
+                        continue;
+                    }
+                    if (parts.length >= context.maxArrayLength) break;
+                    gap(Number(key) - cursor);
+                    parts.push(formatWithDepth(current[key], depth + 1));
+                    cursor = Number(key) + 1;
+                }
+                if (cursor < current.length && parts.length >= context.maxArrayLength)
+                    parts.push("... " + (current.length - cursor) + " more items");
+                else gap(current.length - cursor);
+                if (context.showHidden) parts.push("[length]: " + current.length);
+                for (const key of extra)
                     parts.push(
-                        hasOwn(current, index)
-                            ? formatWithDepth(current[index], depth + 1)
-                            : "<1 empty item>"
+                        formatKey(key, context) + ": " + formatWithDepth(current[key], depth + 1)
                     );
-                }
-                if (current.length > limit) {
-                    parts.push("... " + (current.length - limit) + " more items");
-                }
-                return "[ " + parts.join(", ") + " ]";
+                const name = current.constructor?.name;
+                return group(
+                    current,
+                    depth,
+                    name && name !== "Array" ? name + "(" + current.length + ") " : "",
+                    parts,
+                    true
+                );
             }
 
             const tag = tagOf(current);
@@ -539,13 +336,15 @@ function inspect(value, options) {
             if (tag === "[object WeakSet]") return "WeakSet { <items unknown> }";
 
             if (depth > context.depthLimit) {
+                if (Object.getPrototypeOf(current) === null)
+                    return "[Object: null prototype]" + (Object.keys(current).length ? "" : " {}");
                 const name = current.constructor && current.constructor.name;
                 return name && name !== "Object" ? "[" + name + "]" : "[Object]";
             }
 
             let keys = context.showHidden
                 ? Object.getOwnPropertyNames(current)
-                : Object.keys(current);
+                : objectKeys(current);
             if (context.showHidden) {
                 for (const symbol of Object.getOwnPropertySymbols(current)) {
                     if (
@@ -567,36 +366,54 @@ function inspect(value, options) {
                     .sort((left, right) => String(left).localeCompare(String(right)));
             }
             const parts = [];
-            for (const key of keys) {
-                const descriptor = Object.getOwnPropertyDescriptor(current, key);
-                if (!descriptor) continue;
+            function property(key, descriptor, hidden) {
+                const label = hidden ? "[" + String(key) + "]" : formatKey(key, context);
                 let rendered;
-                if (hasOwn(descriptor, "value")) {
+                if (hasOwn(descriptor, "value"))
                     rendered = formatWithDepth(descriptor.value, depth + 1);
-                } else if (!context.getters) {
-                    rendered =
-                        descriptor.get && descriptor.set
-                            ? "[Getter/Setter]"
-                            : descriptor.get
-                              ? "[Getter]"
-                              : "[Setter]";
-                } else {
-                    try {
-                        rendered = formatWithDepth(current[key], depth + 1);
-                    } catch (error) {
-                        rendered = "[Thrown: " + String(error && error.message) + "]";
+                else {
+                    const accessor = descriptor.get
+                        ? descriptor.set
+                            ? "Getter/Setter"
+                            : "Getter"
+                        : "Setter";
+                    rendered = "[" + accessor + "]";
+                    if (context.getters && descriptor.get) {
+                        try {
+                            const value = Reflect.apply(descriptor.get, current, []);
+                            const result = formatWithDepth(value, depth + 1);
+                            rendered =
+                                value !== null && typeof value === "object"
+                                    ? rendered + " " + result
+                                    : "[" + accessor + ": " + result + "]";
+                        } catch (error) {
+                            rendered =
+                                "[" + accessor + ": <Inspection threw (" + error.message + ")>]";
+                        }
                     }
                 }
-                parts.push(formatKey(key, context) + ": " + rendered);
+                parts.push(label + ": " + rendered);
             }
-            if (parts.length === 0) {
-                const name = current.constructor && current.constructor.name;
-                return name && name !== "Object" ? name + " {}" : "{}";
+            for (const key of keys) {
+                const descriptor = Object.getOwnPropertyDescriptor(current, key);
+                if (descriptor) property(key, descriptor, !descriptor.enumerable);
             }
-            const constructorName = current.constructor && current.constructor.name;
+            const proto = Object.getPrototypeOf(current);
+            if (context.showHidden && proto && proto !== Object.prototype) {
+                for (const key of Object.getOwnPropertyNames(proto)) {
+                    if (hasOwn(current, key)) continue;
+                    const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+                    if (descriptor?.get) property(key, descriptor, true);
+                }
+            }
+            const name = proto?.constructor?.name;
             const prefix =
-                constructorName && constructorName !== "Object" ? constructorName + " " : "";
-            return prefix + "{ " + parts.join(", ") + " }";
+                proto === null
+                    ? "[" + (registry.detachedCtorName(current) || "Object") + ": null prototype] "
+                    : name && name !== "Object"
+                      ? name + " "
+                      : "";
+            return group(current, depth, prefix, parts);
         } finally {
             context.seen.delete(current);
         }
@@ -605,161 +422,7 @@ function inspect(value, options) {
     return formatWithDepth(value, 0);
 }
 
-function formatValue(value, options) {
-    if (typeof value === "string") return value;
-    return inspect(value, options);
-}
-
-function formatWithOptions(options, template, ...args) {
-    return formatTemplate(options && typeof options === "object" ? options : {}, template, args);
-}
-
-function format(template, ...args) {
-    return formatTemplate({}, template, args);
-}
-
-function formatTemplate(options, template, args) {
-    if (typeof template !== "string") {
-        const values = [template, ...args];
-        return values.map((value) => formatValue(value, options)).join(" ");
-    }
-
-    let output = "";
-    let argumentIndex = 0;
-    for (let index = 0; index < template.length; index += 1) {
-        const character = template[index];
-        if (character !== "%" || index + 1 >= template.length) {
-            output += character;
-            continue;
-        }
-        const placeholder = template[index + 1];
-        if (placeholder === "%") {
-            output += "%";
-            index += 1;
-            continue;
-        }
-        if (argumentIndex >= args.length) {
-            output += character;
-            continue;
-        }
-        const value = args[argumentIndex];
-        argumentIndex += 1;
-        index += 1;
-        switch (placeholder) {
-            case "s":
-                output +=
-                    typeof value === "object" && value !== null
-                        ? inspect(value, options)
-                        : String(value);
-                break;
-            case "d":
-                if (typeof value === "bigint") output += String(value) + "n";
-                else output += String(Number(value));
-                break;
-            case "i":
-                if (typeof value === "bigint") output += String(value) + "n";
-                else output += String(parseInt(value, 10));
-                break;
-            case "f":
-                output += String(parseFloat(value));
-                break;
-            case "j":
-                try {
-                    output += JSON.stringify(value);
-                } catch (_) {
-                    output += "[Circular]";
-                }
-                break;
-            case "o": {
-                const inspectOptions = {};
-                for (const key of Object.keys(options)) inspectOptions[key] = options[key];
-                inspectOptions.showHidden = true;
-                inspectOptions.depth = 4;
-                output += inspect(value, inspectOptions);
-                break;
-            }
-            case "O":
-                output += inspect(value, options);
-                break;
-            case "c":
-                break;
-            default:
-                output += "%" + placeholder;
-        }
-    }
-    while (argumentIndex < args.length) {
-        output += " " + formatValue(args[argumentIndex], options);
-        argumentIndex += 1;
-    }
-    return output;
-}
-
-function promisify(original) {
-    if (typeof original !== "function") {
-        const error = new TypeError('The "original" argument must be of type function');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
-    if (typeof original[promisifyCustom] === "function") {
-        return original[promisifyCustom];
-    }
-    function promisified(...args) {
-        const receiver = this;
-        return new Promise((resolve, reject) => {
-            try {
-                original.call(receiver, ...args, (error, value) => {
-                    if (error) reject(error);
-                    else resolve(value);
-                });
-            } catch (error) {
-                reject(error);
-            }
-        });
-    }
-    return promisified;
-}
-promisify.custom = promisifyCustom;
-
-function callbackify(original) {
-    if (typeof original !== "function") {
-        const error = new TypeError('The "original" argument must be of type function');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
-    return function callbackified(...args) {
-        const callback = args.pop();
-        if (typeof callback !== "function") {
-            const error = new TypeError("The last argument must be of type function");
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
-        }
-        let result;
-        try {
-            result = original.apply(this, args);
-        } catch (error) {
-            Promise.resolve().then(() => callback(error));
-            return;
-        }
-        if (!result || typeof result.then !== "function") {
-            const error = new TypeError(
-                'The "original" argument must return a Promise. Received ' + typeof result
-            );
-            error.code = "ERR_INVALID_RETURN_VALUE";
-            throw error;
-        }
-        result.then(
-            (value) => Promise.resolve().then(() => callback(null, value)),
-            (reason) => {
-                let error = reason;
-                if (!error) {
-                    error = new Error("Promise was rejected with a falsy value");
-                    error.code = "ERR_FALSY_VALUE_REJECTION";
-                }
-                Promise.resolve().then(() => callback(error));
-            }
-        );
-    };
-}
+const { format, formatWithOptions } = formatters(inspect);
 
 function deprecate(fn, message, code) {
     if (typeof fn !== "function") {
@@ -772,11 +435,7 @@ function deprecate(fn, message, code) {
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
-    if (code !== undefined && typeof code !== "string") {
-        const error = new TypeError('The "code" argument must be of type string');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
+    if (code !== undefined) validateString(code, "code");
     let warned = false;
     function deprecated(...args) {
         if (!warned) {
@@ -824,7 +483,19 @@ function debuglogEnabled(section) {
     for (const entry of String(initialDebugEnv).split(/[\s,]+/)) {
         if (!entry) continue;
         const candidate = entry.toUpperCase();
-        if (candidate === "*" || candidate === section) return true;
+        if (
+            candidate === section ||
+            (candidate.includes("*") &&
+                new RegExp(
+                    "^" +
+                        candidate
+                            .split("*")
+                            .map((part) => RegExp.escape(part))
+                            .join(".*") +
+                        "$"
+                ).test(section))
+        )
+            return true;
     }
     return false;
 }
@@ -850,8 +521,9 @@ function debuglog(section, callback) {
             typeof process !== "undefined" && process && process.pid !== undefined
                 ? String(process.pid)
                 : "0";
-        const text = args.length === 0 ? "" : format(...args);
-        const line = label + " " + identifier + ": " + text + "\n";
+        const colors = process.env.FORCE_COLOR === "true" || Number(process.env.FORCE_COLOR) > 0;
+        const text = formatWithOptions({ colors }, ...args);
+        const line = label + " " + inspect(Number(identifier), { colors }) + ": " + text + "\n";
         if (
             typeof process !== "undefined" &&
             process &&
@@ -917,18 +589,6 @@ function getSystemErrorName(err) {
 
 function getSystemErrorMap() {
     return new Map(ERRNO_TABLE);
-}
-
-function inherits(constructor, superConstructor) {
-    if (typeof constructor !== "function") {
-        throw new TypeError('The "constructor" argument must be of type function');
-    }
-    if (superConstructor === undefined) {
-        throw new TypeError('The "superConstructor" argument is required');
-    }
-    Object.setPrototypeOf(constructor.prototype, superConstructor.prototype);
-    constructor.super_ = superConstructor;
-    return constructor;
 }
 
 function makeTypes() {
@@ -1398,51 +1058,6 @@ function parseArgs(config) {
     return result;
 }
 
-function stripVTControlCharacters(value) {
-    return String(value).replace(
-        // eslint-disable-next-line no-control-regex
-        /[\u001b\u009b][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d\/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g,
-        ""
-    );
-}
-
-// ---------------------------------------------------------------------------
-// ANSI styles and styleText
-// ---------------------------------------------------------------------------
-
-const INSPECT_COLORS = {
-    reset: [0, 0],
-    bold: [1, 22],
-    dim: [2, 22],
-    italic: [3, 23],
-    underline: [4, 24],
-    blink: [5, 25],
-    inverse: [7, 27],
-    hidden: [8, 28],
-    strikethrough: [9, 29],
-    doubleunderline: [21, 24],
-    black: [30, 39],
-    red: [31, 39],
-    green: [32, 39],
-    yellow: [33, 39],
-    blue: [34, 39],
-    magenta: [35, 39],
-    cyan: [36, 39],
-    white: [37, 39],
-    gray: [90, 39],
-    grey: [90, 39],
-    bgBlack: [40, 49],
-    bgRed: [41, 49],
-    bgGreen: [42, 49],
-    bgYellow: [43, 49],
-    bgBlue: [44, 49],
-    bgMagenta: [45, 49],
-    bgCyan: [46, 49],
-    bgWhite: [47, 49],
-    bgGray: [100, 49],
-    bgGrey: [100, 49],
-};
-
 const INSPECT_STYLES = Object.assign(Object.create(null), {
     special: "cyan",
     number: "yellow",
@@ -1471,36 +1086,6 @@ const INSPECT_DEFAULT_OPTIONS = {
     getters: false,
     numericSeparator: false,
 };
-
-function styleText(format, text, options) {
-    const formats = Array.isArray(format) ? format : [format];
-    const value = String(text);
-    const settings = options && typeof options === "object" ? options : {};
-    const stream = settings.stream || (globalThis.process && globalThis.process.stdout);
-    const validateStream = settings.validateStream !== false;
-    if (validateStream && stream) {
-        const colorSupport =
-            stream.isTTY === true || (typeof stream.hasColors === "function" && stream.hasColors());
-        if (!colorSupport) return value;
-    }
-
-    let output = value;
-    for (const name of formats) {
-        const style = INSPECT_COLORS[name];
-        if (!style) {
-            const error = new TypeError(
-                "The argument 'format' must be one of the supported formats"
-            );
-            error.code = "ERR_INVALID_ARG_VALUE";
-            throw error;
-        }
-    }
-    for (let index = formats.length - 1; index >= 0; index -= 1) {
-        const style = INSPECT_COLORS[formats[index]];
-        output = "\u001b[" + style[0] + "m" + output + "\u001b[" + style[1] + "m";
-    }
-    return output;
-}
 
 // ---------------------------------------------------------------------------
 // MIME types (util.MIMEType / util.MIMEParams)
@@ -1732,7 +1317,7 @@ function errnoException(err, syscall, original) {
     return error;
 }
 
-function exceptionWithHostPort(err, syscall, address, port) {
+function exceptionWithHostPort(err, syscall, address, port, additional) {
     if (typeof err !== "number") {
         const error = new TypeError(
             'The "err" argument must be of type number. Received ' + typeof err
@@ -1741,16 +1326,15 @@ function exceptionWithHostPort(err, syscall, address, port) {
         throw error;
     }
     const code = getSystemErrorName(err);
-    const suffix =
-        port === undefined || port === null || port === ""
-            ? String(address)
-            : String(address) + ":" + String(port);
-    const error = new Error(String(syscall) + " " + code + " " + suffix);
+    const suffix = address ? " " + address + (port ? ":" + port : "") : "";
+    const error = new Error(
+        syscall + " " + code + suffix + (additional ? " - Local (" + additional + ")" : "")
+    );
     error.errno = err;
     error.code = code;
     error.syscall = String(syscall);
     error.address = address;
-    if (port !== undefined && port !== null && port !== "") error.port = port;
+    if (port) error.port = port;
     return error;
 }
 
@@ -1826,18 +1410,10 @@ function getSignalTable() {
 }
 
 function convertProcessSignalToExitCode(signal) {
-    if (typeof signal !== "string") {
-        const error = new TypeError('The "signal" argument must be of type string');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
     const table = getSignalTable();
-    if (!Object.prototype.hasOwnProperty.call(table, signal)) {
-        const error = new TypeError("The argument 'signal' must be a valid signal name");
-        error.code = "ERR_INVALID_ARG_VALUE";
-        throw error;
-    }
-    return 128 + Number(table[signal]);
+    if (typeof signal !== "string" || !hasOwn(table, signal))
+        throw invalidArgValue("signal", signal, "must be a valid signal name");
+    return 128 + table[signal];
 }
 
 function markPromiseAsHandled(promise) {
@@ -1902,61 +1478,6 @@ function setTraceSigInt(enable) {
 // parseEnv
 // ---------------------------------------------------------------------------
 
-function parseEnvValue(raw) {
-    if (raw.startsWith('"')) {
-        let escaped = false;
-        for (let index = 1; index < raw.length; index += 1) {
-            const character = raw[index];
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-            if (character === "\\") {
-                escaped = true;
-                continue;
-            }
-            if (character === '"') {
-                const inner = raw.slice(1, index);
-                return inner.replace(/\\(.)/g, (_, next) => {
-                    if (next === "n") return "\n";
-                    if (next === "r") return "\r";
-                    if (next === "t") return "\t";
-                    return next;
-                });
-            }
-        }
-        return raw;
-    }
-    if (raw.startsWith("'") || raw.startsWith("`")) {
-        const quote = raw[0];
-        const end = raw.indexOf(quote, 1);
-        if (end !== -1) return raw.slice(1, end);
-        return raw;
-    }
-    const comment = /\s+#/.exec(raw);
-    return (comment ? raw.slice(0, comment.index) : raw).trim();
-}
-
-function parseEnv(content) {
-    if (typeof content !== "string") {
-        const error = new TypeError('The "content" argument must be of type string');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
-    const result = {};
-    for (let line of content.split(/\r?\n/)) {
-        line = line.trim();
-        if (line === "" || line.startsWith("#")) continue;
-        if (line.startsWith("export ")) line = line.slice(7).trim();
-        const equals = line.indexOf("=");
-        if (equals <= 0) continue;
-        const name = line.slice(0, equals).trim();
-        if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) continue;
-        result[name] = parseEnvValue(line.slice(equals + 1).trim());
-    }
-    return result;
-}
-
 // ---------------------------------------------------------------------------
 // diff
 // ---------------------------------------------------------------------------
@@ -2002,42 +1523,6 @@ function diff(actual, expected) {
 // ---------------------------------------------------------------------------
 // getCallSites / debounce / throttle
 // ---------------------------------------------------------------------------
-
-function getCallSites(frameCount, options) {
-    if (options === undefined && frameCount !== null && typeof frameCount === "object") {
-        options = frameCount;
-        frameCount = 10;
-    }
-    if (frameCount === undefined) frameCount = 10;
-    if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > 200) {
-        const error = new RangeError(
-            'The value of "frameCount" is out of range. It must be >= 1 && <= 200. Received ' +
-                String(frameCount)
-        );
-        error.code = "ERR_OUT_OF_RANGE";
-        throw error;
-    }
-    const stack = new Error().stack;
-    if (typeof stack !== "string") return [];
-    const frames = [];
-    for (const line of stack.split("\n")) {
-        const match = /^\s*at (?:(.+?) \()?(.*?):(\d+):(\d+)\)?\s*$/.exec(line);
-        if (!match) continue;
-        let functionName = match[1] || "";
-        if (functionName === "<anonymous>") functionName = "";
-        if (functionName === "getCallSites") continue;
-        const frame = Object.create(null);
-        frame.functionName = functionName;
-        frame.scriptId = "0";
-        frame.scriptName = match[2];
-        frame.lineNumber = Number(match[3]);
-        frame.columnNumber = Number(match[4]);
-        frame.column = frame.columnNumber;
-        frames.push(frame);
-        if (frames.length >= frameCount) break;
-    }
-    return frames;
-}
 
 function makeAbortError(reason, message) {
     const error = abortError(reason);
@@ -2374,8 +1859,9 @@ const util = {
     format,
     formatWithOptions,
     inspect,
-    isDeepStrictEqual: (left, right) => deepEqual(left, right, true, null),
-    isPartialDeepStrictEqual: (actual, expected) => partialEqual(actual, expected, null),
+    isDeepStrictEqual: (left, right, options) =>
+        deepEqual(left, right, true, options === true || options?.skipPrototype === true),
+    isPartialDeepStrictEqual: partialEqual,
     promisify,
     callbackify,
     deprecate,
@@ -2420,8 +1906,8 @@ util.TextDecoder = webPlatform.TextDecoder;
 export const internal = Object.freeze({
     inspect,
     format,
-    deepEqual: (left, right, strict) => deepEqual(left, right, strict !== false, null),
-    partialEqual: (left, right) => partialEqual(left, right, null),
+    deepEqual,
+    partialEqual,
     promisifyCustom,
     inspectCustom,
 });

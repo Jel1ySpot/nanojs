@@ -119,7 +119,34 @@ pub(super) fn uncaught(ctx: &Ctx, error: rquickjs::Error) -> Result<(), EngineEr
             return Ok(());
         }
     }
-    Err(caught(ctx, ctx.throw(value)))
+    let error = caught(ctx, ctx.throw(value));
+    let shared = crate::native::shared(ctx).map_err(js_error)?;
+    if let Some(diagnostic) = entry_diagnostic(&shared.entry_display, error.message()) {
+        return Err(EngineError::new(diagnostic));
+    }
+    Err(error)
+}
+
+fn entry_diagnostic(filename: &str, message: &str) -> Option<String> {
+    let frame = message.lines().find(|line| line.starts_with("    at "))?;
+    let position = frame
+        .strip_suffix(')')?
+        .split_once('(')?
+        .1
+        .strip_prefix(filename)?
+        .strip_prefix(':')?;
+    let (row, column) = position.split_once(':')?;
+    let line = row.parse::<usize>().ok()?.checked_sub(1)?;
+    let offset = column.parse::<usize>().ok()?.saturating_sub(1);
+    let source = std::fs::read_to_string(filename).ok()?;
+    let excerpt = source.lines().nth(line)?;
+    let column = offset.min(excerpt.len());
+    Some(format!(
+        "{filename}:{row}\n{excerpt}\n{:column$}^\n\n{}\n\nnanojs v{}",
+        "",
+        message.trim_end(),
+        env!("CARGO_PKG_VERSION")
+    ))
 }
 
 fn dispatch_unhandled_rejections(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {

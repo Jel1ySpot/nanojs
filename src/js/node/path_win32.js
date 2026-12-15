@@ -140,7 +140,7 @@ function formatExt(ext) {
 
 function format(pathObject) {
     if (pathObject === null || typeof pathObject !== "object") {
-        throw invalidArgType("pathObject", "an object", pathObject);
+        throw invalidArgType("pathObject", "object", pathObject);
     }
     const dir = pathObject.dir || pathObject.root;
     const base = pathObject.base || (pathObject.name || "") + formatExt(pathObject.ext);

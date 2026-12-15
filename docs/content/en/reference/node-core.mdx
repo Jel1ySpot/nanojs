@@ -58,7 +58,7 @@ Import via `node:os` or `os`.
 ### Functions
 
 - **Host & system**: `platform()`, `arch()`, `type()`, `release()`, `machine()`, `version()`, `hostname()`, `endianness()`, `uptime()`, `loadavg()`
-- **Directories & user**: `homedir()`, `tmpdir()`, `userInfo(options?)`
+- **Directories & user**: `homedir()`, `tmpdir()`, `userInfo(options?)`. With `encoding: "buffer"`, `userInfo()` returns buffers for the user name, home directory and shell.
 - **Hardware & network**: `availableParallelism()`, `cpus()`, `totalmem()`, `freemem()`, `networkInterfaces()` (real interfaces on Linux, `{}` elsewhere)
 - **Process scheduling**: `getPriority(pid?)`, `setPriority(pidOrPriority, priority?)`
 

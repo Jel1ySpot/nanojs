@@ -4,6 +4,23 @@ use std::{fs, path::Path};
 
 #[cfg(feature = "node")]
 #[test]
+fn esm_json_import_and_directory() {
+    let dir = TempDir::new("json-module");
+    dir.write("data.json", r#"{"answer":42,"__proto__":true}"#);
+    let entry=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+import data from './data.json' with {type:'json'};
+assert.equal(data.answer,42);
+assert.equal(data.__proto__,true);
+assert.equal(import.meta.filename,import.meta.dirname+'/entry.mjs');
+assert.equal(typeof globalThis.console==='object' ? globalThis.console===process.getBuiltinModule('console') : true,true);
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn cjs_preserves_thrown_values_and_rejects_truncated_addons() {
     let dir = TempDir::new("cjs-errors");
     dir.write("tiny.node", "short");

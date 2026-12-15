@@ -1,4 +1,5 @@
 import native from "njs:native/std";
+import { parseEnv } from "./util/env.js";
 import { invalidArgType } from "./errors.js";
 import { getSourceMapsSupport, setSourceMapsSupport } from "./module/source_map_cache.js";
 import runtime from "njs:native/runtime";
@@ -341,7 +342,7 @@ process.config = {
         node_use_openssl: true,
         openssl_is_boringssl: false,
         node_use_sqlite: true,
-        v8_enable_i18n_support: 0,
+        v8_enable_i18n_support: Number(typeof Intl === "object"),
         napi_build_version: "0",
     },
     target_defaults: {
@@ -492,7 +493,10 @@ function emitWarning(warning, type, code, ctor) {
     ) {
         Object.setPrototypeOf(error, ctor.prototype);
     }
-    if (process.emit("warning", error)) return;
+    process.nextTick(deliverWarning, error);
+}
+function deliverWarning(error) {
+    process.emit("warning", error);
     if (process.noProcessWarnings || process.env.NODE_NO_WARNINGS === "1") return;
     process.stderr.write(
         "(node:" +
@@ -508,50 +512,6 @@ function emitWarning(warning, type, code, ctor) {
 }
 process.emitWarning = emitWarning;
 
-function parseEnvFile(text) {
-    const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
-    const values = Object.create(null);
-    for (let index = 0; index < lines.length; index += 1) {
-        let line = lines[index].trim();
-        if (line.length === 0 || line.startsWith("#")) continue;
-        if (line.startsWith("export ")) line = line.slice(7).trimStart();
-        const separator = line.indexOf("=");
-        if (separator <= 0) continue;
-        const key = line.slice(0, separator).trim();
-        if (key.length === 0) continue;
-        let value = line.slice(separator + 1).trim();
-        const quote = value[0];
-        if (quote === "'" || quote === '"' || quote === "`") {
-            value = value.slice(1);
-            let complete = false;
-            while (true) {
-                const end = value.indexOf(quote);
-                if (end !== -1) {
-                    value = value.slice(0, end);
-                    complete = true;
-                    break;
-                }
-                if (index + 1 >= lines.length) break;
-                value += "\n" + lines[++index];
-            }
-            if (!complete) value = value.slice(0, -1);
-            if (quote === '"') {
-                value = value
-                    .replace(/\\n/g, "\n")
-                    .replace(/\\r/g, "\r")
-                    .replace(/\\t/g, "\t")
-                    .replace(/\\\\/g, "\\")
-                    .replace(/\\"/g, '"');
-            }
-        } else {
-            const comment = value.search(/\s#/);
-            if (comment !== -1) value = value.slice(0, comment).trimEnd();
-        }
-        values[key] = value;
-    }
-    return values;
-}
-
 process.loadEnvFile = function loadEnvFile(path) {
     const filename = path === undefined || path === null ? ".env" : String(path);
     let text;
@@ -565,7 +525,7 @@ process.loadEnvFile = function loadEnvFile(path) {
         error.path = filename;
         throw error;
     }
-    const values = parseEnvFile(text);
+    const values = parseEnv(text);
     for (const key of Object.keys(values)) process.env[key] = values[key];
 };
 

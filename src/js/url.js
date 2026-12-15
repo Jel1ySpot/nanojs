@@ -20,7 +20,7 @@ function typeError(code, message) {
 
 function string(value) {
     if (typeof value === "symbol") throw new TypeError("Cannot convert a Symbol value to a string");
-    return String(value);
+    return String(value).toWellFormed();
 }
 
 function parseUrl(input, base, nullable = false) {
@@ -53,7 +53,13 @@ function checkParams(receiver, count, required) {
     }
 }
 
-const paramsBrand = new WeakSet();
+const paramsBrand = new WeakMap();
+const custom = Symbol.for("nodejs.util.inspect.custom");
+function inspectList(name, parts, options) {
+    const flat = parts.join(", ");
+    const separator = flat.length + name.length + 5 > options.breakLength ? "\n  " : " ";
+    return name + " {" + separator + parts.join("," + separator) + " }";
+}
 const iteratorBrand = new WeakSet();
 class URLSearchParamsIterator {
     constructor(params, kind) {
@@ -62,13 +68,25 @@ class URLSearchParamsIterator {
         this.kind = kind;
         this.index = 0;
     }
+    [custom](depth, options, inspect) {
+        if (!iteratorBrand.has(this))
+            throw typeError(
+                "ERR_INVALID_THIS",
+                'Value of "this" must be of type URLSearchParamsIterator'
+            );
+        const parts = paramsBrand
+            .get(this.params)
+            .pairs.slice(this.index)
+            .map((pair) => inspect(this.kind === "entries" ? pair : pair[this.kind]));
+        return inspectList("URLSearchParams Iterator", parts, options);
+    }
     next() {
         if (!iteratorBrand.has(this))
             throw typeError(
                 "ERR_INVALID_THIS",
                 'Value of "this" must be of type URLSearchParamsIterator'
             );
-        const pair = this.params._pairs[this.index];
+        const pair = paramsBrand.get(this.params).pairs[this.index];
         if (!pair) return { value: undefined, done: true };
         this.index++;
         return { value: this.kind === "entries" ? pair.slice() : pair[this.kind], done: false };
@@ -80,10 +98,9 @@ class URLSearchParamsIterator {
 
 class URLSearchParams {
     constructor(init) {
-        paramsBrand.add(this);
+        paramsBrand.set(this, { pairs: [], owner: null });
         markedUncloneable.add(this);
-        this._pairs = [];
-        this._owner = null;
+
         if (init === undefined) return;
         if (init === null || (typeof init !== "object" && typeof init !== "function")) {
             this._resetFromSearch(string(init));
@@ -106,35 +123,37 @@ class URLSearchParams {
                         "Each query pair must be an iterable [name, value] tuple"
                     );
                 }
-                this._pairs.push([string(values[0]), string(values[1])]);
+                paramsBrand.get(this).pairs.push([string(values[0]), string(values[1])]);
             }
             return;
         }
+        const fields = new Map();
         for (const key of Reflect.ownKeys(init)) {
             if (Object.prototype.propertyIsEnumerable.call(init, key))
-                this._pairs.push([string(key), string(init[key])]);
+                fields.set(string(key), string(init[key]));
         }
+        paramsBrand.get(this).pairs = Array.from(fields);
     }
 
     _resetFromSearch(search) {
         const input = search.startsWith("?") ? search.slice(1) : search;
         const parsed = native.url_params_parse(input);
-        this._pairs = [];
-        for (const pair of parsed) this._pairs.push([pair[0], pair[1]]);
+        paramsBrand.get(this).pairs = [];
+        for (const pair of parsed) paramsBrand.get(this).pairs.push([pair[0], pair[1]]);
     }
 
     _changed() {
-        if (this._owner) this._owner._syncSearchFromParams();
+        if (paramsBrand.get(this).owner) paramsBrand.get(this).owner._syncSearchFromParams();
     }
 
     get size() {
         checkParams(this);
-        return this._pairs.length;
+        return paramsBrand.get(this).pairs.length;
     }
 
     append(name, value) {
         checkParams(this, arguments.length, 2);
-        this._pairs.push([string(name), string(value)]);
+        paramsBrand.get(this).pairs.push([string(name), string(value)]);
         this._changed();
     }
 
@@ -143,7 +162,7 @@ class URLSearchParams {
         name = string(name);
         const hasValue = value !== undefined;
         if (hasValue) value = string(value);
-        this._pairs = this._pairs.filter((pair) => {
+        paramsBrand.get(this).pairs = paramsBrand.get(this).pairs.filter((pair) => {
             if (pair[0] !== name) return true;
             if (!hasValue) return false;
             return pair[1] !== value;
@@ -154,14 +173,17 @@ class URLSearchParams {
     get(name) {
         checkParams(this, arguments.length, 1);
         name = string(name);
-        for (const pair of this._pairs) if (pair[0] === name) return pair[1];
+        for (const pair of paramsBrand.get(this).pairs) if (pair[0] === name) return pair[1];
         return null;
     }
 
     getAll(name) {
         checkParams(this, arguments.length, 1);
         name = string(name);
-        return this._pairs.filter((pair) => pair[0] === name).map((pair) => pair[1]);
+        return paramsBrand
+            .get(this)
+            .pairs.filter((pair) => pair[0] === name)
+            .map((pair) => pair[1]);
     }
 
     has(name, value) {
@@ -169,7 +191,9 @@ class URLSearchParams {
         name = string(name);
         const hasValue = value !== undefined;
         if (hasValue) value = string(value);
-        return this._pairs.some((pair) => pair[0] === name && (!hasValue || pair[1] === value));
+        return paramsBrand
+            .get(this)
+            .pairs.some((pair) => pair[0] === name && (!hasValue || pair[1] === value));
     }
 
     set(name, value) {
@@ -178,7 +202,7 @@ class URLSearchParams {
         value = string(value);
         let replaced = false;
         const next = [];
-        for (const pair of this._pairs) {
+        for (const pair of paramsBrand.get(this).pairs) {
             if (pair[0] !== name) {
                 next.push(pair);
             } else if (!replaced) {
@@ -187,13 +211,13 @@ class URLSearchParams {
             }
         }
         if (!replaced) next.push([name, value]);
-        this._pairs = next;
+        paramsBrand.get(this).pairs = next;
         this._changed();
     }
 
     sort() {
         checkParams(this);
-        this._pairs.sort((left, right) => {
+        paramsBrand.get(this).pairs.sort((left, right) => {
             if (left[0] < right[0]) return -1;
             if (left[0] > right[0]) return 1;
             return 0;
@@ -208,7 +232,8 @@ class URLSearchParams {
                 "ERR_INVALID_ARG_TYPE",
                 'The "callback" argument must be of type function. Received ' + String(callback)
             );
-        for (const [name, value] of this._pairs.slice()) {
+        for (let index = 0; index < paramsBrand.get(this).pairs.length; index++) {
+            const [name, value] = paramsBrand.get(this).pairs[index];
             callback.call(thisArg, value, name, this);
         }
     }
@@ -228,13 +253,20 @@ class URLSearchParams {
         return new URLSearchParamsIterator(this, 1);
     }
 
-    [Symbol.iterator]() {
-        return this.entries();
+    [custom](depth, options, inspect) {
+        checkParams(this);
+        if (options.depth < 0) return "[Object]";
+        if (!this.size) return "URLSearchParams {}";
+        return inspectList(
+            "URLSearchParams",
+            paramsBrand.get(this).pairs.map(([k, v]) => inspect(k) + " => " + inspect(v)),
+            options
+        );
     }
 
     toString() {
         checkParams(this);
-        return native.url_params_serialize(this._pairs);
+        return native.url_params_serialize(paramsBrand.get(this).pairs);
     }
 }
 
@@ -248,7 +280,7 @@ class URL {
         const parsed = input === parsedUrl ? base : parseUrl(input, base);
         markedUncloneable.add(this);
         this.#params = new URLSearchParams();
-        this.#params._owner = this;
+        paramsBrand.get(this.#params).owner = this;
         this.#set(parsed);
     }
 
@@ -268,80 +300,211 @@ class URL {
     }
 
     get href() {
+        if (!(#data in this)) throw new TypeError("Receiver must be an instance of class URL");
         return this.#data.href;
     }
     set href(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#set(parseUrl(value));
     }
     get origin() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.origin;
     }
     get protocol() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.protocol;
     }
     set protocol(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("protocol", value);
     }
     get username() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.username;
     }
     set username(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("username", value);
     }
     get password() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.password;
     }
     set password(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("password", value);
     }
     get host() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.host;
     }
     set host(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("host", value);
     }
     get hostname() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.hostname;
     }
     set hostname(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("hostname", value);
     }
     get port() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.port;
     }
     set port(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("port", value);
     }
     get pathname() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.pathname;
     }
     set pathname(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("pathname", value);
     }
     get search() {
+        if (!(#data in this)) throw new TypeError("Receiver must be an instance of class URL");
         return this.#data.search;
     }
     set search(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("search", value);
     }
     get hash() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#data.hash;
     }
     set hash(value) {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         this.#update("hash", value);
     }
     get searchParams() {
+        if (!(#data in this))
+            throw new TypeError(
+                "Cannot read private member #context from an object whose class did not declare it"
+            );
         return this.#params;
     }
 
     toJSON() {
+        if (!(#data in this)) throw new TypeError("Receiver must be an instance of class URL");
         return this.#data.href;
     }
 
     toString() {
+        if (!(#data in this)) throw new TypeError("Receiver must be an instance of class URL");
         return this.#data.href;
     }
 
+    [custom](depth, options, inspect) {
+        if (!(#data in this))
+            throw typeError("ERR_INVALID_THIS", 'Value of "this" must be of type URL');
+        const name = this.constructor.name;
+        if (depth > options.depth) return name + " {}";
+        const parts = [
+            "href",
+            "origin",
+            "protocol",
+            "username",
+            "password",
+            "host",
+            "hostname",
+            "port",
+            "pathname",
+            "search",
+            "searchParams",
+            "hash",
+        ].map((key) => key + ": " + inspect(this[key]));
+        if (options.showHidden) {
+            const { href, protocol, username, password, hostname, port } = this;
+            const first = protocol.length + (href.startsWith("//", protocol.length) ? 2 : 0);
+            const auth = Boolean(username || password);
+            const host = first + username.length + (password ? 1 + password.length : 0);
+            const end = host + Number(auth) + hostname.length;
+            const hash = href.indexOf("#"),
+                search = href.indexOf("?");
+            const missing = 0xffffffff;
+            const schemes = { "http:": 0, "https:": 2, "ws:": 3, "ftp:": 4, "wss:": 5, "file:": 6 };
+            const fields = {
+                href,
+                protocol_end: protocol.length,
+                username_end: first + username.length,
+                host_start: host,
+                host_end: end,
+                pathname_start: end + (port ? 1 + port.length : 0),
+                search_start: search < 0 || (hash >= 0 && search > hash) ? missing : search,
+                hash_start: hash < 0 ? missing : hash,
+                port: port ? Number(port) : missing,
+                scheme_type: schemes[protocol] ?? 1,
+            };
+            const lines = Object.entries(fields).map(([key, value]) => key + ": " + inspect(value));
+            lines.push("[hasPort]: [Getter]", "[hasSearch]: [Getter]", "[hasHash]: [Getter]");
+            parts.push("Symbol(context): URLContext {\n    " + lines.join(",\n    ") + "\n  }");
+        }
+        return name + " {\n  " + parts.join(",\n  ") + "\n}";
+    }
     static parse(input, base) {
         requireUrl(arguments.length);
         const parsed = parseUrl(input, base, true);
@@ -354,5 +517,20 @@ class URL {
     }
 }
 
+Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, {
+    value: URLSearchParams.prototype.entries,
+    configurable: true,
+    writable: true,
+});
+for (const ctor of [URL, URLSearchParams, URLSearchParamsIterator]) {
+    const prototype = ctor.prototype;
+    Object.defineProperty(prototype, Symbol.toStringTag, {
+        value: ctor === URLSearchParamsIterator ? "URLSearchParams Iterator" : ctor.name,
+        configurable: true,
+    });
+    for (const key of Object.getOwnPropertyNames(prototype))
+        if (key !== "constructor" && !key.startsWith("_"))
+            Object.defineProperty(prototype, key, { enumerable: true });
+}
 Object.assign(URL, { createObjectURL, revokeObjectURL });
 export default Object.freeze({ URL, URLSearchParams });

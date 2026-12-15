@@ -1,6 +1,6 @@
 import std from "njs:native/std";
 import Module from "./module_base.js";
-import { validateString } from "./validators.js";
+import { validateString, validateObject } from "./validators.js";
 import { SourceMap } from "./module/source_map.js";
 import {
     getSourceMapsSupport,
@@ -189,6 +189,7 @@ Module.prototype.load = function load(filename) {
 // loaded module is a real Module instance. The hook is intentionally optional
 // for builds where this bootstrap is not mounted.
 cjsHooks.validateString = validateString;
+cjsHooks.validateObject = validateObject;
 cjsHooks.createModule = function createModule(filename, parentFilename) {
     const parent = parentFilename ? cjsCache[parentFilename] || null : null;
     const module = new Module(filename, parent);

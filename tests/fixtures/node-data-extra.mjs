@@ -165,7 +165,7 @@ check(errorCode(() => NamedBuffer.alloc("3"), "TypeError") === "ERR_INVALID_ARG_
 const backing = new Uint8Array([9, 1, 2, 3, 9]).buffer;
 const view = new DataView(backing, 1, 3);
 const fromView = NamedBuffer.from(view);
-check(fromView.toString("hex") === "010203", "Buffer.from(DataView) byteOffset");
+check(fromView.length === 0, "Buffer.from(DataView) has no indexed elements");
 check(NamedBuffer.from(backing, 1, 3).toString("hex") === "010203", "Buffer.from(ArrayBuffer) range");
 check(NamedBuffer.byteLength(view) === 3, "Buffer.byteLength(DataView)");
 

@@ -1,506 +1,62 @@
-import { codedError } from "./errors.js";
-import util, { internal } from "./util.js";
+import { codedError, missingArgs } from "./errors.js";
+import { validateOneOf } from "./validators.js";
+import { internal } from "./util.js";
+import { AssertionError, expression, failure, settings } from "./assert/assertion_error.js";
+import {
+    throws,
+    doesNotThrow,
+    rejects,
+    doesNotReject,
+    ifError,
+    match,
+    doesNotMatch,
+} from "./assert/exceptions.js";
 
-const inspectImpl = internal.inspect;
-const isDeepStrictEqual = (left, right) => internal.deepEqual(left, right, true);
-
-class AssertionError extends Error {
-    constructor(options) {
-        if (typeof options === "string") options = { message: options };
-        options = options || {};
-        const actual = options.actual;
-        const expected = options.expected;
-        const operator = options.operator;
-        const generatedMessage = options.message === undefined;
-        const message = generatedMessage
-            ? defaultAssertionMessage(actual, expected, operator)
-            : String(options.message);
-        super(message);
-        Object.defineProperty(this, "name", {
-            value: "AssertionError",
-            enumerable: false,
-            writable: true,
-            configurable: true,
-        });
-        this.code = "ERR_ASSERTION";
-        if (Array.isArray(options.details)) {
-            this.actual = undefined;
-            this.expected = undefined;
-            this.operator = undefined;
-            for (let index = 0; index < options.details.length; index++) {
-                const detail = options.details[index];
-                this["message " + index] = detail.message;
-                this["actual " + index] = detail.actual;
-                this["expected " + index] = detail.expected;
-                this["operator " + index] = detail.operator;
-                this["stack trace " + index] = detail.stack;
-            }
-        } else {
-            this.actual = actual;
-            this.expected = expected;
-            this.operator = operator;
-        }
-        this.generatedMessage = generatedMessage;
-        if (options.stackStartFn && typeof options.stackStartFn === "function") {
-            // QuickJS does not expose stack start trimming; keep the error stack.
+function checkTruthy(value, message) {
+    if (value) return;
+    const generated = message == null;
+    if (generated) {
+        if (!arguments.length) message = "No value argument passed to `assert.ok()`";
+        else {
+            const source = expression();
+            if (source)
+                message = "The expression evaluated to a falsy value:\n\n  " + source + "\n";
         }
     }
-
-    toString() {
-        return this.name + " [" + this.code + "]: " + this.message;
-    }
+    throw failure(this, value, true, "==", message, generated);
 }
-
-function defaultAssertionMessage(actual, expected, operator) {
-    switch (operator) {
-        case "strictEqual":
-            return (
-                "Expected values to be strictly equal:\n\n" +
-                inspectImpl(actual) +
-                " !== " +
-                inspectImpl(expected)
-            );
-        case "notStrictEqual":
-            return (
-                "Expected values to be strictly not equal:\n\n" +
-                inspectImpl(actual) +
-                " === " +
-                inspectImpl(expected)
-            );
-        case "deepStrictEqual":
-            return (
-                "Expected values to be strictly deep-equal:\n\n" +
-                inspectImpl(actual) +
-                " !== " +
-                inspectImpl(expected)
-            );
-        case "partialDeepStrictEqual":
-            return (
-                "Expected values to be partially and strictly deep-equal:\n\n" +
-                inspectImpl(actual) +
-                " !== " +
-                inspectImpl(expected)
-            );
-        case "notDeepStrictEqual":
-            return (
-                "Expected values to be strictly not deep-equal:\n\n" +
-                inspectImpl(actual) +
-                " === " +
-                inspectImpl(expected)
-            );
-        case "deepEqual":
-            return (
-                "Expected values to be loosely deep-equal:\n\n" +
-                inspectImpl(actual) +
-                " != " +
-                inspectImpl(expected)
-            );
-        case "notDeepEqual":
-            return (
-                "Expected values to be loosely not deep-equal:\n\n" +
-                inspectImpl(actual) +
-                " == " +
-                inspectImpl(expected)
-            );
-        case "notEqual":
-            return (
-                "Expected values to be not equal:\n\n" +
-                inspectImpl(actual) +
-                " == " +
-                inspectImpl(expected)
-            );
-        case "throws":
-            return "Missing expected exception.";
-        case "doesNotThrow":
-            return "Got unwanted exception.";
-        case "rejects":
-            return "Missing expected rejection.";
-        case "doesNotReject":
-            return "Got unwanted rejection.";
-        default:
-            return inspectImpl(actual) + " " + (operator || "==") + " " + inspectImpl(expected);
-    }
-}
-
-function assertionError(actual, expected, operator, message) {
-    return new AssertionError({
-        actual,
-        expected,
-        operator,
-        message,
-    });
-}
-
 const assert = function ok(value, message) {
-    if (!value) {
-        throw assertionError(value, true, "==", message);
-    }
+    return checkTruthy.apply(this, arguments);
 };
-
 function fail(message) {
-    throw assertionError(undefined, undefined, "fail", message || "Failed");
+    throw failure(this, undefined, undefined, "fail", message ?? "Failed", message == null);
 }
 
-function strictEqual(actual, expected, message) {
-    if (!Object.is(actual, expected)) {
-        throw assertionError(actual, expected, "strictEqual", message);
-    }
+function binary(name, operator, compare, negate = false) {
+    return {
+        [name](actual, expected, message) {
+            if (arguments.length < 2) throw missingArgs("actual", "expected");
+            if (compare(actual, expected, this?.[settings]?.skipPrototype) === negate)
+                throw failure(this, actual, expected, operator, message);
+        },
+    }[name];
 }
-
-function notStrictEqual(actual, expected, message) {
-    if (Object.is(actual, expected)) {
-        throw assertionError(actual, expected, "notStrictEqual", message);
-    }
-}
-
-function equal(actual, expected, message) {
-    if (actual != expected) {
-        // eslint-disable-line eqeqeq
-        throw assertionError(actual, expected, "==", message);
-    }
-}
-
-function notEqual(actual, expected, message) {
-    if (actual == expected) {
-        // eslint-disable-line eqeqeq
-        throw assertionError(actual, expected, "!=", message);
-    }
-}
-
-function deepStrictEqual(actual, expected, message) {
-    if (!isDeepStrictEqual(actual, expected)) {
-        throw assertionError(actual, expected, "deepStrictEqual", message);
-    }
-}
-
-function notDeepStrictEqual(actual, expected, message) {
-    if (isDeepStrictEqual(actual, expected)) {
-        throw assertionError(actual, expected, "notDeepStrictEqual", message);
-    }
-}
-
-const isPartialDeepStrictEqual = (left, right) => internal.partialEqual(left, right);
-
-function partialDeepStrictEqual(actual, expected, message) {
-    if (!isPartialDeepStrictEqual(actual, expected)) {
-        throw assertionError(actual, expected, "partialDeepStrictEqual", message);
-    }
-}
-
-function deepEqual(actual, expected, message) {
-    if (!internal.deepEqual(actual, expected, false)) {
-        throw assertionError(actual, expected, "deepEqual", message);
-    }
-}
-
-function notDeepEqual(actual, expected, message) {
-    if (internal.deepEqual(actual, expected, false)) {
-        throw assertionError(actual, expected, "notDeepEqual", message);
-    }
-}
-
-function isErrorConstructor(value) {
-    return (
-        typeof value === "function" &&
-        (value === Error || (value.prototype && value.prototype instanceof Error))
-    );
-}
-
-function validateExpected(error, expected, message) {
-    if (expected === undefined) return error;
-    if (expected instanceof RegExp) {
-        const text = String(error);
-        if (!expected.test(text)) {
-            throw assertionError(
-                text,
-                expected,
-                "throws",
-                message || 'The error message "' + text + '" does not match ' + String(expected)
-            );
-        }
-        return error;
-    }
-    if (typeof expected === "function") {
-        if (isErrorConstructor(expected)) {
-            if (!(error instanceof expected)) {
-                throw assertionError(
-                    error,
-                    expected,
-                    "throws",
-                    message ||
-                        'The error is expected to be an instance of "' +
-                            (expected.name || "Error") +
-                            '"'
-                );
-            }
-            return error;
-        }
-        let matched;
-        try {
-            matched = expected(error);
-        } catch (validationError) {
-            throw assertionError(
-                error,
-                expected,
-                "throws",
-                message ||
-                    "The validation function threw: " +
-                        String(validationError && validationError.message)
-            );
-        }
-        if (!matched) {
-            throw assertionError(
-                error,
-                expected,
-                "throws",
-                message || "The validation function returned a falsy value"
-            );
-        }
-        return error;
-    }
-    if (expected !== null && typeof expected === "object") {
-        if (error instanceof Error) {
-            if (expected instanceof Error) {
-                if (error.name !== expected.name || error.message !== expected.message) {
-                    throw assertionError(
-                        error,
-                        expected,
-                        "throws",
-                        message || "Expected error name/message to match"
-                    );
-                }
-            }
-            for (const key of Object.keys(expected)) {
-                if (expected[key] instanceof RegExp && key === "message") {
-                    if (!expected[key].test(String(error.message))) {
-                        throw assertionError(
-                            error,
-                            expected,
-                            "throws",
-                            message || 'The error property "' + key + '" does not match'
-                        );
-                    }
-                    continue;
-                }
-                if (!isDeepStrictEqual(error[key], expected[key])) {
-                    throw assertionError(
-                        error,
-                        expected,
-                        "throws",
-                        message || 'The error property "' + key + '" does not match'
-                    );
-                }
-            }
-            return error;
-        }
-        for (const key of Object.keys(expected)) {
-            if (!error || !isDeepStrictEqual(error[key], expected[key])) {
-                throw assertionError(
-                    error,
-                    expected,
-                    "throws",
-                    message || "The thrown value does not match the expected properties"
-                );
-            }
-        }
-        return error;
-    }
-    throw new TypeError('The "expected" argument must be a RegExp, function, object, or Error');
-}
-
-function throws(fn, expected, message) {
-    if (typeof fn !== "function") {
-        throw codedError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "fn" argument must be of type function',
-            TypeError
-        );
-    }
-    if (typeof expected === "string" && message === undefined) {
-        message = expected;
-        expected = undefined;
-    }
-    let thrown;
-    let didThrow = false;
-    try {
-        fn();
-    } catch (error) {
-        thrown = error;
-        didThrow = true;
-    }
-    if (!didThrow) {
-        throw assertionError(undefined, expected, "throws", message);
-    }
-    validateExpected(thrown, expected, message);
-}
-
-function doesNotThrow(fn, expected, message) {
-    if (typeof fn !== "function") {
-        throw codedError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "fn" argument must be of type function',
-            TypeError
-        );
-    }
-    if (typeof expected === "string" && message === undefined) {
-        message = expected;
-        expected = undefined;
-    }
-    let thrown;
-    let didThrow = false;
-    try {
-        fn();
-    } catch (error) {
-        thrown = error;
-        didThrow = true;
-    }
-    if (didThrow) {
-        if (expected !== undefined) {
-            try {
-                validateExpected(thrown, expected, message);
-            } catch (_) {
-                throw thrown;
-            }
-        }
-        throw assertionError(
-            thrown,
-            undefined,
-            "doesNotThrow",
-            message || "Got unwanted exception: " + inspectImpl(thrown)
-        );
-    }
-}
-
-async function rejects(promiseFn, expected, message) {
-    if (typeof expected === "string" && message === undefined) {
-        message = expected;
-        expected = undefined;
-    }
-    let promise = promiseFn;
-    if (typeof promiseFn === "function") {
-        try {
-            promise = promiseFn();
-        } catch (error) {
-            validateExpected(error, expected, message);
-            return undefined;
-        }
-    }
-    if (!promise || typeof promise.then !== "function") {
-        throw codedError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "promiseFn" argument must return a Promise',
-            TypeError
-        );
-    }
-    try {
-        await promise;
-    } catch (error) {
-        validateExpected(error, expected, message);
-        return undefined;
-    }
-    throw assertionError(undefined, expected, "rejects", message);
-}
-
-async function doesNotReject(promiseFn, expected, message) {
-    if (typeof expected === "string" && message === undefined) {
-        message = expected;
-        expected = undefined;
-    }
-    let promise = promiseFn;
-    if (typeof promiseFn === "function") {
-        try {
-            promise = promiseFn();
-        } catch (error) {
-            if (expected !== undefined) {
-                try {
-                    validateExpected(error, expected, message);
-                } catch (_) {
-                    throw error;
-                }
-            }
-            throw assertionError(
-                error,
-                undefined,
-                "doesNotReject",
-                message || "Got unwanted rejection: " + inspectImpl(error)
-            );
-        }
-    }
-    if (!promise || typeof promise.then !== "function") {
-        throw codedError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "promiseFn" argument must return a Promise',
-            TypeError
-        );
-    }
-    try {
-        await promise;
-    } catch (error) {
-        if (expected !== undefined) {
-            try {
-                validateExpected(error, expected, message);
-            } catch (_) {
-                throw error;
-            }
-        }
-        throw assertionError(
-            error,
-            undefined,
-            "doesNotReject",
-            message || "Got unwanted rejection: " + inspectImpl(error)
-        );
-    }
-}
-
-function ifError(value) {
-    if (value !== null && value !== undefined) {
-        if (value instanceof Error) throw value;
-        throw assertionError(
-            value,
-            null,
-            "ifError",
-            "ifError got unwanted exception: " + inspectImpl(value)
-        );
-    }
-}
-
-function match(string, regexp, message) {
-    if (!(regexp instanceof RegExp)) {
-        throw codedError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "regexp" argument must be a RegExp',
-            TypeError
-        );
-    }
-    if (!regexp.test(String(string))) {
-        throw assertionError(
-            string,
-            regexp,
-            "match",
-            message || "The input did not match the regular expression " + String(regexp)
-        );
-    }
-}
-
-function doesNotMatch(string, regexp, message) {
-    if (!(regexp instanceof RegExp)) {
-        throw codedError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "regexp" argument must be a RegExp',
-            TypeError
-        );
-    }
-    if (regexp.test(String(string))) {
-        throw assertionError(
-            string,
-            regexp,
-            "doesNotMatch",
-            message || "The input matched the regular expression " + String(regexp)
-        );
-    }
-}
-
-const kAssertOptions = Symbol("options");
+const loose = (a, b) => a == b || (Number.isNaN(a) && Number.isNaN(b));
+const strictDeep = (a, b, skip) => internal.deepEqual(a, b, true, skip);
+const looseDeep = (a, b) => internal.deepEqual(a, b, false);
+const equal = binary("equal", "==", loose);
+const notEqual = binary("notEqual", "!=", loose, true);
+const strictEqual = binary("strictEqual", "strictEqual", Object.is);
+const notStrictEqual = binary("notStrictEqual", "notStrictEqual", Object.is, true);
+const deepEqual = binary("deepEqual", "deepEqual", looseDeep);
+const notDeepEqual = binary("notDeepEqual", "notDeepEqual", looseDeep, true);
+const deepStrictEqual = binary("deepStrictEqual", "deepStrictEqual", strictDeep);
+const notDeepStrictEqual = binary("notDeepStrictEqual", "notDeepStrictEqual", strictDeep, true);
+const partialDeepStrictEqual = binary(
+    "partialDeepStrictEqual",
+    "partialDeepStrictEqual",
+    internal.partialEqual
+);
 
 function Assert(options) {
     if (!new.target) {
@@ -511,17 +67,9 @@ function Assert(options) {
         );
     }
     options = Object.assign({ __proto__: null, strict: true, skipPrototype: false }, options);
-    if (options.diff !== undefined && options.diff !== "simple" && options.diff !== "full") {
-        throw codedError(
-            "ERR_INVALID_ARG_VALUE",
-            "The argument 'options.diff' must be one of: 'simple', 'full'. Received '" +
-                String(options.diff) +
-                "'",
-            TypeError
-        );
-    }
+    if (options.diff !== undefined) validateOneOf(options.diff, "options.diff", ["simple", "full"]);
     this.AssertionError = AssertionError;
-    Object.defineProperty(this, kAssertOptions, {
+    Object.defineProperty(this, settings, {
         value: options,
         enumerable: false,
         configurable: false,
@@ -537,7 +85,9 @@ function Assert(options) {
 
 const assertPrototypeMethods = {
     fail,
-    ok: assert,
+    ok(value, message) {
+        return checkTruthy.apply(this, arguments);
+    },
     equal,
     notEqual,
     deepEqual,
@@ -707,7 +257,7 @@ Object.assign(assert, {
 });
 
 function strict(value, message) {
-    assert(value, message);
+    return checkTruthy.apply(this, arguments);
 }
 
 Object.assign(strict, assert, {

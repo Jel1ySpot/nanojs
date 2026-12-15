@@ -219,7 +219,7 @@ typedef enum JSErrorEnum {
 
 #define JS_MAX_LOCAL_VARS 65535
 #define JS_STACK_SIZE_MAX 65534
-#define JS_STRING_LEN_MAX ((1 << 30) - 1)
+#define JS_STRING_LEN_MAX 0x1fffffe8 /* Node-compatible maximum UTF-16 length */
 // 1,024 bytes is about the cutoff point where it starts getting
 // more profitable to ref slice than to copy
 #define JS_STRING_SLICE_LEN_MAX 1024 // in bytes
@@ -944,6 +944,7 @@ typedef struct JSArrayBuffer {
     uint8_t detached;
     uint8_t immutable;
     uint8_t wasm; /* managed by WebAssembly.Memory, cannot be transferred */
+    uint8_t pooled; /* shared backing store for Buffer views */
     uint8_t shared; /* if shared, the array buffer cannot be detached */
     uint8_t *data; /* NULL if detached */
     struct list_head array_list;
@@ -1139,6 +1140,7 @@ struct JSObject {
     uint8_t tmp_mark : 1; /* used in JS_WriteObjectRec() */
     uint8_t is_HTMLDDA : 1; /* specific annex B IsHtmlDDA behavior */
     uint16_t class_id; /* see JS_CLASS_x */
+    JSAtom detached_ctor_name; /* diagnostic name after removing a prototype */
     /* byte offsets: 16/24 */
     JSShape *shape; /* prototype and property names + flag */
     JSProperty *prop; /* array of properties */
@@ -6143,6 +6145,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
     if (unlikely(!p))
         goto fail;
     p->class_id = class_id;
+    p->detached_ctor_name = JS_ATOM_NULL;
     p->extensible = true;
     p->free_mark = 0;
     p->is_exotic = 0;
@@ -7056,6 +7059,8 @@ static void free_object(JSRuntime *rt, JSObject *p)
     p->free_mark = 1; /* used to tell the object is invalid when
                          freeing cycles */
     /* free all the fields */
+    if (unlikely(p->detached_ctor_name != JS_ATOM_NULL))
+        JS_FreeAtomRT(rt, p->detached_ctor_name);
     sh = p->shape;
     pr = get_shape_prop(sh);
     for(i = 0; i < sh->prop_count; i++) {
@@ -9226,6 +9231,22 @@ static int JS_SetPrototypeInternal(JSContext *ctx, JSValueConst obj,
     if (js_shape_prepare_update(ctx, p, NULL))
         return -1;
     sh = p->shape;
+    if (!proto && sh->proto && p->detached_ctor_name == JS_ATOM_NULL) {
+        JSProperty *prop;
+        JSShapeProperty *desc = find_own_property(&prop, sh->proto, JS_ATOM_constructor);
+        if (desc && (desc->flags & JS_PROP_TMASK) == JS_PROP_NORMAL &&
+            JS_IsObject(prop->u.value)) {
+            JSObject *ctor = JS_VALUE_GET_OBJ(prop->u.value);
+            desc = find_own_property(&prop, ctor, JS_ATOM_name);
+            if (js_class_has_bytecode(ctor->class_id) && desc &&
+                (desc->flags & JS_PROP_TMASK) == JS_PROP_NORMAL &&
+                JS_IsString(prop->u.value)) {
+                p->detached_ctor_name = JS_ValueToAtom(ctx, prop->u.value);
+                if (p->detached_ctor_name == JS_ATOM_NULL)
+                    return -1;
+            }
+        }
+    }
     if (sh->proto)
         JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, sh->proto));
     sh->proto = proto;
@@ -38710,6 +38731,10 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
         fd->eval_origin = js_eval_origin(ctx);
         if (fd->eval_origin == JS_ATOM_NULL)
             goto fail;
+        fd->source = js_strndup(ctx, input, input_len);
+        if (!fd->source)
+            goto fail;
+        fd->source_len = input_len;
     }
     fd->has_this_binding = (eval_type != JS_EVAL_TYPE_DIRECT);
     fd->backtrace_barrier = ((flags & JS_EVAL_FLAG_BACKTRACE_BARRIER) != 0);
@@ -48654,7 +48679,7 @@ static JSValue js_string_repeat(JSContext *ctx, JSValueConst this_val,
     if (len == 0 || n == 1)
         return str;
     if (val * len > JS_STRING_LEN_MAX) {
-        JS_ThrowRangeError(ctx, "invalid string length");
+        JS_ThrowRangeError(ctx, "Invalid string length");
         goto fail;
     }
     if (string_buffer_init2(ctx, b, n * len, p->is_wide_char))
@@ -53393,7 +53418,7 @@ static int js_proxy_get_own_property_names(JSContext *ctx,
                 if (!(desc_flags & JS_PROP_CONFIGURABLE) || !is_extensible) {
                     idx = find_prop_key(tab, len, tab2[i].atom);
                     if (idx < 0) {
-                        JS_ThrowTypeError(ctx, "proxy: target property must be present in proxy ownKeys");
+                        JS_ThrowTypeErrorAtom(ctx, "'ownKeys' on proxy: trap result did not include '%s'", tab2[i].atom);
                         goto fail;
                     }
                     /* mark the property as found */
@@ -54462,6 +54487,18 @@ typedef struct JSMapIteratorData {
     JSIteratorKindEnum kind;
     JSMapRecord *cur_record;
 } JSMapIteratorData;
+
+bool njs_map_entries(JSValueConst value)
+{
+    JSMapIteratorData *it = JS_GetOpaque(value, JS_CLASS_MAP_ITERATOR);
+    return it && it->kind == JS_ITERATOR_KIND_KEY_AND_VALUE;
+}
+
+JSValue njs_detached_ctor_name(JSContext *ctx, JSValueConst value)
+{
+    JSAtom name = JS_VALUE_GET_OBJ(value)->detached_ctor_name;
+    return name == JS_ATOM_NULL ? JS_UNDEFINED : JS_AtomToString(ctx, name);
+}
 
 static void js_map_iterator_finalizer(JSRuntime *rt, JSValueConst val)
 {
@@ -59682,7 +59719,7 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
         return obj;
     /* XXX: we are currently limited to 2 GB */
     if (len > INT32_MAX) {
-        JS_ThrowRangeError(ctx, "invalid array buffer length");
+        JS_ThrowRangeError(ctx, "Invalid array buffer length");
         goto fail;
     }
     if (max_len && *max_len > INT32_MAX) {
@@ -59734,6 +59771,7 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
     }
     init_list_head(&abuf->array_list);
     abuf->wasm = false;
+    abuf->pooled = false;
     abuf->detached = false;
     abuf->immutable = false;
     abuf->shared = (class_id == JS_CLASS_SHARED_ARRAY_BUFFER);
@@ -60167,6 +60205,13 @@ enum {
 };
 
 // ES #sec-arraybuffer.prototype.transfer
+void njs_protect_buffer(JSValueConst value)
+{
+    JSArrayBuffer *abuf = JS_GetOpaque(value, JS_CLASS_ARRAY_BUFFER);
+    if (abuf)
+        abuf->pooled = true;
+}
+
 static JSValue js_array_buffer_transfer(JSContext *ctx, JSValueConst this_val,
                                         int argc, JSValueConst *argv, int magic)
 {
@@ -60195,6 +60240,8 @@ static JSValue js_array_buffer_transfer(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
     if (abuf->wasm)
         return JS_ThrowTypeError(ctx, "cannot transfer WebAssembly memory");
+    if (abuf->pooled)
+        return JS_ThrowTypeError(ctx, "cannot transfer a pooled ArrayBuffer");
     pmax_len = NULL;
     if (magic == JS_ARRAY_BUFFER_TRANSFER) {
         if (array_buffer_is_resizable(abuf)) { // carry over maxByteLength
@@ -60429,6 +60476,16 @@ static const JSCFunctionListEntry js_shared_array_buffer_proto_funcs[] = {
 static bool is_typed_array(JSClassID class_id)
 {
     return class_id >= JS_CLASS_UINT8C_ARRAY && class_id <= JS_CLASS_FLOAT64_ARRAY;
+}
+
+/* Indexed elements live outside the shape, unlike user-defined properties. */
+bool njs_plain_typed_array(JSValueConst value)
+{
+    JSObject *p;
+    if (!JS_IsObject(value))
+        return false;
+    p = JS_VALUE_GET_OBJ(value);
+    return is_typed_array(p->class_id) && p->shape->prop_count == 0;
 }
 
 // |p| must be a typed array, *not* a DataView

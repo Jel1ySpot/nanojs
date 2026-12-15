@@ -6,6 +6,37 @@ use std::{
     time::Duration,
 };
 
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn timer_callback_and_cancellation_boundaries() {
+    let dir = TempDir::new("timer-handles");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {scheduler} from 'node:timers/promises';
+assert.throws(()=>new scheduler.constructor(),{code:'ERR_ILLEGAL_CONSTRUCTOR'});
+assert.throws(()=>scheduler.wait.call({},1),{code:'ERR_INVALID_THIS'});
+assert.throws(()=>setTimeout(1),{code:'ERR_INVALID_ARG_TYPE'});
+clearImmediate({});clearInterval({});
+let count=0;
+function callback(){count++;}
+callback.apply=null;
+const handle=setTimeout(callback,1);
+clearImmediate(handle);
+await scheduler.wait(20);
+assert.equal(count,1);
+assert.equal(handle._destroyed,true);
+const controller=new AbortController();
+const waiting=scheduler.wait(60000,{signal:controller.signal});
+controller.abort('stop');
+await assert.rejects(waiting,{code:'ABORT_ERR',cause:'stop'});
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
 #[cfg(feature = "winter-tc")]
 #[test]
 fn timers_microtasks_and_clear_interop() {

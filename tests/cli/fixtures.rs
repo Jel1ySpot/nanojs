@@ -2,6 +2,33 @@ use super::common::*;
 
 #[cfg(feature = "node")]
 #[test]
+fn url_record_keys_and_legacy_paths() {
+    let dir = TempDir::new("url-record");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {URL,URLSearchParams,parse,resolve,pathToFileURL} from 'node:url';
+import {inspect} from 'node:util';
+const params=new URLSearchParams({'\ufffd':'a','\ud800':'b'});
+assert.deepEqual([...params],[['\ufffd','b']]);
+assert.deepEqual(Object.keys(params),[]);
+assert.equal(params.entries,params[Symbol.iterator]);
+assert.equal(inspect(new URLSearchParams('a=1')),"URLSearchParams { 'a' => '1' }");
+assert.equal(new URL('https://host/\ud800').pathname,'/%EF%BF%BD');
+assert.equal(Object.getPrototypeOf(parse('/x',true).query),null);
+assert.equal(parse('x://0.0,1.1/').hostname,'0.0,1.1');
+assert.equal(parse('http://host:80/?').search,'?');
+assert.equal(resolve('a/b','../../../x'),'../../x');
+assert.equal(pathToFileURL('/x#%').href,'file:///x%23%25');
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn node_fixture_url() {
     run_node_fixture("node-url", include_str!("../fixtures/node-url.mjs"));
 }
@@ -14,6 +41,48 @@ fn node_fixture_util() {
 
 #[cfg(feature = "node")]
 #[test]
+fn node_listener_identity_and_cleanup() {
+    let dir = TempDir::new("listeners");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import EventEmitter, {once, addAbortListener} from 'node:events';
+import {getCallSites} from 'node:util';
+const emitter = new EventEmitter();
+let calls=0;
+function received(){calls++;}
+emitter.once('__proto__',received);
+const wrapper=emitter.rawListeners('__proto__')[0];
+assert.equal(emitter.listenerCount('__proto__',received),1);
+assert.equal(wrapper.listener,received);
+wrapper();wrapper();
+assert.equal(calls,1);
+assert.deepEqual(emitter.eventNames(),[]);
+const prepare=Error.prepareStackTrace;
+try {
+    Error.prepareStackTrace=()=>{throw Error('custom stack');};
+    const [site]=getCallSites(1);
+    if(!site.scriptName.endsWith('entry.mjs'))throw Error('wrong caller');
+} finally { Error.prepareStackTrace=prepare; }
+if(typeof AbortController==='function') {
+    const controller=new AbortController();
+    controller.signal.addEventListener('abort',e=>e.stopImmediatePropagation());
+    addAbortListener(controller.signal,received);
+    const result=once(emitter,'never',{signal:controller.signal});
+    controller.abort('done');
+    await assert.rejects(result,{code:'ABORT_ERR',cause:'done'});
+    assert.equal(calls,2);
+    assert.deepEqual(emitter.eventNames(),[]);
+}
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn node_fixture_events() {
     run_node_fixture("node-events", include_str!("../fixtures/node-events.mjs"));
 }
@@ -22,6 +91,33 @@ fn node_fixture_events() {
 #[test]
 fn node_fixture_sqlite() {
     run_node_fixture("node-sqlite", include_str!("../fixtures/node-sqlite.mjs"));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn assertion_options_subsets_and_exceptions() {
+    let dir = TempDir::new("assertion-options");
+    let entry=dir.write("check.mjs",r#"
+import assert, { Assert } from 'node:assert';
+const full = new Assert({diff:'full',skipPrototype:true});
+class Left { x=1; }
+class Right { x=1; }
+full.deepStrictEqual({value:new Left()}, {value:new Right()});
+const {deepStrictEqual}=full;
+assert.throws(()=>deepStrictEqual(new Left(),new Right()),{diff:'simple'});
+assert.throws(()=>full.strictEqual(1,2), {diff:'full', message:'Expected values to be strictly equal:\n\n1 !== 2\n'});
+const large=new Array(150_000_000), small=new Array(100_000_000);
+large[120_000_000]=4; small[900]=4;
+assert.partialDeepStrictEqual(large,small);
+assert.throws(()=>assert.partialDeepStrictEqual({}, {a:undefined}), {code:'ERR_ASSERTION'});
+const cause = new TypeError('bad');
+assert.throws(()=>assert.ifError(cause), {actual:cause,expected:null,operator:'ifError',message:'ifError got unwanted exception: bad'});
+await assert.rejects(assert.rejects(()=>{throw cause;}), err=>err===cause);
+await assert.rejects(assert.rejects(()=>1),{code:'ERR_INVALID_RETURN_VALUE'});
+await assert.rejects(assert.rejects({then(){}}),{code:'ERR_INVALID_ARG_TYPE'});
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
 }
 
 #[cfg(feature = "node")]
@@ -225,6 +321,36 @@ fn node_fixture_data_extra() {
         "node-data-extra",
         include_str!("../fixtures/node-data-extra.mjs"),
     );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn buffer_ranges_and_incremental_decoding() {
+    let dir = TempDir::new("buffer-ranges");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {Buffer} from 'node:buffer';
+import {StringDecoder} from 'node:string_decoder';
+const b=Buffer.from([1,2,3]);
+assert.equal(b.compare(Buffer.from([2,3]),0,2,1),0);
+assert.equal(b.indexOf(3,0,2),-1);
+assert.equal(Buffer.from('aazzbb','hex').toString('hex'),'aa');
+assert.equal(Buffer.stringLength(Buffer.from('A😀')) ,3);
+assert.equal(Buffer.alloc(2).write('€'),0);
+assert.throws(()=>b.readInt32BE(),{code:'ERR_BUFFER_OUT_OF_BOUNDS'});
+assert.throws(()=>b.writeInt8(128),{code:'ERR_OUT_OF_RANGE'});
+const decoder=new StringDecoder('utf16le');
+assert.equal(decoder.write(Buffer.from([0x3d,0xd8])),'');
+assert.equal(decoder.lastNeed,2);
+assert.equal(decoder.end(Buffer.from([0x00,0xde])),'😀');
+const pool=Buffer.from('shared').buffer;
+assert.throws(()=>pool.transfer(),TypeError);
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
 }
 
 #[cfg(feature = "node")]

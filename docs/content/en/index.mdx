@@ -1,15 +1,15 @@
 ---
 title: Built for services that stay running
 projects:
-  - title: Local agent
-    path: local-agent
-    description: Watch a task file and react to changes on the fly.
-  - title: Status panel
+  - title: Hono Web API
+    path: hono
+    description: Build a typed HTTP JSON service with Hono, @hono/node-server, and Zod.
+  - title: Express REST API
+    path: express
+    description: Run an Express 5 REST server with JSON middleware and route params.
+  - title: Status panel (SQLite)
     path: status-panel
-    description: Serve a live dashboard over a local HTTP server.
-  - title: Command bot
-    path: command-bot
-    description: Handle incoming commands with a lightweight webhook.
+    description: Serve a zero-dependency live dashboard backed by node:sqlite and njs.heap.
 ---
 
 import Hero from '../../src/Hero.astro';

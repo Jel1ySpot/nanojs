@@ -1,0 +1,200 @@
+# 项目工作流
+
+本指南完整介绍使用 `njx` 开发并交付 nanojs 项目的标准工作流：从初始化清单、管理依赖、同步可复现字节码归档、运行与类型检查，到打包为独立可执行文件。
+
+```text
+njx init  →  njx add  →  njx sync  →  njx run / check  →  njx build
+nano.toml    依赖声明     nano.lock     本地运行与检查       NJSAP2 可执行文件
+                         deps/locked/
+```
+
+## 1. 初始化项目（`njx init`）
+
+新建项目目录并初始化 `nano.toml`：
+
+```sh
+mkdir my-service && cd my-service
+njx init
+```
+
+`nano.toml` 是项目清单（`schema = 1`）。随着项目演进，可以在其中统一声明运行时特性、依赖、任务脚本、资源与安全策略：
+
+```toml
+schema = 1
+
+[runtime]
+features = ["node", "async-io"]
+
+[dependencies]
+hono = "npm:hono@4.6.20"
+zod = "npm:zod@3.23.8"
+
+[tasks]
+dev = "njx run src/main.ts"
+check = "njx check src/main.ts"
+test = "nanojs --test tests/main.mjs"
+build = "njx build src/main.ts -o dist/my-service"
+
+[security]
+cooldown = "72h"
+```
+
+## 2. 添加依赖（`njx add`）
+
+`njx add` 会将依赖写入 `nano.toml` 并立即解析和编译：
+
+```sh
+# 裸名称 npm 包（代码中 import ... from "zod"）
+njx add zod@3.23.8
+
+# 带前缀的 npm 或 JSR 依赖（代码中 import ... from "npm:hono"）
+njx add npm:hono@4.6.20 jsr:@std/encoding@1.0.5
+
+# 为依赖设置自定义导入别名
+njx add --alias router npm:hono@4.6.20
+
+# 仅开发期依赖，写入 [dev-dependencies]
+njx add --dev npm:zod@3.23.8
+```
+
+你也可以在 `nano.toml` 中直接声明本地路径包、Git 发布包或工作区成员：
+
+```toml
+[dependencies]
+helpers = { path = "../helpers" }
+sdk = { git = "github.com/owner/sdk.git", version = "^1.0.0" }
+shared = { workspace = "shared", version = "^1" }
+```
+
+核心解析规则：
+- 省略版本或使用 `*` 时，首次解析会选择符合条件的最新稳定版；语义化版本范围采用最小版本选择（MVS），并在同一主版本内合并兼容的最低版本。
+- 安装过程会跳过包生命周期脚本。
+- `[security].cooldown`（例如 `"72h"`）可跳过刚发布的新版本，显式锁定标签或传入 `--no-cooldown` 时可覆盖。
+
+## 3. 同步与锁定（`njx sync`）
+
+`njx sync` 读取 `nano.toml`，解析或校验所有包，通过 `nanojs compile --stdio` 编译字节码，写入 `nano.lock`，并从 `$NJX_CACHE_DIR` 硬链接 NJC v2 归档生成 `deps/locked/index.njl`：
+
+```sh
+njx sync
+```
+
+在 CI 或生产构建中，使用 `--frozen` 强制要求清单哈希、解析版本、文件摘要和运行时版本与 `nano.lock` 完全一致：
+
+```sh
+njx sync --frozen
+```
+
+- 将 `nano.toml` 与 `nano.lock` **提交到 Git**。
+- 将 `deps/locked/` **加入 `.gitignore`**——在目标机器或引擎指纹变更时通过 `njx sync --frozen` 重新生成。
+- 设置 `NJX_PROXY` 为逗号分隔的镜像 URL（末尾可附加 `direct`），即可通过内网镜像解析 npm、JSR 与 Git 发布包。
+
+## 4. 运行、检查与任务自动化（`njx run`、`njx check`、`njx task`）
+
+### 运行脚本
+
+`njx run` 会确保锁定依赖已同步，使用受管 `esbuild` 即时转译 TypeScript（`.ts`、`.tsx`、`.mts`、`.jsx`），并通过 `nanojs --deps-dir` 启动程序：
+
+```sh
+njx run src/main.ts --port 8080
+```
+
+也可以直接省略 `run`（`njx src/main.ts --port 8080`），或对纯 JS 入口直接使用 `nanojs src/main.mjs`（运行时会自动向上检索 `deps/locked/index.njl`）。
+
+### 类型检查
+
+调用受管 `tsgo --noEmit` 按项目 `tsconfig.json` 执行类型检查：
+
+```sh
+njx check
+njx check src/main.ts
+```
+
+### 任务与命令行工具
+
+执行 `nano.toml` 中 `[tasks]` 或 `[bin]` 声明的命令：
+
+```sh
+njx task dev
+njx task test
+njx bin my-cli --help
+```
+
+将当前项目的 `[bin]` 命令或外部 npm CLI 工具打包安装到 `~/.njx/bin`：
+
+```sh
+njx install .
+njx install npm:cowsay@1.6.0
+```
+
+## 5. 构建独立可执行文件（`njx build`）
+
+`njx build` 使用 `esbuild` 追踪静态导入，将宿主 `nanojs` 运行时与所有可达的 NJC v2 归档打包为单个 `NJSAP2` 可执行文件：
+
+```sh
+njx build src/main.ts -o dist/my-service
+./dist/my-service --port 8080
+```
+
+### 常用构建选项
+
+- **`--bundle`**：对静态可达的 JS/TS 依赖执行 tree-shaking 并合并为单个字节码入口（当依赖使用按模块资源或动态查找时，保持默认多包模式即可）。
+- **`--profile <node|node-io|winter-tc|wasm|full>`**：基于本地 nanojs 源码目录（`NJX_NANOJS_SOURCE`）通过 Cargo 编译更精简的定制运行时。
+- **内嵌资源（`[assets].embed`）**：将包内相对路径文件直接写入 NJC v2 归档，运行时通过 `import.meta.asset("template.html")` 零解压读取。
+- **磁盘资源（`[assets].include` / `--include 'public/**'`）**：将文件压缩进 `NJSAP2` 容器，首次运行时按摘要解压至 `NANOJS_EXTRACT_DIR` 或缓存目录。
+
+纯字节码可执行文件直接通过只读 `mmap` 从容器按需反序列化模块，无需向磁盘解压。产物面向当前构建宿主机架构。
+
+## 工作区（Workspaces）
+
+对于多包仓库，在根目录 `nano.toml` 中声明 `[workspace]`：
+
+```toml
+schema = 1
+
+[workspace]
+members = ["packages/*"]
+```
+
+成员之间可使用 `utils = "workspace:*"` 或 `{ workspace = "utils", version = "^1" }` 相互引用。在根目录或任意成员目录执行 `njx sync` 会将整个工作区统一求解到根目录 `nano.lock`，并为各成员分别写入隔离的 `deps/locked/index.njl`。
+
+## 使用 `esbuild` 手动打包
+
+如果希望沿用 npm 管理依赖并产出单个 JS Bundle 交给 `nanojs` 运行，可在构建机上使用 `esbuild` 打包并保持内置模块为 external：
+
+```sh
+esbuild src/main.js --bundle --platform=node --target=es2022 \
+  --format=esm --outfile=service.mjs
+nanojs service.mjs
+```
+
+如果 ESM 产物中包含 CommonJS 依赖，可通过 `--banner` 注入本地 `require`：
+
+```sh
+esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm \
+  --banner:js='import { createRequire as createBundleRequire } from "node:module"; const require = createBundleRequire(import.meta.url);' \
+  --outfile=service.mjs
+```
+
+## 作为后台服务部署
+
+将独立可执行文件复制到目标主机，并使用进程守护工具运行。例如用户级 `systemd` 服务（`~/.config/systemd/user/my-service.service`）：
+
+```ini
+[Unit]
+Description=My nanojs service
+
+[Service]
+ExecStart=%h/bin/my-service
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now my-service.service
+journalctl --user -u my-service.service
+```

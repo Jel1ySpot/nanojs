@@ -1,0 +1,144 @@
+# `module`, `vm`, `v8`, `async_hooks`, `perf_hooks`, `diagnostics_channel`
+
+Module loading hooks, isolated QuickJS contexts, heap snapshots and structured serialization, async context propagation, performance instrumentation, and diagnostic channels. All modules on this page require the `node` feature.
+
+## `node:module`
+
+Import via `node:module` or `module`.
+
+### Functions
+
+- `createRequire(filename: string | URL): NodeRequire`
+- `isBuiltin(moduleName: string): boolean`
+- `syncBuiltinESMExports(): void`
+- `registerHooks(options: RegisterHooksOptions): { deregister(): void }` (sync CJS resolve/load hooks)
+- `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
+- `findPackageJSON(specifier, base?)`, `findSourceMap(path, error?)`
+- `getSourceMapsSupport()`, `setSourceMapsSupport(enabled, options?)`
+- `enableCompileCache(cacheDir?)`, `flushCompileCache()`, `getCompileCacheDir()`
+- `runMain(main?)`, `register` (async off-thread hooks unsupported)
+
+### Classes & Interfaces
+
+- **`Module`**: `id`, `filename`, `loaded`, `exports`, `children`, `paths`, `parent`, `isPreloading`, `require()`, `load()`, `_compile()`, static `_cache`, `_pathCache`, `_extensions`, `wrap()`, `wrapper`, `_resolveFilename()`, `_findPath()`, `_nodeModulePaths()`, `_load()`
+- **`SourceMap`**: v3 source map parser (`payload`, `findEntry(lineOffset, columnOffset)`, `findOrigin(lineNumber, columnNumber)`)
+
+### Variables
+
+- `builtinModules: string[]` (catalog lookup without initializing modules)
+- `globalPaths: string[]`
+- `constants: { compileCacheStatus: object }`
+
+## `node:vm`
+
+Import via `node:vm` or `vm`. Creates real isolated QuickJS contexts on the shared runtime.
+
+### Functions
+
+- `createContext(contextObject?, options?): Context`
+- `isContext(object: object): boolean`
+- `runInContext(code: string, contextifiedObject: Context, options?): unknown`
+- `runInNewContext(code: string, contextObject?, options?): unknown`
+- `runInThisContext(code: string, options?): unknown`
+- `compileFunction(code: string, params?, options?): Function`
+- `createScript(code: string, options?): Script`
+- `measureMemory(options?): Promise<{ total: { jsMemoryEstimate: number; jsMemoryRange: [number, number] } }>`
+
+### Classes & Interfaces
+
+- **`Script`**: `new Script(code, options?)`, `runInContext`, `runInNewContext`, `runInThisContext` (supports `filename`, `lineOffset`, `columnOffset`, interrupt-based `timeout`)
+- **`SourceTextModule`**: `new SourceTextModule(code, options?)`, `dependencySpecifiers`, `identifier`, `context`, `status`, `namespace`, `link(linker)`, `evaluate(options?)`
+
+### Variables
+
+- `constants: { DONT_CONTEXTIFY: symbol; USE_MAIN_CONTEXT_DEFAULT_LOADER: symbol }`
+
+## `node:v8`
+
+Import via `node:v8` or `v8`. Built on [`njs.heap`](../njs/#njsheap).
+
+### Functions
+
+- **Heap & snapshots**: `getHeapStatistics()`, `getHeapSpaceStatistics()`, `getHeapSnapshot(): Readable`, `writeHeapSnapshot(filename?): string`, `getHeapCodeStatistics()`, `getCppHeapStatistics()`, `cachedDataVersionTag(): number`, `isStringOneByteRepresentation(content: string): boolean`
+- **Serialization**: `serialize(value: unknown): Buffer`, `deserialize(buffer: ArrayBufferView): unknown`
+- **Stubs & controls**: `setFlagsFromString(flags)`, `startCpuProfile()`, `takeCoverage()`, `stopCoverage()`, `queryObjects()` / `setHeapSnapshotNearHeapLimit()` (throw `ERR_NANOJS_UNSUPPORTED`)
+
+### Classes & Interfaces
+
+- **`Serializer`**, **`DefaultSerializer`**: `writeHeader`, `writeValue`, `releaseBuffer`, `transferArrayBuffer`, `writeUint32`, `writeUint64`, `writeDouble`, `writeRawBytes`
+- **`Deserializer`**, **`DefaultDeserializer`**: `readHeader`, `readValue`, `transferArrayBuffer`, `readUint32`, `readUint64`, `readDouble`, `readRawBytes`
+- **`GCProfiler`**: `start()`, `stop()`
+
+### Variables
+
+- `promiseHooks: { createHook(callbacks): () => void; onInit; onBefore; onAfter; onSettled }`
+- `startupSnapshot: object`
+
+## `node:async_hooks`
+
+Import via `node:async_hooks` or `async_hooks`. Lazily installs QuickJS `JS_SetPromiseHook`.
+
+### Functions
+
+- `createHook(callbacks: HookCallbacks): AsyncHook`
+- `executionAsyncId(): number`
+- `triggerAsyncId(): number`
+- `executionAsyncResource(): object`
+
+### Classes & Interfaces
+
+- **`AsyncLocalStorage<T>`**: `run(store, callback, ...args)`, `enterWith(store)`, `exit(callback, ...args)`, `getStore(): T | undefined`, `disable()`, static `snapshot()`, `bind(fn)`
+- **`AsyncResource`**: `new AsyncResource(type, options?)`, `runInAsyncScope(fn, thisArg?, ...args)`, `emitDestroy()`, `asyncId()`, `triggerAsyncId()`, `bind(fn, thisArg?)`, static `bind(fn, type?, thisArg?)`
+
+```ts
+interface HookCallbacks {
+  init?: (asyncId: number, type: string, triggerAsyncId: number, resource: object) => void;
+  before?: (asyncId: number) => void;
+  after?: (asyncId: number) => void;
+  destroy?: (asyncId: number) => void;
+  promiseResolve?: (asyncId: number) => void;
+}
+```
+
+### Variables
+
+- `asyncWrapProviders: Record<string, number>`
+
+## `node:perf_hooks`
+
+Import via `node:perf_hooks` or `perf_hooks`.
+
+### Functions
+
+- `createHistogram(options?): RecordableHistogram`
+- `createSlidingWindowHistogram(options?): RecordableHistogram`
+- `importHistogram(data: ArrayBufferView)` (Node CBOR layout)
+- `monitorEventLoopDelay(options?: { resolution?: number }): IntervalHistogram`
+- `eventLoopUtilization(utilization1?, utilization2?): EventLoopUtilization`
+- `timerify(fn, options?)`
+
+### Classes & Interfaces
+
+- **`Performance`**, **`PerformanceEntry`**, **`PerformanceMark`**, **`PerformanceMeasure`**, **`PerformanceResourceTiming`**, **`PerformanceObserver`**, **`PerformanceObserverEntryList`**
+
+### Variables
+
+- `performance: Performance` (`now()`, `timeOrigin`, `mark`, `measure`, `clearMarks`, `clearMeasures`, `getEntries`, `getEntriesByName`, `getEntriesByType`, `markResourceTiming`, `eventLoopUtilization`, `timerify`, `nodeTiming`)
+- `constants: Record<string, number>`
+
+## `node:diagnostics_channel`
+
+Import via `node:diagnostics_channel` or `diagnostics_channel`.
+
+### Functions
+
+- `channel(name: string | symbol): Channel`
+- `hasSubscribers(name: string | symbol): boolean`
+- `subscribe(name: string | symbol, onMessage: (message: unknown, name: string | symbol) => void): void`
+- `unsubscribe(name: string | symbol, onMessage): boolean`
+- `tracingChannel(nameOrChannels): TracingChannel`
+
+### Classes & Interfaces
+
+- **`Channel`**: `name`, `hasSubscribers`, `publish(message)`, `subscribe(onMessage)`, `unsubscribe(onMessage)`, `bindStore(store, transform?)`, `unbindStore(store)`, `runStores(context, fn, thisArg?, ...args)`
+- **`TracingChannel`**: `start`, `end`, `asyncStart`, `asyncEnd`, `error`, `hasSubscribers`, `subscribe(subscribers)`, `unsubscribe(subscribers)`, `traceSync`, `tracePromise`, `traceCallback`

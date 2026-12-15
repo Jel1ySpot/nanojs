@@ -1,0 +1,85 @@
+# Express REST API
+
+Build and run an [Express 5](https://expressjs.com/) REST service on nanojs with route parameters, query strings, and JSON body parsing.
+
+## 1. Initialize the project
+
+```sh
+mkdir express-api && cd express-api
+njx init
+```
+
+## 2. Add Express
+
+```sh
+njx add express@5.3.0
+```
+
+`nano.toml` now contains:
+
+```toml
+schema = 1
+
+[dependencies]
+express = "5.3.0"
+```
+
+## 3. Write the server
+
+Create `src/server.mjs`:
+
+```js
+import express from "express";
+
+const app = express();
+app.use(express.json());
+
+app.get("/hello/:name", (req, res) => {
+  res.json({
+    greeting: `Hello, ${req.params.name}`,
+    lang: req.query.lang ?? "en",
+  });
+});
+
+app.post("/echo", (req, res) => {
+  res.json({ received: req.body });
+});
+
+app.use((err, _req, res, _next) => {
+  if (err instanceof SyntaxError && err.status === 400) {
+    return res.status(400).json({ error: "Invalid JSON" });
+  }
+  res.status(500).json({ error: "Internal Server Error" });
+});
+
+const server = app.listen(8080, "127.0.0.1", () => {
+  const { port } = server.address();
+  console.log(`Express listening on http://127.0.0.1:${port}`);
+});
+```
+
+## 4. Sync and run
+
+```sh
+njx sync
+njx run src/server.mjs
+```
+
+You can also run `nanojs src/server.mjs` directly once `deps/locked/` is synced. Test from another terminal:
+
+```console
+$ curl "http://127.0.0.1:8080/hello/nanojs?lang=en"
+{"greeting":"Hello, nanojs","lang":"en"}
+
+$ curl -X POST http://127.0.0.1:8080/echo \
+  -H "content-type: application/json" \
+  -d '{"ok":true}'
+{"received":{"ok":true}}
+```
+
+## 5. Build a standalone executable
+
+```sh
+njx build src/server.mjs -o express-api
+./express-api
+```

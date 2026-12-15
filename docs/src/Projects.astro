@@ -4,7 +4,7 @@ const { lang, title, projects } = Astro.props;
 ---
 <section class="projects">
   <h2>{title}</h2>
-  <div>{projects.map(item => <a href={url(lang,'examples')+'#'+item.path}>
+  <div>{projects.map(item => <a href={url(lang, 'examples/' + item.path)}>
     <strong>{item.title} <span>↗</span></strong><p>{item.description}</p>
   </a>)}</div>
 </section>

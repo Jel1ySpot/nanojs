@@ -1,0 +1,73 @@
+# `node:crypto`
+
+基于 `ring`、`scrypt`、`argon2`、`p256` 与 `p384` 实现的密码学模块。可通过 `node:crypto` 或 `crypto` 导入，需启用 `node` 特性（异步 KDF 与素数函数在启用 `async-io` 时运行于阻塞线程池）。
+
+## 函数
+
+### 哈希、HMAC 与 MAC
+
+- `createHash(algorithm: string, options?): Hash`（SHA-1、SHA-256、SHA-384、SHA-512）
+- `createHmac(algorithm: string, key: BinaryLike | KeyObject, options?): Hmac`
+- `createMac(algorithm: string, key: BinaryLike | KeyObject)`
+- `hash(algorithm: string, input: BinaryLike, outputEncoding?: string): string | Buffer`
+- `getHashes(): string[]`、`getMacs(): string[]`
+- `timingSafeEqual(a: ArrayBufferView, b: ArrayBufferView): boolean`
+
+### 随机数、素数与密钥派生（KDF）
+
+- `randomBytes(size: number, callback?)`
+- `randomFill(buffer, offset?, size?, callback)` / `randomFillSync(buffer, offset?, size?)`
+- `randomInt(min?, max, callback?)`
+- `randomUUID(options?): string` / `randomUUIDv7(): string`
+- `getRandomValues(typedArray)`
+- `pbkdf2(password, salt, iterations, keylen, digest, callback)` / `pbkdf2Sync(...)`
+- `hkdf(digest, ikm, salt, info, keylen, callback)` / `hkdfSync(...)`
+- `scrypt(password, salt, keylen, options?, callback)` / `scryptSync(...)`
+- `argon2(algorithm, params, callback)` / `argon2Sync(algorithm, params)`
+- `checkPrime(candidate, options?, callback)` / `checkPrimeSync(...)`
+- `generatePrime(size, options?, callback)` / `generatePrimeSync(...)`
+
+### 对称加解密
+
+- `createCipheriv(algorithm, key, iv, options?): Cipheriv`（AES-128-GCM、AES-256-GCM；12 字节 IV、16 字节标签）
+- `createDecipheriv(algorithm, key, iv, options?): Decipheriv`
+- `getCiphers(): string[]`、`getCipherInfo(nameOrNid, options?)`
+
+### 密钥、签名、RSA 与密钥交换
+
+- `createSecretKey(key, encoding?): KeyObject`
+- `createPrivateKey(key): KeyObject` / `createPublicKey(key): KeyObject`
+- `generateKey(type, options, callback)` / `generateKeySync(type, options)`
+- `generateKeyPair(type, options, callback)` / `generateKeyPairSync(type, options)`（EC P-256/P-384、Ed25519）
+- `createSign(algorithm): Sign` / `createVerify(algorithm): Verify`
+- `sign(algorithm, data, key, callback?)` / `verify(algorithm, data, key, signature, callback?)`
+- `publicEncrypt(key, buffer)`、`privateDecrypt(key, buffer)`、`privateEncrypt(key, buffer)`、`publicDecrypt(key, buffer)`（PKCS#1 v1.5、OAEP、raw）
+- `getDiffieHellman(groupName)` / `createDiffieHellmanGroup(name)` / `DiffieHellmanGroup(name)`（RFC 3526）
+- `createDiffieHellman(prime, primeEncoding?, generator?, generatorEncoding?): DiffieHellman`
+- `createECDH(curveName: "prime256v1" | "secp384r1"): ECDH`、`getCurves(): string[]`
+- `diffieHellman({ privateKey, publicKey }): Buffer`
+- 占位/未实现项：`getFips`、`setFips`、`setEngine`、`secureHeapUsed`、`encapsulate`、`decapsulate`、`parsePKCS12`
+
+## 类与接口
+
+- **`Hash`**、**`Hmac`**（继承 `Transform`）：`update(data, encoding?)`、`digest(encoding?)`、`copy()`
+- **`Cipheriv`**、**`Decipheriv`**（继承 `Transform`）：`update`、`final`、`setAAD`、`getAuthTag`、`setAuthTag`
+- **`KeyObject`**：`type`（`"secret" | "public" | "private"`）、`asymmetricKeyType`、`asymmetricKeyDetails`、`symmetricKeySize`、`export(options?)`、`equals(other)`、`toCryptoKey(algorithm, extractable, keyUsages)`、静态 `KeyObject.from(cryptoKey)`
+- **`Sign`**、**`Verify`**：`update`、`sign` / `verify`
+- **`X509Certificate`**：DER/PEM 解析、`subject`、`issuer`、`serialNumber`、`validFrom`、`validTo`、`fingerprint`、`fingerprint256`、`fingerprint512`、`publicKey`、`subjectAltName`、`checkHost`、`checkEmail`、`checkIP`、`verify`、`toString`
+- **`Certificate`**：传统 SPKAC 辅助类
+- **`DiffieHellman`**、**`ECDH`**：`generateKeys`、`computeSecret`、`getPublicKey`、`getPrivateKey`、`setPublicKey`、`setPrivateKey`
+
+## 类型
+
+```ts
+type BinaryLike = string | ArrayBufferView;
+type KeyType = "secret" | "public" | "private";
+type KeyFormat = "pem" | "der" | "jwk";
+```
+
+## 变量
+
+- `constants: Record<string, number | string>`（OpenSSL 3.x 常量表）
+- `webcrypto: Crypto`（与 `globalThis.crypto` 相同）
+- `subtle: SubtleCrypto`（与 `globalThis.crypto.subtle` 相同）

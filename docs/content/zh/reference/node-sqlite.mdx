@@ -1,0 +1,87 @@
+# `node:sqlite`
+
+通过 `rusqlite` 与内置 SQLite 源码直接集成到运行时的同步 SQLite 模块。随 `node` 特性启用，**必须使用 `node:` 前缀导入**。
+
+```js
+import { DatabaseSync } from "node:sqlite";
+
+const db = new DatabaseSync(":memory:");
+db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)");
+db.prepare("INSERT INTO items (name) VALUES (?)").run("nanojs");
+console.log(db.prepare("SELECT * FROM items").all());
+db.close();
+```
+
+## 函数
+
+- `backup(sourceDb: DatabaseSync, path: PathLike, options?: BackupOptions): Promise<number>`：将数据库备份到目标路径，返回总页数。
+
+## 类与接口
+
+### `DatabaseSync`
+
+- `new DatabaseSync(location: string | Buffer | URL, options?: DatabaseSyncOptions)`（传入 `":memory:"` 创建内存库）
+- 属性：`isOpen: boolean`、`isTransaction: boolean`
+- 生命周期与 SQL：`open()`、`close()`、`location(dbName?)`、`exec(sql)`、`prepare(sql): StatementSync`、`createTagStore(maxSize?): SQLTagStore`
+- 序列化与会话：`serialize(dbName?): Uint8Array`、`deserialize(buffer, options?)`、`createSession(options?): Session`、`applyChangeset(changeset, options?): boolean`
+- 扩展与自定义函数：`function(name, options?, fn)`、`aggregate(name, options)`、`setAuthorizer(cb)`、`enableDefensive(active)`、`enableLoadExtension(allow)`、`loadExtension(path, entryPoint?)`
+
+### `StatementSync`
+
+- 执行：`run(...params): StatementResultingChanges`、`get(...params)`、`all(...params)`、`iterate(...params)`
+- 元数据与选项：`columns(): StatementColumnMetadata[]`、`sourceSQL`、`setReadBigInts(enabled)`、`setReturnArrays(enabled)`、`setAllowBareNamedParameters(enabled)`、`setAllowUnknownNamedParameters(enabled)`、`close()`
+
+### `Session`
+
+- `changeset(): Uint8Array`
+- `patchset(): Uint8Array`
+- `close(): void`
+
+### `SQLTagStore`
+
+由 `db.createTagStore(maxSize)` 返回的 LRU 模板语句缓存（默认容量 1,000）：`get`、`all`、`iterate`、`run`、`clear()`、`size`、`capacity`、`db`。
+
+## 类型
+
+```ts
+type SQLInputValue = null | number | bigint | string | Uint8Array | Buffer | ArrayBuffer | boolean;
+type SQLOutputValue = null | number | bigint | string | Uint8Array;
+
+interface DatabaseSyncOptions {
+  open?: boolean;
+  readOnly?: boolean;
+  timeout?: number;
+  enableForeignKeyConstraints?: boolean;
+  defensive?: boolean;
+  allowExtension?: boolean;
+  enableDoubleQuotedStringLiterals?: boolean;
+}
+
+interface StatementResultingChanges {
+  changes: number | bigint;
+  lastInsertRowid: number | bigint;
+}
+
+interface StatementColumnMetadata {
+  column: string | null;
+  database: string | null;
+  name: string;
+  table: string | null;
+  type: string | null;
+}
+
+interface BackupOptions {
+  source?: string;
+  target?: string;
+  rate?: number;
+  progress?: (info: { remainingPages: number; totalPages: number }) => void;
+}
+```
+
+## 变量
+
+- `constants: Record<string, number>`：包含变更集冲突处理与授权器常量（`SQLITE_CHANGESET_OMIT`、`SQLITE_CHANGESET_REPLACE`、`SQLITE_CHANGESET_ABORT`、`SQLITE_OK`、`SQLITE_DENY`、`SQLITE_IGNORE` 与操作码）。
+
+## 错误码
+
+SQLite 错误对象附带 `code`（`ERR_SQLITE_ERROR`、`ERR_INVALID_STATE`、`ERR_INVALID_ARG_TYPE`、`ERR_OUT_OF_RANGE`、`ERR_LOAD_SQLITE_EXTENSION`）、`errcode` 与 `errstr`。构建会话支持需要 `libclang`（Nix 环境已包含）。

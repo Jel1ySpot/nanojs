@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <a href="https://jel1yspot.github.io/nanojs/docs/">Get started</a> ·
-  <a href="https://jel1yspot.github.io/nanojs/api/">API reference</a> ·
+  <a href="https://jel1yspot.github.io/nanojs/docs/">Docs</a> ·
+  <a href="https://jel1yspot.github.io/nanojs/reference/">Reference</a> ·
   <a href="https://jel1yspot.github.io/nanojs/examples/">Examples</a> ·
   <a href="https://jel1yspot.github.io/nanojs/benchmarks/">Benchmarks</a> ·
   <a href="https://jel1yspot.github.io/nanojs/roadmap/">Roadmap</a> ·
@@ -27,8 +27,8 @@ Bots, health monitors, webhooks, and local agents spend most of their time waiti
 nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` event loop—keeping idle memory around 15 MiB with zero Node.js or npm installation on the target host.
 
 - **Scripts, bundles, or standalone binaries.** Run ESM and CommonJS directly, bundle npm packages ahead of time with esbuild, compile to QuickJS bytecode (`.njc`), or package everything into a single executable.
-- **Practical built-in APIs.** Ship HTTP/1.1, HTTP/2, TLS, `fetch`, Web Streams, `Intl`, `node:test`, and bundled [`node:sqlite`](https://jel1yspot.github.io/nanojs/api/sqlite/) out of the box.
-- **[WebAssembly](https://jel1yspot.github.io/nanojs/api/web/#webassembly).** Run wasm32 and memory64 modules with wasmi. The default build includes background compilation, streaming compilation, and `node:wasi`. Add `--features wasm-simd` to enable SIMD.
+- **Practical built-in APIs.** Ship HTTP/1.1, HTTP/2, TLS, `fetch`, Web Streams, `Intl`, `node:test`, and bundled [`node:sqlite`](https://jel1yspot.github.io/nanojs/reference/node-sqlite/) out of the box.
+- **[WebAssembly](https://jel1yspot.github.io/nanojs/reference/wasm/).** Run wasm32 and memory64 modules with wasmi. The default build includes background compilation, streaming compilation, and `node:wasi`. Add `--features wasm-simd` to enable SIMD.
 - **Modular Cargo features.** Strip the binary down to only the subsystems you use (`async-io`, `std-api`, `winter-tc`, `node`, `wasm`), with no Tokio or libuv.
 
 ## Quick start
@@ -50,9 +50,9 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-Run `cargo build --release --locked --features full` to embed [ICU4X data](https://jel1yspot.github.io/nanojs/api/intl/) as in the prebuilt releases.
+Run `cargo build --release --locked --features full` to embed [ICU4X data](https://jel1yspot.github.io/nanojs/reference/intl/) as in the prebuilt releases.
 
-Run `cargo build -p nanojs --release --no-default-features --features minimal` for async I/O and the `njs` system APIs. Replace `minimal` with `no-node` to add Web APIs and `Intl`. See [Runtime & features](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features).
+Run `cargo build -p nanojs --release --no-default-features --features minimal` for async I/O and the `njs` system APIs. Replace `minimal` with `no-node` to add Web APIs and `Intl`. See [Runtime](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features).
 
 Save a minimal health endpoint as `health.mjs`:
 
@@ -75,7 +75,7 @@ $ curl http://127.0.0.1:8080/
 {"status":"ok","uptime":3}
 ```
 
-For more examples, see the [file-watching agent](https://jel1yspot.github.io/nanojs/examples/#local-agent), [status panel](https://jel1yspot.github.io/nanojs/examples/#status-panel), and [command bot](https://jel1yspot.github.io/nanojs/examples/#command-bot).
+For more examples, see [Zod](https://jel1yspot.github.io/nanojs/examples/zod/), [Hono](https://jel1yspot.github.io/nanojs/examples/hono/), [Express](https://jel1yspot.github.io/nanojs/examples/express/), [Status panel](https://jel1yspot.github.io/nanojs/examples/status-panel/), and [File-watching agent](https://jel1yspot.github.io/nanojs/examples/local-agent/).
 
 ## Memory usage
 
@@ -106,7 +106,7 @@ esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm --outf
 nanojs service.mjs
 ```
 
-Bundled Hono, NestJS (Express adapter), Express, and Fastify services are verified against Node.js 24 in the [HTTP framework tests](docs/development.md#http-framework-tests) (`tests/frameworks/`). Check the [Node.js module reference](https://jel1yspot.github.io/nanojs/api/modules/) and [Web APIs](https://jel1yspot.github.io/nanojs/api/web/) for supported APIs.
+Bundled Hono, NestJS (Express adapter), Express, and Fastify services are verified against Node.js 24 in the [HTTP framework tests](docs/development.md#http-framework-tests) (`tests/frameworks/`). Check the [API reference](https://jel1yspot.github.io/nanojs/reference/) and [Web Globals](https://jel1yspot.github.io/nanojs/reference/web/) for supported APIs.
 
 ### Bytecode & standalone executables
 
@@ -119,7 +119,7 @@ njx build service.mjs -o service
 ./service
 ```
 
-`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable. Binaries built with the default features need compatible ICU4C shared libraries on the target host. Builds with `icu4x` or `full` carry their own internationalization data. See the [bundling & deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running) for a systemd service unit.
+`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable. Binaries built with the default features need compatible ICU4C shared libraries on the target host. Builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
 
 <!-- node-suite:start -->
 ## Node.js test results

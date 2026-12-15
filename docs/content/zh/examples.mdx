@@ -1,66 +1,33 @@
 # 示例
 
-以下示例均可直接在默认 Release 构建上运行。将代码保存为对应文件名，执行 `nanojs <文件>` 启动，按 **Ctrl+C** 退出。
+以下每个示例均提供完整项目实战流程：从 `njx init` 初始化项目、添加依赖、编写代码与同步锁定字节码，到运行验证与构建独立可执行文件。
 
-## 运行时间监控
+## 框架与库项目
 
-每秒读取一次 `/proc/uptime` 并打印整秒数（Linux），与[内存基准测试](../benchmarks/)使用同一脚本。保存为 `monitor.mjs`：
+<div class="card-grid">
+  <a href="./zod/">
+    <strong>Zod 数据校验</strong>
+    <span>使用 TypeScript 与 Zod 校验 JSON 配置与输入数据。</span>
+  </a>
+  <a href="./hono/">
+    <strong>Hono Web 服务</strong>
+    <span>结合 Hono、@hono/node-server 与 Zod 构建类型安全的 HTTP API 服务。</span>
+  </a>
+  <a href="./express/">
+    <strong>Express REST 服务</strong>
+    <span>基于 Express 5 运行带有 JSON 中间件与动态路由的 REST 接口服务。</span>
+  </a>
+</div>
 
-```js
-import { readFileSync } from "node:fs";
+## 常驻后台服务
 
-function sample() {
-  const uptime = readFileSync("/proc/uptime", "utf8");
-  console.log(Math.floor(Number(uptime.split(" ")[0])));
-}
-
-sample();
-setInterval(sample, 1000);
-```
-
-<span id="local-agent" />
-
-## 本地代理
-
-通过 Linux inotify 监听 `task.txt` 并在文件更新时响应。先创建 `task.txt`，将代码保存为 `agent.mjs`，再在另一个终端执行 `echo status > task.txt` 触发：
-
-```js
-import { watch, readFileSync } from "node:fs";
-
-watch("task.txt", () => {
-  const task = readFileSync("task.txt", "utf8").trim();
-  if (task === "status") console.log(njs.os.hostname(), "ready");
-});
-```
-
-系统的文件监听事件在单次写入时可能触发多次，回调逻辑建议保持幂等。
-
-<span id="status-panel" />
-
-## 状态面板
-
-在 `http://127.0.0.1:8080/` 提供实时页面，展示当前 QuickJS 堆内存占用。保存为 `panel.mjs`：
-
-```js
-import { createServer } from "node:http";
-
-createServer((req, res) => {
-  const bytes = njs.heap.statistics().memoryUsedSize;
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.end(`<h1>Online</h1><p>QuickJS memory: ${bytes} bytes</p>`);
-}).listen(8080, "127.0.0.1");
-```
-
-<span id="command-bot" />
-
-## 指令机器人
-
-暴露一个极简本地 HTTP 接口，方便聊天机器人适配器或定时任务调用。保存为 `bot.mjs`，执行 `curl http://127.0.0.1:8081/ping` 测试：
-
-```js
-import { createServer } from "node:http";
-
-createServer((req, res) => {
-  res.end(req.url === "/ping" ? "pong\n" : "Try /ping\n");
-}).listen(8081, "127.0.0.1");
-```
+<div class="card-grid">
+  <a href="./status-panel/">
+    <strong>状态面板（SQLite）</strong>
+    <span>零外部依赖，使用 node:http、node:sqlite 与 njs.heap 提供实时运行状态面板。</span>
+  </a>
+  <a href="./local-agent/">
+    <strong>本地文件监听代理</strong>
+    <span>利用 Linux inotify 监听任务文件变化，即时响应新指令。</span>
+  </a>
+</div>

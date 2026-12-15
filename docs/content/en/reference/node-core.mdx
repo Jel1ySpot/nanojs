@@ -1,0 +1,177 @@
+# `process`, `os`, `path`, `url`, `querystring`
+
+Core Node.js runtime, platform, path, URL, and query string modules. All modules on this page require the `node` feature.
+
+## `node:process`
+
+Import via `node:process` or `process` (same object as `globalThis.process`).
+
+### Functions
+
+- **Directory & execution**: `cwd()`, `chdir(directory)`, `exit(code?)`, `reallyExit(code?)`, `abort()`, `nextTick(fn, ...args)`, `kill(pid, signal?)`, `execve(file, args?, env?)`, `ref()`, `unref()`
+- **Timing & diagnostics**: `hrtime(time?)` (with `hrtime.bigint()`), `uptime()`, `memoryUsage()` (with `memoryUsage.rss()`), `cpuUsage(previous?)`, `threadCpuUsage(previous?)`, `resourceUsage()`, `availableMemory()`, `constrainedMemory()`, `getActiveResourcesInfo()`, `emitWarning(warning, options?)`
+- **POSIX identity & permissions**: `getuid()`, `geteuid()`, `getgid()`, `getegid()`, `getgroups()`, `setuid(id)`, `seteuid(id)`, `setgid(id)`, `setegid(id)`, `setgroups(groups)`, `initgroups(user, extraGroup)`, `umask(mask?)`
+- **Modules & tooling**: `getBuiltinModule(id)`, `loadEnvFile(path?)`, `openStdin()`, `setSourceMapsEnabled(val)`, `hasUncaughtExceptionCaptureCallback()`, `setUncaughtExceptionCaptureCallback(fn)`
+- **EventEmitter methods**: `on`, `once`, `off`, `emit`, `addListener`, `removeListener`, `removeAllListeners`, `listeners`, `eventNames` (emits `beforeExit`, `exit`, `unhandledRejection`, Unix `SIG*` signals)
+
+### Interfaces & Types
+
+```ts
+interface ProcessVersions {
+  node: string;   // "18.0.0"
+  nanojs: string; // e.g. "0.1.0"
+  [key: string]: string;
+}
+
+interface ProcessRelease {
+  name: "nanojs";
+  [key: string]: string | undefined;
+}
+
+interface MemoryUsage {
+  rss: number;
+  heapTotal: number;
+  heapUsed: number;
+  external: number;
+  arrayBuffers: number;
+}
+
+interface CpuUsage {
+  user: number;
+  system: number;
+}
+```
+
+### Variables
+
+- `argv: string[]`, `argv0: string`, `execArgv: string[]`, `execPath: string`, `env: Record<string, string | undefined>`, `exitCode: number | undefined`, `title: string`
+- `platform: string`, `arch: string`, `pid: number`, `ppid: number`, `version: string`, `versions: ProcessVersions`, `release: ProcessRelease`
+- `stdin`, `stdout`, `stderr` (TTY streams when `async-io` is enabled)
+- `debugPort: number`, `sourceMapsEnabled: boolean`, `features: object`, `config: object`, `allowedNodeEnvironmentFlags: Set<string>`, `finalization: object`, `report: object`, `moduleLoadList: string[]`
+
+## `node:os`
+
+Import via `node:os` or `os`.
+
+### Functions
+
+- **Host & system**: `platform()`, `arch()`, `type()`, `release()`, `machine()`, `version()`, `hostname()`, `endianness()`, `uptime()`, `loadavg()`
+- **Directories & user**: `homedir()`, `tmpdir()`, `userInfo(options?)`
+- **Hardware & network**: `availableParallelism()`, `cpus()`, `totalmem()`, `freemem()`, `networkInterfaces()` (real interfaces on Linux, `{}` elsewhere)
+- **Process scheduling**: `getPriority(pid?)`, `setPriority(pidOrPriority, priority?)`
+
+### Interfaces
+
+```ts
+interface CpuInfo {
+  model: string;
+  speed: number;
+  times: { user: number; nice: number; sys: number; idle: number; irq: number };
+}
+
+interface UserInfo {
+  uid: number;
+  gid: number;
+  username: string;
+  homedir: string;
+  shell: string | null;
+}
+```
+
+### Variables
+
+- `EOL: string`
+- `devNull: string`
+- `constants: { UV_UDP_REUSEADDR: number; dlopen: object; errno: object; signals: object; priority: object }`
+
+## `node:path`, `node:path/posix`, `node:path/win32`
+
+Import via `node:path`, `path`, `node:path/posix`, `path/posix`, `node:path/win32`, or `path/win32`. `path === path.posix` shares the default object with `node:path/posix`; `path.win32` equals `node:path/win32` and provides Windows semantics on every host.
+
+### Functions
+
+- `resolve(...paths: string[]): string`
+- `normalize(path: string): string`
+- `isAbsolute(path: string): boolean`
+- `join(...paths: string[]): string`
+- `relative(from: string, to: string): string`
+- `dirname(path: string): string`
+- `basename(path: string, suffix?: string): string`
+- `extname(path: string): string`
+- `parse(path: string): ParsedPath`
+- `format(pathObject: FormatInputPathObject): string`
+- `matchesGlob(path: string, pattern: string): boolean` (supports `*`, `?`, `**`, braces, character/POSIX classes, extglobs)
+- `toNamespacedPath(path: string): string`
+
+### Interfaces
+
+```ts
+interface ParsedPath {
+  root: string;
+  dir: string;
+  base: string;
+  ext: string;
+  name: string;
+}
+
+interface FormatInputPathObject {
+  root?: string;
+  dir?: string;
+  base?: string;
+  ext?: string;
+  name?: string;
+}
+```
+
+### Variables
+
+- `sep: "/" | "\\"`
+- `delimiter: ":" | ";"`
+- `posix: PlatformPath`
+- `win32: PlatformPath`
+
+## `node:url`
+
+Import via `node:url` or `url`. Shares WHATWG `URL` and `URLSearchParams` identity with `winter-tc` globals.
+
+### Functions
+
+- `pathToFileURL(path: string, options?: { windows?: boolean }): URL`
+- `fileURLToPath(url: string | URL, options?: { windows?: boolean }): string`
+- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer`
+- `domainToASCII(domain: string): string`
+- `domainToUnicode(domain: string): string`
+- `urlToHttpOptions(url: URL): HttpOptions`
+- Legacy helpers: `parse(urlString, parseQueryString?, slashesDenoteHost?)`, `format(urlObject, options?)`, `resolve(from, to)`, `resolveObject(source, relative)`
+
+### Classes & Interfaces
+
+- **`URL`**: WHATWG URL class (`href`, `origin`, `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search`, `searchParams`, `hash`, `URL.parse()`, `URL.canParse()`, `URL.createObjectURL()`, `URL.revokeObjectURL()`)
+- **`URLSearchParams`**: query parameter container
+- **`URLPattern`**: URL pattern matcher
+- **`Url`**: legacy parsed URL class
+
+## `node:querystring`
+
+Import via `node:querystring` or `querystring`.
+
+### Functions
+
+- `parse(str: string, sep?: string, eq?: string, options?: ParseOptions): Record<string, string | string[]>` (alias `decode`)
+- `stringify(obj: Record<string, unknown>, sep?: string, eq?: string, options?: StringifyOptions): string` (alias `encode`)
+- `escape(str: string): string`
+- `unescape(str: string): string`
+- `unescapeBuffer(str: string, decodeSpaces?: boolean): Buffer`
+
+### Interfaces
+
+```ts
+interface ParseOptions {
+  decodeURIComponent?: (str: string) => string;
+  maxKeys?: number;
+}
+
+interface StringifyOptions {
+  encodeURIComponent?: (str: string) => string;
+}
+```

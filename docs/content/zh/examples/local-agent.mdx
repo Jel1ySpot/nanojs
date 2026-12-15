@@ -1,0 +1,71 @@
+# 本地文件监听代理
+
+在 Linux 上使用 `node:fs`（`inotify`）构建一个轻量常驻代理，监听本地任务文件并即时响应指令。
+
+## 1. 初始化项目
+
+```sh
+mkdir local-agent && cd local-agent
+njx init
+```
+
+创建待监听的任务文件：
+
+```sh
+touch task.txt
+```
+
+## 2. 编写代理脚本
+
+创建 `src/agent.mjs`：
+
+```js
+import { readFileSync, watch } from "node:fs";
+
+let lastTask = "";
+
+function handleTask() {
+  const task = readFileSync("task.txt", "utf8").trim();
+  if (!task || task === lastTask) return;
+  lastTask = task;
+
+  if (task === "status") {
+    const { memoryUsedSize } = njs.heap.statistics();
+    console.log(njs.os.hostname(), "ready · heap:", memoryUsedSize, "bytes");
+  } else {
+    console.log("Received task:", task);
+  }
+}
+
+console.log("Watching task.txt...");
+watch("task.txt", handleTask);
+```
+
+操作系统在单次写入时可能触发多次文件监听事件，因此通过记录 `lastTask` 保持处理逻辑幂等。
+
+## 3. 运行并触发
+
+启动监听代理：
+
+```sh
+njx run src/agent.mjs
+```
+
+在另一个终端向 `task.txt` 写入指令：
+
+```sh
+echo status > task.txt
+```
+
+代理进程会立刻输出：
+
+```console
+devbox ready · heap: 294816 bytes
+```
+
+## 4. 构建独立可执行文件
+
+```sh
+njx build src/agent.mjs -o local-agent
+./local-agent
+```

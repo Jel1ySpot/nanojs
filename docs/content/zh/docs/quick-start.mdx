@@ -1,0 +1,128 @@
+# 快速上手
+
+本指南通过三个步骤带你快速体验 `njx`：初始化并运行项目、导入 Node.js 内置 API 运行，以及导入 npm 包运行。
+
+## 1. 初始化并运行项目
+
+创建新目录并使用 `njx init` 生成 `nano.toml`：
+
+```sh
+mkdir hello-nano && cd hello-nano
+njx init
+```
+
+生成的 `nano.toml` 内容如下：
+
+```toml
+schema = 1
+
+[dependencies]
+```
+
+新建 `main.mjs`：
+
+```js
+console.log("Hello from nanojs", process.versions.nanojs);
+```
+
+使用 `njx run` 运行（同样原生支持 `.ts` / `.tsx` / `.mts` 文件）：
+
+```sh
+njx run main.mjs
+```
+
+```console
+Hello from nanojs 0.1.0
+```
+
+## 2. 导入 Node.js 内置 API 并运行
+
+nanojs 内置了 48 个原生实现的 Node.js 模块（包括 `node:fs`、`node:http`、`node:crypto`、`node:sqlite`、`node:test` 等）。
+
+保存以下代码为 `server.mjs`，演示导入 `node:http` 与 `node:os`：
+
+```js
+import { createServer } from "node:http";
+import { hostname, platform } from "node:os";
+
+const started = Date.now();
+
+const server = createServer((req, res) => {
+  const uptime = Math.floor((Date.now() - started) / 1000);
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ status: "ok", host: hostname(), platform: platform(), uptime }));
+});
+
+server.listen(8080, "127.0.0.1", () => {
+  console.log("Listening on http://127.0.0.1:8080/");
+});
+```
+
+使用 `njx run` 启动服务：
+
+```sh
+njx run server.mjs
+```
+
+在另一个终端访问该接口：
+
+```console
+$ curl http://127.0.0.1:8080/
+{"status":"ok","host":"devbox","platform":"linux","uptime":4}
+```
+
+按 **Ctrl+C** 停止服务。
+
+## 3. 导入 npm 包并运行
+
+使用 `njx add` 添加 npm 依赖，例如添加 `zod` 进行数据校验：
+
+```sh
+njx add zod@3.23.8
+```
+
+`njx add` 会将依赖写入 `nano.toml`，解析依赖图并生成 `nano.lock`，同时在 `deps/locked/` 下编译生成锁定的 NJC 字节码归档：
+
+```toml
+schema = 1
+
+[dependencies]
+zod = "3.23.8"
+```
+
+创建 `validate.ts` 并直接导入 `zod`：
+
+```ts
+import { z } from "zod";
+
+const ConfigSchema = z.object({
+  port: z.number().int().min(1).max(65535),
+  host: z.string().default("127.0.0.1"),
+});
+
+const parsed = ConfigSchema.parse({ port: 8080 });
+console.log("Valid config:", parsed);
+```
+
+运行该脚本：
+
+```sh
+njx run validate.ts
+```
+
+```console
+Valid config: { port: 8080, host: '127.0.0.1' }
+```
+
+对于纯 JavaScript 入口（`.mjs` / `.js` / `.cjs`），在 `njx sync` 生成 `deps/locked/` 后，也可以直接用 `nanojs` 运行：
+
+```sh
+nanojs server.mjs
+```
+
+## 下一步
+
+- 阅读[项目工作流](../workflow/)，掌握从 `init`、`add`、`sync`、`run` 到 `build` 的完整开发与交付流程。
+- 了解无需项目目录的[单文件项目](../single-file/)。
+- 查看[示例](../../examples/)中基于 Zod、Hono、Express 与 SQLite 的完整项目教程。
+- 查阅 [API 参考](../../reference/)获取 `njs` 对象与所有内置包的详细接口定义。

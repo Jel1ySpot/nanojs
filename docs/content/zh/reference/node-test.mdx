@@ -1,0 +1,90 @@
+# `node:test`
+
+内置 TAP 13 测试运行器，支持测试套件、子测试、生命周期钩子、Mock、虚拟定时器与快照断言。随 `node` 特性启用，**必须使用 `node:` 前缀导入**。默认导出本身是可调用函数（`test`）。
+
+```js
+import test from "node:test";
+
+test("2xx responses are healthy", (t) => {
+  t.assert.equal(204 >= 200 && 204 < 300, true);
+});
+```
+
+可直接使用 `nanojs monitor.test.mjs` 或 `nanojs --test monitor.test.mjs` 运行，通过 `nanojs --test-update-snapshots monitor.test.mjs` 更新快照文件。
+
+## 函数
+
+- **测试与套件注册**：`test(name?, options?, fn?)`、`it(...)`、`describe(...)`、`suite(...)`
+- **修饰符**：`skip`、`todo`、`only`、`expectFailure`（同时挂载在 `test`、`it`、`describe`、`suite` 上）
+- **生命周期钩子**：`before(fn?, options?)`、`after(fn?, options?)`、`beforeEach(fn?, options?)`、`afterEach(fn?, options?)`
+- **上下文与编程式运行**：`getTestContext(): TestContext | undefined`、`run(options?: RunOptions): TestsStream`
+
+## 接口与类型
+
+```ts
+interface TestOptions {
+  concurrency?: number | boolean;
+  only?: boolean;
+  signal?: AbortSignal;
+  skip?: boolean | string;
+  todo?: boolean | string;
+  timeout?: number;
+  plan?: number;
+  tags?: string[];
+  expectFailure?: boolean;
+}
+
+interface TestContext {
+  readonly name: string;
+  readonly fullName: string;
+  readonly filePath: string | undefined;
+  readonly tags: string[];
+  readonly assert: typeof import("node:assert") & {
+    snapshot(value: unknown, options?: object): void;
+    fileSnapshot(value: unknown, path: string, options?: object): void;
+  };
+  readonly mock: MockTracker;
+  readonly signal: AbortSignal;
+  test(name?, options?, fn?): Promise<void>;
+  diagnostic(message: string): void;
+  plan(count: number): void;
+  skip(message?: string): void;
+  todo(message?: string): void;
+  waitFor<T>(fn: () => T | Promise<T>, options?: { interval?: number; timeout?: number }): Promise<T>;
+  beforeEach(fn: () => void | Promise<void>): void;
+  afterEach(fn: () => void | Promise<void>): void;
+  after(fn: () => void | Promise<void>): void;
+}
+
+interface MockTracker {
+  fn(original?, implementation?, options?): MockFunction;
+  method(object, methodName, implementation?, options?): MockFunction;
+  getter(object, methodName, implementation?, options?): MockFunction;
+  setter(object, methodName, implementation?, options?): MockFunction;
+  property(object, propertyName, value?): void;
+  restoreAll(): void;
+  reset(): void;
+  timers: {
+    enable(options?: { apis?: string[]; now?: number | Date }): void;
+    disable(): void;
+    reset(): void;
+    tick(ms: number): void;
+    runAll(): void;
+  };
+}
+
+interface RunOptions {
+  files?: string[];
+  signal?: AbortSignal;
+  timeout?: number;
+  only?: boolean;
+}
+```
+
+## 变量
+
+- `mock: MockTracker`：顶层 Mock 与虚拟时钟（`mock.timers`）
+- `snapshot: { setResolveSnapshotPath(fn); setDefaultSnapshotSerializers(serializers) }`
+- `assert: { register(name: string, fn: Function): void }`：注册仅在测试上下文内生效的自定义断言（不影响 `node:assert`）
+
+测试套件串行执行。启用 `async-io` 时，`run({ files })` 会按文件顺序派生独立 `nanojs` 子进程，并通过可读流派发 `test:pass`、`test:fail`、`test:skip`、`test:todo` 与 `test:summary` 事件。

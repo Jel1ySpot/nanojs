@@ -1,0 +1,69 @@
+# `fs` & `fs/promises`
+
+Synchronous, callback, stream, and Promise filesystem operations. Synchronous and fd APIs require `node`; Promise, callback, and stream APIs require `node` + `async-io`; `watch` uses Linux inotify and requires Linux + `async-io`.
+
+## `node:fs`
+
+Import via `node:fs` or `fs`.
+
+### Functions (Synchronous)
+
+- **Reading & writing**: `readFileSync`, `writeFileSync`, `appendFileSync`, `existsSync`, `openSync`, `closeSync`, `readSync`, `writeSync`, `readvSync`, `writevSync`, `fsyncSync`, `fdatasyncSync`, `truncateSync`, `ftruncateSync`
+- **Directories & globbing**: `mkdirSync`, `rmdirSync`, `rmSync`, `readdirSync`, `opendirSync`, `mkdtempSync`, `mkdtempDisposableSync`, `globSync`
+- **Metadata & permissions**: `statSync`, `lstatSync`, `fstatSync`, `statfsSync` (Linux), `accessSync`, `chmodSync`, `fchmodSync`, `lchmodSync`, `chownSync`, `fchownSync`, `lchownSync`, `utimesSync`, `lutimesSync`, `futimesSync`
+- **Links, copy & paths**: `copyFileSync`, `cpSync`, `renameSync`, `unlinkSync`, `linkSync`, `symlinkSync`, `readlinkSync`, `realpathSync` (with `realpathSync.native`)
+
+### Functions (Async & Streams — requires `async-io`)
+
+- **Callback APIs**: `readFile`, `writeFile`, `appendFile`, `exists`, `open`, `close`, `read`, `write`, `readv`, `writev`, `fsync`, `fdatasync`, `truncate`, `ftruncate`, `mkdir`, `rmdir`, `rm`, `readdir`, `opendir`, `mkdtemp`, `glob`, `stat`, `lstat`, `fstat`, `statfs`, `access`, `chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown`, `utimes`, `lutimes`, `futimes`, `copyFile`, `cp`, `rename`, `unlink`, `link`, `symlink`, `readlink`, `realpath` (with `realpath.native`), `openAsBlob`
+- **Streams**: `createReadStream`, `createWriteStream`
+- **Watching**: `watch` (Linux inotify, supports `recursive`, `encoding`, `signal`, `close`/`ref`/`unref`), `watchFile`, `unwatchFile`
+
+### Classes & Interfaces
+
+- **`Stats`**: `isFile()`, `isDirectory()`, `isSymbolicLink()`, `isBlockDevice()`, `isCharacterDevice()`, `isFIFO()`, `isSocket()`, `size`, `mode`, `uid`, `gid`, `dev`, `ino`, `nlink`, `rdev`, `blksize`, `blocks`, `atimeMs`, `mtimeMs`, `ctimeMs`, `birthtimeMs`, `atime`, `mtime`, `ctime`, `birthtime`
+- **`Dirent`**: `name`, `parentPath`, `isFile()`, `isDirectory()`, `isSymbolicLink()`, `isBlockDevice()`, `isCharacterDevice()`, `isFIFO()`, `isSocket()`
+- **`Dir`**: `path`, `read()`, `readSync()`, `close()`, `closeSync()`, `[Symbol.asyncIterator]()`
+- **`FileHandle`**: `fd`, `read()`, `readv()`, `write()`, `writev()`, `readFile()`, `writeFile()`, `appendFile()`, `stat()`, `chmod()`, `chown()`, `truncate()`, `utimes()`, `sync()`, `datasync()`, `createReadStream()`, `createWriteStream()`, `readableWebStream()`, `close()`
+- **`ReadStream`** (`FileReadStream`), **`WriteStream`** (`FileWriteStream`), **`Utf8Stream`**
+
+### Types
+
+```ts
+type PathLike = string | Buffer | URL;
+type BufferEncoding = "utf8" | "utf-8" | "utf16le" | "latin1" | "binary" | "ascii" | "hex" | "base64" | "base64url";
+
+interface CpOptions {
+  recursive?: boolean;
+  force?: boolean;
+  errorOnExist?: boolean;
+  dereference?: boolean;
+  preserveTimestamps?: boolean;
+  filter?: (source: string, destination: string) => boolean | Promise<boolean>;
+}
+
+interface WatchOptions {
+  persistent?: boolean;
+  recursive?: boolean;
+  encoding?: BufferEncoding | "buffer";
+  signal?: AbortSignal;
+}
+```
+
+### Variables
+
+- `constants: object` (open, access, stat, dirent, and copyfile flags)
+- `promises: typeof import("node:fs/promises")`
+
+## `node:fs/promises`
+
+Import via `node:fs/promises` or `fs/promises`. Requires `node` + `async-io`.
+
+### Functions
+
+`readFile`, `writeFile`, `appendFile`, `mkdir`, `rm`, `rmdir`, `unlink`, `rename`, `copyFile`, `cp`, `readdir`, `opendir`, `stat`, `lstat`, `statfs`, `realpath`, `access`, `open`, `chmod`, `lchmod`, `chown`, `lchown`, `truncate`, `utimes`, `lutimes`, `symlink`, `readlink`, `link`, `mkdtemp`, `mkdtempDisposable`, `glob` (async iterator), `watch` (async iterator over Linux inotify).
+
+### Classes & Variables
+
+- **`FileHandle`**: shared with `node:fs`
+- **`constants`**: shared filesystem constant table

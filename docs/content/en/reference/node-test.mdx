@@ -1,0 +1,90 @@
+# `node:test`
+
+Built-in TAP 13 test runner with suites, subtests, lifecycle hooks, mocks, virtual timers, and snapshots. Ships with the `node` feature; **requires the `node:` prefix**. Default export is callable (`test`).
+
+```js
+import test from "node:test";
+
+test("2xx responses are healthy", (t) => {
+  t.assert.equal(204 >= 200 && 204 < 300, true);
+});
+```
+
+Run directly with `nanojs monitor.test.mjs` or `nanojs --test monitor.test.mjs`. Update snapshots with `nanojs --test-update-snapshots monitor.test.mjs`.
+
+## Functions
+
+- **Test & suite registration**: `test(name?, options?, fn?)`, `it(...)`, `describe(...)`, `suite(...)`
+- **Modifiers**: `skip`, `todo`, `only`, `expectFailure` (also available as methods on `test`, `it`, `describe`, and `suite`)
+- **Lifecycle hooks**: `before(fn?, options?)`, `after(fn?, options?)`, `beforeEach(fn?, options?)`, `afterEach(fn?, options?)`
+- **Context & runner**: `getTestContext(): TestContext | undefined`, `run(options?: RunOptions): TestsStream`
+
+## Interfaces & Types
+
+```ts
+interface TestOptions {
+  concurrency?: number | boolean;
+  only?: boolean;
+  signal?: AbortSignal;
+  skip?: boolean | string;
+  todo?: boolean | string;
+  timeout?: number;
+  plan?: number;
+  tags?: string[];
+  expectFailure?: boolean;
+}
+
+interface TestContext {
+  readonly name: string;
+  readonly fullName: string;
+  readonly filePath: string | undefined;
+  readonly tags: string[];
+  readonly assert: typeof import("node:assert") & {
+    snapshot(value: unknown, options?: object): void;
+    fileSnapshot(value: unknown, path: string, options?: object): void;
+  };
+  readonly mock: MockTracker;
+  readonly signal: AbortSignal;
+  test(name?, options?, fn?): Promise<void>;
+  diagnostic(message: string): void;
+  plan(count: number): void;
+  skip(message?: string): void;
+  todo(message?: string): void;
+  waitFor<T>(fn: () => T | Promise<T>, options?: { interval?: number; timeout?: number }): Promise<T>;
+  beforeEach(fn: () => void | Promise<void>): void;
+  afterEach(fn: () => void | Promise<void>): void;
+  after(fn: () => void | Promise<void>): void;
+}
+
+interface MockTracker {
+  fn(original?, implementation?, options?): MockFunction;
+  method(object, methodName, implementation?, options?): MockFunction;
+  getter(object, methodName, implementation?, options?): MockFunction;
+  setter(object, methodName, implementation?, options?): MockFunction;
+  property(object, propertyName, value?): void;
+  restoreAll(): void;
+  reset(): void;
+  timers: {
+    enable(options?: { apis?: string[]; now?: number | Date }): void;
+    disable(): void;
+    reset(): void;
+    tick(ms: number): void;
+    runAll(): void;
+  };
+}
+
+interface RunOptions {
+  files?: string[];
+  signal?: AbortSignal;
+  timeout?: number;
+  only?: boolean;
+}
+```
+
+## Variables
+
+- `mock: MockTracker` — top-level mocking and virtual timers (`mock.timers`)
+- `snapshot: { setResolveSnapshotPath(fn); setDefaultSnapshotSerializers(serializers) }`
+- `assert: { register(name: string, fn: Function): void }` — registers test-scoped custom assertions without mutating `node:assert`
+
+Suites execute serially. With `async-io`, `run({ files })` spawns a separate `nanojs` process per file and streams `test:pass`, `test:fail`, `test:skip`, `test:todo`, and `test:summary` events.

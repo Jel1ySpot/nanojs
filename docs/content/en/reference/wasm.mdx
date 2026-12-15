@@ -1,0 +1,98 @@
+# `WebAssembly` & `node:wasi`
+
+The independent `wasm` feature installs `globalThis.WebAssembly` backed by wasmi (wasm32 and memory64). Combine `wasm` with `node` for `node:wasi`. Add `--features wasm-simd` to enable SIMD instructions inside Wasm modules.
+
+## `WebAssembly`
+
+### Functions
+
+| Function | Signature |
+| --- | --- |
+| `WebAssembly.validate` | `(bytes: BufferSource) => boolean` |
+| `WebAssembly.compile` | `(bytes: BufferSource) => Promise<WebAssembly.Module>` |
+| `WebAssembly.instantiate` | `(source: BufferSource \| WebAssembly.Module, imports?: WebAssembly.Imports) => Promise<WebAssemblyInstantiatedSource \| WebAssembly.Instance>` |
+| `WebAssembly.compileStreaming` | `(source: Response \| Promise<Response>) => Promise<WebAssembly.Module>` |
+| `WebAssembly.instantiateStreaming` | `(source: Response \| Promise<Response>, imports?: WebAssembly.Imports) => Promise<WebAssemblyInstantiatedSource>` |
+| `WebAssembly.promising` | `(fn: Function) => (...args: unknown[]) => Promise<unknown>` |
+
+### Classes & Interfaces
+
+- **`WebAssembly.Module`**: `new Module(bytes)`, static `Module.exports(module)`, `Module.imports(module)`, `Module.customSections(module, sectionName)`
+- **`WebAssembly.Instance`**: `new Instance(module, imports?)`, `exports`
+- **`WebAssembly.Memory`**: `new Memory(descriptor)`, `buffer`, `grow(delta)` (supports `address: "i64"` with `bigint`, up to 256 MiB unshared)
+- **`WebAssembly.Table`**: `new Table(descriptor, value?)`, `length`, `get(index)`, `set(index, value)`, `grow(delta, value?)` (up to 1,000,000 entries)
+- **`WebAssembly.Global`**: `new Global(descriptor, value?)`, `value`, `valueOf()`
+- **`WebAssembly.Suspending`**: `new Suspending(fn)` for Promise-returning JS imports
+- **`WebAssembly.CompileError`**, **`WebAssembly.LinkError`**, **`WebAssembly.RuntimeError`**
+
+### Types
+
+```ts
+type AddressType = "i32" | "i64";
+
+interface MemoryDescriptor {
+  initial: number | bigint;
+  maximum?: number | bigint;
+  address?: AddressType;
+}
+
+interface TableDescriptor {
+  element: "anyfunc" | "externref";
+  initial: number | bigint;
+  maximum?: number | bigint;
+  address?: AddressType;
+}
+
+interface GlobalDescriptor {
+  value: "i32" | "i64" | "f32" | "f64" | "anyfunc" | "externref";
+  mutable?: boolean;
+}
+
+interface WebAssemblyInstantiatedSource {
+  module: WebAssembly.Module;
+  instance: WebAssembly.Instance;
+}
+```
+
+## `node:wasi`
+
+Requires `node` + `wasm`. Accepts `node:wasi` or `wasi`.
+
+```js
+import { WASI } from "node:wasi";
+import { readFileSync } from "node:fs";
+
+const wasi = new WASI({ version: "preview1", args: ["app"] });
+const { instance } = await WebAssembly.instantiate(
+  readFileSync("app.wasm"),
+  wasi.getImportObject()
+);
+process.exitCode = wasi.start(instance);
+```
+
+### Classes & Interfaces
+
+- **`WASI`**:
+  - `new WASI(options: WASIOptions)`
+  - `wasiImport`: raw WASI import table
+  - `getImportObject()`: returns `{ [namespace]: wasiImport }`
+  - `start(instance)`: runs command modules exporting `memory` and `_start`, returning exit code
+  - `initialize(instance)`: initializes reactor modules with optional `_initialize`
+  - `finalizeBindings(instance, options?)`: binds Wasm memory manually
+
+### Types
+
+```ts
+interface WASIOptions {
+  version: "preview1" | "unstable";
+  args?: string[];
+  env?: Record<string, string>;
+  preopens?: Record<string, string>;
+  stdin?: number;
+  stdout?: number;
+  stderr?: number;
+  returnOnExit?: boolean;
+}
+```
+
+Supports synchronous file I/O, clocks, and randomness. A second binding raises `ERR_WASI_ALREADY_STARTED`; calls before binding raise `ERR_WASI_NOT_STARTED`.

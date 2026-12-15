@@ -1,0 +1,128 @@
+# Quick Start
+
+This guide walks through three small steps with `njx`: initializing and running a project, calling Node.js built-in APIs, and importing an npm package.
+
+## 1. Initialize and run a project
+
+Create a project directory and initialize `nano.toml`:
+
+```sh
+mkdir hello-nano && cd hello-nano
+njx init
+```
+
+`njx init` creates a minimal `nano.toml`:
+
+```toml
+schema = 1
+
+[dependencies]
+```
+
+Create `main.mjs`:
+
+```js
+console.log("Hello from nanojs", process.versions.nanojs);
+```
+
+Run it with `njx run` (TypeScript files such as `main.ts` are also supported out of the box):
+
+```sh
+njx run main.mjs
+```
+
+```console
+Hello from nanojs 0.1.0
+```
+
+## 2. Import Node.js built-in APIs
+
+nanojs ships native implementations of 48 Node.js built-in modules (`node:fs`, `node:http`, `node:crypto`, `node:sqlite`, `node:test`, and more).
+
+Save the following as `server.mjs` to combine `node:http` and `node:os`:
+
+```js
+import { createServer } from "node:http";
+import { hostname, platform } from "node:os";
+
+const started = Date.now();
+
+const server = createServer((req, res) => {
+  const uptime = Math.floor((Date.now() - started) / 1000);
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ status: "ok", host: hostname(), platform: platform(), uptime }));
+});
+
+server.listen(8080, "127.0.0.1", () => {
+  console.log("Listening on http://127.0.0.1:8080/");
+});
+```
+
+Start the server with `njx run`:
+
+```sh
+njx run server.mjs
+```
+
+Test it from another terminal:
+
+```console
+$ curl http://127.0.0.1:8080/
+{"status":"ok","host":"devbox","platform":"linux","uptime":4}
+```
+
+Press **Ctrl+C** to stop the server.
+
+## 3. Import and run an npm package
+
+Add an npm dependency to `nano.toml` using `njx add`. For example, install `zod` to validate structured data:
+
+```sh
+njx add zod@3.23.8
+```
+
+`njx add` records the dependency in `nano.toml`, resolves its graph into `nano.lock`, and compiles locked NJC bytecode archives under `deps/locked/`:
+
+```toml
+schema = 1
+
+[dependencies]
+zod = "3.23.8"
+```
+
+Create `validate.ts` and import `zod` directly:
+
+```ts
+import { z } from "zod";
+
+const ConfigSchema = z.object({
+  port: z.number().int().min(1).max(65535),
+  host: z.string().default("127.0.0.1"),
+});
+
+const parsed = ConfigSchema.parse({ port: 8080 });
+console.log("Valid config:", parsed);
+```
+
+Run it with `njx run`:
+
+```sh
+njx run validate.ts
+```
+
+```console
+Valid config: { port: 8080, host: '127.0.0.1' }
+```
+
+For plain JavaScript entries (`.mjs` / `.js` / `.cjs`), once `njx sync` has populated `deps/locked/`, you can also invoke `nanojs` directly without `njx` in the loop:
+
+```sh
+nanojs server.mjs
+```
+
+## Next steps
+
+- Learn the full lifecycle in [Project Workflow](../workflow/) (`init`, `add`, `sync`, `run`, `build`).
+- Try standalone scripts in [Single-File Projects](../single-file/).
+- Explore full project guides in [Examples](../../examples/) (Zod, Hono, Express, SQLite).
+- Browse all `njs` and built-in symbols in the [API Reference](../../reference/).

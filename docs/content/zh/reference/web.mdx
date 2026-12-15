@@ -1,0 +1,108 @@
+# Web 全局 API
+
+`winter-tc` 特性（默认启用，隐式包含 `async-io`）安装 WinterTC 标准 Web 全局对象，包括 `fetch`、定时器、事件、Web Streams、URL、`Blob`/`File`、`FormData` 与 `Intl`。
+
+## Fetch
+
+### 函数
+
+| 函数 | 签名 |
+| --- | --- |
+| `fetch` | `(input: RequestInfo \| URL, init?: RequestInit) => Promise<Response>` |
+
+### 类与接口
+
+- **`Headers`**：`append`、`delete`、`get`、`getSetCookie`、`has`、`set`、`entries`、`keys`、`values`、`forEach`、`[Symbol.iterator]`
+- **`Request`**：`url`、`method`、`headers`、`body`、`bodyUsed`、`signal`、`redirect`、`clone()`、`text()`、`json()`、`arrayBuffer()`、`bytes()`、`blob()`、`formData()`
+- **`Response`**：`status`、`statusText`、`ok`、`url`、`redirected`、`type`、`headers`、`body`、`bodyUsed`、`clone()`、`text()`、`json()`、`arrayBuffer()`、`bytes()`、`blob()`、`formData()`，以及静态方法 `Response.json()`、`Response.redirect()`、`Response.error()`
+
+```ts
+type RequestInfo = string | URL | Request;
+type BodyInit = string | URLSearchParams | ArrayBuffer | ArrayBufferView | Blob | FormData | ReadableStream<Uint8Array>;
+
+interface RequestInit {
+  method?: string;
+  headers?: HeadersInit;
+  body?: BodyInit | null;
+  redirect?: "follow" | "manual" | "error";
+  signal?: AbortSignal | null;
+  ca?: string | Uint8Array | Array<string | Uint8Array>;
+  cert?: string | Uint8Array;
+  key?: string | Uint8Array;
+  dispatcher?: { options?: Record<string, unknown>; connect?: Record<string, unknown> };
+}
+```
+
+能力与边界：
+- 支持 HTTP/HTTPS 上的 HTTP/1.0 与 HTTP/1.1（基于 `rustls`、Mozilla 根证书与 `NODE_EXTRA_CA_CERTS`）、`gzip`/`deflate`/`br`/`zstd` 解压（上限 64 MiB）、流式 `ReadableStream` 响应（默认与 BYOB 读取器）及重定向（最多 10 次）。
+- 需要绝对 URL；请求体在发送前缓冲。
+
+## 定时器、事件与中止信号
+
+### 函数
+
+| 函数 | 签名 |
+| --- | --- |
+| `setTimeout` | `(fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => Timeout \| number` |
+| `clearTimeout` | `(id?: Timeout \| number) => void` |
+| `setInterval` | `(fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => Timeout \| number` |
+| `clearInterval` | `(id?: Timeout \| number) => void` |
+| `queueMicrotask` | `(callback: () => void) => void` |
+
+### 类与接口
+
+- **`Event`**：`type`、`bubbles`、`cancelable`、`composed`、`defaultPrevented`、`target`、`currentTarget`、`timeStamp`、`preventDefault()`、`stopPropagation()`、`stopImmediatePropagation()`
+- **`EventTarget`**：`addEventListener(type, listener, options?)`、`removeEventListener(type, listener, options?)`、`dispatchEvent(event)`（支持 `once`、`passive`、`signal`）
+- **`AbortController`**：`signal`、`abort(reason?)`
+- **`AbortSignal`**：`aborted`、`reason`、`onabort`、`throwIfAborted()`，以及静态方法 `AbortSignal.abort(reason?)`、`AbortSignal.timeout(ms)`、`AbortSignal.any(signals)`
+- **`DOMException`**：`name`、`message`、`code`
+
+### 变量
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `performance` | `{ now(): number; timeOrigin: number }` | 单调高精度时钟 |
+
+## 编解码、URL、二进制与控制台
+
+### 函数
+
+| 函数 | 签名 |
+| --- | --- |
+| `atob` | `(encoded: string) => string` |
+| `btoa` | `(data: string) => string` |
+
+### 类与接口
+
+- **`TextEncoder`**：`encoding`、`encode(input?)`、`encodeInto(source, destination)`
+- **`TextDecoder`**：`encoding`、`fatal`、`ignoreBOM`、`decode(input?, options?: { stream?: boolean })`（UTF-8）
+- **`URL`**：`href`、`origin`、`protocol`、`username`、`password`、`host`、`hostname`、`port`、`pathname`、`search`、`searchParams`、`hash`、`toString()`、`toJSON()`，以及静态方法 `URL.parse()`、`URL.canParse()`、`URL.createObjectURL()`、`URL.revokeObjectURL()`
+- **`URLSearchParams`**：`size`、`append`、`delete`、`get`、`getAll`、`has`、`set`、`sort`、`entries`、`keys`、`values`、`forEach`、`toString`
+- **`Blob`**：`size`、`type`、`slice(start?, end?, contentType?)`、`arrayBuffer()`、`bytes()`、`text()`、`stream()`
+- **`File`**（继承 `Blob`）：`name`、`lastModified`
+- **`FormData`**：`append`、`set`、`delete`、`get`、`getAll`、`has`、`entries`、`keys`、`values`、`forEach`、`[Symbol.iterator]`
+
+### 变量
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `console` | `Console` | `log`、`info`、`debug`、`error`、`warn`、`dir`、`assert`、`time`、`timeLog`、`timeEnd` |
+
+## Web Streams
+
+### 类与接口
+
+- `ReadableStream`、`ReadableStreamDefaultReader`、`ReadableStreamBYOBReader`、`ReadableStreamDefaultController`、`ReadableByteStreamController`、`ReadableStreamBYOBRequest`
+- `WritableStream`、`WritableStreamDefaultWriter`、`WritableStreamDefaultController`
+- `TransformStream`、`TransformStreamDefaultController`
+- `ByteLengthQueuingStrategy`、`CountQueuingStrategy`
+
+## WebCrypto（`globalThis.crypto`）
+
+由 `node` 特性安装（与 `node:crypto.webcrypto` 共享对象引用）。
+
+### 变量与接口
+
+- **`crypto`**：`subtle`（`SubtleCrypto`）、`getRandomValues(typedArray)`、`randomUUID()`
+- **`CryptoKey`**：`type`、`extractable`、`algorithm`、`usages`
+- **`SubtleCrypto`**：`digest`、`generateKey`、`importKey`、`exportKey`、`sign`、`verify`、`encrypt`、`decrypt`、`deriveBits`、`deriveKey`（支持 SHA-1/256/384/512、HMAC、AES-GCM、ECDSA/ECDH P-256/P-384、Ed25519）

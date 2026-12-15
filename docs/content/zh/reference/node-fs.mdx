@@ -1,0 +1,69 @@
+# `fs` 与 `fs/promises`
+
+同步、回调、流与 Promise 形式的文件系统 API。同步与文件描述符 API 需启用 `node`；Promise、回调与流式 API 需 `node` + `async-io`；`watch` 基于 Linux inotify，需 Linux + `async-io`。
+
+## `node:fs`
+
+可通过 `node:fs` 或 `fs` 导入。
+
+### 函数（同步）
+
+- **读写与描述符**：`readFileSync`、`writeFileSync`、`appendFileSync`、`existsSync`、`openSync`、`closeSync`、`readSync`、`writeSync`、`readvSync`、`writevSync`、`fsyncSync`、`fdatasyncSync`、`truncateSync`、`ftruncateSync`
+- **目录与通配**：`mkdirSync`、`rmdirSync`、`rmSync`、`readdirSync`、`opendirSync`、`mkdtempSync`、`mkdtempDisposableSync`、`globSync`
+- **元数据与权限**：`statSync`、`lstatSync`、`fstatSync`、`statfsSync`（Linux）、`accessSync`、`chmodSync`、`fchmodSync`、`lchmodSync`、`chownSync`、`fchownSync`、`lchownSync`、`utimesSync`、`lutimesSync`、`futimesSync`
+- **链接、复制与路径**：`copyFileSync`、`cpSync`、`renameSync`、`unlinkSync`、`linkSync`、`symlinkSync`、`readlinkSync`、`realpathSync`（含 `realpathSync.native`）
+
+### 函数（异步与流 — 需 `async-io`）
+
+- **回调接口**：`readFile`、`writeFile`、`appendFile`、`exists`、`open`、`close`、`read`、`write`、`readv`、`writev`、`fsync`、`fdatasync`、`truncate`、`ftruncate`、`mkdir`、`rmdir`、`rm`、`readdir`、`opendir`、`mkdtemp`、`glob`、`stat`、`lstat`、`fstat`、`statfs`、`access`、`chmod`、`fchmod`、`lchmod`、`chown`、`fchown`、`lchown`、`utimes`、`lutimes`、`futimes`、`copyFile`、`cp`、`rename`、`unlink`、`link`、`symlink`、`readlink`、`realpath`（含 `realpath.native`）、`openAsBlob`
+- **流**：`createReadStream`、`createWriteStream`
+- **监听**：`watch`（Linux inotify，支持 `recursive`、`encoding`、`signal`、`close`/`ref`/`unref`）、`watchFile`、`unwatchFile`
+
+### 类与接口
+
+- **`Stats`**：`isFile()`、`isDirectory()`、`isSymbolicLink()`、`isBlockDevice()`、`isCharacterDevice()`、`isFIFO()`、`isSocket()`、`size`、`mode`、`uid`、`gid`、`dev`、`ino`、`nlink`、`rdev`、`blksize`、`blocks`、`atimeMs`、`mtimeMs`、`ctimeMs`、`birthtimeMs`、`atime`、`mtime`、`ctime`、`birthtime`
+- **`Dirent`**：`name`、`parentPath`、`isFile()`、`isDirectory()`、`isSymbolicLink()`、`isBlockDevice()`、`isCharacterDevice()`、`isFIFO()`、`isSocket()`
+- **`Dir`**：`path`、`read()`、`readSync()`、`close()`、`closeSync()`、`[Symbol.asyncIterator]()`
+- **`FileHandle`**：`fd`、`read()`、`readv()`、`write()`、`writev()`、`readFile()`、`writeFile()`、`appendFile()`、`stat()`、`chmod()`、`chown()`、`truncate()`、`utimes()`、`sync()`、`datasync()`、`createReadStream()`、`createWriteStream()`、`readableWebStream()`、`close()`
+- **`ReadStream`**（`FileReadStream`）、**`WriteStream`**（`FileWriteStream`）、**`Utf8Stream`**
+
+### 类型
+
+```ts
+type PathLike = string | Buffer | URL;
+type BufferEncoding = "utf8" | "utf-8" | "utf16le" | "latin1" | "binary" | "ascii" | "hex" | "base64" | "base64url";
+
+interface CpOptions {
+  recursive?: boolean;
+  force?: boolean;
+  errorOnExist?: boolean;
+  dereference?: boolean;
+  preserveTimestamps?: boolean;
+  filter?: (source: string, destination: string) => boolean | Promise<boolean>;
+}
+
+interface WatchOptions {
+  persistent?: boolean;
+  recursive?: boolean;
+  encoding?: BufferEncoding | "buffer";
+  signal?: AbortSignal;
+}
+```
+
+### 变量
+
+- `constants: object`（打开、访问、stat、dirent 与复制标志常量）
+- `promises: typeof import("node:fs/promises")`
+
+## `node:fs/promises`
+
+可通过 `node:fs/promises` 或 `fs/promises` 导入。需 `node` + `async-io`。
+
+### 函数
+
+`readFile`、`writeFile`、`appendFile`、`mkdir`、`rm`、`rmdir`、`unlink`、`rename`、`copyFile`、`cp`、`readdir`、`opendir`、`stat`、`lstat`、`statfs`、`realpath`、`access`、`open`、`chmod`、`lchmod`、`chown`、`lchown`、`truncate`、`utimes`、`lutimes`、`symlink`、`readlink`、`link`、`mkdtemp`、`mkdtempDisposable`、`glob`（异步迭代器）、`watch`（基于 Linux inotify 的异步迭代器）。
+
+### 类与变量
+
+- **`FileHandle`**：与 `node:fs` 共享
+- **`constants`**：文件系统常量表

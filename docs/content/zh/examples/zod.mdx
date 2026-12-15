@@ -1,0 +1,100 @@
+# Zod 数据校验
+
+使用 [Zod](https://zod.dev/) 与 `node:fs` 构建一个 TypeScript JSON 配置校验命令行工具。
+
+## 1. 初始化项目
+
+```sh
+mkdir zod-validator && cd zod-validator
+njx init
+```
+
+## 2. 添加 Zod 依赖
+
+```sh
+njx add zod@3.23.8
+```
+
+此时 `nano.toml` 内容为：
+
+```toml
+schema = 1
+
+[dependencies]
+zod = "3.23.8"
+```
+
+## 3. 编写代码
+
+创建 `src/validate.ts`：
+
+```ts
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+
+const ServiceConfig = z.object({
+  name: z.string().min(1),
+  host: z.string().default("127.0.0.1"),
+  port: z.number().int().min(1).max(65535),
+  retries: z.number().int().min(0).default(3),
+  tags: z.array(z.string()).default([]),
+});
+
+const target = process.argv[2];
+if (!target) {
+  console.error("Usage: validate <config.json>");
+  process.exit(1);
+}
+
+const raw = JSON.parse(readFileSync(target, "utf8"));
+const result = ServiceConfig.safeParse(raw);
+
+if (!result.success) {
+  console.error("Invalid configuration:");
+  for (const issue of result.error.issues) {
+    console.error(`  - ${issue.path.join(".")}: ${issue.message}`);
+  }
+  process.exit(1);
+}
+
+console.log("Configuration OK:", JSON.stringify(result.data, null, 2));
+```
+
+准备一份示例配置文件 `config.json`：
+
+```json
+{
+  "name": "uptime-monitor",
+  "port": 8080,
+  "tags": ["prod", "eu-west"]
+}
+```
+
+## 4. 同步并运行
+
+```sh
+njx sync
+njx run src/validate.ts config.json
+```
+
+预期输出：
+
+```json
+Configuration OK: {
+  "name": "uptime-monitor",
+  "host": "127.0.0.1",
+  "port": 8080,
+  "retries": 3,
+  "tags": [
+    "prod",
+    "eu-west"
+  ]
+}
+```
+
+## 5. 构建独立可执行文件
+
+```sh
+njx build src/validate.ts --bundle -o validate
+./validate config.json
+```

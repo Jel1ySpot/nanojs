@@ -1,0 +1,278 @@
+# `njs`
+
+The `std-api` feature exposes `globalThis.njs` with direct filesystem, process, operating system, and QuickJS heap primitives.
+
+```js
+const host = njs.os.hostname();
+const { memoryUsedSize } = njs.heap.statistics();
+console.log(host, memoryUsedSize);
+```
+
+## `njs.fs`
+
+### Functions (Synchronous)
+
+| Function | Signature |
+| --- | --- |
+| `readFileSync` | `(path: string) => Uint8Array` |
+| `readTextFileSync` | `(path: string) => string` (UTF-8, BOM stripped) |
+| `writeFileSync` | `(path: string, data: Uint8Array \| string) => void` |
+| `appendFileSync` | `(path: string, data: Uint8Array \| string) => void` |
+| `readdirSync` | `(path: string) => NjsDirEntry[]` |
+| `mkdirSync` | `(path: string, recursive?: boolean) => void` |
+| `removeSync` | `(path: string, recursive?: boolean, force?: boolean) => void` |
+| `renameSync` | `(from: string, to: string) => void` |
+| `copyFileSync` | `(from: string, to: string, mode?: number) => void` |
+| `statSync` | `(path: string, follow?: boolean) => NjsStat` (`follow = false` calls `lstat`) |
+| `realpathSync` | `(path: string) => string` |
+| `accessSync` | `(path: string) => void` |
+
+### Functions (Async — requires `async-io`)
+
+| Function | Signature |
+| --- | --- |
+| `readFile` | `(path: string) => Promise<Uint8Array>` |
+| `readTextFile` | `(path: string) => Promise<string>` |
+| `writeFile` | `(path: string, data: Uint8Array \| string) => Promise<void>` |
+| `appendFile` | `(path: string, data: Uint8Array \| string) => Promise<void>` |
+| `readdir` | `(path: string) => Promise<NjsDirEntry[]>` |
+| `mkdir` | `(path: string, recursive?: boolean) => Promise<void>` |
+| `remove` | `(path: string, recursive?: boolean, force?: boolean) => Promise<void>` |
+| `rename` | `(from: string, to: string) => Promise<void>` |
+| `copyFile` | `(from: string, to: string, mode?: number) => Promise<void>` |
+| `stat` | `(path: string, follow?: boolean) => Promise<NjsStat>` |
+| `lstat` | `(path: string) => Promise<NjsStat>` |
+| `realpath` | `(path: string) => Promise<string>` |
+| `access` | `(path: string) => Promise<void>` |
+
+### Interfaces & Types
+
+```ts
+type NjsEntryKind = "file" | "dir" | "symlink" | "other";
+
+interface NjsDirEntry {
+  name: string;
+  kind: NjsEntryKind;
+}
+
+interface NjsStat {
+  isFile: boolean;
+  isDirectory: boolean;
+  isSymbolicLink: boolean;
+  size: number;
+  mtimeMs: number;
+  atimeMs: number;
+  ctimeMs: number;
+  birthtimeMs: number;
+  mode: number;
+  uid: number;
+  gid: number;
+  dev: number;
+  ino: number;
+  nlink: number;
+  rdev: number;
+  blksize: number;
+  blocks: number;
+}
+
+interface NjsFsError extends Error {
+  code: string;
+  path?: string;
+  syscall?: string;
+  errno?: number;
+}
+```
+
+`copyFile` / `copyFileSync` accept Node copy flags (`COPYFILE_EXCL`, `COPYFILE_FICLONE`, `COPYFILE_FICLONE_FORCE`). File descriptors are tracked per engine instance and automatically closed when a `Worker` terminates.
+
+## `njs.process`
+
+### Variables
+
+| Variable | Type | Description |
+| --- | --- | --- |
+| `argv` | `string[]` | Command-line arguments |
+| `execArgv` | `string[]` | Runtime-specific arguments |
+| `env` | `Record<string, string \| undefined>` | Live `Proxy` over process environment variables |
+| `exitCode` | `number \| undefined` | Process exit status returned after pending work drains |
+| `stdout` | `NjsWriteStream` | Standard output writer |
+| `stderr` | `NjsWriteStream` | Standard error writer |
+| `stdin` | `object` | Standard input handle (when attached) |
+
+### Functions
+
+| Function | Signature |
+| --- | --- |
+| `cwd` | `() => string` |
+| `chdir` | `(path: string) => void` |
+| `platform` | `() => string` |
+| `arch` | `() => string` |
+| `pid` | `() => number` |
+| `ppid` | `() => number` |
+| `hostname` | `() => string` |
+| `release` | `() => string` |
+| `exit` | `(code?: number) => never` |
+| `nextTick` | `(callback: (...args: unknown[]) => void, ...args: unknown[]) => void` |
+| `envSnapshot` | `() => Record<string, string>` |
+| `setEnv` | `(key: string, value: string) => void` |
+| `unsetEnv` | `(key: string) => void` |
+| `setExitCode` | `(code: number) => void` |
+| `stdoutWrite` | `(data: string \| Uint8Array) => void` |
+| `stderrWrite` | `(data: string \| Uint8Array) => void` |
+
+### Interfaces
+
+```ts
+interface NjsWriteStream {
+  isTTY: boolean;
+  write(
+    chunk: string | Uint8Array,
+    encoding?: string | (() => void),
+    callback?: () => void
+  ): boolean;
+}
+```
+
+## `njs.os`
+
+### Functions
+
+| Function | Signature |
+| --- | --- |
+| `platform` | `() => string` |
+| `arch` | `() => string` |
+| `type` | `() => string` |
+| `release` | `() => string` |
+| `machine` | `() => string` |
+| `version` | `() => string` |
+| `hostname` | `() => string` |
+| `homedir` | `() => string` |
+| `tmpdir` | `() => string` |
+| `endianness` | `() => "BE" \| "LE"` |
+| `eol` | `() => string` |
+| `devNull` | `() => string` |
+| `availableParallelism` | `() => number` |
+| `totalmem` | `() => number` |
+| `freemem` | `() => number` |
+| `uptime` | `() => number` |
+| `loadavg` | `() => [number, number, number]` |
+| `cpus` | `() => NjsCpuInfo[]` |
+| `userInfo` | `(options?: { encoding?: string }) => NjsUserInfo` |
+| `getPriority` | `(pid?: number) => number` |
+| `setPriority` | `(pidOrPriority: number, priority?: number) => void` |
+| `networkInterfaces` | `() => Record<string, NjsNetworkInterface[]>` |
+
+### Interfaces & Types
+
+```ts
+type Endianness = "BE" | "LE";
+
+interface NjsCpuInfo {
+  model: string;
+  speed: number;
+  times: { user: number; nice: number; sys: number; idle: number; irq: number };
+}
+
+interface NjsUserInfo {
+  uid: number;
+  gid: number;
+  username: string;
+  homedir: string;
+  shell: string | null;
+}
+```
+
+## `njs.heap`
+
+Native QuickJS heap diagnostics powering `node:v8`.
+
+### Functions
+
+| Function | Signature |
+| --- | --- |
+| `statistics` | `() => HeapStatistics` |
+| `capture` | `() => HeapCapture` |
+
+### Variables
+
+| Variable | Type | Description |
+| --- | --- | --- |
+| `nodeKinds` | `string[]` | Ordered list of QuickJS GC node kind names |
+| `edgeKinds` | `string[]` | Ordered list of QuickJS GC edge kind names |
+| `NODE_OBJECT` | `number` | Node kind ID for JS objects |
+| `NODE_BYTECODE` | `number` | Node kind ID for function bytecode |
+| `NODE_SHAPE` | `number` | Node kind ID for object shapes |
+| `NODE_VAR_REF` | `number` | Node kind ID for closure variable references |
+| `NODE_ASYNC_FUNCTION` | `number` | Node kind ID for async function states |
+| `NODE_CONTEXT` | `number` | Node kind ID for QuickJS contexts |
+| `EDGE_INTERNAL` | `number` | Edge kind ID for internal engine references |
+| `EDGE_PROPERTY` | `number` | Edge kind ID for own property values |
+| `EDGE_PROTOTYPE` | `number` | Edge kind ID for `[[Prototype]]` links |
+| `EDGE_GETTER` | `number` | Edge kind ID for accessor getters |
+| `EDGE_SETTER` | `number` | Edge kind ID for accessor setters |
+
+### Interfaces
+
+```ts
+interface HeapStatistics {
+  mallocSize: number;
+  mallocLimit: number;
+  mallocCount: number;
+  memoryUsedSize: number;
+  memoryUsedCount: number;
+  atomCount: number;
+  atomSize: number;
+  strCount: number;
+  strSize: number;
+  objCount: number;
+  objSize: number;
+  propCount: number;
+  propSize: number;
+  shapeCount: number;
+  shapeSize: number;
+  jsFuncCount: number;
+  jsFuncSize: number;
+  jsFuncCodeSize: number;
+  arrayCount: number;
+  fastArrayCount: number;
+  fastArrayElements: number;
+  gcObjectCountByKind: Record<string, number>;
+}
+
+interface HeapCaptureMetadata {
+  nodeCount: number;
+  edgeCount: number;
+  nameCount: number;
+  truncated: boolean;
+  skippedEdges: number;
+  statistics: HeapStatistics;
+  quickjsVersion: string;
+}
+
+interface HeapNode {
+  kind: number;
+  classId: number;
+  refCount: number;
+  propCount: number;
+  name: number;
+  selfSize: number;
+  edgeCount: number;
+}
+
+interface HeapEdge {
+  from: number;
+  to: number;
+  kind: number;
+  name: number | null;
+}
+
+interface HeapCapture {
+  metadata(): HeapCaptureMetadata;
+  readNodes(offset: number, limit?: number): HeapNode[];
+  readEdges(offset: number, limit?: number): HeapEdge[];
+  readNames(offset: number, limit?: number): string[];
+  close(): void;
+}
+```
+
+Captures are capped at 1,000,000 nodes, 4,000,000 edges, and 1,000,000 names. Batch readers default to `limit = 256` (max `4096`). Calling `close()` releases Rust-owned snapshot memory idempotently.

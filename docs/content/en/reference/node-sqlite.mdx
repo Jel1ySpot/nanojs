@@ -1,0 +1,87 @@
+# `node:sqlite`
+
+Synchronous SQLite built directly into the runtime via `rusqlite` and the bundled SQLite amalgamation. Included with the `node` feature; **requires the `node:` prefix**.
+
+```js
+import { DatabaseSync } from "node:sqlite";
+
+const db = new DatabaseSync(":memory:");
+db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)");
+db.prepare("INSERT INTO items (name) VALUES (?)").run("nanojs");
+console.log(db.prepare("SELECT * FROM items").all());
+db.close();
+```
+
+## Functions
+
+- `backup(sourceDb: DatabaseSync, path: PathLike, options?: BackupOptions): Promise<number>` — copies pages to a destination database and resolves with total pages copied.
+
+## Classes & Interfaces
+
+### `DatabaseSync`
+
+- `new DatabaseSync(location: string | Buffer | URL, options?: DatabaseSyncOptions)` (`":memory:"` for in-memory)
+- Properties: `isOpen: boolean`, `isTransaction: boolean`
+- Lifecycle & SQL: `open()`, `close()`, `location(dbName?)`, `exec(sql)`, `prepare(sql): StatementSync`, `createTagStore(maxSize?): SQLTagStore`
+- Serialization & sessions: `serialize(dbName?): Uint8Array`, `deserialize(buffer, options?)`, `createSession(options?): Session`, `applyChangeset(changeset, options?): boolean`
+- Extensions & hooks: `function(name, options?, fn)`, `aggregate(name, options)`, `setAuthorizer(cb)`, `enableDefensive(active)`, `enableLoadExtension(allow)`, `loadExtension(path, entryPoint?)`
+
+### `StatementSync`
+
+- Execution: `run(...params): StatementResultingChanges`, `get(...params)`, `all(...params)`, `iterate(...params)`
+- Metadata & config: `columns(): StatementColumnMetadata[]`, `sourceSQL`, `setReadBigInts(enabled)`, `setReturnArrays(enabled)`, `setAllowBareNamedParameters(enabled)`, `setAllowUnknownNamedParameters(enabled)`, `close()`
+
+### `Session`
+
+- `changeset(): Uint8Array`
+- `patchset(): Uint8Array`
+- `close(): void`
+
+### `SQLTagStore`
+
+Returned by `db.createTagStore(maxSize)` (default capacity 1,000): `get`, `all`, `iterate`, `run`, `clear()`, `size`, `capacity`, `db`.
+
+## Types
+
+```ts
+type SQLInputValue = null | number | bigint | string | Uint8Array | Buffer | ArrayBuffer | boolean;
+type SQLOutputValue = null | number | bigint | string | Uint8Array;
+
+interface DatabaseSyncOptions {
+  open?: boolean;
+  readOnly?: boolean;
+  timeout?: number;
+  enableForeignKeyConstraints?: boolean;
+  defensive?: boolean;
+  allowExtension?: boolean;
+  enableDoubleQuotedStringLiterals?: boolean;
+}
+
+interface StatementResultingChanges {
+  changes: number | bigint;
+  lastInsertRowid: number | bigint;
+}
+
+interface StatementColumnMetadata {
+  column: string | null;
+  database: string | null;
+  name: string;
+  table: string | null;
+  type: string | null;
+}
+
+interface BackupOptions {
+  source?: string;
+  target?: string;
+  rate?: number;
+  progress?: (info: { remainingPages: number; totalPages: number }) => void;
+}
+```
+
+## Variables
+
+- `constants: Record<string, number>` — changeset conflict and authorizer constants (`SQLITE_CHANGESET_OMIT`, `SQLITE_CHANGESET_REPLACE`, `SQLITE_CHANGESET_ABORT`, `SQLITE_OK`, `SQLITE_DENY`, `SQLITE_IGNORE`, and action codes).
+
+## Errors
+
+SQLite errors include `code` (`ERR_SQLITE_ERROR`, `ERR_INVALID_STATE`, `ERR_INVALID_ARG_TYPE`, `ERR_OUT_OF_RANGE`, `ERR_LOAD_SQLITE_EXTENSION`), `errcode`, and `errstr`. Building session support requires `libclang` (included in the Nix shell).

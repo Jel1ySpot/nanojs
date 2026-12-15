@@ -1,10 +1,60 @@
-# 快速上手
+# 安装
 
-只需构建一次 nanojs，即可直接运行脚本、esbuild 产物或单文件可执行程序，目标机器无需安装 Node.js 或 npm。
+从安装 `njx`（nanojs box）开始。`njx` 是 nanojs 配套的包管理器、工具链管理器与应用构建器，安装后可自动管理 `nanojs` 运行时、`esbuild` 与 `tsgo`。
+
+## 安装 `njx`
+
+### 通过 Cargo 安装
+
+需要 Rust 1.89 及以上版本与 C 编译器：
+
+```sh
+cargo install njx --locked
+njx --help
+```
+
+### 下载预构建发布包
+
+前往 [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases) 下载对应平台（Linux GNU 或 macOS，`x86_64` / `aarch64`）的压缩包。每个发布包同时包含 `njx` 与启用 `--features full`（内置 ICU4X 国际化数据）构建的 `nanojs` 可执行文件：
+
+```sh
+tar -xzf nanojs-alpha-<version>-<sha>-<target>-release-full.tar.gz
+export PATH="$PWD/nanojs-alpha-<version>-<sha>-<target>-release-full:$PATH"
+njx --help
+```
+
+## 初始化工具链
+
+运行 `njx setup` 初始化本地缓存，按需下载并校验 `nanojs`、`esbuild` 与 `tsgo`，将其链接到 `~/.njx/bin`（可通过 `$NJX_ROOT/bin` 自定义），并把该目录写入你的 shell 配置文件（`.bashrc`、`.zshrc` 或 `.profile`）：
+
+```sh
+njx setup
+```
+
+重新打开终端（或 `source` 对应配置文件）后验证安装：
+
+```sh
+njx --help
+nanojs --version
+```
+
+### 手动管理工具链
+
+你也可以随时预安装或查看 `$NJX_CACHE_DIR/toolchains`（默认 `~/.cache/njx/toolchains`）中的受管工具链：
+
+```sh
+njx toolchain install nanojs esbuild tsgo
+njx toolchain install nanojs@alpha-0.1.0-8dca39f
+njx toolchain list
+```
+
+- 下载的 `nanojs` 发布包会在解压前离线校验 `SOURCE_COMMIT` 与 Sigstore `provenance.intoto.jsonl` 溯源证明。
+- `esbuild`（`0.27.2`）与 `tsgo`（`7.0.0-dev.20260707.2`）使用内置 SHA-512 摘要固定校验。
+- 可通过 `NANOJS`、`ESBUILD`、`TSC` 环境变量指定本地二进制路径；在 `nano.toml` 中设置 `[toolchain].release = "alpha-..."` 可将项目锁定到指定的签名发布版本。
 
 ## 从源码构建
 
-在 Linux 或 macOS 上启用 Nix Flakes 后，直接进入仓库自带的开发环境（内含 Rust 及全部原生构建工具）。不使用 Nix 时，请参阅[开发指南](./development/)。
+在 Linux 或 macOS 上，可通过仓库内置的 Nix 开发环境从源码同时构建 `nanojs` 与 `njx`：
 
 ```sh
 git clone https://github.com/Jel1ySpot/nanojs.git
@@ -14,32 +64,8 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-默认运行时需要兼容的 ICU4C 动态库。给构建命令加上 `--features full` 可像预编译发布包一样内嵌 ICU4X 数据。
+如需与预构建版本一致、内嵌 ICU4X 数据（无需宿主机安装系统 ICU4C 动态库），可在构建命令中添加 `--features full`。不使用 Nix 时的系统依赖清单请参考[开发指南](./development/#build-without-nix)。
 
-## 运行第一个脚本
+## 下一步
 
-将以下内容保存为 `heartbeat.mjs`，定时器会保持事件循环活跃，每 5 秒输出一次主机名：
-
-```js
-const host = njs.os.hostname();
-setInterval(() => console.log(host, "alive"), 5000);
-```
-
-```sh
-nanojs heartbeat.mjs
-```
-
-按 **Ctrl+C** 停止运行。接下来可以试试[状态面板](../examples/#status-panel)或阅读[打包与部署](./bundling/)。
-
-## 模块格式与命令行
-
-| 扩展名 | 默认格式 |
-| --- | --- |
-| `.js`、`.mjs` | ES 模块（ESM） |
-| `.cjs` | CommonJS |
-| `.njc` | 预编译 QuickJS 字节码（文件头中记录入口格式） |
-
-- `nanojs run app.mjs` 与 `nanojs app.mjs` 等价。
-- 使用 `--format cjs` 可强制以 CommonJS 格式执行 `.js` 文件。
-- 入口文件之后的参数会原样传入 `process.argv.slice(2)`。
-- 遇到未捕获异常时，进程会打印调用栈并以非零状态码退出。
+前往[快速上手](./quick-start/)，使用 `njx` 初始化项目，并运行调用 Node.js API 与 npm 包的程序。

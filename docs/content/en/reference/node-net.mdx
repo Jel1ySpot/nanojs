@@ -1,0 +1,131 @@
+# `net`, `tls`, `dgram`, `dns`
+
+TCP and Unix-domain sockets, rustls TLS, UDP datagrams, and OS/direct DNS resolution. All modules on this page require `node` + `async-io`.
+
+## `node:net`
+
+Import via `node:net` or `net`.
+
+### Functions
+
+- `createServer(options?, connectionListener?): Server`
+- `createConnection(optionsOrPort, hostOrListener?, listener?): Socket` (alias `connect`)
+- `isIP(input: string): 0 | 4 | 6`
+- `isIPv4(input: string): boolean`
+- `isIPv6(input: string): boolean`
+- `getDefaultAutoSelectFamily(): boolean` / `setDefaultAutoSelectFamily(val: boolean): void`
+- `getDefaultAutoSelectFamilyAttemptTimeout(): number` / `setDefaultAutoSelectFamilyAttemptTimeout(val: number): void`
+
+### Classes & Interfaces
+
+- **`Socket`** (alias `Stream`, extends `Duplex`): `connect`, `write`, `end`, `destroy`, `setTimeout`, `setKeepAlive`, `setNoDelay`, `ref`, `unref`, `hasRef`, `address`, `localAddress`, `localPort`, `remoteAddress`, `remotePort`, `remoteFamily`, `bytesRead`, `bytesWritten`
+- **`Server`** (extends `EventEmitter`): `listen`, `close`, `address`, `getConnections`, `ref`, `unref`, `listening`
+- **`BlockList`**: `addAddress`, `addRange`, `addSubnet`, `check`, `rules`
+- **`SocketAddress`**: `address`, `family`, `flowlabel`, `port`
+
+```ts
+interface AddressInfo {
+  address: string;
+  family: string;
+  port: number;
+}
+```
+
+## `node:tls`
+
+Import via `node:tls` or `tls`. Backed by `rustls` over `async-net`.
+
+### Functions
+
+- `connect(optionsOrPort, hostOrOptions?, optionsOrListener?, listener?): TLSSocket`
+- `createServer(options: TlsServerOptions, secureConnectionListener?): Server`
+- `createSecureContext(options?): SecureContext`
+- `getCiphers(): string[]`
+- `getCertificateCompressionAlgorithms(): object`
+- `getCACertificates(type?: "default" | "system" | "bundled" | "extra"): string[]`
+- `setDefaultCACertificates(certs: string[]): void`
+- `convertALPNProtocols(protocols, out)`
+- `checkServerIdentity(hostname: string, cert: PeerCertificate): Error | undefined`
+
+### Classes & Interfaces
+
+- **`TLSSocket`** (extends `net.Socket`): `encrypted`, `authorized`, `alpnProtocol`, `servername`, `getProtocol()`, `getCipher()`, `getPeerCertificate()`, `setTimeout`, `ref`, `unref`, `hasRef`
+- **`Server`** (extends `net.Server`): handles up to 64 concurrent handshakes; emits `secureConnection` and `tlsClientError`
+- **`SecureContext`**
+
+```ts
+interface TlsConnectionOptions {
+  host?: string;
+  port?: number;
+  servername?: string;
+  ca?: string | Buffer | Array<string | Buffer>;
+  minVersion?: "TLSv1.2" | "TLSv1.3";
+  maxVersion?: "TLSv1.2" | "TLSv1.3";
+  ALPNProtocols?: string[] | Uint8Array[];
+  checkServerIdentity?: (host: string, cert: PeerCertificate) => Error | undefined;
+}
+```
+
+### Variables
+
+- `rootCertificates: string[]` (Mozilla roots from `webpki-roots`)
+- `DEFAULT_CIPHERS: string`
+- `DEFAULT_ECDH_CURVE: string`
+- `DEFAULT_MIN_VERSION: string`
+- `DEFAULT_MAX_VERSION: string`
+- `CLIENT_RENEG_LIMIT: number`
+- `CLIENT_RENEG_WINDOW: number`
+
+## `node:dgram`
+
+Import via `node:dgram` or `dgram`.
+
+### Functions
+
+- `createSocket(typeOrOptions: SocketType | SocketOptions, callback?): Socket`
+
+### Classes & Interfaces
+
+- **`Socket`** (extends `EventEmitter`): `bind`, `bindSync`, `connect`, `connectSync`, `disconnect`, `send`, `sendto`, `close`, `address`, `remoteAddress`, `setBroadcast`, `setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setMulticastInterface`, `addMembership`, `dropMembership`, `addSourceSpecificMembership` (Linux), `dropSourceSpecificMembership` (Linux), `getRecvBufferSize`, `setRecvBufferSize`, `getSendBufferSize`, `setSendBufferSize`, `ref`, `unref`
+
+```ts
+type SocketType = "udp4" | "udp6";
+
+interface SocketOptions {
+  type: SocketType;
+  reuseAddr?: boolean;
+  ipv6Only?: boolean;
+  recvBufferSize?: number;
+  sendBufferSize?: number;
+  signal?: AbortSignal;
+}
+
+interface RemoteInfo {
+  address: string;
+  family: "IPv4" | "IPv6";
+  port: number;
+  size: number;
+}
+```
+
+## `node:dns` & `node:dns/promises`
+
+Import via `node:dns`, `dns`, `node:dns/promises`, or `dns/promises`. `lookup` / `lookupService` use the OS resolver; `resolve*` and `Resolver` query DNS directly via `hickory-proto` over UDP with TCP fallback.
+
+### Functions
+
+- **OS resolver**: `lookup(hostname, options?, callback)`, `lookupService(address, port, callback)`
+- **DNS queries**: `resolve`, `resolve4`, `resolve6`, `resolveAny`, `resolveCaa`, `resolveCname`, `resolveMx`, `resolveNaptr`, `resolveNs`, `resolvePtr`, `resolveSoa`, `resolveSrv`, `resolveTlsa`, `resolveTxt`, `reverse`
+- **Configuration**: `getServers()`, `setServers(servers: string[])`, `getDefaultResultOrder()`, `setDefaultResultOrder(order)`
+
+`node:dns/promises` exposes the same functions returning Promises instead of taking callbacks.
+
+### Classes & Interfaces
+
+- **`Resolver`**: `new Resolver(options?: { timeout?: number; tries?: number })`, `setServers`, `getServers`, `cancel`, plus all `resolve*` and `reverse` methods
+
+### Variables
+
+- `promises: typeof import("node:dns/promises")` (on `node:dns`)
+- Lookup flags (`node:dns`): `ADDRCONFIG`, `ALL`, `V4MAPPED`
+- Error code strings: `NODATA`, `FORMERR`, `SERVFAIL`, `NOTFOUND`, `NOTIMP`, `REFUSED`, `BADQUERY`, `BADNAME`, `BADFAMILY`, `BADRESP`, `CONNREFUSED`, `TIMEOUT`, `EOF`, `FILE`, `NOMEM`, `DESTRUCTION`, `BADSTR`, `BADFLAGS`, `NONAME`, `BADHINTS`, `NOTINITIALIZED`, `LOADIPHLPAPI`, `ADDRGETNETWORKPARAMS`, `CANCELLED`

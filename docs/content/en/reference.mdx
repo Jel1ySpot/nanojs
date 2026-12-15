@@ -1,0 +1,66 @@
+# API Reference
+
+Complete reference for the `njs` system object, Web and engine globals, and all 48 built-in Node.js modules shipped with nanojs. Each page documents the exported **functions**, **classes & interfaces**, **types**, and **variables** available in a default build.
+
+## Module loading & identity
+
+```js
+import fs from "node:fs";
+console.log(fs === process.getBuiltinModule("fs")); // true
+```
+
+- `import`, `require()`, and `process.getBuiltinModule()` return the same built-in object within a realm.
+- Most built-in modules accept both bare specifiers (`fs`) and `node:` specifiers (`node:fs`). `node:sqlite` and `node:test` require the `node:` prefix.
+- `process.versions.nanojs` reports the nanojs version and `process.release.name` is `"nanojs"`. `process.version` reports `v18.0.0` (`process.versions.node === "18.0.0"`) for library compatibility checks.
+
+## Feature gate matrix
+
+| Subsystem | Pages | Required Cargo features |
+| --- | --- | --- |
+| `globalThis.njs` | [`njs`](./njs/) | `std-api` (async `njs.fs` adds `async-io`) |
+| Web globals & Fetch | [Web Globals](./web/) | `winter-tc` (implies `async-io`) |
+| ECMA-402 `Intl` | [`Intl`](./intl/) | `winter-tc` or `node` (`icu4x` / `full` embeds data) |
+| `WebAssembly` & `node:wasi` | [WebAssembly & WASI](./wasm/) | `wasm` (`node` + `wasm` for `node:wasi`) |
+| Synchronous Node built-ins | Core, Events/Util, FS (sync), Streams/Buffer/Zlib, Crypto, SQLite, Internals, `node:test` | `node` |
+| Asynchronous Node built-ins | `fs/promises`, `http`/`https`/`http2`, `net`/`tls`/`dgram`/`dns`, `timers`, `child_process`, `worker_threads`, `tty` | `node` + `async-io` |
+
+## All built-in packages
+
+| Package | Page | Features |
+| --- | --- | --- |
+| `globalThis.njs` | [`njs`](./njs/) | `std-api` |
+| `node:assert`, `node:assert/strict` | [events, util, assert, console, constants](./node-events-util/#nodeassert--nodeassertstrict) | `node` |
+| `node:async_hooks` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodeasync_hooks) | `node` |
+| `node:buffer` | [buffer, stream, string_decoder, zlib](./node-streams/#nodebuffer) | `node` |
+| `node:child_process` | [timers, child_process, worker_threads, readline, tty](./node-runtime/#nodechild_process) | `node` + `async-io` |
+| `node:console` | [events, util, assert, console, constants](./node-events-util/#nodeconsole) | `node` |
+| `node:constants` | [events, util, assert, console, constants](./node-events-util/#nodeconstants) | `node` |
+| `node:crypto` | [`crypto`](./node-crypto/) | `node` |
+| `node:dgram` | [net, tls, dgram, dns](./node-net/#nodedgram) | `node` + `async-io` |
+| `node:diagnostics_channel` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodediagnostics_channel) | `node` |
+| `node:dns`, `node:dns/promises` | [net, tls, dgram, dns](./node-net/#nodedns--nodednspromises) | `node` + `async-io` |
+| `node:events` | [events, util, assert, console, constants](./node-events-util/#nodeevents) | `node` |
+| `node:fs`, `node:fs/promises` | [fs & fs/promises](./node-fs/) | `node` (`async-io` for async) |
+| `node:http`, `node:https`, `node:http2` | [http, https, http2](./node-http/) | `node` + `async-io` |
+| `node:module` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodemodule) | `node` |
+| `node:net` | [net, tls, dgram, dns](./node-net/#nodenet) | `node` + `async-io` |
+| `node:os` | [process, os, path, url, querystring](./node-core/#nodeos) | `node` |
+| `node:path`, `node:path/posix`, `node:path/win32` | [process, os, path, url, querystring](./node-core/#nodepath-nodepathposix-nodepathwin32) | `node` |
+| `node:perf_hooks` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodeperf_hooks) | `node` |
+| `node:process` | [process, os, path, url, querystring](./node-core/#nodeprocess) | `node` |
+| `node:querystring` | [process, os, path, url, querystring](./node-core/#nodequerystring) | `node` |
+| `node:readline`, `node:readline/promises` | [timers, child_process, worker_threads, readline, tty](./node-runtime/#nodereadline--nodereadlinepromises) | `node` |
+| `node:sqlite` (prefix required) | [`node:sqlite`](./node-sqlite/) | `node` |
+| `node:stream`, `stream/promises`, `stream/web`, `stream/consumers` | [buffer, stream, string_decoder, zlib](./node-streams/#nodestream) | `node` |
+| `node:string_decoder` | [buffer, stream, string_decoder, zlib](./node-streams/#nodestring_decoder) | `node` |
+| `node:test` (prefix required) | [`node:test`](./node-test/) | `node` |
+| `node:timers`, `node:timers/promises` | [timers, child_process, worker_threads, readline, tty](./node-runtime/#nodetimers--nodetimerspromises) | `node` + `async-io` |
+| `node:tls` | [net, tls, dgram, dns](./node-net/#nodetls) | `node` + `async-io` |
+| `node:tty` | [timers, child_process, worker_threads, readline, tty](./node-runtime/#nodetty) | `node` + `async-io` |
+| `node:url` | [process, os, path, url, querystring](./node-core/#nodeurl) | `node` |
+| `node:util`, `node:util/types` | [events, util, assert, console, constants](./node-events-util/#nodeutil--nodeutiltypes) | `node` |
+| `node:v8` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodev8) | `node` |
+| `node:vm` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodevm) | `node` |
+| `node:wasi` | [WebAssembly & WASI](./wasm/#nodewasi) | `node` + `wasm` |
+| `node:worker_threads` | [timers, child_process, worker_threads, readline, tty](./node-runtime/#nodeworker_threads) | `node` + `async-io` |
+| `node:zlib` | [buffer, stream, string_decoder, zlib](./node-streams/#nodezlib) | `node` |

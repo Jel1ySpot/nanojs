@@ -1,0 +1,115 @@
+# GitHub 发布工作流
+
+nanojs 使用 GitHub Actions 与离线 Sigstore SLSA 溯源证明，覆盖**通过 `njx` 发布包**以及**发布预构建 `nanojs` 运行时二进制**两种发布工作流。
+
+## 使用 `njx pack` 发布包
+
+### 1. 配置 `nano.toml`
+
+在 `[package]` 中声明仓库的规范 Git 标识（`git:github.com/<owner>/<repo>.git`）、语义化版本 `version` 以及公开导出表 `[exports]`：
+
+```toml
+schema = 1
+
+[package]
+name = "git:github.com/owner/my-pkg.git"
+version = "1.0.0"
+
+[exports]
+"." = "./src/index.ts"
+"./utils" = "./src/utils.ts"
+```
+
+### 2. 本地打包验证
+
+在包根目录运行 `njx pack`（在 CI 外测试时需通过 `NJX_PUBLISHED_AT` 提供 RFC 3339 时间戳）：
+
+```sh
+NJX_PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" njx pack
+```
+
+`njx pack` 会生成两个产物：
+- `<name>-<version>.njp`：可复现的 `tar.zst` 源码归档，规范化文件权限（`0644` / `0755`）、展开单 `*` 导出模式，并调用受管 `tsgo`（`--emitDeclarationOnly --noCheck`）打包 `.d.ts` 类型声明。
+- `nano-release.json`：发布元数据，记录包名、标签（`v<version>`）、`GITHUB_SHA`（或本地 `git HEAD`）、归档校验和与运行时兼容性信息。
+
+### 3. 在 GitHub Actions 中自动签名与发布
+
+推送以 `v` 开头的语义化标签时，调用可复用工作流 [`Jel1ySpot/nanojs/.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml)，并将 `njx-ref` 固定到指定的 `Jel1ySpot/nanojs` 提交哈希：
+
+```yaml
+name: Release package
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: Jel1ySpot/nanojs/.github/workflows/njx-pack.yml@<pinned-commit>
+    with:
+      njx-ref: <pinned-commit>
+      publish: true
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+```
+
+该可复用工作流会依次执行：
+1. 从固定的 `njx-ref` 提交构建 `njx`，并安装受管 `esbuild` 与 `tsgo`。
+2. 执行 `njx pack`，并校验 `GITHUB_REF` 与 `refs/tags/v<version>` 一致、`[package].name` 与 `git:github.com/${GITHUB_REPOSITORY}.git` 一致。
+3. 向 `nano-release.json` 写入 `"attestation": "provenance.intoto.jsonl"`。
+4. 使用 [`actions/attest`](https://github.com/actions/attest) 对 `*.njp` 与 `nano-release.json` 签名，并将离线 Sigstore 证明包保存为 `provenance.intoto.jsonl`。
+5. 使用 `njx verify` 离线校验两个产物。
+6. 当 `publish: true` 时，自动在当前标签上创建 GitHub Release 并上传 `*.njp`、`nano-release.json` 与 `provenance.intoto.jsonl`。
+
+## 消费与校验签名发布包
+
+使用方在 `nano.toml` 中声明该 Git 依赖，并可在 `[security]` 中强制启用 SLSA 溯源校验：
+
+```toml
+schema = 1
+
+[dependencies]
+my-pkg = { git = "github.com/owner/my-pkg.git", version = "^1.0.0" }
+
+[security]
+require_attestation = true
+signer_workflow = "Jel1ySpot/nanojs/.github/workflows/njx-pack.yml"
+```
+
+同步依赖时，`njx` 会使用内置 Sigstore 信任根（可通过 `NJX_TRUSTED_ROOT` 覆盖）离线验证证书链、GitHub Actions OIDC 签发者、源仓库、提交 SHA、发布标签、签名工作流、SLSA v1 声明、产物摘要与 Rekor 包含证明。
+
+- 开启 `require_attestation = true` 后，将拒绝未签名发布、原始提交快照以及远程 npm/JSR 包，同时继续允许本地 `path` 与 `workspace` 依赖。
+- 冷静期（`[security].cooldown`）会以验证后的溯源时间戳作为计算依据。
+
+你也可以随时手动校验任意发布产物：
+
+```sh
+njx verify <archive-or-file> provenance.intoto.jsonl <owner/repo> <commit-sha> <signer-workflow>
+```
+
+## 发布 nanojs 运行时二进制
+
+nanojs 主仓库通过 [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) 以 `workflow_dispatch` 手动触发预构建 Alpha 发布：
+
+```sh
+gh workflow run release.yml --ref main
+gh workflow run release.yml --ref main -f draft=true
+```
+
+发布流水线会执行以下步骤：
+1. 读取 `Cargo.toml` 中的 `[package].version` 与 7 位短提交哈希，生成标签 `alpha-<version>-<short-sha>`（例如 `alpha-0.1.0-8dca39f`）。
+2. 以 `--release --locked --features full` 为四个目标平台构建 `nanojs` 与 `njx`：
+   - `x86_64-unknown-linux-gnu`
+   - `aarch64-unknown-linux-gnu`
+   - `x86_64-apple-darwin`
+   - `aarch64-apple-darwin`
+3. 将可执行文件连同 `LICENSE`、`README.md`、`LICENSE-ICU4X` 与 `LICENSE-CLDR` 打包为 `nanojs-<tag>-<target>-release-full.tar.gz`，并在解压后的产物上运行冒烟测试（涵盖 `njx init`、`njx sync --frozen`、`Intl` 与 `node:sqlite`）。
+4. 生成 `SHA256SUMS.txt` 与 `SOURCE_COMMIT`，通过 `actions/attest` 为所有压缩包与校验和生成 `provenance.intoto.jsonl`，使用 `gh attestation verify` 复验后发布 GitHub Pre-release。
+
+发布完成后，`njx setup` 与 `njx toolchain install nanojs@<tag>` 即可自动发现并离线校验这些运行时版本。

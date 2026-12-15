@@ -1,60 +1,33 @@
 # Examples
 
-Each example runs directly on a default release build. Save the snippet to disk, start it with `nanojs <file>`, and press **Ctrl+C** to stop.
+Every example below is a complete project walkthrough—from initializing the directory with `njx init`, adding dependencies, writing the source code, and syncing locked bytecode, to running and building a standalone binary.
 
-## Uptime monitor
+## Frameworks & libraries
 
-Reads `/proc/uptime` every second and prints whole seconds (Linux). This is the same script used in the [memory benchmarks](../benchmarks/). Save as `monitor.mjs`:
+<div class="card-grid">
+  <a href="./zod/">
+    <strong>Zod Validation</strong>
+    <span>Validate JSON configuration and API payloads with TypeScript and Zod.</span>
+  </a>
+  <a href="./hono/">
+    <strong>Hono Web API</strong>
+    <span>Build a typed HTTP API service using Hono, @hono/node-server, and Zod.</span>
+  </a>
+  <a href="./express/">
+    <strong>Express REST API</strong>
+    <span>Run an Express 5 REST service with JSON middleware and route parameters.</span>
+  </a>
+</div>
 
-```js
-import { readFileSync } from "node:fs";
+## Always-on services
 
-function sample() {
-  const uptime = readFileSync("/proc/uptime", "utf8");
-  console.log(Math.floor(Number(uptime.split(" ")[0])));
-}
-
-sample();
-setInterval(sample, 1000);
-```
-
-## Local agent
-
-Watches `task.txt` via Linux inotify and reacts when the file changes. Create `task.txt` first, save this as `agent.mjs`, and trigger it from another terminal with `echo status > task.txt`:
-
-```js
-import { watch, readFileSync } from "node:fs";
-
-watch("task.txt", () => {
-  const task = readFileSync("task.txt", "utf8").trim();
-  if (task === "status") console.log(njs.os.hostname(), "ready");
-});
-```
-
-OS file-watch events can fire more than once per write, so keep watch callbacks idempotent.
-
-## Status panel
-
-Serves a live HTML page showing QuickJS heap usage at `http://127.0.0.1:8080/`. Save as `panel.mjs`:
-
-```js
-import { createServer } from "node:http";
-
-createServer((req, res) => {
-  const bytes = njs.heap.statistics().memoryUsedSize;
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.end(`<h1>Online</h1><p>QuickJS memory: ${bytes} bytes</p>`);
-}).listen(8080, "127.0.0.1");
-```
-
-## Command bot
-
-Exposes a minimal local HTTP endpoint that a chat adapter or cron job can hit. Save as `bot.mjs` and test with `curl http://127.0.0.1:8081/ping`:
-
-```js
-import { createServer } from "node:http";
-
-createServer((req, res) => {
-  res.end(req.url === "/ping" ? "pong\n" : "Try /ping\n");
-}).listen(8081, "127.0.0.1");
-```
+<div class="card-grid">
+  <a href="./status-panel/">
+    <strong>Status Panel (SQLite)</strong>
+    <span>Serve a live HTML status dashboard backed by node:http, node:sqlite, and njs.heap.</span>
+  </a>
+  <a href="./local-agent/">
+    <strong>File-Watching Agent</strong>
+    <span>Watch a task file via Linux inotify and react immediately to updates.</span>
+  </a>
+</div>

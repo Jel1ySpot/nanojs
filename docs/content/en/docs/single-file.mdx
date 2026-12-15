@@ -1,0 +1,83 @@
+# Single-File Projects
+
+For small automation scripts, cron jobs, monitors, and CLI utilities, `njx` supports self-contained single-file projects. Instead of maintaining a separate `nano.toml`, embed your manifest inside a comment block at the top of a `.ts` or `.mjs` file.
+
+## Inline manifest syntax
+
+Start the file with an optional shebang (`#!/usr/bin/env njx`), followed immediately by a `/* --- nano ... --- */` TOML block:
+
+```ts
+#!/usr/bin/env njx
+/* --- nano
+features = ["node", "async-io"]
+
+[dependencies]
+zod = "3.23.8"
+"jsr:@std/encoding" = "1.0.5"
+--- */
+import { z } from "zod";
+import { encodeBase64 } from "jsr:@std/encoding/base64";
+
+const Payload = z.object({ host: z.string(), status: z.enum(["ok", "warn"]) });
+const data = Payload.parse({ host: njs.os.hostname(), status: "ok" });
+
+console.log(encodeBase64(JSON.stringify(data)));
+```
+
+### Supported inline keys
+
+| Key | Equivalent in `nano.toml` |
+| --- | --- |
+| `dependencies` | `[dependencies]` |
+| `security` | `[security]` |
+| `nanojs` | `[runtime].nanojs` |
+| `features` | `[runtime].features` |
+| `os`, `arch`, `targets` | `[runtime].os`, `[runtime].arch`, `[runtime].targets` |
+
+## Running a single-file script
+
+Run it through `njx run` or make it executable directly on Unix:
+
+```sh
+njx run check.ts
+```
+
+Or execute it like a native script:
+
+```sh
+chmod +x check.ts
+./check.ts
+```
+
+`njx` compiles the script's dependencies into an isolated cache directory under `$NJX_CACHE_DIR/scripts/<manifest-hash>/deps/locked`, transpiles TypeScript when needed, and runs `nanojs` with that dependency directory.
+
+## Locking dependencies (`njx lock`)
+
+To pin exact dependency versions, hashes, and toolchain metadata for reproducible execution, generate a sidecar lockfile (`check.ts.lock`):
+
+```sh
+njx lock check.ts
+```
+
+Whenever `<script>.lock` exists alongside the script, `njx run` and `njx build` automatically run in **frozen mode**, guaranteeing identical dependency resolution without modifying the lockfile. Re-run `njx lock check.ts` to update it after changing inline dependencies.
+
+## Building a standalone binary
+
+Single-file projects support `njx build` just like full projects:
+
+```sh
+njx build check.ts -o check
+./check
+```
+
+Add `--bundle` to tree-shake static imports into one entry bytecode payload, or `--profile` to target a smaller custom runtime.
+
+## Graduating to a full project (`njx eject`)
+
+When a script grows into a multi-file project, run `njx eject`:
+
+```sh
+njx eject check.ts
+```
+
+`njx eject` extracts the inline manifest into a new `nano.toml` in the current directory, removes the `/* --- nano ... --- */` block from `check.ts`, and syncs `nano.lock` and `deps/locked/` for the project.

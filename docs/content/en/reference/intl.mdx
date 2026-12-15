@@ -1,0 +1,59 @@
+# `Intl`
+
+Both `node` and `winter-tc` install the ECMA-402 `Intl` global across the main realm, `node:vm` contexts, and `worker_threads` engines.
+
+```js
+const seconds = new Intl.NumberFormat("en", { style: "unit", unit: "second" });
+console.log(seconds.format(42)); // "42 seconds"
+```
+
+## Functions
+
+| Function | Signature |
+| --- | --- |
+| `Intl.getCanonicalLocales` | `(locales?: string \| string[]) => string[]` |
+| `Intl.supportedValuesOf` | `(key: SupportedValuesKey) => string[]` |
+
+## Classes & Interfaces
+
+| Class | Key Methods & Properties |
+| --- | --- |
+| `Intl.Locale` | `language`, `script`, `region`, `baseName`, `calendar`, `caseFirst`, `collation`, `firstDayOfWeek`, `hourCycle`, `numeric`, `numberingSystem`, `variants`, `toString()`, `maximize()`, `minimize()`, `getCalendars()`, `getCollations()`, `getHourCycles()`, `getNumberingSystems()`, `getTextInfo()`, `getTimeZones()`, `getWeekInfo()` |
+| `Intl.Collator` | `compare(a, b)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.DateTimeFormat` | `format(date?)`, `formatToParts(date?)`, `formatRange(start, end)`, `formatRangeToParts(start, end)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.DisplayNames` | `of(code)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.DurationFormat` | `format(duration)`, `formatToParts(duration)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.ListFormat` | `format(list)`, `formatToParts(list)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.NumberFormat` | `format(value)`, `formatToParts(value)`, `formatRange(start, end)`, `formatRangeToParts(start, end)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.PluralRules` | `select(n)`, `selectRange(start, end)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.RelativeTimeFormat` | `format(value, unit)`, `formatToParts(value, unit)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+| `Intl.Segmenter` | `segment(input)`, `resolvedOptions()`, static `supportedLocalesOf()` |
+
+## Types
+
+```ts
+type SupportedValuesKey =
+  | "calendar"
+  | "collation"
+  | "currency"
+  | "numberingSystem"
+  | "timeZone"
+  | "unit";
+```
+
+Prototype locale hooks installed alongside `Intl`: `String.prototype.localeCompare` / `toLocaleLowerCase` / `toLocaleUpperCase`, `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Date.prototype.toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`, and `Array` / `%TypedArray%` `toLocaleString`.
+
+## Backing data & Test262 results
+
+- Default builds load system ICU4C 75+ through a C++ bridge.
+- Builds with `icu4x` or `full` (used by prebuilt releases) embed Rust ICU4X 2.4 data, CLDR 48 supplemental patterns, and a `jiff` time zone database.
+- `Intl.supportedValuesOf` exposes 16 calendars, 307 currencies, 78 numbering systems, 445 time zones, 45 units, and 9 collations (ICU4X) or 11 collations (ICU4C 78.3).
+
+Linux Test262 `intl402` results (commit `2e58f87`, strict and non-strict modes identical):
+
+| Backend | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| ICU4X 2.4.0 | 1,244 | 28 | 2,122 |
+| ICU4C 78.3 | 1,272 | 0 | 2,122 |
+
+Skips cover 2,111 Temporal files and 11 Test262 host-realm files.

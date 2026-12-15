@@ -1,0 +1,86 @@
+# nanojs 实现原理
+
+本页介绍 `nanojs` 的内部实现：Rust 与 QuickJS 的分层架构、内置标准库字节码嵌入、二进制容器格式、模块解析与统一注册表，以及事件循环调度机制。
+
+## 整体架构
+
+- **Rust + QuickJS 分层**：Rust 负责操作系统调用、网络、TLS（`rustls`）、HTTP/2（`nghttp2`）、SQLite（`rusqlite`）、密码学（`ring`）与异步 I/O（`async-io` + `blocking`），完全不引入 Tokio 或 libuv。每个引擎实例通过 `rquickjs` 在单线程上运行 QuickJS。
+- **单线程 JS 所有权**：Rust 后台任务产出的均为 Rust 拥有的数据（字节、字符串、元数据、响应），经由 `TaskDelivery` 投递回事件循环，并严格在 JS 线程上转换为 QuickJS 值；`Persistent` 句柄从不跨线程传递。
+- **原生绑定与兼容层**：Rust 原语通过 `rquickjs` 的 `#[function]` 与 `#[module]` 宏暴露，参数重载、错误格式与 Node/Web 对象行为由 `src/js/` 下的 JavaScript 兼容层统一适配。
+- **未处理拒绝（Unhandled Rejections）**：Promise 任务通过 QuickJS 底层任务入口执行以保证异常正确传播。运行时按对象标识追踪被拒绝的 Promise，在 `nextTick` 与微任务排空后，对仍未处理的拒绝触发 `unhandledRejection` 或直接终止进程。
+
+## 内置标准库与字节码
+
+`src/js/` 下的内部 ES 模块实现了 Web 与 Node 兼容层：
+
+- `cargo build`（Debug 模式）以源码文本形式嵌入内部模块，修改后重新编译即可生效。
+- `cargo build --release`（Release 模式）在构建机上使用同一版本的内置 QuickJS 将内部模块预编译为字节码并从 `OUT_DIR` 嵌入——无需外部 `qjsc`、Node.js 或 npm。
+
+可通过 `NANOJS_BYTECODE` 显式覆盖嵌入模式：
+
+```sh
+NANOJS_BYTECODE=1 cargo test             # 在 Debug 构建中测试字节码加载
+NANOJS_BYTECODE=0 cargo build --release  # 在 Release 构建中嵌入源码
+```
+
+编译后的内部函数会剥离源码文本（`Function.prototype.toString()` 返回 `[native code]`），同时保留行号与虚拟文件名用于堆栈追踪。用户源码入口始终经由源码加载器执行；`.njc` 入口则直接反序列化来自匹配引擎版本的预编译字节码。
+
+## 二进制格式
+
+### NJC v1（`nanojs compile`）
+
+`nanojs compile` 写入 64 字节小端文件头，后接 QuickJS 字节码载荷：
+
+| 偏移 | 大小 | 字段 |
+| --- | --- | --- |
+| 0 | 8 | 魔数 `NJSQBC\0\0` |
+| 8 | 2 | 容器版本（`1`） |
+| 10 | 2 | 入口格式（`0` = ESM，`1` = CommonJS） |
+| 12 | 4 | 头部大小（`64`） |
+| 16 | 8 | 字节码长度 |
+| 24 | 8 | 引擎指纹（SHA-256）前 8 字节 |
+| 32 | 32 | 字节码载荷的 SHA-256 摘要 |
+
+引擎指纹对构建目标、字节序、指针宽度、堆遍历器开关、内置 QuickJS 构建脚本与引擎源码取哈希。加载时，入口模块名与函数文件名会在解析相对导入前重新绑定为部署后的规范路径。
+
+载荷末尾可附加可选签名块（最大 64 KiB）。每条签名记录包含算法 ID（`u16`）、标志位（`u16`）、签名长度（`u32`）、32 字节密钥 ID 与签名字节，以 16 字节尾部结束（`NJSSIG\0\0`、版本 `1` `u16`、记录数 `u16`、不含尾部的块长度 `u32`）。加载器会对签名记录帧进行结构校验。
+
+### NJC v2 与 `NJSAP2` 可执行文件（`njx build`）
+
+`njx sync` 将每个依赖包组装为以引擎指纹和依赖路由为键的 NJC v2 归档。`njx build` 将包索引、所有可达的 NJC v2 归档以及可选的 zstd 压缩磁盘资源附加到 `nanojs` 二进制尾部，并写入 `NJSAP2\0\0` 尾部与 SHA-256 完整性校验和。纯字节码可执行文件直接从只读 `mmap` 按需反序列化模块，全程零磁盘解压。
+
+## 模块解析与内置模块注册表
+
+### ESM 与 CommonJS
+
+- **ESM 解析**：相对与绝对说明符解析为规范路径——优先匹配精确路径，其次依次尝试 `.mjs`、`.js`、`.cjs`；目录则尝试 `index.mjs`、`index.js`、`index.cjs`。动态 `import()` 复用同一解析器与 QuickJS 模块缓存。启用 `node` 特性时，文件模块通过 `import.meta.url` 暴露百分号编码的 `file:` URL。
+- **CommonJS**：CJS 入口与 `.cjs` 文件在 `src/engine/commonjs.rs` 包装器中执行，提供 `exports`、`require`、`module`、`__filename` 与 `__dirname`。相对 `require` 按 realpath 缓存，确保符号链接与 ESM 导入共享同一导出对象；循环引用返回已填充的部分 `exports`，`.json` 直接解析，ESM 导入 CJS 时以 `module.exports` 作为 `default` 并静态提取具名导出。启用 `node` 特性时，不含静态 ESM 语法的 `.js` 文件会自动检测 CJS 语法并按 CommonJS 加载。
+
+### 统一内置模块注册表
+
+- `src/builtins/catalog.rs` 是内置模块名称、别名、实现路径、导出绑定与特性门控的唯一目录。
+- `src/js/registry.js` 按 Realm 缓存公开模块值，保证 `require()`、`process.getBuiltinModule()` 与 ESM `default` 导入共享同一对象引用。较重的模块（如 SQLite、crypto、HTTP/2）在首次访问时惰性初始化。
+- `src/builtins.rs` 借助 QuickJS `ModuleDef`（`vendor/rquickjs-sys/quickjs/quickjs.c` 中的 `njs_import_sync` / `njs_sync_builtin`）声明原生 ESM 外观并推断具名导出。`syncBuiltinESMExports()` 仅刷新已求值模块上既有的具名绑定。
+- 目录查询（`module.builtinModules`、`module.isBuiltin()`、`require.resolve()`）直接读取元数据，不会触发模块初始化。调用方传入以 `njs:internal/` 或 `njs:builtin:` 开头的 VM 或 CJS 文件名时，会自动加上 `vm:` / `cjs:` 前缀以隔离内部命名空间。
+
+## 事件循环阶段
+
+ESM 入口在首轮 `process.nextTick` 之前先排空初始微任务；CommonJS 入口同步执行并先排空 `nextTick`。两种入口均会触发 `beforeExit` 与 `exit`（包括未启用 `async-io` 的构建）。
+
+启用 `async-io` 时，每轮事件循环严格按以下顺序执行：
+
+1. 排空待执行的 `process.nextTick` 回调，随后排空 QuickJS FIFO 微任务队列（若微任务追加了 `nextTick` 则循环排空）。
+2. 派发已就绪的 I/O 完成事件与后台 `TaskDelivery` 通知。
+3. 执行在检查阶段开始时入队的 `setImmediate` 回调。
+4. 按 `(deadline, timer-id)` 顺序触发当前轮次截止时间前的到期定时器。
+5. 每次 JS 回调结束后再次排空 `nextTick` 与微任务。
+6. 阻塞在 `async_io::block_on`，直到下一次 I/O 就绪或最近的 `async_io::Timer` 到期。
+
+在定时器回调内部新注册的定时器会推迟到下一轮执行。`setInterval` 从回调完成时刻重新调度，不产生追赶突发。阻塞型文件系统调用运行在 `blocking` 有界工作线程池上，网络 I/O 则直接运行在 `async-io` reactor 上。
+
+## 添加 Node 内置模块
+
+1. 在 `src/js/node/` 下的内部 ES 模块中导出公开对象或可调用函数。
+2. 在 `src/builtins/catalog.rs` 注册条目（默认使用 `default` 导出；共享实现用 `.binding(...)`，依赖 `async-io` 用 `.io()`，仅限 `node:` 前缀用 `prefixed`）。
+3. 在 `build/javascript.rs` 的 `files()` 中按特性门控登记新增的私有辅助模块，并使用相对路径导入。
+4. 保持内部模块可同步求值，确保同步 `require()` 不会排空应用微任务。将启动期副作用（全局安装、钩子注册）集中在 `src/engine/mod.rs` 的 `bootstrap()` 中。

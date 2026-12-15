@@ -1,0 +1,86 @@
+# nanojs Implementation
+
+This page explains how `nanojs` is implemented internally: its Rust and QuickJS layering, embedded standard library bytecode, binary container formats, module resolution and registry, and event-loop scheduler.
+
+## Architecture
+
+- **Rust + QuickJS layering.** Rust handles OS system calls, networking, TLS (`rustls`), HTTP/2 (`nghttp2`), SQLite (`rusqlite`), cryptography (`ring`), and async I/O (`async-io` + `blocking`), with zero Tokio or libuv dependencies. QuickJS executes JavaScript on a single thread per engine instance through `rquickjs`.
+- **Single-threaded JS ownership.** Rust background tasks return owned values (bytes, strings, metadata, responses) via `TaskDelivery`. The event loop converts payloads into QuickJS values strictly on the JS thread; `Persistent` JS handles never cross threads.
+- **Native bindings.** Rust primitives are exposed using `rquickjs` `#[function]` and `#[module]` macros and adapted by the JavaScript compatibility layer under `src/js/` for argument overloads, error shapes, and Node/Web object behavior.
+- **Unhandled rejections.** Promise jobs execute through QuickJS's raw job entry point so throwing reactions propagate cleanly. The runtime tracks rejected promises by identity; once `nextTick` and microtasks drain, any remaining rejection emits `unhandledRejection` or terminates the process if unhandled.
+
+## Embedded standard library & bytecode
+
+Internal ES modules under `src/js/` implement the Web and Node compatibility layers:
+
+- `cargo build` (debug) embeds internal JS modules as source text so edits take effect immediately on rebuild.
+- `cargo build --release` precompiles internal modules on the build host using the same vendored QuickJS version and embeds bytecode from `OUT_DIR`—requiring no external `qjsc`, Node.js, or npm.
+
+Override compilation mode explicitly with `NANOJS_BYTECODE`:
+
+```sh
+NANOJS_BYTECODE=1 cargo test             # test bytecode loading in debug builds
+NANOJS_BYTECODE=0 cargo build --release  # embed source in a release build
+```
+
+Compiled internal functions strip source text (`Function.prototype.toString()` returns `[native code]`) while preserving line numbers and virtual filenames for stack traces. User source entries always load through the source loader; `.njc` entries deserialize precompiled bytecode from a matching engine build.
+
+## Binary formats
+
+### NJC v1 (`nanojs compile`)
+
+`nanojs compile` writes a 64-byte little-endian header followed by a QuickJS bytecode payload:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | Magic `NJSQBC\0\0` |
+| 8 | 2 | Container version (`1`) |
+| 10 | 2 | Entry format (`0` = ESM, `1` = CommonJS) |
+| 12 | 4 | Header size (`64`) |
+| 16 | 8 | Bytecode length |
+| 24 | 8 | First 8 bytes of the engine fingerprint (SHA-256) |
+| 32 | 32 | SHA-256 digest of the bytecode payload |
+
+The engine fingerprint hashes the build target, endianness, pointer width, heap-visitor setting, vendored QuickJS build script, and engine sources. At load time, the entry module name and function filenames are rebound to the canonical deployed path before resolving relative imports.
+
+An optional signature block (up to 64 KiB) can trail the payload. Each record stores an algorithm ID (`u16`), flags (`u16`), signature length (`u32`), a 32-byte key ID, and signature bytes, followed by a 16-byte footer (`NJSSIG\0\0`, version `1` `u16`, record count `u16`, block length excluding footer `u32`). The loader validates record framing structurally.
+
+### NJC v2 & `NJSAP2` executables (`njx build`)
+
+`njx sync` assembles each package into an NJC v2 archive keyed by engine fingerprint and dependency routes. `njx build` appends the package index, all reachable NJC v2 archives, and optional zstd-compressed disk assets to the `nanojs` binary with an `NJSAP2\0\0` footer and SHA-256 integrity check. Pure-bytecode binaries run directly from a read-only `mmap` with zero disk extraction, deserializing modules on demand.
+
+## Module resolution & built-in registry
+
+### ESM & CommonJS
+
+- **ESM resolution**: relative and absolute specifiers resolve to canonical paths—exact path first, then `.mjs`, `.js`, `.cjs`; directories try `index.mjs`, `index.js`, `index.cjs`. Dynamic `import()` shares the same resolver and QuickJS module cache. In `node` builds, file modules expose a percent-encoded `file:` URL in `import.meta.url`.
+- **CommonJS**: entries and `.cjs` files execute inside `src/engine/commonjs.rs` with `exports`, `require`, `module`, `__filename`, and `__dirname`. Relative requires cache by realpath so symlinks share exports with ESM imports. Circular requires return partially populated `exports`, `.json` parses directly, and ESM imports of CJS expose `module.exports` as `default` plus statically detected named exports. In `node` builds, `.js` files without static ESM syntax are scanned for CommonJS syntax and loaded as CJS.
+
+### Unified built-in registry
+
+- `src/builtins/catalog.rs` defines the single catalog of built-in names, aliases, source files, export bindings, and feature gates.
+- `src/js/registry.js` caches public module values per realm so `require()`, `process.getBuiltinModule()`, and ESM `default` imports share exact object identity. Heavy modules (SQLite, crypto, HTTP/2) initialize lazily on first access.
+- `src/builtins.rs` uses QuickJS `ModuleDef` (`njs_import_sync` / `njs_sync_builtin` in `vendor/rquickjs-sys/quickjs/quickjs.c`) to expose native ESM facades with inferred named exports. `syncBuiltinESMExports()` refreshes existing named bindings on evaluated facades.
+- Catalog queries (`module.builtinModules`, `module.isBuiltin()`, `require.resolve()`) inspect metadata without initializing modules. Caller-supplied VM or CJS filenames starting with `njs:internal/` or `njs:builtin:` are isolated with `vm:` / `cjs:` prefixes.
+
+## Event loop phases
+
+ESM entries drain initial microtasks before the first `process.nextTick` pass; CommonJS entries run synchronously and drain `nextTick` first. Both emit `beforeExit` and `exit`, including builds without `async-io`.
+
+With `async-io` enabled, each turn executes in strict order:
+
+1. Drain pending `process.nextTick` callbacks, then QuickJS FIFO microtasks (repeating if microtasks schedule more next ticks).
+2. Settle ready I/O completions and background `TaskDelivery` notifications.
+3. Run `setImmediate` callbacks queued at the start of the check phase.
+4. Fire due timers in `(deadline, timer-id)` order up to a per-turn cutoff.
+5. Drain `nextTick` and microtasks after every JS callback.
+6. Block on `async_io::block_on` until the next I/O event or earliest `async_io::Timer` deadline.
+
+Timers scheduled inside a timer callback wait until the next turn. Intervals reschedule from callback completion time without catch-up bursts. Blocking filesystem syscalls run on `blocking`'s bounded worker pool, while network I/O runs directly on the `async-io` reactor.
+
+## Adding a Node built-in module
+
+1. Export the public object or callable from an internal ES module under `src/js/node/`.
+2. Register the module in `src/builtins/catalog.rs` (defaults to `default` export; use `.binding(...)` to share an implementation, `.io()` when `async-io` is required, and `prefixed` for `node:`-only modules).
+3. Add private helper files to `files()` in `build/javascript.rs` under matching feature gates and import them via relative paths.
+4. Keep internal modules synchronously evaluable so synchronous `require()` never drains application microtasks. Limit startup side effects in `bootstrap()` (`src/engine/mod.rs`) to installing globals and hooks.

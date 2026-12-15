@@ -15,31 +15,232 @@ export function url(lang: Language, path = '') {
 
 export const sections = {
   docs: { en: 'Docs', zh: '文档' },
-  api: { en: 'API', zh: 'API' },
+  reference: { en: 'Reference', zh: 'API 参考' },
   examples: { en: 'Examples', zh: '示例' },
   benchmarks: { en: 'Benchmarks', zh: '基准测试' },
   roadmap: { en: 'Roadmap', zh: '路线图' },
+} as const;
+
+export type SectionId = keyof typeof sections;
+
+export interface NavItem {
+  path: string;
+  en: string;
+  zh: string;
+  source?: string;
+  children?: NavItem[];
+}
+
+export interface NavGroup {
+  en: string;
+  zh: string;
+  items: NavItem[];
+}
+
+export interface PageEntry {
+  path: string;
+  en: string;
+  zh: string;
+  source?: string;
+  section: SectionId | '';
+  group?: { en: string; zh: string };
+  parent?: { path: string; en: string; zh: string };
+}
+
+export const sidebar: Record<SectionId, NavGroup[]> = {
+  docs: [
+    {
+      en: 'Getting Started',
+      zh: '开始使用',
+      items: [
+        { path: 'docs', en: 'Installation', zh: '安装' },
+        { path: 'docs/quick-start', en: 'Quick Start', zh: '快速上手' },
+      ],
+    },
+    {
+      en: 'Workflows',
+      zh: '工作流指南',
+      items: [
+        { path: 'docs/workflow', en: 'Project Workflow', zh: '项目工作流' },
+        { path: 'docs/github-release', en: 'GitHub Release Workflow', zh: 'GitHub 发布工作流' },
+        { path: 'docs/single-file', en: 'Single-File Projects', zh: '单文件项目' },
+        { path: 'docs/njx', en: 'njx Reference', zh: 'njx 工具链参考', source: 'njx.md' },
+      ],
+    },
+    {
+      en: 'Runtime',
+      zh: '运行时',
+      items: [
+        {
+          path: 'docs/runtime',
+          en: 'Runtime',
+          zh: '运行时',
+          children: [
+            { path: 'docs/runtime/nanojs', en: 'nanojs', zh: 'nanojs' },
+          ],
+        },
+      ],
+    },
+    {
+      en: 'Testing & Development',
+      zh: '测试与开发',
+      items: [
+        { path: 'docs/node-suite', en: 'Node.js Test Results', zh: 'Node.js 测试结果' },
+        { path: 'docs/verification', en: 'Verification', zh: '测试与验证' },
+        { path: 'docs/development', en: 'Development Guide', zh: '开发指南', source: 'development.md' },
+      ],
+    },
+  ],
+  reference: [
+    {
+      en: 'Overview & System',
+      zh: '概览与系统',
+      items: [
+        { path: 'reference', en: 'API Overview', zh: 'API 概览' },
+        { path: 'reference/njs', en: 'njs', zh: 'njs 系统对象' },
+      ],
+    },
+    {
+      en: 'Web & Engine',
+      zh: 'Web 与引擎',
+      items: [
+        { path: 'reference/web', en: 'Web Globals', zh: 'Web 全局 API' },
+        { path: 'reference/intl', en: 'Intl', zh: 'Intl 国际化' },
+        { path: 'reference/wasm', en: 'WebAssembly & WASI', zh: 'WebAssembly 与 WASI' },
+      ],
+    },
+    {
+      en: 'Node.js Core',
+      zh: 'Node.js 核心',
+      items: [
+        { path: 'reference/node-core', en: 'process, os, path, url, querystring', zh: 'process / os / path / url / querystring' },
+        { path: 'reference/node-events-util', en: 'events, util, assert, console, constants', zh: 'events / util / assert / console / constants' },
+      ],
+    },
+    {
+      en: 'Files, Buffers & Streams',
+      zh: '文件、缓冲区与流',
+      items: [
+        { path: 'reference/node-fs', en: 'fs & fs/promises', zh: 'fs 与 fs/promises' },
+        { path: 'reference/node-streams', en: 'buffer, stream, string_decoder, zlib', zh: 'buffer / stream / string_decoder / zlib' },
+      ],
+    },
+    {
+      en: 'Networking & HTTP',
+      zh: '网络与 HTTP',
+      items: [
+        { path: 'reference/node-http', en: 'http, https, http2', zh: 'http / https / http2' },
+        { path: 'reference/node-net', en: 'net, tls, dgram, dns', zh: 'net / tls / dgram / dns' },
+      ],
+    },
+    {
+      en: 'Security & Storage',
+      zh: '安全与存储',
+      items: [
+        { path: 'reference/node-crypto', en: 'crypto', zh: 'crypto' },
+        { path: 'reference/node-sqlite', en: 'node:sqlite', zh: 'node:sqlite' },
+      ],
+    },
+    {
+      en: 'Concurrency & Diagnostics',
+      zh: '并发、诊断与测试',
+      items: [
+        { path: 'reference/node-runtime', en: 'timers, child_process, worker_threads, readline, tty', zh: 'timers / child_process / worker_threads / readline / tty' },
+        { path: 'reference/node-internals', en: 'module, vm, v8, async_hooks, perf_hooks, diagnostics_channel', zh: 'module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel' },
+        { path: 'reference/node-test', en: 'node:test', zh: 'node:test' },
+      ],
+    },
+  ],
+  examples: [
+    {
+      en: 'Overview',
+      zh: '概览',
+      items: [
+        { path: 'examples', en: 'All Examples', zh: '全部示例' },
+      ],
+    },
+    {
+      en: 'Frameworks & Libraries',
+      zh: '框架与库项目',
+      items: [
+        { path: 'examples/zod', en: 'Zod Validation', zh: 'Zod 数据校验' },
+        { path: 'examples/hono', en: 'Hono Web API', zh: 'Hono Web 服务' },
+        { path: 'examples/express', en: 'Express REST API', zh: 'Express REST 服务' },
+      ],
+    },
+    {
+      en: 'Always-On Services',
+      zh: '常驻后台服务',
+      items: [
+        { path: 'examples/status-panel', en: 'Status Panel (SQLite)', zh: '状态面板（SQLite）' },
+        { path: 'examples/local-agent', en: 'File-Watching Agent', zh: '本地文件监听代理' },
+      ],
+    },
+  ],
+  benchmarks: [
+    {
+      en: 'Benchmarks',
+      zh: '基准测试',
+      items: [
+        { path: 'benchmarks', en: 'Memory Benchmarks', zh: '内存基准测试' },
+      ],
+    },
+  ],
+  roadmap: [
+    {
+      en: 'Roadmap',
+      zh: '路线图',
+      items: [
+        { path: 'roadmap', en: 'Project Roadmap', zh: '项目路线图' },
+      ],
+    },
+  ],
 };
 
-export const pages = [
-  { path: '', en: 'nanojs — Compact JavaScript runtime for always-on services', zh: 'nanojs — 面向常驻服务的轻量 JavaScript 运行时' },
-  { path: 'docs', en: 'Get started', zh: '快速上手' },
-  { path: 'docs/bundling', en: 'Bundling & deployment', zh: '打包与部署' },
-  { path: 'docs/njx', en: 'njx (nanojs box)', zh: 'njx 包与工具链', source: 'njx.md' },
-  { path: 'docs/runtime', en: 'Runtime & features', zh: '运行时与特性' },
-  { path: 'docs/internals', en: 'Internals', zh: '内部原理' },
-  { path: 'docs/verification', en: 'Verification', zh: '测试与验证' },
-  { path: 'docs/node-suite', en: 'Node.js test results', zh: 'Node.js 测试结果' },
-  { path: 'docs/development', en: 'Development', zh: '开发指南', source: 'development.md' },
-  { path: 'api', en: 'System APIs', zh: '系统 API' },
-  { path: 'api/web', en: 'Web APIs', zh: 'Web API' },
-  { path: 'api/node', en: 'Node.js compatibility', zh: 'Node.js 兼容' },
-  { path: 'api/modules', en: 'Module reference', zh: '模块参考' },
-  { path: 'api/intl', en: 'Internationalization', zh: '国际化 (Intl)' },
-  { path: 'api/http2', en: 'node:http2', zh: 'node:http2', source: 'http2.md' },
-  { path: 'api/sqlite', en: 'node:sqlite', zh: 'node:sqlite', source: 'node-sqlite.md' },
-  { path: 'api/test', en: 'node:test', zh: 'node:test', source: 'test.md' },
-  { path: 'examples', ...sections.examples },
-  { path: 'benchmarks', en: 'Memory benchmarks', zh: '内存基准测试' },
-  { path: 'roadmap', ...sections.roadmap },
-].map(page => ({ ...page, section: page.path.split('/')[0] as keyof typeof sections | '' }));
+function flattenItems(
+  section: SectionId,
+  group: { en: string; zh: string },
+  items: NavItem[],
+  parent?: { path: string; en: string; zh: string },
+): PageEntry[] {
+  const result: PageEntry[] = [];
+  for (const item of items) {
+    result.push({
+      path: item.path,
+      en: item.en,
+      zh: item.zh,
+      source: item.source,
+      section,
+      group,
+      parent,
+    });
+    if (item.children) {
+      result.push(
+        ...flattenItems(section, group, item.children, {
+          path: item.path,
+          en: item.en,
+          zh: item.zh,
+        }),
+      );
+    }
+  }
+  return result;
+}
+
+export const homePage: PageEntry = {
+  path: '',
+  en: 'nanojs — Compact JavaScript runtime for always-on services',
+  zh: 'nanojs — 面向常驻服务的轻量 JavaScript 运行时',
+  section: '',
+};
+
+export const pages: PageEntry[] = [
+  homePage,
+  ...(Object.entries(sidebar) as [SectionId, NavGroup[]][]).flatMap(([section, groups]) =>
+    groups.flatMap(group => flattenItems(section, { en: group.en, zh: group.zh }, group.items)),
+  ),
+];
+
+export function sectionPages(section: SectionId): PageEntry[] {
+  return pages.filter(p => p.section === section);
+}

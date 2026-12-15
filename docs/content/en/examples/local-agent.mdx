@@ -1,0 +1,71 @@
+# File-Watching Agent
+
+Build a minimal background agent on Linux that watches a local task file via `node:fs` (`inotify`) and reacts immediately to commands.
+
+## 1. Initialize the project
+
+```sh
+mkdir local-agent && cd local-agent
+njx init
+```
+
+Create the watched file:
+
+```sh
+touch task.txt
+```
+
+## 2. Write the agent
+
+Create `src/agent.mjs`:
+
+```js
+import { readFileSync, watch } from "node:fs";
+
+let lastTask = "";
+
+function handleTask() {
+  const task = readFileSync("task.txt", "utf8").trim();
+  if (!task || task === lastTask) return;
+  lastTask = task;
+
+  if (task === "status") {
+    const { memoryUsedSize } = njs.heap.statistics();
+    console.log(njs.os.hostname(), "ready · heap:", memoryUsedSize, "bytes");
+  } else {
+    console.log("Received task:", task);
+  }
+}
+
+console.log("Watching task.txt...");
+watch("task.txt", handleTask);
+```
+
+OS file-watch events can fire more than once per write, so tracking `lastTask` keeps the handler idempotent.
+
+## 3. Run and trigger
+
+Start the agent:
+
+```sh
+njx run src/agent.mjs
+```
+
+From another terminal, write a command into `task.txt`:
+
+```sh
+echo status > task.txt
+```
+
+The agent immediately logs:
+
+```console
+devbox ready · heap: 294816 bytes
+```
+
+## 4. Build a standalone binary
+
+```sh
+njx build src/agent.mjs -o local-agent
+./local-agent
+```

@@ -1,0 +1,136 @@
+# `events`、`util`、`assert`、`console`、`constants`
+
+事件发射器、通用工具、断言、控制台输出以及 POSIX/OpenSSL 常量表。本页所有模块均需启用 `node` 特性。
+
+## `node:events`
+
+可通过 `node:events` 或 `events` 导入。默认导出本身是可调用的 `EventEmitter`。
+
+### 函数
+
+- `once(emitter, name, options?): Promise<unknown[]>`
+- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>`（支持 `signal` 与 `close`）
+- `getEventListeners(emitter, name): Function[]`
+- `listenerCount(emitter, eventName): number`
+- `getMaxListeners(emitter): number`
+- `setMaxListeners(n, ...eventTargets): void`
+- `addAbortListener(signal, listener): Disposable`
+- `init()`
+
+### 类与接口
+
+- **`EventEmitter`**：`on`、`once`、`off`、`emit`、`addListener`、`prependListener`、`prependOnceListener`、`removeListener`、`removeAllListeners`、`listeners`、`rawListeners`、`listenerCount`、`eventNames`、`getMaxListeners`、`setMaxListeners`
+- **`EventEmitterAsyncResource`**（继承 `EventEmitter`）：集成 `node:async_hooks`（`asyncId`、`triggerAsyncId`、`asyncResource`、`emitDestroy()`）
+
+### 变量
+
+- `defaultMaxListeners: number`
+- `errorMonitor: symbol`
+- `captureRejectionSymbol: symbol`
+- `captureRejections: boolean`
+- `usingDomains: boolean`
+
+## `node:util` 与 `node:util/types`
+
+支持 `node:util`、`util`、`node:util/types`、`util/types`（`util.types === require("node:util/types")`）。
+
+### 函数（`node:util`）
+
+- **格式化与检查**：`format(format, ...param)`、`formatWithOptions(options, format, ...param)`、`inspect(object, options?)`、`styleText(format, text)`、`stripVTControlCharacters(str)`、`diff(actual, expected)`、`toUSVString(str)`
+- **异步与包装**：`promisify(fn)`、`callbackify(fn)`、`deprecate(fn, msg, code?)`、`debuglog(section, callback?)`、`debug(section)`、`inherits(ctor, superCtor)`、`aborted(signal, resource)`、`markPromiseAsHandled(promise)`
+- **解析与错误**：`parseArgs(config?)`、`parseEnv(content)`、`getSystemErrorName(err)`、`getSystemErrorMap()`、`getSystemErrorMessage(err)`、`convertProcessSignalToExitCode(signal)`、`getCallSites(frameCount?)`、`setTraceSigInt(enable)`
+- **相等性与限流**：`isDeepStrictEqual(val1, val2)`、`isArray(object)`、`transferableAbortController()`、`transferableAbortSignal(signal)`，以及（需 `async-io`）`debounce(fn, delay)`、`throttle(fn, delay)`
+
+### 函数（`node:util/types`）
+
+`isAnyArrayBuffer`、`isArgumentsObject`、`isArrayBuffer`、`isArrayBufferView`、`isAsyncFunction`、`isBigInt64Array`、`isBigIntObject`、`isBigUint64Array`、`isBooleanObject`、`isBoxedPrimitive`、`isCryptoKey`、`isDataView`、`isDate`、`isExternal`、`isFloat16Array`、`isFloat32Array`、`isFloat64Array`、`isGeneratorFunction`、`isGeneratorObject`、`isInt8Array`、`isInt16Array`、`isInt32Array`、`isKeyObject`、`isMap`、`isMapIterator`、`isModuleNamespaceObject`、`isNativeError`、`isNumberObject`、`isPromise`、`isProxy`、`isRegExp`、`isSet`、`isSetIterator`、`isSharedArrayBuffer`、`isStringObject`、`isSymbolObject`、`isTypedArray`、`isUint8Array`、`isUint8ClampedArray`、`isUint16Array`、`isUint32Array`、`isWeakMap`、`isWeakSet`。
+
+### 类与接口
+
+- **`TextEncoder`**、**`TextDecoder`**：与 Web 全局共享
+- **`MIMEType`**、**`MIMEParams`**：WHATWG MIME 解析器与参数表
+
+```ts
+interface InspectOptions {
+  showHidden?: boolean;
+  depth?: number | null;
+  customInspect?: boolean;
+  maxArrayLength?: number | null;
+  maxStringLength?: number | null;
+  breakLength?: number;
+  compact?: boolean | number;
+  sorted?: boolean | ((a: string, b: string) => number);
+}
+
+interface ParseArgsConfig {
+  args?: string[];
+  options?: Record<string, { type: "string" | "boolean"; multiple?: boolean; short?: string; default?: unknown }>;
+  strict?: boolean;
+  allowPositionals?: boolean;
+  allowNegative?: boolean;
+  tokens?: boolean;
+}
+```
+
+### 变量
+
+- `types: typeof import("node:util/types")`
+
+## `node:assert` 与 `node:assert/strict`
+
+支持 `node:assert`、`assert`、`node:assert/strict`、`assert/strict`。默认导出可直接调用（等价于 `ok`）。
+
+### 函数
+
+- `ok(value, message?)`、`fail(message?)`、`ifError(value)`
+- `equal(actual, expected, message?)`、`notEqual(actual, expected, message?)`
+- `strictEqual(actual, expected, message?)`、`notStrictEqual(actual, expected, message?)`
+- `deepEqual(actual, expected, message?)`、`notDeepEqual(actual, expected, message?)`
+- `deepStrictEqual(actual, expected, message?)`、`notDeepStrictEqual(actual, expected, message?)`
+- `partialDeepStrictEqual(actual, expected, message?)`
+- `throws(fn, error?, message?)`、`doesNotThrow(fn, error?, message?)`
+- `rejects(asyncFn, error?, message?)`、`doesNotReject(asyncFn, error?, message?)`
+- `match(string, regexp, message?)`、`doesNotMatch(string, regexp, message?)`
+- `strict`：严格模式断言命名空间（也是 `node:assert/strict` 的默认导出）
+
+### 类与接口
+
+- **`AssertionError`**（继承 `Error`）：`actual`、`expected`、`operator`、`generatedMessage`、`code: "ERR_ASSERTION"`
+- **`Assert`**：可配置的断言实例
+- **`CallTracker`**：`calls(fn?, exact?)`、`getCalls(fn)`、`report()`、`reset(fn?)`、`verify()`
+
+## `node:console`
+
+可通过 `node:console` 或 `console` 导入。
+
+### 函数
+
+`log`、`info`、`debug`、`warn`、`error`、`dir`、`dirxml`、`trace`、`assert`、`clear`、`time`、`timeLog`、`timeEnd`、`count`、`countReset`、`group`、`groupCollapsed`、`groupEnd`、`table`、`context`、`createTask`（集成 `AsyncLocalStorage`）、`profile`、`profileEnd`、`timeStamp`。
+
+### 类与接口
+
+- **`Console`**：`new Console(stdout, stderr?, ignoreErrors?)` 或 `new Console(options: ConsoleConstructorOptions)`
+
+```ts
+interface ConsoleConstructorOptions {
+  stdout: NodeJS.WritableStream;
+  stderr?: NodeJS.WritableStream;
+  ignoreErrors?: boolean;
+  colorMode?: boolean | "auto";
+  inspectOptions?: InspectOptions;
+  groupIndentation?: number;
+}
+```
+
+## `node:constants`
+
+可通过 `node:constants` 或 `constants` 导入。
+
+### 变量
+
+合并以下常量的冻结扁平对象：
+- **文件系统标志**：`O_RDONLY`、`O_WRONLY`、`O_RDWR`、`O_CREAT`、`O_EXCL`、`O_NOCTTY`、`O_TRUNC`、`O_APPEND`、`O_DIRECTORY`、`O_NOATIME`、`O_NOFOLLOW`、`O_SYNC`、`O_DSYNC`、`O_DIRECT`、`O_NONBLOCK`、`S_IF*`、`S_IR*`、`S_IW*`、`S_IX*`、`F_OK`、`R_OK`、`W_OK`、`X_OK`、`COPYFILE_EXCL`、`COPYFILE_FICLONE`、`COPYFILE_FICLONE_FORCE`、`UV_DIRENT_*`、`UV_FS_*`
+- **POSIX 错误码**：`E2BIG`、`EACCES`、`EADDRINUSE`、`EAGAIN`、`EBADF`、`EBUSY`、`ECANCELED`、`ECONNREFUSED`、`ECONNRESET`、`EEXIST`、`EINVAL`、`EIO`、`EISDIR`、`EMFILE`、`ENOENT`、`ENOMEM`、`ENOSPC`、`ENOTDIR`、`ENOTEMPTY`、`ENOTSUP`、`EPERM`、`EPIPE`、`ERANGE`、`EROFS`、`ETIMEDOUT`、`EXDEV` 等
+- **POSIX 信号**：`SIGHUP`、`SIGINT`、`SIGQUIT`、`SIGILL`、`SIGTRAP`、`SIGABRT`、`SIGBUS`、`SIGFPE`、`SIGKILL`、`SIGUSR1`、`SIGSEGV`、`SIGUSR2`、`SIGPIPE`、`SIGALRM`、`SIGTERM`、`SIGCHLD`、`SIGCONT`、`SIGSTOP`、`SIGTSTP`、`SIGWINCH` 等
+- **dlopen 与优先级**：`RTLD_LAZY`、`RTLD_NOW`、`RTLD_GLOBAL`、`RTLD_LOCAL`、`RTLD_DEEPBIND`、`PRIORITY_LOW`、`PRIORITY_BELOW_NORMAL`、`PRIORITY_NORMAL`、`PRIORITY_ABOVE_NORMAL`、`PRIORITY_HIGH`、`PRIORITY_HIGHEST`
+- **OpenSSL / TLS**：`OPENSSL_VERSION_NUMBER`、`SSL_OP_*`、`ENGINE_METHOD_*`、`DH_CHECK_*`、`RSA_*`、`TLS1_*_VERSION`、`POINT_CONVERSION_*`、`defaultCipherList`、`defaultCoreCipherList`

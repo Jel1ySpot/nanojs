@@ -1,0 +1,85 @@
+# Express REST 服务
+
+在 nanojs 上构建并运行包含路径参数、查询参数与 JSON 请求体解析的 [Express 5](https://expressjs.com/) REST 服务。
+
+## 1. 初始化项目
+
+```sh
+mkdir express-api && cd express-api
+njx init
+```
+
+## 2. 添加 Express 依赖
+
+```sh
+njx add express@5.3.0
+```
+
+此时 `nano.toml` 内容如下：
+
+```toml
+schema = 1
+
+[dependencies]
+express = "5.3.0"
+```
+
+## 3. 编写服务端代码
+
+创建 `src/server.mjs`：
+
+```js
+import express from "express";
+
+const app = express();
+app.use(express.json());
+
+app.get("/hello/:name", (req, res) => {
+  res.json({
+    greeting: `Hello, ${req.params.name}`,
+    lang: req.query.lang ?? "en",
+  });
+});
+
+app.post("/echo", (req, res) => {
+  res.json({ received: req.body });
+});
+
+app.use((err, _req, res, _next) => {
+  if (err instanceof SyntaxError && err.status === 400) {
+    return res.status(400).json({ error: "Invalid JSON" });
+  }
+  res.status(500).json({ error: "Internal Server Error" });
+});
+
+const server = app.listen(8080, "127.0.0.1", () => {
+  const { port } = server.address();
+  console.log(`Express listening on http://127.0.0.1:${port}`);
+});
+```
+
+## 4. 同步并运行
+
+```sh
+njx sync
+njx run src/server.mjs
+```
+
+同步生成 `deps/locked/` 后，也可直接执行 `nanojs src/server.mjs`。在另一个终端验证接口：
+
+```console
+$ curl "http://127.0.0.1:8080/hello/nanojs?lang=en"
+{"greeting":"Hello, nanojs","lang":"en"}
+
+$ curl -X POST http://127.0.0.1:8080/echo \
+  -H "content-type: application/json" \
+  -d '{"ok":true}'
+{"received":{"ok":true}}
+```
+
+## 5. 构建独立可执行文件
+
+```sh
+njx build src/server.mjs -o express-api
+./express-api
+```

@@ -1,0 +1,136 @@
+# `events`, `util`, `assert`, `console`, `constants`
+
+Event emitters, utility helpers, assertions, formatted console output, and POSIX/OpenSSL constants. All modules on this page require the `node` feature.
+
+## `node:events`
+
+Import via `node:events` or `events`. Default export is callable (`EventEmitter`).
+
+### Functions
+
+- `once(emitter, name, options?): Promise<unknown[]>`
+- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>` (supports `signal` and `close`)
+- `getEventListeners(emitter, name): Function[]`
+- `listenerCount(emitter, eventName): number`
+- `getMaxListeners(emitter): number`
+- `setMaxListeners(n, ...eventTargets): void`
+- `addAbortListener(signal, listener): Disposable`
+- `init()`
+
+### Classes & Interfaces
+
+- **`EventEmitter`**: `on`, `once`, `off`, `emit`, `addListener`, `prependListener`, `prependOnceListener`, `removeListener`, `removeAllListeners`, `listeners`, `rawListeners`, `listenerCount`, `eventNames`, `getMaxListeners`, `setMaxListeners`
+- **`EventEmitterAsyncResource`** (extends `EventEmitter`): integrates with `node:async_hooks` (`asyncId`, `triggerAsyncId`, `asyncResource`, `emitDestroy()`)
+
+### Variables
+
+- `defaultMaxListeners: number`
+- `errorMonitor: symbol`
+- `captureRejectionSymbol: symbol`
+- `captureRejections: boolean`
+- `usingDomains: boolean`
+
+## `node:util` & `node:util/types`
+
+Import via `node:util`, `util`, `node:util/types`, or `util/types` (`util.types === require("node:util/types")`).
+
+### Functions (`node:util`)
+
+- **Formatting & inspection**: `format(format, ...param)`, `formatWithOptions(options, format, ...param)`, `inspect(object, options?)`, `styleText(format, text)`, `stripVTControlCharacters(str)`, `diff(actual, expected)`, `toUSVString(str)`
+- **Async & wrappers**: `promisify(fn)`, `callbackify(fn)`, `deprecate(fn, msg, code?)`, `debuglog(section, callback?)`, `debug(section)`, `inherits(ctor, superCtor)`, `aborted(signal, resource)`, `markPromiseAsHandled(promise)`
+- **Parsing & errors**: `parseArgs(config?)`, `parseEnv(content)`, `getSystemErrorName(err)`, `getSystemErrorMap()`, `getSystemErrorMessage(err)`, `convertProcessSignalToExitCode(signal)`, `getCallSites(frameCount?)`, `setTraceSigInt(enable)`
+- **Equality & rate-limiting**: `isDeepStrictEqual(val1, val2)`, `isArray(object)`, `transferableAbortController()`, `transferableAbortSignal(signal)`, plus (`async-io`) `debounce(fn, delay)`, `throttle(fn, delay)`
+
+### Functions (`node:util/types`)
+
+`isAnyArrayBuffer`, `isArgumentsObject`, `isArrayBuffer`, `isArrayBufferView`, `isAsyncFunction`, `isBigInt64Array`, `isBigIntObject`, `isBigUint64Array`, `isBooleanObject`, `isBoxedPrimitive`, `isCryptoKey`, `isDataView`, `isDate`, `isExternal`, `isFloat16Array`, `isFloat32Array`, `isFloat64Array`, `isGeneratorFunction`, `isGeneratorObject`, `isInt8Array`, `isInt16Array`, `isInt32Array`, `isKeyObject`, `isMap`, `isMapIterator`, `isModuleNamespaceObject`, `isNativeError`, `isNumberObject`, `isPromise`, `isProxy`, `isRegExp`, `isSet`, `isSetIterator`, `isSharedArrayBuffer`, `isStringObject`, `isSymbolObject`, `isTypedArray`, `isUint8Array`, `isUint8ClampedArray`, `isUint16Array`, `isUint32Array`, `isWeakMap`, `isWeakSet`.
+
+### Classes & Interfaces
+
+- **`TextEncoder`**, **`TextDecoder`**: shared with Web globals
+- **`MIMEType`**, **`MIMEParams`**: WHATWG MIME parser and parameter map
+
+```ts
+interface InspectOptions {
+  showHidden?: boolean;
+  depth?: number | null;
+  customInspect?: boolean;
+  maxArrayLength?: number | null;
+  maxStringLength?: number | null;
+  breakLength?: number;
+  compact?: boolean | number;
+  sorted?: boolean | ((a: string, b: string) => number);
+}
+
+interface ParseArgsConfig {
+  args?: string[];
+  options?: Record<string, { type: "string" | "boolean"; multiple?: boolean; short?: string; default?: unknown }>;
+  strict?: boolean;
+  allowPositionals?: boolean;
+  allowNegative?: boolean;
+  tokens?: boolean;
+}
+```
+
+### Variables
+
+- `types: typeof import("node:util/types")`
+
+## `node:assert` & `node:assert/strict`
+
+Import via `node:assert`, `assert`, `node:assert/strict`, or `assert/strict`. Default export is callable (alias for `ok`).
+
+### Functions
+
+- `ok(value, message?)`, `fail(message?)`, `ifError(value)`
+- `equal(actual, expected, message?)`, `notEqual(actual, expected, message?)`
+- `strictEqual(actual, expected, message?)`, `notStrictEqual(actual, expected, message?)`
+- `deepEqual(actual, expected, message?)`, `notDeepEqual(actual, expected, message?)`
+- `deepStrictEqual(actual, expected, message?)`, `notDeepStrictEqual(actual, expected, message?)`
+- `partialDeepStrictEqual(actual, expected, message?)`
+- `throws(fn, error?, message?)`, `doesNotThrow(fn, error?, message?)`
+- `rejects(asyncFn, error?, message?)`, `doesNotReject(asyncFn, error?, message?)`
+- `match(string, regexp, message?)`, `doesNotMatch(string, regexp, message?)`
+- `strict`: callable strict assertion namespace (default export of `node:assert/strict`)
+
+### Classes & Interfaces
+
+- **`AssertionError`** (extends `Error`): `actual`, `expected`, `operator`, `generatedMessage`, `code: "ERR_ASSERTION"`
+- **`Assert`**: configurable assertion instance
+- **`CallTracker`**: `calls(fn?, exact?)`, `getCalls(fn)`, `report()`, `reset(fn?)`, `verify()`
+
+## `node:console`
+
+Import via `node:console` or `console`.
+
+### Functions
+
+`log`, `info`, `debug`, `warn`, `error`, `dir`, `dirxml`, `trace`, `assert`, `clear`, `time`, `timeLog`, `timeEnd`, `count`, `countReset`, `group`, `groupCollapsed`, `groupEnd`, `table`, `context`, `createTask` (with `AsyncLocalStorage`), `profile`, `profileEnd`, `timeStamp`.
+
+### Classes & Interfaces
+
+- **`Console`**: `new Console(stdout, stderr?, ignoreErrors?)` or `new Console(options: ConsoleConstructorOptions)`
+
+```ts
+interface ConsoleConstructorOptions {
+  stdout: NodeJS.WritableStream;
+  stderr?: NodeJS.WritableStream;
+  ignoreErrors?: boolean;
+  colorMode?: boolean | "auto";
+  inspectOptions?: InspectOptions;
+  groupIndentation?: number;
+}
+```
+
+## `node:constants`
+
+Import via `node:constants` or `constants`.
+
+### Variables
+
+A frozen flat table combining:
+- **Filesystem flags**: `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_NOCTTY`, `O_TRUNC`, `O_APPEND`, `O_DIRECTORY`, `O_NOATIME`, `O_NOFOLLOW`, `O_SYNC`, `O_DSYNC`, `O_DIRECT`, `O_NONBLOCK`, `S_IF*`, `S_IR*`, `S_IW*`, `S_IX*`, `F_OK`, `R_OK`, `W_OK`, `X_OK`, `COPYFILE_EXCL`, `COPYFILE_FICLONE`, `COPYFILE_FICLONE_FORCE`, `UV_DIRENT_*`, `UV_FS_*`
+- **POSIX errno**: `E2BIG`, `EACCES`, `EADDRINUSE`, `EAGAIN`, `EBADF`, `EBUSY`, `ECANCELED`, `ECONNREFUSED`, `ECONNRESET`, `EEXIST`, `EINVAL`, `EIO`, `EISDIR`, `EMFILE`, `ENOENT`, `ENOMEM`, `ENOSPC`, `ENOTDIR`, `ENOTEMPTY`, `ENOTSUP`, `EPERM`, `EPIPE`, `ERANGE`, `EROFS`, `ETIMEDOUT`, `EXDEV`, and related codes
+- **POSIX signals**: `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGBUS`, `SIGFPE`, `SIGKILL`, `SIGUSR1`, `SIGSEGV`, `SIGUSR2`, `SIGPIPE`, `SIGALRM`, `SIGTERM`, `SIGCHLD`, `SIGCONT`, `SIGSTOP`, `SIGTSTP`, `SIGWINCH`, and related signals
+- **dlopen & priority**: `RTLD_LAZY`, `RTLD_NOW`, `RTLD_GLOBAL`, `RTLD_LOCAL`, `RTLD_DEEPBIND`, `PRIORITY_LOW`, `PRIORITY_BELOW_NORMAL`, `PRIORITY_NORMAL`, `PRIORITY_ABOVE_NORMAL`, `PRIORITY_HIGH`, `PRIORITY_HIGHEST`
+- **OpenSSL / TLS**: `OPENSSL_VERSION_NUMBER`, `SSL_OP_*`, `ENGINE_METHOD_*`, `DH_CHECK_*`, `RSA_*`, `TLS1_*_VERSION`, `POINT_CONVERSION_*`, `defaultCipherList`, `defaultCoreCipherList`

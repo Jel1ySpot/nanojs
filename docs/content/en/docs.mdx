@@ -1,10 +1,60 @@
-# Get started
+# Installation
 
-Build nanojs once, then run standalone scripts, esbuild bundles, or self-contained binaries with no Node.js or npm required on the target host.
+Start by installing `njx` (nanojs box), the companion package manager, toolchain manager, and application builder for nanojs. Once `njx` is installed, it manages the `nanojs` runtime, `esbuild`, and `tsgo` automatically.
+
+## Install `njx`
+
+### Via Cargo
+
+Requires Rust 1.89 or later and a C compiler:
+
+```sh
+cargo install njx --locked
+njx --help
+```
+
+### Prebuilt release archive
+
+Download the archive for your platform (`x86_64` or `aarch64` on Linux GNU or macOS) from [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases). Each archive bundles both `njx` and a `nanojs` binary compiled with `--features full` (embedded ICU4X internationalization data).
+
+```sh
+tar -xzf nanojs-alpha-<version>-<sha>-<target>-release-full.tar.gz
+export PATH="$PWD/nanojs-alpha-<version>-<sha>-<target>-release-full:$PATH"
+njx --help
+```
+
+## Initialize the toolchain
+
+Run `njx setup` to initialize local caches, download verified `nanojs`, `esbuild`, and `tsgo` binaries when needed, symlink them under `~/.njx/bin` (`$NJX_ROOT/bin`), and add that directory to your shell profile (`.bashrc`, `.zshrc`, or `.profile`):
+
+```sh
+njx setup
+```
+
+Open a new shell (or source your profile), then verify that both tools are available:
+
+```sh
+njx --help
+nanojs --version
+```
+
+### Managing toolchains manually
+
+You can pre-populate or inspect the managed toolchain cache under `$NJX_CACHE_DIR/toolchains` (default `~/.cache/njx/toolchains`) at any time:
+
+```sh
+njx toolchain install nanojs esbuild tsgo
+njx toolchain install nanojs@alpha-0.1.0-8dca39f
+njx toolchain list
+```
+
+- Downloaded `nanojs` releases are verified offline against `SOURCE_COMMIT` and the Sigstore `provenance.intoto.jsonl` bundle before extraction.
+- `esbuild` (`0.27.2`) and `tsgo` (`7.0.0-dev.20260707.2`) are verified against built-in SHA-512 pins.
+- Set `NANOJS`, `ESBUILD`, or `TSC` environment variables to point `njx` at local binaries. Pin a project to a specific signed release with `[toolchain].release = "alpha-..."` in `nano.toml`.
 
 ## Build from source
 
-On Linux or macOS with Git and Nix (flakes enabled), the pinned devShell brings in Rust and all native build tools. See [Development](./development/) for building without Nix.
+To build both `nanojs` and `njx` from a Git checkout on Linux or macOS using the pinned Nix devShell:
 
 ```sh
 git clone https://github.com/Jel1ySpot/nanojs.git
@@ -14,32 +64,8 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-The default runtime needs compatible ICU4C shared libraries. Add `--features full` to the build command to embed ICU4X data, as in the prebuilt releases.
+Add `--features full` to embed ICU4X data (matching prebuilt releases) instead of linking system ICU4C. See the [Development Guide](./development/#build-without-nix) for native build prerequisites without Nix.
 
-## Run your first script
+## Next steps
 
-Save this as `heartbeat.mjs`. The interval keeps the event loop alive and prints the hostname every 5 seconds:
-
-```js
-const host = njs.os.hostname();
-setInterval(() => console.log(host, "alive"), 5000);
-```
-
-```sh
-nanojs heartbeat.mjs
-```
-
-Press **Ctrl+C** to exit, then try the [status panel](../examples/#status-panel) or [bundling an app](./bundling/).
-
-## Module formats & CLI
-
-| Extension | Default format |
-| --- | --- |
-| `.js`, `.mjs` | ES module |
-| `.cjs` | CommonJS |
-| `.njc` | Precompiled QuickJS bytecode (stores entry format in header) |
-
-- `nanojs run app.mjs` and `nanojs app.mjs` are equivalent.
-- Pass `--format cjs` to run a `.js` file as CommonJS.
-- Arguments after the entry file are forwarded to `process.argv.slice(2)`.
-- Uncaught exceptions print a stack trace and exit with a nonzero status code.
+Continue to [Quick Start](./quick-start/) to initialize a project with `njx` and run scripts using Node.js APIs and npm packages.

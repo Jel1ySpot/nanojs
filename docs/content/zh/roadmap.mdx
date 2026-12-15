@@ -1,7 +1,38 @@
 # 路线图
 
-- [ ] **Node.js 兼容** — 持续扩展内置 API 覆盖面，让更多 npm 包开箱即用。
+## 兼容性与生态
+
 - [x] **包管理器** — 直接从 npm registry 安装与更新项目依赖。
-- [ ] **package.json 支持** — 按包配置解析入口、识别模块格式并执行脚本。
 - [x] **npm CLI 工具** — 无需提前打包，直接运行 npm 上的命令行工具。
+- [ ] **Node.js 兼容** — 持续扩展内置 API 覆盖面，让更多 npm 包开箱即用。
+- [ ] **完整 `package.json` 兼容** — 直接基于 `package.json` 解析 `node_modules`、条件 `exports`/`imports`、模块格式、workspace 与脚本。
+- [ ] **Web 与现代服务端能力** — 补全 WebSocket 客户端/服务端、`EventSource`、现代 `serve()` 原语，以及更完整的 `fetch` 与 HTTP/2 支持。
+- [ ] **N-API** — 实现 Node-API 与 `process.dlopen()`，支持加载并运行 `.node` 原生扩展。
 - [ ] **node-gyp 支持** — 构建并加载基于 `node-gyp` 编译的原生扩展。
+
+## 开发体验与可观测性
+
+- [ ] **内置 TypeScript 类型擦除** — 通过内置 type stripping 零配置直接运行 `.ts` 文件。
+- [ ] **完整 Source Map 堆栈还原** — 在 TypeScript、打包产物与 `.njc` 字节码中将运行时堆栈还原至原始源码位置。
+- [ ] **调试、可观测性与生产排障** — 支持 Chrome DevTools 协议（`--inspect`）、CPU/内存 profiling、堆快照与生产诊断能力。
+
+## 安全与隔离
+
+- [ ] **细粒度运行时权限控制** — 在 Rust 原生层对文件系统路径、网络主机、环境变量、子进程与原生扩展执行白名单权限校验。
+- [ ] **声明式权限配置与构建固化** — 支持通过 CLI 参数与 `nano.toml` 声明权限策略，并在 `njx build` 生成的单文件产物中固化权限。
+- [ ] **导入模块权限隔离与降权** — 支持父代码为导入的模块或第三方包分配权限子集，将依赖能力限制在最小范围内。
+- [ ] **子 Worker 权限管理** — 支持父代码在创建 `worker_threads` 或子 Isolate 时显式下发并降权配置权限，子级权限上限受父级约束。
+- [ ] **高密度、低开销的多租户 Isolate / 插件沙箱** — 单进程并发运行轻量隔离的 JS 上下文与插件沙箱，支持独立内存配额、CPU 时间片限制与权限策略。
+
+## 运行时与架构
+
+- [ ] **核心模块 Rust 化** — 将 HTTP 解析、Web Streams、编解码、加密与压缩等热路径内置模块下沉至 Rust，降低 JS 与 Rust 跨边界开销。
+- [ ] **稳定、模块化、易编译** — 提供稳定、模块化且低编译开销的 Rust crate API，便于将 nanojs 嵌入各类宿主应用。
+- [ ] **跨平台完整度** — 在 Linux 与 macOS 之外实现 Windows 一等支持，覆盖 `fs.watch`、信号、子进程处理与预构建工具链。
+
+## WebAssembly
+
+- [ ] **线性内存上限** — 让 wasm32 和 memory64 的单块内存上限可配置，当前上限为 256 MiB。测试分配和增长达到上限时的行为。
+- [ ] **首次链接零拷贝** — 首次导入独立的 `WebAssembly.Memory` 时，即使 JS 已访问 `memory.buffer`，也能复用原有内存，保持已有视图有效且数据不变。
+- [ ] **流式编译** — 及时释放已处理的数据块，避免保留完整的模块二进制，同时支持跨 Worker 克隆 `WebAssembly.Module`。
+- [ ] **SIMD 互操作** — 补充 JS 通过线性内存交换 SIMD 数据的示例和测试，验证直接传入或返回 `v128` 时会抛出 `TypeError`。

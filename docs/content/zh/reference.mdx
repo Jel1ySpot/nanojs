@@ -1,0 +1,66 @@
+# API 参考
+
+本章节完整列出 `njs` 系统对象、Web 与引擎全局 API 以及 nanojs 内置的全部 48 个 Node.js 模块。每一页按**函数（Functions）**、**类与接口（Classes & Interfaces）**、**类型（Types）**和**变量（Variables）**分类整理。
+
+## 模块加载与对象标识
+
+```js
+import fs from "node:fs";
+console.log(fs === process.getBuiltinModule("fs")); // true
+```
+
+- 在同一 Realm 内，`import`、`require()` 与 `process.getBuiltinModule()` 返回同一个内置模块对象。
+- 大多数内置模块同时支持裸名称（`fs`）与 `node:` 前缀（`node:fs`）；`node:sqlite` 与 `node:test` 必须使用 `node:` 前缀。
+- `process.versions.nanojs` 报告当前 nanojs 版本，`process.release.name` 为 `"nanojs"`；为兼容第三方库检测，`process.version` 报告 `v18.0.0`（`process.versions.node === "18.0.0"`）。
+
+## Cargo 特性门控总览
+
+| 子系统 | 参考页面 | 所需 Cargo 特性 |
+| --- | --- | --- |
+| `globalThis.njs` | [`njs` 系统对象](./njs/) | `std-api`（异步 `njs.fs` 另需 `async-io`） |
+| Web 全局与 Fetch | [Web 全局 API](./web/) | `winter-tc`（隐式启用 `async-io`） |
+| ECMA-402 `Intl` | [`Intl` 国际化](./intl/) | `winter-tc` 或 `node`（`icu4x` / `full` 内嵌数据） |
+| `WebAssembly` 与 `node:wasi` | [WebAssembly 与 WASI](./wasm/) | `wasm`（`node:wasi` 需 `node` + `wasm`） |
+| 同步 Node 内置模块 | 核心、事件/工具、同步 FS、流/Buffer/Zlib、Crypto、SQLite、内部工具、`node:test` | `node` |
+| 异步 Node 内置模块 | `fs/promises`、`http`/`https`/`http2`、`net`/`tls`/`dgram`/`dns`、`timers`、`child_process`、`worker_threads`、`tty` | `node` + `async-io` |
+
+## 内置包索引
+
+| 包名 | 参考页面 | 所需特性 |
+| --- | --- | --- |
+| `globalThis.njs` | [`njs` 系统对象](./njs/) | `std-api` |
+| `node:assert`、`node:assert/strict` | [events / util / assert / console / constants](./node-events-util/#nodeassert-与-nodeassertstrict) | `node` |
+| `node:async_hooks` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodeasync_hooks) | `node` |
+| `node:buffer` | [buffer / stream / string_decoder / zlib](./node-streams/#nodebuffer) | `node` |
+| `node:child_process` | [timers / child_process / worker_threads / readline / tty](./node-runtime/#nodechild_process) | `node` + `async-io` |
+| `node:console` | [events / util / assert / console / constants](./node-events-util/#nodeconsole) | `node` |
+| `node:constants` | [events / util / assert / console / constants](./node-events-util/#nodeconstants) | `node` |
+| `node:crypto` | [`crypto`](./node-crypto/) | `node` |
+| `node:dgram` | [net / tls / dgram / dns](./node-net/#nodedgram) | `node` + `async-io` |
+| `node:diagnostics_channel` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodediagnostics_channel) | `node` |
+| `node:dns`、`node:dns/promises` | [net / tls / dgram / dns](./node-net/#nodedns-与-nodednspromises) | `node` + `async-io` |
+| `node:events` | [events / util / assert / console / constants](./node-events-util/#nodeevents) | `node` |
+| `node:fs`、`node:fs/promises` | [fs 与 fs/promises](./node-fs/) | `node`（异步需 `async-io`） |
+| `node:http`、`node:https`、`node:http2` | [http / https / http2](./node-http/) | `node` + `async-io` |
+| `node:module` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodemodule) | `node` |
+| `node:net` | [net / tls / dgram / dns](./node-net/#nodenet) | `node` + `async-io` |
+| `node:os` | [process / os / path / url / querystring](./node-core/#nodeos) | `node` |
+| `node:path`、`node:path/posix`、`node:path/win32` | [process / os / path / url / querystring](./node-core/#nodepathnodepathposixnodepathwin32) | `node` |
+| `node:perf_hooks` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodeperf_hooks) | `node` |
+| `node:process` | [process / os / path / url / querystring](./node-core/#nodeprocess) | `node` |
+| `node:querystring` | [process / os / path / url / querystring](./node-core/#nodequerystring) | `node` |
+| `node:readline`、`node:readline/promises` | [timers / child_process / worker_threads / readline / tty](./node-runtime/#nodereadline-与-nodereadlinepromises) | `node` |
+| `node:sqlite`（必须带前缀） | [`node:sqlite`](./node-sqlite/) | `node` |
+| `node:stream`、`stream/promises`、`stream/web`、`stream/consumers` | [buffer / stream / string_decoder / zlib](./node-streams/#nodestream) | `node` |
+| `node:string_decoder` | [buffer / stream / string_decoder / zlib](./node-streams/#nodestring_decoder) | `node` |
+| `node:test`（必须带前缀） | [`node:test`](./node-test/) | `node` |
+| `node:timers`、`node:timers/promises` | [timers / child_process / worker_threads / readline / tty](./node-runtime/#nodetimers-与-nodetimerspromises) | `node` + `async-io` |
+| `node:tls` | [net / tls / dgram / dns](./node-net/#nodetls) | `node` + `async-io` |
+| `node:tty` | [timers / child_process / worker_threads / readline / tty](./node-runtime/#nodetty) | `node` + `async-io` |
+| `node:url` | [process / os / path / url / querystring](./node-core/#nodeurl) | `node` |
+| `node:util`、`node:util/types` | [events / util / assert / console / constants](./node-events-util/#nodeutil-与-nodeutiltypes) | `node` |
+| `node:v8` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodev8) | `node` |
+| `node:vm` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodevm) | `node` |
+| `node:wasi` | [WebAssembly 与 WASI](./wasm/#nodewasi) | `node` + `wasm` |
+| `node:worker_threads` | [timers / child_process / worker_threads / readline / tty](./node-runtime/#nodeworker_threads) | `node` + `async-io` |
+| `node:zlib` | [buffer / stream / string_decoder / zlib](./node-streams/#nodezlib) | `node` |

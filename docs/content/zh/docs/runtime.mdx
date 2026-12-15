@@ -1,62 +1,91 @@
-# 运行时与特性
+# 运行时
 
-Rust 负责系统调用、网络、TLS 与基于 `async-io` 的异步 I/O（不引入 Tokio 或 libuv），QuickJS 在每个引擎实例内以单线程执行 JavaScript。
+`nanojs` 是基于 Rust 与 QuickJS 构建的独立 JavaScript 运行时二进制，可直接运行 ES 模块、CommonJS、预编译 QuickJS 字节码（`.njc`）以及自包含的 `NJSAP2` 可执行应用，目标主机无需安装 Node.js 或 npm。
+
+如需深入了解引擎内部实现、二进制容器格式与事件循环机制，请阅读子章节 [nanojs 实现原理](./nanojs/)。
+
+## CLI 与模块格式
+
+```sh
+nanojs [run] [--deps-dir <dir>] [--format esm|cjs|auto] <entry> [args...]
+nanojs -e '<source>'                    # 内联求值（默认 CJS，需启用 node 特性）
+nanojs --test <file>                    # 运行单个 node:test 测试文件（需启用 node 特性）
+nanojs --test-update-snapshots <file>   # 更新 node:test 快照文件
+nanojs --compiler-info                  # 输出版本、已启用特性与引擎指纹的 JSON
+```
+
+`nanojs run app.mjs` 与 `nanojs app.mjs` 等价。入口文件之后的参数会原样传递给 `process.argv.slice(2)`。
+
+| 扩展名 | 默认格式 |
+| --- | --- |
+| `.mjs`、`.js` | ES 模块（`.js` 可通过 `--format cjs` 覆盖） |
+| `.cjs` | CommonJS |
+| `.njc` | 预编译 QuickJS 字节码（入口格式保存在文件头中） |
+
+## 字节码编译（`nanojs compile`）
+
+将单个 JavaScript 入口文件预编译为 QuickJS 字节码容器（`.njc`）：
+
+```sh
+nanojs compile service.mjs                  # 输出 service.njc
+nanojs compile --format cjs app.js -o app.njc
+nanojs run app.njc --port 8080
+```
+
+- 默认输出路径为同名 `.njc` 文件，且不会覆盖已有文件，需通过 `-o` / `--output` 指定新路径。
+- `nanojs compile` 仅编译单个入口文件；如需将整个依赖图打包为独立二进制，请使用 [`njx build`](../workflow/#5-构建独立可执行文件njx-build)。
+- 加载 `.njc` 时，运行时会校验容器版本、引擎指纹与载荷 SHA-256 摘要。
+
+### 批量编译协议（`compile --stdio`）
+
+`njx` 等工具通过 `nanojs compile --stdio` 以标准输入/输出帧协议驱动批量编译。每条请求与响应均以 1 字节标签 + 小端 `u32` 长度开头：
+
+- **输入**：标签 `0`（ESM）或 `1`（CommonJS），UTF-8 源码最大 256 MiB。
+- **输出**：标签 `0` 返回 NJC v1 二进制；标签 `1` 返回 UTF-8 错误信息并保持工作进程存活以继续处理后续帧。
+
+## 依赖检索机制
+
+执行脚本或 `.njc` 文件时，`nanojs` 通过 `njx sync` 生成的锁定依赖索引（`deps/locked/index.njl`）解析第三方包导入：
+
+1. **显式指定目录**：传入 `--deps-dir <dir>` 直接加载 `<dir>/index.njl`。
+2. **自动向上检索**：未传入 `--deps-dir` 时，`nanojs` 会规范化入口文件路径，并逐级向上遍历祖先目录，查找最近的 `deps/locked/index.njl`。
+3. **独立 `NJSAP2` 可执行文件**：当 `nanojs` 二进制自身尾部附加了 `NJSAP2` 容器（由 `njx build` 生成）时，运行时会自动通过只读 `mmap` 挂载内嵌的包索引与字节码并直接启动应用入口。
+
+## 进程生命周期
+
+活动定时器、打开的套接字、文件监听器与未完成的异步 I/O 句柄会保持事件循环存活；单独的未决 `Promise` 在所有句柄结束后自动退出。对不需要阻止进程退出的定时器、套接字、监听器或 HTTP/2 会话调用 `unref()`（可通过 `ref()` 恢复）。
 
 ## Cargo 特性
 
-默认构建开启五项特性。如需更小的二进制体积，可按需裁剪：
+默认构建启用五个特性。禁用默认特性后可按需裁剪出更精简的运行时二进制：
 
-| 特性 | 说明 |
+| 特性 | 提供的能力 |
 | --- | --- |
-| `async-io` | 事件循环、定时器与异步 I/O 基础设施 |
-| `std-api` | `globalThis.njs`（[系统 API](../../api/)） |
-| `winter-tc` | [Web API](../../api/web/) 与 `Intl`（自动启用 `async-io`） |
-| `wasm` | 通过 wasmi 运行 WebAssembly，包含 memory64。与 `node` 组合时提供 WASI。 |
-| `node` | [Node.js 内置模块](../../api/node/)、Node 全局对象与 `Intl`（自动启用 `std-api`） |
+| `async-io` | 事件循环、定时器与异步 I/O（无 Tokio 与 libuv 依赖） |
+| `std-api` | `globalThis.njs`（[`njs` 参考](../../reference/njs/)） |
+| `winter-tc` | [Web 全局 API](../../reference/web/) 与 `Intl`（隐式启用 `async-io`） |
+| `wasm` | 基于 wasmi 的 [WebAssembly](../../reference/wasm/)（含 memory64）；配合 `node` 启用 `node:wasi` |
+| `node` | [Node.js 内置模块](../../reference/)、Node 全局对象与 `Intl`（隐式启用 `std-api`） |
 
-### 特性预设
+### 特性预设与自定义组合
 
-Cargo 会合并启用的特性。单独使用以下任一预设时，请加上 `--no-default-features`。这两个预设都不包含 Node.js 和 WebAssembly。
-
-| 预设 | 特性 | Intl 后端 |
+| 预设 | 包含特性 | Intl 后端 |
 | --- | --- | --- |
-| `minimal` | `async-io` 和 `std-api` | 无 |
-| `no-node` | `minimal` 加上 `winter-tc` | 默认使用系统 ICU4C，选择 `no-node,icu4x` 可内嵌 ICU4X |
+| `minimal` | `async-io`、`std-api` | 无 |
+| `no-node` | `minimal`、`winter-tc` | 默认系统 ICU4C；搭配 `no-node,icu4x` 内嵌 ICU4X |
+| `full` | 全部 5 项默认特性 + `icu4x` | 内嵌 ICU4X（与预构建发布版一致） |
 
 ```sh
 cargo build -p nanojs --release --no-default-features --features minimal
 cargo build -p nanojs --release --no-default-features --features no-node
-```
-
-### 自定义组合
-
-如果只需要 Web API 来定时执行 `fetch`，并且希望保持 `njs` 私有，可以单独启用 `winter-tc`。
-
-```sh
-cargo build --release --no-default-features --features winter-tc
-```
-
-或仅保留 Node HTTP 服务能力而不挂载 Web 全局对象：
-
-```sh
-cargo build --release --no-default-features --features node,async-io
-```
-
-### Intl 后端
-
-以上五项特性默认启用，默认构建使用[系统 ICU4C](../development/#intl-backends)。启用 `node` 或 `winter-tc` 后，可通过 `icu4x` 特性切换到内置数据的 ICU4X 后端。`full` 包含五项默认特性和 `icu4x`。精简构建也可以单独选择 `icu4x`。
-
-```sh
+cargo build -p nanojs --release --no-default-features --features winter-tc
+cargo build -p nanojs --release --no-default-features --features node,async-io
 cargo build -p nanojs --release --features full
-cargo build -p nanojs --release --no-default-features --features winter-tc,icu4x
-cargo build -p nanojs --release --no-default-features --features node,icu4x
 ```
 
-## 进程生命周期
+添加 `--features wasm-simd` 可在 wasmi 中启用 SIMD 指令支持。
 
-活跃的定时器、监听套接字和进行中的 I/O 句柄会保持事件循环运行；仅剩一个未决的 `Promise` 不会阻塞进程退出。对定时器、套接字或会话调用 `unref()` 后，它只会在存在其他活跃任务时触发，不会单独拉住进程。
-
-## 特性依赖关系
+### 特性依赖关系
 
 ```toml
 default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
@@ -66,31 +95,13 @@ full = ["default", "icu4x"]
 icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]
 wasm = ["dep:nanojs-wasm"]
 wasm-simd = ["wasm", "nanojs-wasm/simd"]
-async-io = ["dep:idna_adapter", "dep:async-io", "dep:async-net", "dep:async-channel",
-    "dep:async-process", "dep:async-h1", "dep:blocking", "dep:futures-lite",
-    "dep:futures-util", "dep:http-types", "dep:libc", "dep:async-dup", "dep:futures-rustls",
-    "dep:rustls", "dep:webpki-roots", "dep:webpki-root-certs", "dep:rustls-native-certs",
-    "dep:base64ct", "dep:hickory-proto", "dep:libnghttp2-sys"]
-std-api = ["rquickjs-sys/nanojs-heap"]
-winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle", "dep:flate2", "dep:brotli",
-    "dep:zstd"]
-node = ["nanojs-wasm?/wasi", "std-api", "dep:libc", "dep:idna", "dep:idna_adapter",
-    "dep:ring", "dep:subtle", "dep:url", "dep:flate2", "dep:brotli", "dep:zstd",
-    "dep:rusqlite", "dep:num-bigint", "dep:num-traits", "dep:scrypt", "dep:argon2",
-    "dep:p256", "dep:p384"]
 ```
 
-### 各特性具体包含的内容
+### 各子系统说明
 
-- **`async-io`** — Reactor 事件循环、定时器调度、阻塞线程池、`async-process`、`async-h1`、`hickory-proto` DNS、`libnghttp2-sys` 以及 rustls TLS 栈（`rustls`、`futures-rustls`、`webpki-roots`）。单独开启 `async-io` 不会注入 JS 定时器全局函数，需配合 `winter-tc` 或 `node`。
-- **`std-api`** — 暴露 `globalThis.njs`，提供文件系统、进程、系统信息与堆诊断原语；与 `async-io` 组合时追加异步 `njs.fs` 方法。该特性会编译 `vendor/rquickjs-sys` 中的只读 GC 遍历器，供 `njs.heap` 与 `node:v8` 共用。
-- **`winter-tc`** — 注入 Web 全局对象（`console`、`fetch`、`URL`、`TextEncoder`/`TextDecoder`、`AbortController`、Web Streams、定时器、`Blob`/`File`、`FormData`、`Intl`）。单独开启时不暴露 `njs` 和 Node 模块。
-- **`wasm`** — 独立安装 [WebAssembly](../../api/web/#webassembly)，无需事件循环。搭配 `node` 可使用 [WASI](../../api/modules/#wasi)。
-- **`wasm-simd`** — 启用 `wasm` 并将 `simd` 特性传递给 wasmi。用 `cargo build --release --no-default-features --features wasm-simd` 构建支持 SIMD 的独立解释器。
-- **`node`** — 注入 `process`、`Buffer`、`global`、WebCrypto（`crypto`、`CryptoKey`、`DOMException`）、`Intl`（[ICU4X / ICU4C](../../api/intl/)）及同步 Node 内置模块：
-  - 仅开启 `node` 即可使用：`node:fs`（同步与文件描述符 API）、`node:path`、`node:path/posix`、`node:path/win32`、`node:process`、`node:os`、`node:buffer`、`node:assert`、`node:assert/strict`、`node:events`、`node:stream`、`node:stream/promises`、`node:stream/web`、`node:stream/consumers`、`node:string_decoder`、`node:url`、`node:util`、`node:util/types`、`node:crypto`、`node:zlib`、`node:vm`、`node:async_hooks`、`node:readline`、`node:readline/promises`、`node:querystring`、`node:perf_hooks`、`node:console`、`node:constants`、`node:diagnostics_channel`、`node:module`、`node:v8`、`node:test` 以及 `node:sqlite`（基于 `rusqlite` 内嵌 SQLite；会话扩展在构建期依赖 `libclang`，Nix 环境已通过 `LIBCLANG_PATH` 配置）。
-  - 需同时开启 `node` + `async-io`：`node:fs/promises`、`node:timers`、`node:timers/promises`、`node:net`、`node:dgram`、`node:http`、`node:http2`、`node:https`、`node:tls`、`node:dns`、`node:dns/promises`、`node:tty`、`node:worker_threads`、`node:child_process`，以及 `node:fs` 的异步导出（`promises`、文件流、`cp`、`openAsBlob`、`watchFile`、`unwatchFile`）。`fs.watch` 还要求运行在 Linux 上。
-
-### 各构建配置下的全局对象
-
-QuickJS 引擎本身在所有构建配置中都提供 `queueMicrotask`、`atob`、`btoa` 与 `performance`。当同时启用 `winter-tc` 与 `node` 时，Web 全局对象保持 Web 形态（在 `async-io` 开启时定时器返回 Node 句柄对象），Node 内置模块通过 `node:*` 或裸模块名导入。
+- **`async-io`**：基于 reactor 的事件循环、定时器调度、有界阻塞工作线程池、`async-process`、`async-h1`、`hickory-proto` DNS、`libnghttp2-sys` 与 `rustls`。
+- **`std-api`**：挂载 `globalThis.njs`（`fs`、`process`、`os`、`heap`），并编译供 `njs.heap` 与 `node:v8` 使用的只读 QuickJS GC 遍历器。与 `async-io` 组合时追加异步 `njs.fs` 方法。
+- **`winter-tc`**：安装 Web 全局对象（`console`、`fetch`、`URL`、`TextEncoder`/`TextDecoder`、`AbortController`、Web Streams、定时器、`Blob`/`File`、`FormData`、`Intl`）。单独启用时保持 `njs` 与 Node 模块私有。
+- **`wasm`**：独立于事件循环安装 `globalThis.WebAssembly`。与 `node` 组合时启用 `node:wasi`。
+- **`node`**：安装 `process`、`Buffer`、`global`、WebCrypto、`Intl` 与同步 Node 内置模块（`fs`、`path`、`crypto`、`zlib`、`vm`、`v8`、`node:sqlite`、`node:test` 等）。与 `async-io` 组合后启用 `fs/promises`、`timers`、`net`、`dgram`、`http`、`http2`、`https`、`tls`、`dns`、`tty`、`worker_threads` 与 `child_process`。
+- **所有配置**：QuickJS 在任何特性组合下均提供 `queueMicrotask`、`atob`、`btoa` 与 `performance`。

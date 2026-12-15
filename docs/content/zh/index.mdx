@@ -1,15 +1,15 @@
 ---
 title: 为常驻后台而生
 projects:
-  - title: 本地代理
-    path: local-agent
-    description: 监听任务文件变化，即时响应新指令。
-  - title: 状态面板
+  - title: Hono Web 服务
+    path: hono
+    description: 结合 Hono、@hono/node-server 与 Zod 构建轻量类型安全 HTTP API。
+  - title: Express REST 服务
+    path: express
+    description: 运行带有 JSON 中间件与动态路由参数的 Express 5 服务。
+  - title: 状态面板（SQLite）
     path: status-panel
-    description: 启动本机 HTTP 服务，实时展示运行状态。
-  - title: 指令机器人
-    path: command-bot
-    description: 用轻量本地 Webhook 接收并处理指令。
+    description: 零外部依赖，使用 node:sqlite 与 njs.heap 搭建实时状态面板。
 ---
 
 import Hero from '../../src/Hero.astro';

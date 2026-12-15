@@ -1,7 +1,35 @@
 # Roadmap
 
-- [ ] **Node.js compatibility** — Broaden built-in API coverage and match Node.js behavior across more npm packages.
+## Compatibility & ecosystem
+
 - [x] **Package manager** — Install and update dependencies directly from the npm registry.
-- [ ] **package.json compatibility** — Resolve package entry points, infer module formats, and run scripts from `package.json`.
 - [x] **npm CLI tools** — Run CLI packages from npm directly without a separate bundling step.
+- [ ] **Node.js compatibility** — Broaden built-in API coverage and match Node.js behavior across more npm packages.
+- [ ] **Full `package.json` compatibility** — Resolve `node_modules`, conditional `exports`/`imports`, module formats, workspaces, and scripts directly from `package.json`.
+- [ ] **Web & modern server APIs** — Complete WebSocket client/server, `EventSource`, a modern `serve()` primitive, and fuller `fetch` and HTTP/2 support.
+- [ ] **N-API** — Implement Node-API and `process.dlopen()` to load and run `.node` native addons.
 - [ ] **node-gyp support** — Build and load native addons compiled with `node-gyp`.
+
+## Developer experience & observability
+
+- [ ] **Built-in TypeScript type stripping** — Run `.ts` files directly with zero configuration via built-in type stripping.
+- [ ] **Full Source Map stack restoration** — Map runtime stack traces back to original sources across TypeScript, bundles, and `.njc` bytecode.
+- [ ] **Debugging, observability & production diagnostics** — Support Chrome DevTools Protocol (`--inspect`), CPU/memory profiling, heap snapshots, and production diagnostics.
+
+## Security & isolation
+
+- [ ] **Permissions system** — Fine-grained runtime permissions for filesystem, network, environment variables, and subprocesses, declared in `nano.toml` and frozen into standalone binaries, with delegation and attenuation for imported modules and child workers.
+- [ ] **High-density, low-overhead multi-tenant isolates & plugin sandboxes** — Run isolated JS contexts and plugin sandboxes concurrently in one process with per-isolate memory quotas, CPU time slices, and permission policies.
+
+## Runtime & architecture
+
+- [ ] **Move core hot-path modules to Rust** — Sink HTTP parsing, Web Streams, codecs, crypto, and compression hot paths into Rust to minimize JS-Rust boundary overhead.
+- [ ] **Stable, modular, fast-compiling crate API** — Provide a stable, modular, low-compile-overhead Rust crate API for embedding nanojs inside host applications.
+- [ ] **Cross-platform completeness** — Achieve first-class Windows support alongside Linux and macOS, covering `fs.watch`, signals, subprocesses, and prebuilt toolchains.
+
+## WebAssembly
+
+- [ ] **Linear memory limits** — Make the current 256 MiB per-memory limit configurable for wasm32 and memory64. Test allocation and growth at the configured limit.
+- [ ] **Zero-copy linking** — Reuse the backing storage of a standalone `WebAssembly.Memory` on first import, even when JS has already accessed `memory.buffer`. Preserve existing views and their contents.
+- [ ] **Streaming compilation** — Release consumed chunks so the compiler can discard the original bytes while preserving `WebAssembly.Module` cloning across workers.
+- [ ] **SIMD interoperability** — Add examples and tests for exchanging SIMD data with JS through linear memory. Verify that direct `v128` arguments and results raise `TypeError`.

@@ -1,0 +1,278 @@
+# `njs` 系统对象
+
+启用 `std-api` 特性（默认启用）会挂载 `globalThis.njs`，提供底层文件系统、进程、操作系统与 QuickJS 堆诊断原语。
+
+```js
+const host = njs.os.hostname();
+const { memoryUsedSize } = njs.heap.statistics();
+console.log(host, memoryUsedSize);
+```
+
+## `njs.fs`
+
+### 函数（同步）
+
+| 函数 | 签名 |
+| --- | --- |
+| `readFileSync` | `(path: string) => Uint8Array` |
+| `readTextFileSync` | `(path: string) => string`（UTF-8，自动剥离 BOM） |
+| `writeFileSync` | `(path: string, data: Uint8Array \| string) => void` |
+| `appendFileSync` | `(path: string, data: Uint8Array \| string) => void` |
+| `readdirSync` | `(path: string) => NjsDirEntry[]` |
+| `mkdirSync` | `(path: string, recursive?: boolean) => void` |
+| `removeSync` | `(path: string, recursive?: boolean, force?: boolean) => void` |
+| `renameSync` | `(from: string, to: string) => void` |
+| `copyFileSync` | `(from: string, to: string, mode?: number) => void` |
+| `statSync` | `(path: string, follow?: boolean) => NjsStat`（`follow = false` 等价于 `lstat`） |
+| `realpathSync` | `(path: string) => string` |
+| `accessSync` | `(path: string) => void` |
+
+### 函数（异步 — 需 `async-io`）
+
+| 函数 | 签名 |
+| --- | --- |
+| `readFile` | `(path: string) => Promise<Uint8Array>` |
+| `readTextFile` | `(path: string) => Promise<string>` |
+| `writeFile` | `(path: string, data: Uint8Array \| string) => Promise<void>` |
+| `appendFile` | `(path: string, data: Uint8Array \| string) => Promise<void>` |
+| `readdir` | `(path: string) => Promise<NjsDirEntry[]>` |
+| `mkdir` | `(path: string, recursive?: boolean) => Promise<void>` |
+| `remove` | `(path: string, recursive?: boolean, force?: boolean) => Promise<void>` |
+| `rename` | `(from: string, to: string) => Promise<void>` |
+| `copyFile` | `(from: string, to: string, mode?: number) => Promise<void>` |
+| `stat` | `(path: string, follow?: boolean) => Promise<NjsStat>` |
+| `lstat` | `(path: string) => Promise<NjsStat>` |
+| `realpath` | `(path: string) => Promise<string>` |
+| `access` | `(path: string) => Promise<void>` |
+
+### 接口与类型
+
+```ts
+type NjsEntryKind = "file" | "dir" | "symlink" | "other";
+
+interface NjsDirEntry {
+  name: string;
+  kind: NjsEntryKind;
+}
+
+interface NjsStat {
+  isFile: boolean;
+  isDirectory: boolean;
+  isSymbolicLink: boolean;
+  size: number;
+  mtimeMs: number;
+  atimeMs: number;
+  ctimeMs: number;
+  birthtimeMs: number;
+  mode: number;
+  uid: number;
+  gid: number;
+  dev: number;
+  ino: number;
+  nlink: number;
+  rdev: number;
+  blksize: number;
+  blocks: number;
+}
+
+interface NjsFsError extends Error {
+  code: string;
+  path?: string;
+  syscall?: string;
+  errno?: number;
+}
+```
+
+`copyFile` / `copyFileSync` 接受 Node 复制标志位（`COPYFILE_EXCL`、`COPYFILE_FICLONE`、`COPYFILE_FICLONE_FORCE`）。文件描述符按引擎实例追踪，在 `Worker` 退出或终止时自动关闭。
+
+## `njs.process`
+
+### 变量
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `argv` | `string[]` | 命令行参数列表 |
+| `execArgv` | `string[]` | 运行时参数列表 |
+| `env` | `Record<string, string \| undefined>` | 进程环境变量的实时 `Proxy` |
+| `exitCode` | `number \| undefined` | 待处理任务完成后返回的进程退出码 |
+| `stdout` | `NjsWriteStream` | 标准输出流 |
+| `stderr` | `NjsWriteStream` | 标准错误输出流 |
+| `stdin` | `object` | 标准输入句柄（挂载时存在） |
+
+### 函数
+
+| 函数 | 签名 |
+| --- | --- |
+| `cwd` | `() => string` |
+| `chdir` | `(path: string) => void` |
+| `platform` | `() => string` |
+| `arch` | `() => string` |
+| `pid` | `() => number` |
+| `ppid` | `() => number` |
+| `hostname` | `() => string` |
+| `release` | `() => string` |
+| `exit` | `(code?: number) => never` |
+| `nextTick` | `(callback: (...args: unknown[]) => void, ...args: unknown[]) => void` |
+| `envSnapshot` | `() => Record<string, string>` |
+| `setEnv` | `(key: string, value: string) => void` |
+| `unsetEnv` | `(key: string) => void` |
+| `setExitCode` | `(code: number) => void` |
+| `stdoutWrite` | `(data: string \| Uint8Array) => void` |
+| `stderrWrite` | `(data: string \| Uint8Array) => void` |
+
+### 接口
+
+```ts
+interface NjsWriteStream {
+  isTTY: boolean;
+  write(
+    chunk: string | Uint8Array,
+    encoding?: string | (() => void),
+    callback?: () => void
+  ): boolean;
+}
+```
+
+## `njs.os`
+
+### 函数
+
+| 函数 | 签名 |
+| --- | --- |
+| `platform` | `() => string` |
+| `arch` | `() => string` |
+| `type` | `() => string` |
+| `release` | `() => string` |
+| `machine` | `() => string` |
+| `version` | `() => string` |
+| `hostname` | `() => string` |
+| `homedir` | `() => string` |
+| `tmpdir` | `() => string` |
+| `endianness` | `() => "BE" \| "LE"` |
+| `eol` | `() => string` |
+| `devNull` | `() => string` |
+| `availableParallelism` | `() => number` |
+| `totalmem` | `() => number` |
+| `freemem` | `() => number` |
+| `uptime` | `() => number` |
+| `loadavg` | `() => [number, number, number]` |
+| `cpus` | `() => NjsCpuInfo[]` |
+| `userInfo` | `(options?: { encoding?: string }) => NjsUserInfo` |
+| `getPriority` | `(pid?: number) => number` |
+| `setPriority` | `(pidOrPriority: number, priority?: number) => void` |
+| `networkInterfaces` | `() => Record<string, NjsNetworkInterface[]>` |
+
+### 接口与类型
+
+```ts
+type Endianness = "BE" | "LE";
+
+interface NjsCpuInfo {
+  model: string;
+  speed: number;
+  times: { user: number; nice: number; sys: number; idle: number; irq: number };
+}
+
+interface NjsUserInfo {
+  uid: number;
+  gid: number;
+  username: string;
+  homedir: string;
+  shell: string | null;
+}
+```
+
+## `njs.heap`
+
+底层 QuickJS 堆诊断原语，为 `node:v8` 提供数据支撑。
+
+### 函数
+
+| 函数 | 签名 |
+| --- | --- |
+| `statistics` | `() => HeapStatistics` |
+| `capture` | `() => HeapCapture` |
+
+### 变量
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `nodeKinds` | `string[]` | QuickJS GC 节点类型名称数组 |
+| `edgeKinds` | `string[]` | QuickJS GC 引用边类型名称数组 |
+| `NODE_OBJECT` | `number` | JS 对象节点类型 ID |
+| `NODE_BYTECODE` | `number` | 函数字节码节点类型 ID |
+| `NODE_SHAPE` | `number` | 对象 Shape 节点类型 ID |
+| `NODE_VAR_REF` | `number` | 闭包变量引用节点类型 ID |
+| `NODE_ASYNC_FUNCTION` | `number` | 异步函数状态节点类型 ID |
+| `NODE_CONTEXT` | `number` | QuickJS 上下文节点类型 ID |
+| `EDGE_INTERNAL` | `number` | 引擎内部引用边类型 ID |
+| `EDGE_PROPERTY` | `number` | 自有属性值边类型 ID |
+| `EDGE_PROTOTYPE` | `number` | `[[Prototype]]` 原型链边类型 ID |
+| `EDGE_GETTER` | `number` | Getter 访问器边类型 ID |
+| `EDGE_SETTER` | `number` | Setter 访问器边类型 ID |
+
+### 接口
+
+```ts
+interface HeapStatistics {
+  mallocSize: number;
+  mallocLimit: number;
+  mallocCount: number;
+  memoryUsedSize: number;
+  memoryUsedCount: number;
+  atomCount: number;
+  atomSize: number;
+  strCount: number;
+  strSize: number;
+  objCount: number;
+  objSize: number;
+  propCount: number;
+  propSize: number;
+  shapeCount: number;
+  shapeSize: number;
+  jsFuncCount: number;
+  jsFuncSize: number;
+  jsFuncCodeSize: number;
+  arrayCount: number;
+  fastArrayCount: number;
+  fastArrayElements: number;
+  gcObjectCountByKind: Record<string, number>;
+}
+
+interface HeapCaptureMetadata {
+  nodeCount: number;
+  edgeCount: number;
+  nameCount: number;
+  truncated: boolean;
+  skippedEdges: number;
+  statistics: HeapStatistics;
+  quickjsVersion: string;
+}
+
+interface HeapNode {
+  kind: number;
+  classId: number;
+  refCount: number;
+  propCount: number;
+  name: number;
+  selfSize: number;
+  edgeCount: number;
+}
+
+interface HeapEdge {
+  from: number;
+  to: number;
+  kind: number;
+  name: number | null;
+}
+
+interface HeapCapture {
+  metadata(): HeapCaptureMetadata;
+  readNodes(offset: number, limit?: number): HeapNode[];
+  readEdges(offset: number, limit?: number): HeapEdge[];
+  readNames(offset: number, limit?: number): string[];
+  close(): void;
+}
+```
+
+单次堆快照上限为 1,000,000 节点、4,000,000 条边与 1,000,000 个名称。分页读取默认 `limit = 256`（最大 `4096`）。调用 `close()` 可幂等释放 Rust 侧快照内存。

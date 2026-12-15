@@ -1,0 +1,72 @@
+# Status Panel (SQLite)
+
+Build a zero-dependency status dashboard using `node:http`, `node:sqlite`, and `njs.heap` that persists startup history across restarts.
+
+## 1. Initialize the project
+
+```sh
+mkdir status-panel && cd status-panel
+njx init
+```
+
+No third-party dependencies are required—all modules are built into nanojs.
+
+## 2. Write the server
+
+Create `src/panel.mjs`:
+
+```js
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+
+const db = new DatabaseSync("status.db");
+db.exec("CREATE TABLE IF NOT EXISTS starts (started_at INTEGER NOT NULL)");
+db.prepare("INSERT INTO starts (started_at) VALUES (?)").run(Date.now());
+
+const countQuery = db.prepare("SELECT count(*) AS total FROM starts");
+
+const server = createServer((req, res) => {
+  const { memoryUsedSize } = njs.heap.statistics();
+  const { total } = countQuery.get();
+  const host = njs.os.hostname();
+
+  if (req.url === "/health.json") {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ status: "ok", host, starts: total, memoryUsedSize }));
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.end(
+    `<h1>${host} · Online</h1>` +
+      `<p>Service starts recorded in SQLite: ${total}</p>` +
+      `<p>QuickJS heap used: ${memoryUsedSize} bytes</p>`
+  );
+});
+
+server.listen(8080, "127.0.0.1", () => {
+  console.log("Status panel listening on http://127.0.0.1:8080/");
+});
+```
+
+## 3. Run the service
+
+```sh
+njx run src/panel.mjs
+```
+
+Query the JSON or HTML endpoint from another terminal:
+
+```console
+$ curl http://127.0.0.1:8080/health.json
+{"status":"ok","host":"devbox","starts":1,"memoryUsedSize":318424}
+```
+
+Restart the service and curl again—`starts` increments to `2`.
+
+## 4. Build a standalone executable
+
+```sh
+njx build src/panel.mjs -o status-panel
+./status-panel
+```

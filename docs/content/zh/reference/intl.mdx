@@ -1,0 +1,59 @@
+# `Intl` 国际化
+
+启用 `node` 或 `winter-tc` 特性后，会在主 Realm、`node:vm` 上下文与 `worker_threads` 引擎中统一安装 ECMA-402 `Intl` 全局对象。
+
+```js
+const seconds = new Intl.NumberFormat("en", { style: "unit", unit: "second" });
+console.log(seconds.format(42)); // "42 seconds"
+```
+
+## 函数
+
+| 函数 | 签名 |
+| --- | --- |
+| `Intl.getCanonicalLocales` | `(locales?: string \| string[]) => string[]` |
+| `Intl.supportedValuesOf` | `(key: SupportedValuesKey) => string[]` |
+
+## 类与接口
+
+| 类 | 核心方法与属性 |
+| --- | --- |
+| `Intl.Locale` | `language`、`script`、`region`、`baseName`、`calendar`、`caseFirst`、`collation`、`firstDayOfWeek`、`hourCycle`、`numeric`、`numberingSystem`、`variants`、`toString()`、`maximize()`、`minimize()`、`getCalendars()`、`getCollations()`、`getHourCycles()`、`getNumberingSystems()`、`getTextInfo()`、`getTimeZones()`、`getWeekInfo()` |
+| `Intl.Collator` | `compare(a, b)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.DateTimeFormat` | `format(date?)`、`formatToParts(date?)`、`formatRange(start, end)`、`formatRangeToParts(start, end)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.DisplayNames` | `of(code)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.DurationFormat` | `format(duration)`、`formatToParts(duration)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.ListFormat` | `format(list)`、`formatToParts(list)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.NumberFormat` | `format(value)`、`formatToParts(value)`、`formatRange(start, end)`、`formatRangeToParts(start, end)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.PluralRules` | `select(n)`、`selectRange(start, end)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.RelativeTimeFormat` | `format(value, unit)`、`formatToParts(value, unit)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+| `Intl.Segmenter` | `segment(input)`、`resolvedOptions()`、静态 `supportedLocalesOf()` |
+
+## 类型
+
+```ts
+type SupportedValuesKey =
+  | "calendar"
+  | "collation"
+  | "currency"
+  | "numberingSystem"
+  | "timeZone"
+  | "unit";
+```
+
+同时挂载的原型方法包括：`String.prototype.localeCompare` / `toLocaleLowerCase` / `toLocaleUpperCase`、`Number.prototype.toLocaleString`、`BigInt.prototype.toLocaleString`、`Date.prototype.toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`，以及 `Array` / `%TypedArray%` 的 `toLocaleString`。
+
+## 后端数据与 Test262 结果
+
+- 默认构建通过 C++ 桥接加载系统 ICU4C 75+ 动态库。
+- 启用 `icu4x` 或 `full` 特性（预构建发布版默认）时，内嵌 Rust ICU4X 2.4 数据、CLDR 48 补充模式与 `jiff` 时区数据库。
+- `Intl.supportedValuesOf` 暴露 16 种历法、307 种货币、78 种数字系统、445 个时区、45 个单位，以及 9 种排序规则（ICU4X）或 11 种排序规则（ICU4C 78.3）。
+
+Linux 上 Test262 `intl402`（提交 `2e58f87`）测试结果（严格模式与非严格模式结果完全一致）：
+
+| 后端 | 通过 | 失败 | 跳过 |
+| --- | ---: | ---: | ---: |
+| ICU4X 2.4.0 | 1,244 | 28 | 2,122 |
+| ICU4C 78.3 | 1,272 | 0 | 2,122 |
+
+跳过项包含 2,111 个 Temporal 用例与 11 个依赖 Test262 宿主 Realm API 的用例。

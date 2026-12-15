@@ -1,8 +1,0 @@
----
-import type { MarkdownHeading } from 'astro';
-interface Props { headings: MarkdownHeading[] }
-const modules = Astro.props.headings.filter(h => h.depth === 3);
----
-<div class="module-list">
-  {modules.map(h => <a href={'#'+h.slug}>{h.text.split(',')[0].replace('node:', '')}</a>)}
-</div>

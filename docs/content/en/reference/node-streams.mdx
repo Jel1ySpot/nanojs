@@ -1,0 +1,123 @@
+# `buffer`, `stream`, `string_decoder`, `zlib`
+
+Binary buffers, Node.js and Web streams, streaming string decoding, and gzip/deflate/Brotli/zstd compression. All modules require the `node` feature (async callback `zlib` APIs use the blocking worker pool with `async-io`).
+
+## `node:buffer`
+
+Import via `node:buffer` or `buffer`. `Buffer` is also mounted globally.
+
+### Functions
+
+- `atob(data: string): string`
+- `btoa(data: string): string`
+- `isAscii(input: ArrayBuffer | ArrayBufferView): boolean`
+- `isUtf8(input: ArrayBuffer | ArrayBufferView): boolean`
+- `resolveObjectURL(id: string): Blob | undefined`
+- `transcode(source: Uint8Array, fromEnc: TranscodeEncoding, toEnc: TranscodeEncoding): Buffer`
+
+### Classes & Interfaces
+
+- **`Buffer`** (extends `Uint8Array`): static `from`, `of`, `alloc`, `allocUnsafe`, `allocUnsafeSlow`, `byteLength`, `concat`, `copyBytesFrom`, `isBuffer`, `isEncoding`, `compare`, `poolSize`; prototype `toString`, `write`, `slice`, `subarray`, `copy`, `equals`, `compare`, `fill`, `indexOf`, `lastIndexOf`, `includes`, `swap16`/`swap32`/`swap64`, integer/float/BigInt `read*`/`write*` (`BE`/`LE`)
+- **`SlowBuffer`**
+- **`Blob`**, **`File`**: shared with `winter-tc` globals when enabled
+
+### Types & Variables
+
+```ts
+type TranscodeEncoding = "ascii" | "utf8" | "utf16le" | "ucs2" | "latin1" | "binary";
+```
+
+- `constants: { MAX_LENGTH: number; MAX_STRING_LENGTH: number }`
+- `INSPECT_MAX_BYTES: number`
+- `kMaxLength: number`
+- `kStringMaxLength: number`
+
+## `node:stream`
+
+Import via `node:stream`, `stream`, `node:stream/promises`, `node:stream/web`, or `node:stream/consumers`.
+
+### Functions (`node:stream`)
+
+- `pipeline(...streams, callback)`
+- `finished(stream, options?, callback)`
+- `compose(...streams): Duplex`
+- `addAbortSignal(signal, stream)`
+- `destroy(stream, err?)`
+- `duplexPair(options?): [Duplex, Duplex]`
+- `isReadable(stream): boolean`, `isWritable(stream): boolean`, `isDestroyed(stream): boolean`, `isDisturbed(stream): boolean`, `isErrored(stream): boolean`
+- `getDefaultHighWaterMark(objectMode: boolean): number` (defaults: 64 KiB bytes, 16 objects)
+- `setDefaultHighWaterMark(objectMode: boolean, value: number): void`
+
+### Classes & Interfaces (`node:stream`)
+
+- **`Stream`** (base class with legacy `pipe()`)
+- **`Readable`** (`Readable.from`, `Readable.wrap`, `Readable.toWeb`, `Readable.fromWeb`, async helpers `drop`, `take`, `flatMap`, `every`, `some`, `find`)
+- **`Writable`** (`Writable.toWeb`, `Writable.fromWeb`)
+- **`Duplex`** (`Duplex.from`, `Duplex.toWeb`, `Duplex.fromWeb`)
+- **`Transform`**
+- **`PassThrough`**
+
+### Variables (`node:stream`)
+
+- `promises: typeof import("node:stream/promises")`
+
+### `node:stream/promises`
+
+- **Functions**: `pipeline(...streams, options?): Promise<void>`, `finished(stream, options?): Promise<void>`
+
+### `node:stream/consumers`
+
+- **Functions**: `arrayBuffer(stream)`, `blob(stream)`, `buffer(stream)`, `bytes(stream)`, `json(stream)`, `text(stream)` (supports both Node and Web readable streams)
+
+### `node:stream/web`
+
+- **Functions**: `ReadableStreamTee`
+- **Classes**: `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamBYOBReader`, `ReadableStreamDefaultController`, `ReadableByteStreamController`, `ReadableStreamBYOBRequest`, `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `ByteLengthQueuingStrategy`, `CountQueuingStrategy`, `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream` (`deflate`, `deflate-raw`, `gzip`, `brotli`)
+
+## `node:string_decoder`
+
+Import via `node:string_decoder` or `string_decoder`.
+
+### Classes & Interfaces
+
+- **`StringDecoder`**: `new StringDecoder(encoding?: BufferEncoding)`, `write(buffer): string`, `end(buffer?): string`, `text(buffer, offset): string`, `lastChar` (supports `utf8`, `utf16le`, `latin1`, `base64`, `hex`)
+
+## `node:zlib`
+
+Import via `node:zlib` or `zlib`. Backed by `flate2`, `brotli`, and `zstd` (default decompression cap: 256 MiB, configurable via `maxOutputLength`).
+
+### Functions
+
+- **Sync**: `deflateSync`, `deflateRawSync`, `gzipSync`, `inflateSync`, `inflateRawSync`, `gunzipSync`, `unzipSync`, `brotliCompressSync`, `brotliDecompressSync`, `zstdCompressSync`, `zstdDecompressSync`
+- **Callback**: `deflate`, `deflateRaw`, `gzip`, `inflate`, `inflateRaw`, `gunzip`, `unzip`, `brotliCompress`, `brotliDecompress`, `zstdCompress`, `zstdDecompress`
+- **Stream factories**: `createDeflate`, `createDeflateRaw`, `createGzip`, `createInflate`, `createInflateRaw`, `createGunzip`, `createUnzip`, `createBrotliCompress`, `createBrotliDecompress`, `createZstdCompress`, `createZstdDecompress`
+- **Checksum**: `crc32(data: string | ArrayBufferView, value?: number): number`
+
+### Classes & Interfaces
+
+- `Deflate`, `DeflateRaw`, `Gzip`, `Inflate`, `InflateRaw`, `Gunzip`, `Unzip`
+- `BrotliCompress`, `BrotliDecompress`
+- `ZstdCompress`, `ZstdDecompress`
+
+```ts
+interface ZlibOptions {
+  flush?: number;
+  finishFlush?: number;
+  chunkSize?: number;
+  level?: number;
+  maxOutputLength?: number;
+}
+
+interface BrotliOptions {
+  flush?: number;
+  finishFlush?: number;
+  chunkSize?: number;
+  params?: Record<number, number | boolean>;
+  maxOutputLength?: number;
+}
+```
+
+### Variables
+
+- `constants: Record<string, number>` (flush modes, compression levels, Brotli/zstd parameter constants)
+- `codes: Record<string, number | string>`

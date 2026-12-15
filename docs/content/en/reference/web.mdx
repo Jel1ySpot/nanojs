@@ -1,0 +1,108 @@
+# Web Globals
+
+The `winter-tc` feature (enabled by default, implies `async-io`) installs WinterTC Web globals including `fetch`, timers, events, Web Streams, URLs, `Blob`/`File`, `FormData`, and `Intl`.
+
+## Fetch
+
+### Functions
+
+| Function | Signature |
+| --- | --- |
+| `fetch` | `(input: RequestInfo \| URL, init?: RequestInit) => Promise<Response>` |
+
+### Classes & Interfaces
+
+- **`Headers`**: `append`, `delete`, `get`, `getSetCookie`, `has`, `set`, `entries`, `keys`, `values`, `forEach`, `[Symbol.iterator]`
+- **`Request`**: `url`, `method`, `headers`, `body`, `bodyUsed`, `signal`, `redirect`, `clone()`, `text()`, `json()`, `arrayBuffer()`, `bytes()`, `blob()`, `formData()`
+- **`Response`**: `status`, `statusText`, `ok`, `url`, `redirected`, `type`, `headers`, `body`, `bodyUsed`, `clone()`, `text()`, `json()`, `arrayBuffer()`, `bytes()`, `blob()`, `formData()`, static `Response.json()`, `Response.redirect()`, `Response.error()`
+
+```ts
+type RequestInfo = string | URL | Request;
+type BodyInit = string | URLSearchParams | ArrayBuffer | ArrayBufferView | Blob | FormData | ReadableStream<Uint8Array>;
+
+interface RequestInit {
+  method?: string;
+  headers?: HeadersInit;
+  body?: BodyInit | null;
+  redirect?: "follow" | "manual" | "error";
+  signal?: AbortSignal | null;
+  ca?: string | Uint8Array | Array<string | Uint8Array>;
+  cert?: string | Uint8Array;
+  key?: string | Uint8Array;
+  dispatcher?: { options?: Record<string, unknown>; connect?: Record<string, unknown> };
+}
+```
+
+Capabilities & scope:
+- Supports HTTP/1.0 and HTTP/1.1 over HTTP and HTTPS (`rustls` with Mozilla roots + `NODE_EXTRA_CA_CERTS`), `gzip`/`deflate`/`br`/`zstd` decompression (64 MiB cap), streaming `ReadableStream` responses (default & BYOB readers), and redirects (max 10).
+- Requires absolute URLs; request bodies are buffered prior to dispatch.
+
+## Timers, Events & Abort
+
+### Functions
+
+| Function | Signature |
+| --- | --- |
+| `setTimeout` | `(fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => Timeout \| number` |
+| `clearTimeout` | `(id?: Timeout \| number) => void` |
+| `setInterval` | `(fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => Timeout \| number` |
+| `clearInterval` | `(id?: Timeout \| number) => void` |
+| `queueMicrotask` | `(callback: () => void) => void` |
+
+### Classes & Interfaces
+
+- **`Event`**: `type`, `bubbles`, `cancelable`, `composed`, `defaultPrevented`, `target`, `currentTarget`, `timeStamp`, `preventDefault()`, `stopPropagation()`, `stopImmediatePropagation()`
+- **`EventTarget`**: `addEventListener(type, listener, options?)`, `removeEventListener(type, listener, options?)`, `dispatchEvent(event)` (supports `once`, `passive`, `signal`)
+- **`AbortController`**: `signal`, `abort(reason?)`
+- **`AbortSignal`**: `aborted`, `reason`, `onabort`, `throwIfAborted()`, static `AbortSignal.abort(reason?)`, `AbortSignal.timeout(ms)`, `AbortSignal.any(signals)`
+- **`DOMException`**: `name`, `message`, `code`
+
+### Variables
+
+| Variable | Type | Description |
+| --- | --- | --- |
+| `performance` | `{ now(): number; timeOrigin: number }` | Monotonic high-resolution clock |
+
+## Encoding, URLs, Binary Data & Console
+
+### Functions
+
+| Function | Signature |
+| --- | --- |
+| `atob` | `(encoded: string) => string` |
+| `btoa` | `(data: string) => string` |
+
+### Classes & Interfaces
+
+- **`TextEncoder`**: `encoding`, `encode(input?)`, `encodeInto(source, destination)`
+- **`TextDecoder`**: `encoding`, `fatal`, `ignoreBOM`, `decode(input?, options?: { stream?: boolean })` (UTF-8)
+- **`URL`**: `href`, `origin`, `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search`, `searchParams`, `hash`, `toString()`, `toJSON()`, static `URL.parse()`, `URL.canParse()`, `URL.createObjectURL()`, `URL.revokeObjectURL()`
+- **`URLSearchParams`**: `size`, `append`, `delete`, `get`, `getAll`, `has`, `set`, `sort`, `entries`, `keys`, `values`, `forEach`, `toString`
+- **`Blob`**: `size`, `type`, `slice(start?, end?, contentType?)`, `arrayBuffer()`, `bytes()`, `text()`, `stream()`
+- **`File`** (extends `Blob`): `name`, `lastModified`
+- **`FormData`**: `append`, `set`, `delete`, `get`, `getAll`, `has`, `entries`, `keys`, `values`, `forEach`, `[Symbol.iterator]`
+
+### Variables
+
+| Variable | Type | Description |
+| --- | --- | --- |
+| `console` | `Console` | `log`, `info`, `debug`, `error`, `warn`, `dir`, `assert`, `time`, `timeLog`, `timeEnd` |
+
+## Web Streams
+
+### Classes & Interfaces
+
+- `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamBYOBReader`, `ReadableStreamDefaultController`, `ReadableByteStreamController`, `ReadableStreamBYOBRequest`
+- `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`
+- `TransformStream`, `TransformStreamDefaultController`
+- `ByteLengthQueuingStrategy`, `CountQueuingStrategy`
+
+## WebCrypto (`globalThis.crypto`)
+
+Mounted by `node` (shared with `node:crypto.webcrypto`).
+
+### Variables & Interfaces
+
+- **`crypto`**: `subtle` (`SubtleCrypto`), `getRandomValues(typedArray)`, `randomUUID()`
+- **`CryptoKey`**: `type`, `extractable`, `algorithm`, `usages`
+- **`SubtleCrypto`**: `digest`, `generateKey`, `importKey`, `exportKey`, `sign`, `verify`, `encrypt`, `decrypt`, `deriveBits`, `deriveKey` (SHA-1/256/384/512, HMAC, AES-GCM, ECDSA/ECDH P-256/P-384, Ed25519)

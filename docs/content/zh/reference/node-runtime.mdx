@@ -1,0 +1,151 @@
+# `timers`、`child_process`、`worker_threads`、`readline`、`tty`
+
+定时器、子进程、多线程 QuickJS Worker、逐行终端读取与 TTY 流模块。
+
+## `node:timers` 与 `node:timers/promises`
+
+支持 `node:timers`、`timers`、`node:timers/promises`、`timers/promises`。需 `node` + `async-io`。
+
+### 函数（`node:timers`）
+
+- `setTimeout(callback, delay?, ...args): Timeout`
+- `clearTimeout(timeout?: Timeout): void`
+- `setInterval(callback, delay?, ...args): Timeout`
+- `clearInterval(timeout?: Timeout): void`
+- `setImmediate(callback, ...args): Immediate`
+- `clearImmediate(immediate?: Immediate): void`
+
+### 函数（`node:timers/promises`）
+
+- `setTimeout(delay?, value?, options?: TimerOptions): Promise<T>`
+- `setImmediate(value?, options?: TimerOptions): Promise<T>`
+- `setInterval(delay?, value?, options?: TimerOptions): AsyncIterable<T>`
+
+### 接口与变量
+
+```ts
+interface Timeout {
+  ref(): this;
+  unref(): this;
+  hasRef(): boolean;
+  refresh(): this;
+  close(): this;
+  [Symbol.dispose](): void;
+}
+
+interface Immediate {
+  ref(): this;
+  unref(): this;
+  hasRef(): boolean;
+  [Symbol.dispose](): void;
+}
+
+interface TimerOptions {
+  ref?: boolean;
+  signal?: AbortSignal;
+}
+```
+
+- `promises: typeof import("node:timers/promises")`（位于 `node:timers`）
+- `scheduler: { wait(delay?: number, options?: TimerOptions): Promise<void>; yield(): Promise<void> }`（位于 `node:timers/promises`）
+
+## `node:child_process`
+
+可通过 `node:child_process` 或 `child_process` 导入。需 `node` + `async-io`。
+
+### 函数
+
+- `spawn(command, args?, options?): ChildProcess`
+- `spawnSync(command, args?, options?): SpawnSyncReturns`
+- `exec(command, options?, callback?): ChildProcess`
+- `execSync(command, options?): Buffer | string`
+- `execFile(file, args?, options?, callback?): ChildProcess`
+- `execFileSync(file, args?, options?): Buffer | string`
+- `fork(modulePath, args?, options?): ChildProcess`（支持 JSON IPC）
+
+### 类与接口
+
+- **`ChildProcess`**（继承 `EventEmitter`）：`pid`、`stdin`、`stdout`、`stderr`、`stdio`、`connected`、`killed`、`exitCode`、`signalCode`、`spawnargs`、`spawnfile`、`kill(signal?)`、`send(message, callback?)`、`disconnect()`、`ref()`、`unref()`
+
+```ts
+interface SpawnOptions {
+  cwd?: string | URL;
+  env?: Record<string, string | undefined>;
+  stdio?: "pipe" | "inherit" | "ignore" | Array<unknown>;
+  shell?: boolean | string;
+  signal?: AbortSignal;
+  timeout?: number;
+}
+```
+
+## `node:worker_threads`
+
+可通过 `node:worker_threads` 或 `worker_threads` 导入。需 `node` + `async-io`。每个 `Worker` 在独立操作系统线程上运行隔离的 QuickJS 实例。
+
+### 函数
+
+- `getEnvironmentData(key)` / `setEnvironmentData(key, value)`
+- `markAsUncloneable(object)` / `markAsUntransferable(object)` / `isMarkedAsUntransferable(object)`
+- `receiveMessageOnPort(port): { message: unknown } | undefined`
+- `postMessageToThread(threadId, value, transferList?, timeout?)`
+- `moveMessagePortToContext`（占位）
+
+### 类与接口
+
+- **`Worker`**（继承 `EventEmitter`）：`new Worker(filename, options?: WorkerOptions)`、`threadId`、`postMessage(value, transferList?)`、`terminate(): Promise<number>`、`ref()`、`unref()`（支持 `{ eval: true }`，启用 `wasm` 时可传递 `WebAssembly.Module`）
+- **`MessageChannel`**：`{ port1: MessagePort; port2: MessagePort }`
+- **`MessagePort`**：`postMessage`、`start`、`close`、`ref`、`unref`
+- **`BroadcastChannel`**：跨线程广播频道（`name`、`postMessage`、`close`、`ref`、`unref`）
+
+```ts
+interface WorkerOptions {
+  argv?: string[];
+  eval?: boolean;
+  workerData?: unknown;
+  name?: string;
+  transferList?: MessagePort[];
+}
+```
+
+### 变量
+
+- `isMainThread: boolean`
+- `parentPort: MessagePort | null`
+- `workerData: unknown`
+- `threadId: number`
+- `threadName: string`
+- `SHARE_ENV: symbol`
+- `resourceLimits: object`
+- `locks: { request(name, optionsOrCallback, callback?): Promise<unknown>; query(): Promise<object> }`
+
+## `node:readline` 与 `node:readline/promises`
+
+支持 `node:readline`、`readline`、`node:readline/promises`、`readline/promises`。需 `node` 特性。
+
+### 函数
+
+- `createInterface(inputOrOptions, output?, completer?, terminal?): Interface`
+- `emitKeypressEvents(stream, iface?)`
+- `cursorTo(stream, x, y?, callback?)`、`moveCursor(stream, dx, dy, callback?)`、`clearLine(stream, dir, callback?)`、`clearScreenDown(stream, callback?)`
+
+### 类与接口
+
+- **`Interface`**（继承 `EventEmitter`）：`question`、`prompt`、`write`、`pause`、`resume`、`close`、`setPrompt`、`getPrompt`、`line`、`cursor`、`[Symbol.asyncIterator]()`
+- **`Readline`**（`node:readline/promises`）：批量终端操作队列（`cursorTo`、`moveCursor`、`clearLine`、`clearScreenDown`、`commit`、`rollback`、`autoCommit`）
+
+### 变量
+
+- `promises: typeof import("node:readline/promises")`（位于 `node:readline`）
+
+## `node:tty`
+
+可通过 `node:tty` 或 `tty` 导入。需 `node` + `async-io`。
+
+### 函数
+
+- `isatty(fd: number): boolean`
+
+### 类与接口
+
+- **`ReadStream`**（继承 `Readable`）：`isTTY`、`isRaw`、`setRawMode(mode: boolean)`（Unix termios）、`ref()`、`unref()`
+- **`WriteStream`**（继承 `Writable`）：`isTTY`、`columns`、`rows`、`getWindowSize()`、`getColorDepth(env?)`、`hasColors(count?, env?)`、`cursorTo`、`moveCursor`、`clearLine`、`clearScreenDown`，触发 `resize` 事件

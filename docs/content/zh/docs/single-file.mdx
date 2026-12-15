@@ -1,0 +1,83 @@
+# 单文件项目
+
+对于小型自动化脚本、定时任务、监控探针或命令行工具，`njx` 支持自包含的单文件项目。无需单独维护 `nano.toml`，只需在 `.ts` 或 `.mjs` 文件顶部用注释块内联声明清单即可。
+
+## 内联清单语法
+
+文件可以以可选的 shebang（`#!/usr/bin/env njx`）开头，紧随其后放置 `/* --- nano ... --- */` TOML 注释块：
+
+```ts
+#!/usr/bin/env njx
+/* --- nano
+features = ["node", "async-io"]
+
+[dependencies]
+zod = "3.23.8"
+"jsr:@std/encoding" = "1.0.5"
+--- */
+import { z } from "zod";
+import { encodeBase64 } from "jsr:@std/encoding/base64";
+
+const Payload = z.object({ host: z.string(), status: z.enum(["ok", "warn"]) });
+const data = Payload.parse({ host: njs.os.hostname(), status: "ok" });
+
+console.log(encodeBase64(JSON.stringify(data)));
+```
+
+### 支持的内联键
+
+| 键名 | 对应的 `nano.toml` 配置项 |
+| --- | --- |
+| `dependencies` | `[dependencies]` |
+| `security` | `[security]` |
+| `nanojs` | `[runtime].nanojs` |
+| `features` | `[runtime].features` |
+| `os`、`arch`、`targets` | `[runtime].os`、`[runtime].arch`、`[runtime].targets` |
+
+## 运行单文件脚本
+
+使用 `njx run` 运行，或在 Unix 上赋予可执行权限后直接执行：
+
+```sh
+njx run check.ts
+```
+
+或者直接作为可执行脚本运行：
+
+```sh
+chmod +x check.ts
+./check.ts
+```
+
+`njx` 会在 `$NJX_CACHE_DIR/scripts/<manifest-hash>/deps/locked` 下为该脚本编译隔离的依赖归档，按需转译 TypeScript，并传入该依赖目录启动 `nanojs`。
+
+## 锁定依赖（`njx lock`）
+
+为了确保每次运行都能复现完全一致的依赖版本、文件摘要与工具链元数据，可为脚本生成同级锁文件（`check.ts.lock`）：
+
+```sh
+njx lock check.ts
+```
+
+只要脚本同目录下存在 `<script>.lock`，后续的 `njx run` 与 `njx build` 会自动以**冻结模式（frozen）**运行，严格校验锁文件而不对其进行修改。修改内联依赖后，重新运行 `njx lock check.ts` 即可更新锁文件。
+
+## 构建为独立可执行文件
+
+单文件项目与完整项目一样支持 `njx build`：
+
+```sh
+njx build check.ts -o check
+./check
+```
+
+可搭配 `--bundle` 对静态导入做 tree-shaking 并合并为单入口字节码，或配合 `--profile` 选择更精简的运行时配置。
+
+## 迁移为标准项目（`njx eject`）
+
+当单文件脚本演进为多文件项目时，执行 `njx eject` 一键迁移：
+
+```sh
+njx eject check.ts
+```
+
+`njx eject` 会将内联清单提取为当前目录下的 `nano.toml`，从 `check.ts` 中移除 `/* --- nano ... --- */` 注释块，并为项目同步生成 `nano.lock` 与 `deps/locked/`。

@@ -1,6 +1,6 @@
 ---
 import Layout from '../Layout.astro';
-import { locales, pages, sections, repo, slug, url } from '../nav';
+import { locales, pages, sections, sidebar, sectionPages, repo, slug, url, type SectionId } from '../nav';
 
 export function getStaticPaths() {
   const files = import.meta.glob(['../../*.md', '../../content/**/*.mdx']);
@@ -17,32 +17,52 @@ export function getStaticPaths() {
   }));
 }
 const { lang, page, file, load, fallback } = Astro.props;
-const { path, section } = page;
+const { path, section, group, parent } = page;
 const { Content, getHeadings } = await load();
 const headings = getHeadings();
-const toc = headings.filter(h => h.depth === 2);
-const next = pages[pages.findIndex(p => p.path === path)+1];
+const toc = headings.filter(h => h.depth === 2 || h.depth === 3);
+const groups = section ? sidebar[section as SectionId] : [];
+const inSection = section ? sectionPages(section as SectionId) : [];
+const currentIndex = inSection.findIndex(p => p.path === path);
+const prev = currentIndex > 0 ? inSection[currentIndex - 1] : undefined;
+const next = currentIndex >= 0 && currentIndex + 1 < inSection.length ? inSection[currentIndex + 1] : undefined;
+
+const crumbs = section
+  ? [
+      sections[section as SectionId][lang],
+      ...(parent ? [parent[lang], page[lang]] : group && group[lang] !== sections[section as SectionId][lang] ? [group[lang]] : []),
+    ]
+  : [];
 ---
 <Layout lang={lang} page={page}>
   {!section ? <Content lang={lang}/> :
   <div class="reader">
-    <aside>
-      {Object.entries(sections).map(([group, label]) => <div>
-        <strong>{label[lang]}</strong>
-        {pages.filter(p => p.section === group).map(p =>
-          <a href={url(lang,p.path)} aria-current={p.path===path?'page':undefined}>{p[lang]}</a>)}
+    <aside aria-label={sections[section as SectionId][lang]}>
+      {groups.map(grp => <div class="nav-group">
+        <strong>{grp[lang]}</strong>
+        {grp.items.map(item => <>
+          <a href={url(lang, item.path)} aria-current={item.path === path ? 'page' : undefined}>{item[lang]}</a>
+          {item.children && <div class="nav-children">
+            {item.children.map(child =>
+              <a href={url(lang, child.path)} aria-current={child.path === path ? 'page' : undefined}>{child[lang]}</a>
+            )}
+          </div>}
+        </>)}
       </div>)}
     </aside>
     <article lang={fallback ? 'en' : lang}>
-      <span class="eyebrow" lang={lang}>{sections[section][lang]} / nanojs{fallback && ' · 英文原文'}</span>
+      <span class="eyebrow" lang={lang}>{crumbs.join(' / ')}{fallback && ' · 英文原文'}</span>
       <Content lang={lang} headings={headings}/>
       <div class="article-end" lang={lang}>
         <a href={repo+'/edit/main/docs/'+file}>{lang==='zh' ? '在 GitHub 上编辑' : 'Edit on GitHub'} ↗</a>
-        {next && <a href={url(lang,next.path)}>{next[lang]} →</a>}
+        <div class="article-pager">
+          {prev && <a href={url(lang, prev.path)}>← {prev[lang]}</a>}
+          {next && <a href={url(lang, next.path)}>{next[lang]} →</a>}
+        </div>
       </div>
     </article>
-    <div class="toc">{toc.length>0 && <strong>{lang==='zh' ? '本页目录' : 'On this page'}</strong>}
-      {toc.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
+    <div class="toc">{toc.length > 0 && <strong>{lang==='zh' ? '本页目录' : 'On this page'}</strong>}
+      {toc.map(h => <a class={h.depth === 3 ? 'sub' : undefined} href={'#'+h.slug}>{h.text}</a>)}
     </div>
   </div>}
 </Layout>

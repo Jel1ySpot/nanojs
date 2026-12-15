@@ -1,0 +1,138 @@
+# `http`, `https`, `http2`
+
+HTTP/1.1, HTTPS (`rustls`), and HTTP/2 (`nghttp2` + `rustls`) client and server modules. All modules on this page require `node` + `async-io`.
+
+## `node:http`
+
+Import via `node:http` or `http`.
+
+### Functions
+
+- `createServer(options?, requestListener?): Server`
+- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `validateHeaderName(name: string): void`
+- `validateHeaderValue(name: string, value: unknown): void`
+- `setGlobalProxyFromEnv()`
+- `setMaxIdleHTTPParsers(max: number)`
+
+### Classes & Interfaces
+
+- **`Server`** (extends `net.Server`): `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `setTimeout`, `requestTimeout`, `keepAliveTimeout`
+- **`ClientRequest`** (extends `OutgoingMessage`): `write`, `end`, `abort`, `destroy`, `setTimeout`, `setHeader`, `getHeader`, `removeHeader`, `flushHeaders`
+- **`IncomingMessage`** (extends `Readable`): `httpVersion`, `headers`, `rawHeaders`, `method`, `url`, `statusCode`, `statusMessage`, `socket`, `connection`, `complete`
+- **`ServerResponse`** (extends `OutgoingMessage`): `statusCode`, `statusMessage`, `writeHead`, `setHeader`, `getHeader`, `getHeaders`, `hasHeader`, `removeHeader`, `write`, `end`, `assignSocket`, `req`, `writable`
+- **`OutgoingMessage`**: base outgoing HTTP message class
+- **`Agent`**: keep-alive connection pooling (`maxSockets`, `keepAlive`, `destroy()`)
+- **`WebSocket`**, **`CloseEvent`**, **`MessageEvent`**
+
+```ts
+interface RequestOptions {
+  protocol?: string;
+  hostname?: string;
+  host?: string;
+  port?: number | string;
+  method?: string;
+  path?: string;
+  headers?: Record<string, string | string[] | number>;
+  auth?: string;
+  agent?: Agent | boolean;
+  timeout?: number;
+  signal?: AbortSignal;
+}
+```
+
+### Variables
+
+- `STATUS_CODES: Record<number, string>`
+- `METHODS: string[]`
+- `maxHeaderSize: number`
+- `globalAgent: Agent`
+
+Supports URL Basic auth, repeated headers, chunked responses, keep-alive pooling, `AbortSignal`, `timeout`, and plain HTTP `Connection: upgrade` handoff to `net.Socket`.
+
+## `node:https`
+
+Import via `node:https` or `https`.
+
+### Functions
+
+- `createServer(options: HttpsServerOptions, requestListener?): Server`
+- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+
+### Classes & Interfaces
+
+- **`Server`** (extends `tls.Server`)
+- **`Agent`** (extends `http.Agent`, keyed by trust roots and SNI)
+
+```ts
+interface HttpsServerOptions {
+  key: string | Buffer | Array<string | Buffer>;
+  cert: string | Buffer | Array<string | Buffer>;
+}
+
+interface HttpsRequestOptions extends RequestOptions {
+  ca?: string | Buffer | Array<string | Buffer>;
+  servername?: string;
+}
+```
+
+### Variables
+
+- `globalAgent: Agent`
+
+`rejectUnauthorized: false`, client certificates/mTLS, and HTTPS `upgrade` throw `ERR_NOT_SUPPORTED`.
+
+## `node:http2`
+
+Import via `node:http2` or `http2`. Powered by vendored `nghttp2` and `rustls`.
+
+```js
+import { createServer } from "node:http2";
+
+const server = createServer();
+server.on("stream", (stream, headers) => {
+  stream.respond({ ":status": 200, "content-type": "text/plain" });
+  stream.end("Ready on " + headers[":path"]);
+});
+server.listen(8082, "127.0.0.1");
+```
+
+### Functions
+
+- `createServer(options?, onRequestHandler?): Http2Server` (cleartext prior-knowledge h2c)
+- `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer` (TLS ALPN `h2`)
+- `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
+- `getDefaultSettings(): Http2Settings`
+- `getPackedSettings(settings?)`, `getUnpackedSettings(buf)`, `performServerHandshake(socket, options?)` (throw `ERR_NANOJS_UNSUPPORTED`)
+
+### Classes & Interfaces
+
+- **`Http2Session`**, **`ClientHttp2Session`** (`request(headers, options?)`), **`ServerHttp2Session`**: `close`, `destroy`, `goaway`, `ref`, `unref`, `setTimeout`, `destroyed`, `closed`
+- **`Http2Stream`**, **`ClientHttp2Stream`**, **`ServerHttp2Stream`** (`respond(headers, options?)`): `Duplex` streams with `id`, `rstCode`, `closed`, `destroyed`, `close(code?)`, `destroy()`
+- **`Http2Server`**, **`Http2SecureServer`**: `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `setTimeout`
+- **`Http2ServerRequest`**, **`Http2ServerResponse`**: compatibility wrappers for the `request` event
+
+```ts
+interface SecureServerOptions {
+  key: string | Buffer | Array<string | Buffer>;
+  cert: string | Buffer | Array<string | Buffer>;
+}
+
+interface Http2Settings {
+  headerTableSize?: number;
+  enablePush?: boolean;
+  initialWindowSize?: number;
+  maxFrameSize?: number;
+  maxConcurrentStreams?: number;
+  maxHeaderListSize?: number;
+}
+```
+
+### Variables
+
+- `constants: Record<string, number | string>` (HTTP/2 status codes, error codes, pseudo-headers, frame flags)
+- `sensitiveHeaders: symbol`
+
+Header blocks are capped at 64 KiB and 256 header pairs. `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`; `session.ping()` reports `ERR_NANOJS_UNSUPPORTED`.

@@ -1,0 +1,144 @@
+# `module`、`vm`、`v8`、`async_hooks`、`perf_hooks`、`diagnostics_channel`
+
+模块加载钩子、隔离 QuickJS 上下文、堆快照与结构化序列化、异步上下文传播、性能测量与诊断通道。本页所有模块均需启用 `node` 特性。
+
+## `node:module`
+
+可通过 `node:module` 或 `module` 导入。
+
+### 函数
+
+- `createRequire(filename: string | URL): NodeRequire`
+- `isBuiltin(moduleName: string): boolean`
+- `syncBuiltinESMExports(): void`
+- `registerHooks(options: RegisterHooksOptions): { deregister(): void }`（同步 CJS resolve/load 钩子）
+- `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
+- `findPackageJSON(specifier, base?)`、`findSourceMap(path, error?)`
+- `getSourceMapsSupport()`、`setSourceMapsSupport(enabled, options?)`
+- `enableCompileCache(cacheDir?)`、`flushCompileCache()`、`getCompileCacheDir()`
+- `runMain(main?)`、`register`（不支持异步离线程钩子）
+
+### 类与接口
+
+- **`Module`**：`id`、`filename`、`loaded`、`exports`、`children`、`paths`、`parent`、`isPreloading`、`require()`、`load()`、`_compile()`，以及静态 `_cache`、`_pathCache`、`_extensions`、`wrap()`、`wrapper`、`_resolveFilename()`、`_findPath()`、`_nodeModulePaths()`、`_load()`
+- **`SourceMap`**：v3 SourceMap 解析器（`payload`、`findEntry(lineOffset, columnOffset)`、`findOrigin(lineNumber, columnNumber)`）
+
+### 变量
+
+- `builtinModules: string[]`（直接查询目录，不触发模块初始化）
+- `globalPaths: string[]`
+- `constants: { compileCacheStatus: object }`
+
+## `node:vm`
+
+可通过 `node:vm` 或 `vm` 导入。在共享运行时上创建真实的隔离 QuickJS 上下文。
+
+### 函数
+
+- `createContext(contextObject?, options?): Context`
+- `isContext(object: object): boolean`
+- `runInContext(code: string, contextifiedObject: Context, options?): unknown`
+- `runInNewContext(code: string, contextObject?, options?): unknown`
+- `runInThisContext(code: string, options?): unknown`
+- `compileFunction(code: string, params?, options?): Function`
+- `createScript(code: string, options?): Script`
+- `measureMemory(options?): Promise<{ total: { jsMemoryEstimate: number; jsMemoryRange: [number, number] } }>`
+
+### 类与接口
+
+- **`Script`**：`new Script(code, options?)`、`runInContext`、`runInNewContext`、`runInThisContext`（支持 `filename`、`lineOffset`、`columnOffset` 与中断式 `timeout`）
+- **`SourceTextModule`**：`new SourceTextModule(code, options?)`、`dependencySpecifiers`、`identifier`、`context`、`status`、`namespace`、`link(linker)`、`evaluate(options?)`
+
+### 变量
+
+- `constants: { DONT_CONTEXTIFY: symbol; USE_MAIN_CONTEXT_DEFAULT_LOADER: symbol }`
+
+## `node:v8`
+
+可通过 `node:v8` 或 `v8` 导入。底层构建于 [`njs.heap`](../njs/#njsheap)。
+
+### 函数
+
+- **堆统计与快照**：`getHeapStatistics()`、`getHeapSpaceStatistics()`、`getHeapSnapshot(): Readable`、`writeHeapSnapshot(filename?): string`、`getHeapCodeStatistics()`、`getCppHeapStatistics()`、`cachedDataVersionTag(): number`、`isStringOneByteRepresentation(content: string): boolean`
+- **序列化**：`serialize(value: unknown): Buffer`、`deserialize(buffer: ArrayBufferView): unknown`
+- **控制与占位**：`setFlagsFromString(flags)`、`startCpuProfile()`、`takeCoverage()`、`stopCoverage()`，`queryObjects()` / `setHeapSnapshotNearHeapLimit()` 抛出 `ERR_NANOJS_UNSUPPORTED`
+
+### 类与接口
+
+- **`Serializer`**、**`DefaultSerializer`**：`writeHeader`、`writeValue`、`releaseBuffer`、`transferArrayBuffer`、`writeUint32`、`writeUint64`、`writeDouble`、`writeRawBytes`
+- **`Deserializer`**、**`DefaultDeserializer`**：`readHeader`、`readValue`、`transferArrayBuffer`、`readUint32`、`readUint64`、`readDouble`、`readRawBytes`
+- **`GCProfiler`**：`start()`、`stop()`
+
+### 变量
+
+- `promiseHooks: { createHook(callbacks): () => void; onInit; onBefore; onAfter; onSettled }`
+- `startupSnapshot: object`
+
+## `node:async_hooks`
+
+可通过 `node:async_hooks` 或 `async_hooks` 导入。按需惰性安装 QuickJS `JS_SetPromiseHook`。
+
+### 函数
+
+- `createHook(callbacks: HookCallbacks): AsyncHook`
+- `executionAsyncId(): number`
+- `triggerAsyncId(): number`
+- `executionAsyncResource(): object`
+
+### 类与接口
+
+- **`AsyncLocalStorage<T>`**：`run(store, callback, ...args)`、`enterWith(store)`、`exit(callback, ...args)`、`getStore(): T | undefined`、`disable()`，以及静态 `snapshot()`、`bind(fn)`
+- **`AsyncResource`**：`new AsyncResource(type, options?)`、`runInAsyncScope(fn, thisArg?, ...args)`、`emitDestroy()`、`asyncId()`、`triggerAsyncId()`、`bind(fn, thisArg?)`，以及静态 `bind(fn, type?, thisArg?)`
+
+```ts
+interface HookCallbacks {
+  init?: (asyncId: number, type: string, triggerAsyncId: number, resource: object) => void;
+  before?: (asyncId: number) => void;
+  after?: (asyncId: number) => void;
+  destroy?: (asyncId: number) => void;
+  promiseResolve?: (asyncId: number) => void;
+}
+```
+
+### 变量
+
+- `asyncWrapProviders: Record<string, number>`
+
+## `node:perf_hooks`
+
+可通过 `node:perf_hooks` 或 `perf_hooks` 导入。
+
+### 函数
+
+- `createHistogram(options?): RecordableHistogram`
+- `createSlidingWindowHistogram(options?): RecordableHistogram`
+- `importHistogram(data: ArrayBufferView)`（兼容 Node CBOR 布局）
+- `monitorEventLoopDelay(options?: { resolution?: number }): IntervalHistogram`
+- `eventLoopUtilization(utilization1?, utilization2?): EventLoopUtilization`
+- `timerify(fn, options?)`
+
+### 类与接口
+
+- **`Performance`**、**`PerformanceEntry`**、**`PerformanceMark`**、**`PerformanceMeasure`**、**`PerformanceResourceTiming`**、**`PerformanceObserver`**、**`PerformanceObserverEntryList`**
+
+### 变量
+
+- `performance: Performance`（`now()`、`timeOrigin`、`mark`、`measure`、`clearMarks`、`clearMeasures`、`getEntries`、`getEntriesByName`、`getEntriesByType`、`markResourceTiming`、`eventLoopUtilization`、`timerify`、`nodeTiming`）
+- `constants: Record<string, number>`
+
+## `node:diagnostics_channel`
+
+可通过 `node:diagnostics_channel` 或 `diagnostics_channel` 导入。
+
+### 函数
+
+- `channel(name: string | symbol): Channel`
+- `hasSubscribers(name: string | symbol): boolean`
+- `subscribe(name: string | symbol, onMessage: (message: unknown, name: string | symbol) => void): void`
+- `unsubscribe(name: string | symbol, onMessage): boolean`
+- `tracingChannel(nameOrChannels): TracingChannel`
+
+### 类与接口
+
+- **`Channel`**：`name`、`hasSubscribers`、`publish(message)`、`subscribe(onMessage)`、`unsubscribe(onMessage)`、`bindStore(store, transform?)`、`unbindStore(store)`、`runStores(context, fn, thisArg?, ...args)`
+- **`TracingChannel`**：`start`、`end`、`asyncStart`、`asyncEnd`、`error`、`hasSubscribers`、`subscribe(subscribers)`、`unsubscribe(subscribers)`、`traceSync`、`tracePromise`、`traceCallback`

@@ -1,0 +1,200 @@
+# Project Workflow
+
+This guide covers the complete lifecycle of a nanojs project using `njx`: from initializing a manifest and managing dependencies, to syncing reproducible bytecode archives, running and type-checking code, and building standalone executables.
+
+```text
+njx init  →  njx add  →  njx sync  →  njx run / check  →  njx build
+nano.toml    deps        nano.lock     development         NJSAP2 binary
+                         deps/locked/
+```
+
+## 1. Initialize the project (`njx init`)
+
+Create a directory and initialize `nano.toml`:
+
+```sh
+mkdir my-service && cd my-service
+njx init
+```
+
+`nano.toml` is the project manifest (`schema = 1`). As your project grows, you can declare runtime requirements, dependencies, tasks, assets, and security rules in the same file:
+
+```toml
+schema = 1
+
+[runtime]
+features = ["node", "async-io"]
+
+[dependencies]
+hono = "npm:hono@4.6.20"
+zod = "npm:zod@3.23.8"
+
+[tasks]
+dev = "njx run src/main.ts"
+check = "njx check src/main.ts"
+test = "nanojs --test tests/main.mjs"
+build = "njx build src/main.ts -o dist/my-service"
+
+[security]
+cooldown = "72h"
+```
+
+## 2. Add dependencies (`njx add`)
+
+`njx add` writes entries into `nano.toml` and immediately resolves and compiles them:
+
+```sh
+# Bare npm package (imports as "zod")
+njx add zod@3.23.8
+
+# Prefixed npm or JSR specifier (imports as "npm:hono" or "jsr:@std/encoding")
+njx add npm:hono@4.6.20 jsr:@std/encoding@1.0.5
+
+# Map a specifier to a custom import alias
+njx add --alias router npm:hono@4.6.20
+
+# Development-only dependency under [dev-dependencies]
+njx add --dev npm:zod@3.23.8
+```
+
+You can also declare local path packages, Git releases, or workspace members directly in `nano.toml`:
+
+```toml
+[dependencies]
+helpers = { path = "../helpers" }
+sdk = { git = "github.com/owner/sdk.git", version = "^1.0.0" }
+shared = { workspace = "shared", version = "^1" }
+```
+
+Key resolution behavior:
+- Omitted versions or `*` pick the latest eligible stable release on first resolution; semver ranges use Minimum Version Selection (MVS) and unify compatible minima within a major version.
+- Package lifecycle scripts are skipped during installation.
+- `[security].cooldown` (for example `"72h"`) skips newly published releases unless explicitly pinned or overridden with `--no-cooldown`.
+
+## 3. Sync and lock (`njx sync`)
+
+`njx sync` reads `nano.toml`, resolves or verifies all packages, compiles them through `nanojs compile --stdio`, writes `nano.lock`, and populates `deps/locked/index.njl` with hard-linked NJC v2 archives from `$NJX_CACHE_DIR`:
+
+```sh
+njx sync
+```
+
+In CI or production builds, pass `--frozen` to require an exact match against `nano.lock` (manifest hash, resolved versions, digests, and runtime version):
+
+```sh
+njx sync --frozen
+```
+
+- **Commit** `nano.toml` and `nano.lock` to Git.
+- **Ignore** `deps/locked/` in Git—regenerate it per host with `njx sync --frozen` whenever the engine fingerprint changes.
+- Set `NJX_PROXY` to comma-separated mirror URLs (with optional trailing `direct`) to resolve npm, JSR, and Git releases through an internal mirror.
+
+## 4. Run, check, and automate (`njx run`, `njx check`, `njx task`)
+
+### Running scripts
+
+`njx run` ensures locked dependencies are synced, transpiles TypeScript (`.ts`, `.tsx`, `.mts`, `.jsx`) on the fly with managed `esbuild`, and launches `nanojs --deps-dir`:
+
+```sh
+njx run src/main.ts --port 8080
+```
+
+You can also invoke a file path directly (`njx src/main.ts --port 8080`) or run plain JavaScript entries straight with `nanojs src/main.mjs` (which discovers `deps/locked/index.njl` automatically).
+
+### Type-checking
+
+Run `tsgo --noEmit` against your project's `tsconfig.json`:
+
+```sh
+njx check
+njx check src/main.ts
+```
+
+### Tasks and CLI binaries
+
+Run commands declared under `[tasks]` or `[bin]` in `nano.toml`:
+
+```sh
+njx task dev
+njx task test
+njx bin my-cli --help
+```
+
+To install a project's `[bin]` commands (or an external npm CLI package) as standalone executables into `~/.njx/bin`:
+
+```sh
+njx install .
+njx install npm:cowsay@1.6.0
+```
+
+## 5. Build a standalone executable (`njx build`)
+
+`njx build` traces static imports with `esbuild` and packages the `nanojs` runtime together with all reachable NJC v2 archives into a single `NJSAP2` executable:
+
+```sh
+njx build src/main.ts -o dist/my-service
+./dist/my-service --port 8080
+```
+
+### Build options
+
+- **`--bundle`**: Tree-shake and merge statically reachable JS/TS dependencies into a single bytecode entry (use the default multi-package layout when dependencies rely on per-module assets or dynamic lookups).
+- **`--profile <node|node-io|winter-tc|wasm|full>`**: Compile a smaller custom runtime binary from a local nanojs checkout (`NJX_NANOJS_SOURCE`) tailored to the subsystems your app needs.
+- **Embedded assets (`[assets].embed`)**: Pack package-relative bytes directly inside NJC v2 archives for zero-extraction reads via `import.meta.asset("template.html")`.
+- **Disk assets (`[assets].include` / `--include 'public/**'`)**: Compress files into the `NJSAP2` container and extract them once by digest under `NANOJS_EXTRACT_DIR` or the cache directory.
+
+Pure-bytecode executables run directly from a read-only `mmap` of the appended container with zero disk extraction. Output files target the build host architecture.
+
+## Workspaces
+
+For multi-package repositories, declare `[workspace]` in the root `nano.toml`:
+
+```toml
+schema = 1
+
+[workspace]
+members = ["packages/*"]
+```
+
+Members reference each other with `utils = "workspace:*"` or `{ workspace = "utils", version = "^1" }`. Running `njx sync` from the root or any member solves the entire workspace into one root `nano.lock` and writes an isolated `deps/locked/index.njl` per member.
+
+## Manual bundling with `esbuild`
+
+If you prefer managing dependencies with npm and shipping a single JavaScript bundle to `nanojs`, run `esbuild` on your build machine and keep built-in modules external:
+
+```sh
+esbuild src/main.js --bundle --platform=node --target=es2022 \
+  --format=esm --outfile=service.mjs
+nanojs service.mjs
+```
+
+For CommonJS dependencies inside an ESM bundle, inject a local `require`:
+
+```sh
+esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm \
+  --banner:js='import { createRequire as createBundleRequire } from "node:module"; const require = createBundleRequire(import.meta.url);' \
+  --outfile=service.mjs
+```
+
+## Deploying as a service
+
+Copy the standalone binary to your target host and run it under a process supervisor such as user-level `systemd` (`~/.config/systemd/user/my-service.service`):
+
+```ini
+[Unit]
+Description=My nanojs service
+
+[Service]
+ExecStart=%h/bin/my-service
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now my-service.service
+journalctl --user -u my-service.service
+```

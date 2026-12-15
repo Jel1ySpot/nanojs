@@ -1,0 +1,177 @@
+# `process`、`os`、`path`、`url`、`querystring`
+
+Node.js 核心进程、操作系统、路径、URL 与查询字符串模块。本页所有模块均需启用 `node` 特性。
+
+## `node:process`
+
+可通过 `node:process` 或 `process` 导入（与 `globalThis.process` 为同一对象）。
+
+### 函数
+
+- **目录与执行控制**：`cwd()`、`chdir(directory)`、`exit(code?)`、`reallyExit(code?)`、`abort()`、`nextTick(fn, ...args)`、`kill(pid, signal?)`、`execve(file, args?, env?)`、`ref()`、`unref()`
+- **计时与诊断**：`hrtime(time?)`（含 `hrtime.bigint()`）、`uptime()`、`memoryUsage()`（含 `memoryUsage.rss()`）、`cpuUsage(previous?)`、`threadCpuUsage(previous?)`、`resourceUsage()`、`availableMemory()`、`constrainedMemory()`、`getActiveResourcesInfo()`、`emitWarning(warning, options?)`
+- **POSIX 身份与权限**：`getuid()`、`geteuid()`、`getgid()`、`getegid()`、`getgroups()`、`setuid(id)`、`seteuid(id)`、`setgid(id)`、`setegid(id)`、`setgroups(groups)`、`initgroups(user, extraGroup)`、`umask(mask?)`
+- **模块与工具**：`getBuiltinModule(id)`、`loadEnvFile(path?)`、`openStdin()`、`setSourceMapsEnabled(val)`、`hasUncaughtExceptionCaptureCallback()`、`setUncaughtExceptionCaptureCallback(fn)`
+- **EventEmitter 接口**：`on`、`once`、`off`、`emit`、`addListener`、`removeListener`、`removeAllListeners`、`listeners`、`eventNames`（支持 `beforeExit`、`exit`、`unhandledRejection` 与 Unix `SIG*` 信号）
+
+### 接口与类型
+
+```ts
+interface ProcessVersions {
+  node: string;   // "18.0.0"
+  nanojs: string; // 例如 "0.1.0"
+  [key: string]: string;
+}
+
+interface ProcessRelease {
+  name: "nanojs";
+  [key: string]: string | undefined;
+}
+
+interface MemoryUsage {
+  rss: number;
+  heapTotal: number;
+  heapUsed: number;
+  external: number;
+  arrayBuffers: number;
+}
+
+interface CpuUsage {
+  user: number;
+  system: number;
+}
+```
+
+### 变量
+
+- `argv: string[]`、`argv0: string`、`execArgv: string[]`、`execPath: string`、`env: Record<string, string | undefined>`、`exitCode: number | undefined`、`title: string`
+- `platform: string`、`arch: string`、`pid: number`、`ppid: number`、`version: string`、`versions: ProcessVersions`、`release: ProcessRelease`
+- `stdin`、`stdout`、`stderr`（启用 `async-io` 时为 TTY 流）
+- `debugPort: number`、`sourceMapsEnabled: boolean`、`features: object`、`config: object`、`allowedNodeEnvironmentFlags: Set<string>`、`finalization: object`、`report: object`、`moduleLoadList: string[]`
+
+## `node:os`
+
+可通过 `node:os` 或 `os` 导入。
+
+### 函数
+
+- **宿主机与系统**：`platform()`、`arch()`、`type()`、`release()`、`machine()`、`version()`、`hostname()`、`endianness()`、`uptime()`、`loadavg()`
+- **目录与用户**：`homedir()`、`tmpdir()`、`userInfo(options?)`
+- **硬件与网络**：`availableParallelism()`、`cpus()`、`totalmem()`、`freemem()`、`networkInterfaces()`（Linux 返回真实网卡信息，其余平台返回 `{}`）
+- **进程优先级**：`getPriority(pid?)`、`setPriority(pidOrPriority, priority?)`
+
+### 接口
+
+```ts
+interface CpuInfo {
+  model: string;
+  speed: number;
+  times: { user: number; nice: number; sys: number; idle: number; irq: number };
+}
+
+interface UserInfo {
+  uid: number;
+  gid: number;
+  username: string;
+  homedir: string;
+  shell: string | null;
+}
+```
+
+### 变量
+
+- `EOL: string`
+- `devNull: string`
+- `constants: { UV_UDP_REUSEADDR: number; dlopen: object; errno: object; signals: object; priority: object }`
+
+## `node:path`、`node:path/posix`、`node:path/win32`
+
+支持 `node:path`、`path`、`node:path/posix`、`path/posix`、`node:path/win32`、`path/win32`。`path === path.posix` 并与 `node:path/posix` 共享默认导出对象；`path.win32` 与 `node:path/win32` 等价，在任意平台上提供 Windows 路径语义。
+
+### 函数
+
+- `resolve(...paths: string[]): string`
+- `normalize(path: string): string`
+- `isAbsolute(path: string): boolean`
+- `join(...paths: string[]): string`
+- `relative(from: string, to: string): string`
+- `dirname(path: string): string`
+- `basename(path: string, suffix?: string): string`
+- `extname(path: string): string`
+- `parse(path: string): ParsedPath`
+- `format(pathObject: FormatInputPathObject): string`
+- `matchesGlob(path: string, pattern: string): boolean`（支持 `*`、`?`、`**`、花括号、字符/POSIX 类与 extglob）
+- `toNamespacedPath(path: string): string`
+
+### 接口
+
+```ts
+interface ParsedPath {
+  root: string;
+  dir: string;
+  base: string;
+  ext: string;
+  name: string;
+}
+
+interface FormatInputPathObject {
+  root?: string;
+  dir?: string;
+  base?: string;
+  ext?: string;
+  name?: string;
+}
+```
+
+### 变量
+
+- `sep: "/" | "\\"`
+- `delimiter: ":" | ";"`
+- `posix: PlatformPath`
+- `win32: PlatformPath`
+
+## `node:url`
+
+可通过 `node:url` 或 `url` 导入。与 `winter-tc` 全局 `URL`、`URLSearchParams` 共享构造器引用。
+
+### 函数
+
+- `pathToFileURL(path: string, options?: { windows?: boolean }): URL`
+- `fileURLToPath(url: string | URL, options?: { windows?: boolean }): string`
+- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer`
+- `domainToASCII(domain: string): string`
+- `domainToUnicode(domain: string): string`
+- `urlToHttpOptions(url: URL): HttpOptions`
+- 传统接口：`parse(urlString, parseQueryString?, slashesDenoteHost?)`、`format(urlObject, options?)`、`resolve(from, to)`、`resolveObject(source, relative)`
+
+### 类与接口
+
+- **`URL`**：WHATWG URL 类（`href`、`origin`、`protocol`、`username`、`password`、`host`、`hostname`、`port`、`pathname`、`search`、`searchParams`、`hash`、`URL.parse()`、`URL.canParse()`、`URL.createObjectURL()`、`URL.revokeObjectURL()`）
+- **`URLSearchParams`**：查询参数集合
+- **`URLPattern`**：URL 模式匹配器
+- **`Url`**：传统 URL 解析类
+
+## `node:querystring`
+
+可通过 `node:querystring` 或 `querystring` 导入。
+
+### 函数
+
+- `parse(str: string, sep?: string, eq?: string, options?: ParseOptions): Record<string, string | string[]>`（别名 `decode`）
+- `stringify(obj: Record<string, unknown>, sep?: string, eq?: string, options?: StringifyOptions): string`（别名 `encode`）
+- `escape(str: string): string`
+- `unescape(str: string): string`
+- `unescapeBuffer(str: string, decodeSpaces?: boolean): Buffer`
+
+### 接口
+
+```ts
+interface ParseOptions {
+  decodeURIComponent?: (str: string) => string;
+  maxKeys?: number;
+}
+
+interface StringifyOptions {
+  encodeURIComponent?: (str: string) => string;
+}
+```

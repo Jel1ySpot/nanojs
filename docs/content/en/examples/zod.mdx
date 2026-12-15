@@ -1,0 +1,100 @@
+# Zod Validation
+
+Build a TypeScript configuration validator powered by [Zod](https://zod.dev/) and `node:fs`.
+
+## 1. Initialize the project
+
+```sh
+mkdir zod-validator && cd zod-validator
+njx init
+```
+
+## 2. Add Zod
+
+```sh
+njx add zod@3.23.8
+```
+
+`nano.toml` now lists `zod`:
+
+```toml
+schema = 1
+
+[dependencies]
+zod = "3.23.8"
+```
+
+## 3. Write the application
+
+Create `src/validate.ts`:
+
+```ts
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+
+const ServiceConfig = z.object({
+  name: z.string().min(1),
+  host: z.string().default("127.0.0.1"),
+  port: z.number().int().min(1).max(65535),
+  retries: z.number().int().min(0).default(3),
+  tags: z.array(z.string()).default([]),
+});
+
+const target = process.argv[2];
+if (!target) {
+  console.error("Usage: validate <config.json>");
+  process.exit(1);
+}
+
+const raw = JSON.parse(readFileSync(target, "utf8"));
+const result = ServiceConfig.safeParse(raw);
+
+if (!result.success) {
+  console.error("Invalid configuration:");
+  for (const issue of result.error.issues) {
+    console.error(`  - ${issue.path.join(".")}: ${issue.message}`);
+  }
+  process.exit(1);
+}
+
+console.log("Configuration OK:", JSON.stringify(result.data, null, 2));
+```
+
+Create a sample `config.json`:
+
+```json
+{
+  "name": "uptime-monitor",
+  "port": 8080,
+  "tags": ["prod", "eu-west"]
+}
+```
+
+## 4. Sync and run
+
+```sh
+njx sync
+njx run src/validate.ts config.json
+```
+
+Expected output:
+
+```json
+Configuration OK: {
+  "name": "uptime-monitor",
+  "host": "127.0.0.1",
+  "port": 8080,
+  "retries": 3,
+  "tags": [
+    "prod",
+    "eu-west"
+  ]
+}
+```
+
+## 5. Build a standalone binary
+
+```sh
+njx build src/validate.ts --bundle -o validate
+./validate config.json
+```

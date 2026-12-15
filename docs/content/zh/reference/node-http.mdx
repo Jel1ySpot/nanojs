@@ -1,0 +1,138 @@
+# `http`、`https`、`http2`
+
+HTTP/1.1、HTTPS（`rustls`）与 HTTP/2（`nghttp2` + `rustls`）客户端与服务端模块。本页所有模块均需 `node` + `async-io`。
+
+## `node:http`
+
+可通过 `node:http` 或 `http` 导入。
+
+### 函数
+
+- `createServer(options?, requestListener?): Server`
+- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `validateHeaderName(name: string): void`
+- `validateHeaderValue(name: string, value: unknown): void`
+- `setGlobalProxyFromEnv()`
+- `setMaxIdleHTTPParsers(max: number)`
+
+### 类与接口
+
+- **`Server`**（继承 `net.Server`）：`listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`setTimeout`、`requestTimeout`、`keepAliveTimeout`
+- **`ClientRequest`**（继承 `OutgoingMessage`）：`write`、`end`、`abort`、`destroy`、`setTimeout`、`setHeader`、`getHeader`、`removeHeader`、`flushHeaders`
+- **`IncomingMessage`**（继承 `Readable`）：`httpVersion`、`headers`、`rawHeaders`、`method`、`url`、`statusCode`、`statusMessage`、`socket`、`connection`、`complete`
+- **`ServerResponse`**（继承 `OutgoingMessage`）：`statusCode`、`statusMessage`、`writeHead`、`setHeader`、`getHeader`、`getHeaders`、`hasHeader`、`removeHeader`、`write`、`end`、`assignSocket`、`req`、`writable`
+- **`OutgoingMessage`**：传出 HTTP 消息基类
+- **`Agent`**：keep-alive 连接池（`maxSockets`、`keepAlive`、`destroy()`）
+- **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`**
+
+```ts
+interface RequestOptions {
+  protocol?: string;
+  hostname?: string;
+  host?: string;
+  port?: number | string;
+  method?: string;
+  path?: string;
+  headers?: Record<string, string | string[] | number>;
+  auth?: string;
+  agent?: Agent | boolean;
+  timeout?: number;
+  signal?: AbortSignal;
+}
+```
+
+### 变量
+
+- `STATUS_CODES: Record<number, string>`
+- `METHODS: string[]`
+- `maxHeaderSize: number`
+- `globalAgent: Agent`
+
+支持 URL Basic 鉴权、重复请求头、分块响应解码、keep-alive 连接池、`AbortSignal`、`timeout` 以及明文 HTTP `Connection: upgrade` 移交 `net.Socket`。
+
+## `node:https`
+
+可通过 `node:https` 或 `https` 导入。
+
+### 函数
+
+- `createServer(options: HttpsServerOptions, requestListener?): Server`
+- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+
+### 类与接口
+
+- **`Server`**（继承 `tls.Server`）
+- **`Agent`**（继承 `http.Agent`，按信任根与 SNI 隔离连接池）
+
+```ts
+interface HttpsServerOptions {
+  key: string | Buffer | Array<string | Buffer>;
+  cert: string | Buffer | Array<string | Buffer>;
+}
+
+interface HttpsRequestOptions extends RequestOptions {
+  ca?: string | Buffer | Array<string | Buffer>;
+  servername?: string;
+}
+```
+
+### 变量
+
+- `globalAgent: Agent`
+
+`rejectUnauthorized: false`、客户端证书/mTLS 与 HTTPS `upgrade` 抛出 `ERR_NOT_SUPPORTED`。
+
+## `node:http2`
+
+可通过 `node:http2` 或 `http2` 导入。基于内置 `nghttp2` 与 `rustls` 实现。
+
+```js
+import { createServer } from "node:http2";
+
+const server = createServer();
+server.on("stream", (stream, headers) => {
+  stream.respond({ ":status": 200, "content-type": "text/plain" });
+  stream.end("Ready on " + headers[":path"]);
+});
+server.listen(8082, "127.0.0.1");
+```
+
+### 函数
+
+- `createServer(options?, onRequestHandler?): Http2Server`（明文先验 h2c）
+- `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer`（TLS ALPN `h2`）
+- `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
+- `getDefaultSettings(): Http2Settings`
+- `getPackedSettings(settings?)`、`getUnpackedSettings(buf)`、`performServerHandshake(socket, options?)`（抛出 `ERR_NANOJS_UNSUPPORTED`）
+
+### 类与接口
+
+- **`Http2Session`**、**`ClientHttp2Session`**（`request(headers, options?)`）、**`ServerHttp2Session`**：`close`、`destroy`、`goaway`、`ref`、`unref`、`setTimeout`、`destroyed`、`closed`
+- **`Http2Stream`**、**`ClientHttp2Stream`**、**`ServerHttp2Stream`**（`respond(headers, options?)`）：`Duplex` 流，提供 `id`、`rstCode`、`closed`、`destroyed`、`close(code?)`、`destroy()`
+- **`Http2Server`**、**`Http2SecureServer`**：`listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`setTimeout`
+- **`Http2ServerRequest`**、**`Http2ServerResponse`**：`request` 事件兼容包装对象
+
+```ts
+interface SecureServerOptions {
+  key: string | Buffer | Array<string | Buffer>;
+  cert: string | Buffer | Array<string | Buffer>;
+}
+
+interface Http2Settings {
+  headerTableSize?: number;
+  enablePush?: boolean;
+  initialWindowSize?: number;
+  maxFrameSize?: number;
+  maxConcurrentStreams?: number;
+  maxHeaderListSize?: number;
+}
+```
+
+### 变量
+
+- `constants: Record<string, number | string>`（HTTP/2 状态码、错误码、伪头部与帧标志）
+- `sensitiveHeaders: symbol`
+
+头部块上限为 64 KiB 且最多 256 个头部键值对。`rejectUnauthorized: false` 抛出 `ERR_NOT_SUPPORTED`；`session.ping()` 通过回调报告 `ERR_NANOJS_UNSUPPORTED`。

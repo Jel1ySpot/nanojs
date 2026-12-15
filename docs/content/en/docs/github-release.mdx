@@ -1,0 +1,115 @@
+# GitHub Release Workflow
+
+nanojs uses GitHub Actions and offline Sigstore SLSA provenance for both **publishing packages with `njx`** and **releasing prebuilt `nanojs` runtime binaries**.
+
+## Publishing packages with `njx pack`
+
+### 1. Configure `nano.toml`
+
+Declare `[package]` with the repository's canonical Git identity (`git:github.com/<owner>/<repo>.git`), a SemVer `version`, and public `[exports]`:
+
+```toml
+schema = 1
+
+[package]
+name = "git:github.com/owner/my-pkg.git"
+version = "1.0.0"
+
+[exports]
+"." = "./src/index.ts"
+"./utils" = "./src/utils.ts"
+```
+
+### 2. Pack locally to verify
+
+Run `njx pack` from the package root (set `NJX_PUBLISHED_AT` to an RFC 3339 timestamp when testing outside CI):
+
+```sh
+NJX_PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" njx pack
+```
+
+`njx pack` generates two files:
+- `<name>-<version>.njp` — a reproducible `tar.zst` source archive with normalized file permissions (`0644` / `0755`), expanded single-`*` export patterns, and bundled `.d.ts` declarations emitted by managed `tsgo` (`--emitDeclarationOnly --noCheck`).
+- `nano-release.json` — release metadata recording the package name, tag (`v<version>`), `GITHUB_SHA` (or local `git HEAD`), archive checksum, and runtime compatibility.
+
+### 3. Automate signed releases in GitHub Actions
+
+Call the reusable workflow [`Jel1ySpot/nanojs/.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml) when pushing a `v`-prefixed SemVer tag. Pin `njx-ref` to a specific commit of `Jel1ySpot/nanojs`:
+
+```yaml
+name: Release package
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: Jel1ySpot/nanojs/.github/workflows/njx-pack.yml@<pinned-commit>
+    with:
+      njx-ref: <pinned-commit>
+      publish: true
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+```
+
+What the reusable workflow performs:
+1. Builds `njx` from the pinned `njx-ref` commit and installs managed `esbuild` and `tsgo`.
+2. Runs `njx pack` and asserts that `GITHUB_REF` matches `refs/tags/v<version>` and `[package].name` matches `git:github.com/${GITHUB_REPOSITORY}.git`.
+3. Attaches `"attestation": "provenance.intoto.jsonl"` to `nano-release.json`.
+4. Signs both `*.njp` and `nano-release.json` using [`actions/attest`](https://github.com/actions/attest) and saves the offline Sigstore bundle as `provenance.intoto.jsonl`.
+5. Verifies both files offline with `njx verify`.
+6. When `publish: true`, creates the GitHub Release on the pushed tag with `*.njp`, `nano-release.json`, and `provenance.intoto.jsonl`.
+
+## Consuming and verifying signed releases
+
+Consumers declare the Git package in `nano.toml` and can enforce SLSA provenance verification under `[security]`:
+
+```toml
+schema = 1
+
+[dependencies]
+my-pkg = { git = "github.com/owner/my-pkg.git", version = "^1.0.0" }
+
+[security]
+require_attestation = true
+signer_workflow = "Jel1ySpot/nanojs/.github/workflows/njx-pack.yml"
+```
+
+When syncing, `njx` verifies the Sigstore certificate chain, GitHub Actions OIDC issuer, source repository, commit SHA, release tag, signer workflow, SLSA v1 statement, subject digest, and Rekor inclusion proof offline using its bundled Sigstore trust root (override with `NJX_TRUSTED_ROOT`).
+
+- Enabling `require_attestation = true` rejects unsigned releases, commit snapshots, and remote npm/JSR packages while allowing local path and workspace dependencies.
+- Cooldown calculations (`[security].cooldown`) use the verified attestation timestamp.
+
+You can also verify any release artifact manually:
+
+```sh
+njx verify <archive-or-file> provenance.intoto.jsonl <owner/repo> <commit-sha> <signer-workflow>
+```
+
+## Releasing nanojs runtime binaries
+
+The nanojs repository itself publishes prebuilt alpha releases via [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) using `workflow_dispatch`:
+
+```sh
+gh workflow run release.yml --ref main
+gh workflow run release.yml --ref main -f draft=true
+```
+
+The release pipeline:
+1. Reads `[package].version` from `Cargo.toml` and the 7-character commit SHA to compute the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`).
+2. Builds `nanojs` and `njx` with `--release --locked --features full` across four targets:
+   - `x86_64-unknown-linux-gnu`
+   - `aarch64-unknown-linux-gnu`
+   - `x86_64-apple-darwin`
+   - `aarch64-apple-darwin`
+3. Packages each target with `LICENSE`, `README.md`, `LICENSE-ICU4X`, and `LICENSE-CLDR` into `nanojs-<tag>-<target>-release-full.tar.gz`, and runs smoke tests (including `njx init`, `njx sync --frozen`, `Intl`, and `node:sqlite`) on the extracted archive.
+4. Generates `SHA256SUMS.txt` and `SOURCE_COMMIT`, signs all archives and checksums with `actions/attest` into `provenance.intoto.jsonl`, verifies them with `gh attestation verify`, and publishes the GitHub Pre-release.
+
+Once published, `njx setup` and `njx toolchain install nanojs@<tag>` automatically discover and verify these releases offline.

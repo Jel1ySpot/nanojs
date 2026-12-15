@@ -26,19 +26,6 @@ hono = "5.0.2"
 zod = "3.23.8"
 ```
 
-If `nano.lock` resolves the adapter’s Hono peer to 4.0.0, startup fails because that version lacks `hono/ws`. To use Hono 5.0.2 for both the app and the adapter, install a local copy during setup.
-
-```sh
-npm install --prefix .hono --save-exact --ignore-scripts hono@5.0.2
-```
-
-Append this section to `nano.toml` before running `njx sync`. The [build benchmarks](../../benchmarks/#build) use the same Hono version for both imports.
-
-```toml
-[replace]
-"npm:hono" = { path = ".hono/node_modules/hono" }
-```
-
 ## 3. Write the server
 
 Create `src/server.ts`:

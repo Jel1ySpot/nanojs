@@ -39,26 +39,23 @@ def version(*command):
 
 with tempfile.TemporaryDirectory() as tmp:
     nano = Path(tmp) / "nano"
-    npm = Path(tmp) / "npm"
-    prepare(npm)
-    deps = tomllib.loads(block("toml"))["dependencies"]
-    (npm / "package.json").write_text(json.dumps({"dependencies": deps}))
-    subprocess.run(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"],
-                   cwd=npm, check=True, stdout=sys.stderr)
-
-    # Resolve the adapter's Hono peer to the same version as the application.
     prepare(nano)
-    (nano / "nano.toml").write_text(
-        block("toml") + '\n[replace]\n"npm:hono" = { path = "../npm/node_modules/hono" }\n'
-    )
+    manifest = block("toml")
+    (nano / "nano.toml").write_text(manifest)
     subprocess.run([release / "njx", "sync"], cwd=nano, check=True, stdout=sys.stderr)
+
+    shared = Path(tmp) / "bun-deno"
+    prepare(shared)
+    deps = tomllib.loads(manifest)["dependencies"]
+    (shared / "package.json").write_text(json.dumps({"dependencies": deps}))
+    subprocess.run(["bun", "install", "--ignore-scripts"], cwd=shared, check=True, stdout=sys.stderr)
 
     tools = [
         ("nanojs", version(release / "nanojs", bench / "version.mjs"), nano,
          [release / "njx", "build", "src/server.ts", "-o", "hono-api"]),
-        ("Bun", version("bun", "--version"), npm,
+        ("Bun", version("bun", "--version"), shared,
          ["bun", "build", "--compile", "src/server.ts", "--outfile", "hono-api"]),
-        ("Deno", version("deno", "--version"), npm,
+        ("Deno", version("deno", "--version"), shared,
          ["deno", "compile", "--allow-net=127.0.0.1:8080", "-o", "hono-api", "src/server.ts"]),
     ]
     runs = []

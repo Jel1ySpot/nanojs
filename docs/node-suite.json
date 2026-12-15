@@ -3,9 +3,9 @@
   "results": [
     {
       "name": "Total",
-      "passed": 673,
-      "failed": 2138,
-      "ignored": 665,
+      "passed": 672,
+      "failed": 2141,
+      "ignored": 663,
       "skipped": 1300,
       "rate": "23.9%"
     },
@@ -156,18 +156,18 @@
     {
       "name": "module",
       "passed": 14,
-      "failed": 49,
-      "ignored": 12,
+      "failed": 50,
+      "ignored": 11,
       "skipped": 11,
-      "rate": "22.2%"
+      "rate": "21.9%"
     },
     {
       "name": "net",
       "passed": 60,
-      "failed": 99,
-      "ignored": 12,
+      "failed": 100,
+      "ignored": 11,
       "skipped": 2,
-      "rate": "37.7%"
+      "rate": "37.5%"
     },
     {
       "name": "os",
@@ -179,11 +179,11 @@
     },
     {
       "name": "other",
-      "passed": 48,
-      "failed": 228,
+      "passed": 47,
+      "failed": 229,
       "ignored": 151,
       "skipped": 58,
-      "rate": "17.4%"
+      "rate": "17.0%"
     },
     {
       "name": "path",
@@ -386,5 +386,5 @@
       "rate": "35.6%"
     }
   ],
-  "reasons": "V8 memory flag (81), deprecation (62), error wording (80), node-gyp (3), private API (439)"
+  "reasons": "V8 memory flag (81), deprecation (62), error wording (78), node-gyp (3), private API (439)"
 }

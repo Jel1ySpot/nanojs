@@ -192,10 +192,11 @@ unsafe extern "C" fn vm_interrupt(
     _runtime: *mut qjs::JSRuntime,
     _opaque: *mut std::ffi::c_void,
 ) -> std::os::raw::c_int {
-    match TIMEOUT.try_with(|cell| cell.get()) {
-        Ok(Some(deadline)) if Instant::now() >= deadline => 1,
-        _ => 0,
-    }
+    i32::from(timed_out())
+}
+
+pub(crate) fn timed_out() -> bool {
+    matches!(TIMEOUT.try_with(|cell|cell.get()),Ok(Some(deadline)) if Instant::now()>=deadline)
 }
 
 /// Restores the previous deadline even when evaluation unwinds.
@@ -243,6 +244,11 @@ fn create_context<'js>(ctx: Ctx<'js>) -> Result<f64> {
         // A vm context is a real realm: install Intl before the baseline is
         // captured so it is treated as a builtin, not sandbox state.
         if let Err(error) = crate::engine::intl::install(&sandbox) {
+            unsafe { qjs::JS_FreeContext(raw.as_ptr()) };
+            return Err(error);
+        }
+        #[cfg(feature = "wasm")]
+        if let Err(error) = install_wasm_realm(&ctx, &sandbox) {
             unsafe { qjs::JS_FreeContext(raw.as_ptr()) };
             return Err(error);
         }
@@ -1081,4 +1087,17 @@ fn raw_eval<'js>(
     }
     // SAFETY: JS_Eval2 returns an owned JSValue on success.
     unsafe { Ok(Value::from_raw(ctx.clone(), value)) }
+}
+
+// Each realm gets its own constructors. Share the private resource registry
+// so WASI can recognize a memory created in another realm of this runtime.
+#[cfg(feature = "wasm")]
+fn install_wasm_realm(ctx: &Ctx, sandbox: &Ctx) -> Result<()> {
+    use crate::engine::internal::import;
+    let resources: Object = import(ctx, "wasm.js")?.get("resources")?;
+    let shared = Persistent::save(ctx, resources).restore(sandbox)?;
+    let bindings = nanojs_wasm::bindings(sandbox, crate::engine::wasm_interrupted)?;
+    import(sandbox, "wasm.js")?
+        .get::<_, rquickjs::Function>("install")?
+        .call((bindings, shared))
 }

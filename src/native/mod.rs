@@ -47,7 +47,7 @@ mod node_tty;
 #[cfg(feature = "node")]
 mod node_v8;
 #[cfg(feature = "node")]
-mod node_vm;
+pub(crate) mod node_vm;
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 mod node_webcrypto;
 #[cfg(all(feature = "node", feature = "async-io"))]

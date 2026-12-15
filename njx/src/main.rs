@@ -78,7 +78,7 @@ fn validate(m: &V) -> Result<()> {
         ensure!(
             matches!(
                 key.as_str(),
-                Some("node" | "async-io" | "std-api" | "winter-tc")
+                Some("node" | "async-io" | "std-api" | "winter-tc" | "wasm")
             ),
             "invalid feature {key}"
         )
@@ -436,7 +436,7 @@ fn cache_dir() -> Result<PathBuf> {
 fn main() -> Result<()> {
     let mut args: Vec<_> = env::args().skip(1).collect();
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
-        println!("njx (nanojs box)\n  init | setup | task NAME | bin NAME | install <package|.> | add [--dev] [--alias NAME] <source> | sync [--frozen] | lock [script] | run <file> | check | toolchain list | toolchain install nanojs esbuild tsgo | verify FILE BUNDLE REPO COMMIT WORKFLOW | eject <script> | pack | build <file> [-o output] [--bundle] [--profile full|node-io|node|winter-tc]");
+        println!("njx (nanojs box)\n  init | setup | task NAME | bin NAME | install <package|.> | add [--dev] [--alias NAME] <source> | sync [--frozen] | lock [script] | run <file> | check | toolchain list | toolchain install nanojs esbuild tsgo | verify FILE BUNDLE REPO COMMIT WORKFLOW | eject <script> | pack | build <file> [-o output] [--bundle] [--profile full|node-io|node|winter-tc|wasm]");
         return Ok(());
     }
     let cmd = if Path::new(&args[0]).is_file() {

@@ -1,0 +1,17 @@
+[package]
+name = "nanojs-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+publish = false
+
+[features]
+wasi = ["dep:wasi-common", "dep:wiggle", "dep:cap-std"]
+
+[dependencies]
+rquickjs = { version = "0.14", features = ["macro", "array-buffer"] }
+wasmparser = { version = "0.228", default-features = false }
+wasmi = { version = "0.46", default-features = false, features = ["std"] }
+wasi-common = { version = "31", default-features = false, features = ["sync"], optional = true }
+wiggle = { version = "31", default-features = false, optional = true }
+cap-std = { version = "3", optional = true }

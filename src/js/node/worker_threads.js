@@ -1,3 +1,4 @@
+import { modules as wasmModules } from "../wasm_modules.js";
 import urlClasses from "../url.js";
 import { getBuiltin } from "../registry.js";
 
@@ -32,6 +33,7 @@ if (typeof EventEmitter !== "function") {
 }
 
 const PORT_TOKEN = Symbol("nanojs.MessagePort");
+const WASM_TAG = "__njs$wasm";
 const PORT_TAG = "__njs$port";
 const RESERVED_PREFIX = "__njs$";
 const SHARE_ENV = Symbol("nodejs.worker_threads.SHARE_ENV");
@@ -68,6 +70,8 @@ function encodeValue(value, transferPorts, ancestors, usedPorts) {
     if (markedUncloneable.has(value)) {
         throw dataCloneError("The object has been marked as uncloneable");
     }
+    if (wasmModules.has(value))
+        return { [WASM_TAG]: Buffer.from(wasmModules.get(value).data).toString("base64") };
     const kind = typeof value;
     if (kind === "string" || kind === "boolean") return value;
     if (kind === "number") {
@@ -200,6 +204,8 @@ function decodeValue(value) {
     }
     if (value && typeof value === "object") {
         const keys = Object.keys(value);
+        if (keys.length === 1 && keys[0] === WASM_TAG)
+            return new WebAssembly.Module(Buffer.from(value[WASM_TAG], "base64"));
         if (keys.length === 1 && keys[0] === PORT_TAG) {
             const id = native.takePort(Number(value[PORT_TAG]));
             return new MessagePort(PORT_TOKEN, id, "port");

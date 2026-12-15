@@ -57,7 +57,7 @@ NANOJS_BYTECODE=1 cargo test
 
 ## Node.js test suite
 
-The [Node.js test report](../node-suite/) runs every JavaScript file in Node.js v24.22.3's `test/parallel` and `test/sequential` from the [vendored archive](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node).
+The [Node.js test report](../node-suite/) runs every JavaScript file in Node.js v24.22.3's `test/parallel`, `test/sequential`, `test/wasi`, and `test/wasm-allocation` from the [vendored archive](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node).
 
 Run it on a disposable Linux x64 environment with Python 3.12+, `util-linux`, and a release binary (tests spawn processes, bind sockets, and write temporary files):
 
@@ -72,6 +72,8 @@ On Linux with Bubblewrap and user namespaces, `bash tests/node-suite/local.sh` i
 
 ```sh
 python3 tests/node-suite/run.py path
+python3 tests/node-suite/run.py wasm
+python3 tests/node-suite/run.py wasi
 python3 tests/node-suite/run.py test-path-posix-exists.js
 ```
 
@@ -79,7 +81,7 @@ Filtered runs print JSON and exit nonzero on failure without overwriting `target
 
 ### Harness details
 
-- Spawns a fresh nanojs process per test file (up to 8 in parallel, then sequential tests one by one) with a 5-second timeout, 1 GiB address-space cap, and 16 MiB output cap per file. Timeouts, signals, and unsupported required CLI flags count as failures.
+- Spawns a fresh nanojs process per test file (up to 8 in parallel, then the remaining suites one file at a time) with a 5-second timeout, 1 GiB address-space cap, and 16 MiB output cap per file. Timeouts, signals, and unsupported required CLI flags count as failures.
 - Sets `NODE_TEST_KNOWN_GLOBALS=0` for nanojs globals and supplies a temporary serializer-backed clone helper while loading Node's `common` allowlist, removing it before running the test.
 - Upstream feature probes (such as checking `process.versions.openssl`) skip files cleanly; source checks and `tests/node-suite/ignore.json` classify ignored files (private APIs, V8 memory flags, `node-gyp`, deprecation expectations, error-wording mismatches). Error-code and missing-exception mismatches count as failures.
 - On CI (Ubuntu 26.04), the workflow runs on runtime/engine/suite changes using the runner's Rust toolchain and apt packages:

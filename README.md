@@ -28,7 +28,8 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 - **Scripts, bundles, or standalone binaries.** Run ESM and CommonJS directly, bundle npm packages ahead of time with esbuild, compile to QuickJS bytecode (`.njc`), or package everything into a single executable.
 - **Practical built-in APIs.** Ship HTTP/1.1, HTTP/2, TLS, `fetch`, Web Streams, `Intl`, `node:test`, and bundled [`node:sqlite`](https://jel1yspot.github.io/nanojs/api/sqlite/) out of the box.
-- **Modular Cargo features.** Strip the binary down to only the subsystems you use (`async-io`, `std-api`, `winter-tc`, `node`), with no Tokio or libuv.
+- **[WebAssembly](https://jel1yspot.github.io/nanojs/api/web/#webassembly).** Run wasm32 modules from JavaScript with wasmi. Enable `wasm` and `node` together for `node:wasi`. Both features ship by default.
+- **Modular Cargo features.** Strip the binary down to only the subsystems you use (`async-io`, `std-api`, `winter-tc`, `node`, `wasm`), with no Tokio or libuv.
 
 ## Quick start
 
@@ -112,7 +113,6 @@ njx build service.mjs -o service
 ## Roadmap
 
 - **Node.js compatibility** — Broaden built-in API coverage and match Node.js behavior across more npm packages.
-- **WebAssembly (Wasm)** — Load and execute WebAssembly modules from JavaScript.
 - **Package manager** — Install and update dependencies directly from the npm registry.
 - **package.json compatibility** — Resolve package entry points, infer module formats, and run scripts from `package.json`.
 - **npm CLI tools** — Run CLI packages from npm directly without a separate bundling step.
@@ -121,14 +121,14 @@ njx build service.mjs -o service
 <!-- node-suite:start -->
 ## Node.js test results
 
-Linux x64 · nanojs release with default features · 4,746 files from
+Linux x64 · nanojs release with default features · 4,776 files from
 [Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)
-in `parallel` and `sequential`. Each file counts once. The pass rate is
+in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is
 passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 661 | 2114 | 671 | 1300 | 23.8% |
+| **Total** | 673 | 2136 | 665 | 1302 | 24.0% |
 | `assert` | 5 | 10 | 3 | 1 | 33.3% |
 | `async_hooks` | 11 | 30 | 13 | 2 | 26.8% |
 | `buffer` | 12 | 35 | 23 | 0 | 25.5% |
@@ -137,22 +137,22 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `console` | 7 | 13 | 2 | 0 | 35.0% |
 | `constants` | 0 | 0 | 1 | 0 | — |
 | `crypto` | 0 | 0 | 38 | 180 | — |
-| `dgram` | 21 | 45 | 18 | 0 | 31.8% |
+| `dgram` | 22 | 46 | 15 | 1 | 32.4% |
 | `diagnostics_channel` | 19 | 16 | 5 | 20 | 54.3% |
 | `dns` | 5 | 15 | 12 | 0 | 25.0% |
 | `domain` | 0 | 46 | 3 | 1 | 0.0% |
 | `events` | 15 | 24 | 8 | 0 | 38.5% |
 | `fs` | 120 | 216 | 49 | 9 | 35.7% |
-| `http` | 65 | 317 | 25 | 6 | 17.0% |
+| `http` | 65 | 316 | 25 | 7 | 17.1% |
 | `http2` | 0 | 0 | 40 | 255 | — |
 | `https` | 0 | 0 | 2 | 69 | — |
 | `inspector` | 0 | 2 | 18 | 140 | 0.0% |
 | `module` | 14 | 49 | 12 | 11 | 22.2% |
-| `net` | 60 | 100 | 11 | 2 | 37.5% |
+| `net` | 60 | 99 | 12 | 2 | 37.7% |
 | `os` | 0 | 6 | 2 | 0 | 0.0% |
-| `other` | 48 | 228 | 152 | 58 | 17.4% |
+| `other` | 48 | 228 | 151 | 58 | 17.4% |
 | `path` | 10 | 6 | 0 | 1 | 62.5% |
-| `perf_hooks` | 4 | 27 | 8 | 0 | 12.9% |
+| `perf_hooks` | 5 | 26 | 8 | 0 | 16.1% |
 | `process` | 29 | 105 | 28 | 21 | 21.6% |
 | `querystring` | 4 | 0 | 0 | 0 | 100.0% |
 | `quic` | 0 | 3 | 5 | 246 | 0.0% |
@@ -171,13 +171,15 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `url` | 7 | 25 | 6 | 6 | 21.9% |
 | `util` | 1 | 24 | 17 | 5 | 4.0% |
 | `v8` | 5 | 6 | 8 | 4 | 45.5% |
-| `vm` | 20 | 74 | 6 | 0 | 21.3% |
-| `worker_threads` | 18 | 103 | 21 | 7 | 14.9% |
+| `vm` | 22 | 74 | 4 | 0 | 22.9% |
+| `wasi` | 5 | 21 | 0 | 0 | 19.2% |
+| `wasm` | 2 | 5 | 0 | 0 | 28.6% |
+| `worker_threads` | 19 | 101 | 20 | 7 | 15.8% |
 | `zlib` | 21 | 38 | 7 | 1 | 35.6% |
 
-Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (86), node-gyp (3), private API (439).
-Skipped files reported a skip from the upstream harness. Module names
-follow filename prefixes. `other` covers the remaining tests.
+Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (80), node-gyp (3), private API (439).
+Skipped files reported a skip from the upstream harness. The WASI suite and
+Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 
 [Method and local commands](https://jel1yspot.github.io/nanojs/docs/development/#nodejs-test-suite) ·
 [Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)

@@ -14,6 +14,12 @@ fn files() -> BTreeSet<&'static str> {
     let web = cfg!(feature = "winter-tc");
     let io = cfg!(feature = "async-io");
     let mut files = BTreeSet::from(["core.js"]);
+    if cfg!(feature = "wasm") || (node && io) {
+        files.insert("wasm_modules.js");
+    }
+    if cfg!(feature = "wasm") {
+        files.insert("wasm.js");
+    }
     if cfg!(feature = "std-api") || web {
         files.insert("codec.js");
     }

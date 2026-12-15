@@ -348,7 +348,8 @@ pub fn profile(name: &str) -> Result<PathBuf> {
         "node-io" => "node,async-io",
         "node" => "node",
         "winter-tc" => "winter-tc",
-        "full" | "default" => "node,async-io,winter-tc,std-api",
+        "wasm" => "wasm",
+        "full" | "default" => "node,async-io,winter-tc,std-api,wasm",
         _ => bail!("unknown profile {name}"),
     };
     let source = env::var_os("NJX_NANOJS_SOURCE")

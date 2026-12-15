@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths: &paths
       - src/**
+      - wasm/**
       - build/**
       - build.rs
       - Cargo.toml

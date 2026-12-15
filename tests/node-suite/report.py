@@ -22,7 +22,7 @@ def summarize(rows):
         total[status] += 1
         if status == "ignored":
             reasons[row["reason"]] += 1
-    if len(seen) != 4746 or not total["passed"]:
+    if len(seen) != 4776 or not total["passed"]:
         raise ValueError(f"Unexpected v24.22.3 run: {total}")
 
     def result(name, c):
@@ -54,7 +54,7 @@ def render(summary):
         "",
         f'Linux x64 · nanojs release with default features · {summary["files"]:,} files from',
         "[Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)",
-        "in `parallel` and `sequential`. Each file counts once. The pass rate is",
+        "in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is",
         "passed ÷ (passed + failed). A dash means no files contributed to the rate.",
         "",
         "| Module | Passed | Failed | Ignored | Skipped | Pass rate |",
@@ -62,8 +62,8 @@ def render(summary):
         *map(line, summary["results"]),
         "",
         f'Ignored files by first matching reason — {summary["reasons"]}.',
-        "Skipped files reported a skip from the upstream harness. Module names",
-        "follow filename prefixes. `other` covers the remaining tests.",
+        "Skipped files reported a skip from the upstream harness. The WASI suite and",
+        "Wasm filenames have dedicated groups. Other groups follow filename prefixes.",
         "",
         "[Method and local commands](https://jel1yspot.github.io/nanojs/docs/development/#nodejs-test-suite) ·",
         "[Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)",

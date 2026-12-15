@@ -182,7 +182,8 @@ The reusable [pack workflow](https://github.com/Jel1ySpot/nanojs/blob/main/.gith
 `njx build` traces static imports with `esbuild` and packages the host `nanojs` runtime with all reachable NJC v2 archives into a single `NJSAP2` executable:
 
 - `--bundle` stages the locked dependency graph for `esbuild` to tree-shake static JS/TS imports into a single bytecode entry (use the default multi-package mode when packages rely on per-module assets or dynamic lookups).
-- `--profile <node|node-io|winter-tc|full>` builds a smaller runtime binary via Cargo from a nanojs source checkout (`NJX_NANOJS_SOURCE` overrides the checkout path). Profiles require native build dependencies and an unpinned runtime.
+- `--profile <node|node-io|winter-tc|wasm|full>` builds a smaller runtime binary via Cargo from a nanojs source checkout (`NJX_NANOJS_SOURCE` overrides the checkout path). Profiles require native build dependencies and an unpinned runtime.
+- `njx build --profile wasm app.mjs` selects the standalone WebAssembly runtime. Use `full` for `node:wasi`.
 - `[assets].embed` embeds package-relative bytes directly inside NJC v2 archives for zero-extraction reads via `import.meta.asset("data.txt")`.
 - `[assets].include` and `--include 'public/**'` compress disk assets into the `NJSAP2` container and extract them once by digest under `NANOJS_EXTRACT_DIR`, `$XDG_CACHE_HOME/nanojs/extract`, `~/.cache/nanojs/extract`, or `$TMPDIR/nanojs-<uid>` (Unix), using a 16-hex directory name and full-digest integrity check. `njx` warns when uncompressed disk assets exceed 10 MiB.
 

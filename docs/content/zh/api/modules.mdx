@@ -108,7 +108,28 @@ POSIX 路径工具（`join`、`resolve`、`normalize`、`isAbsolute`、`relative
 
 **需要 `async-io`。** `spawn`、`exec`、`execFile`、`fork`（JSON IPC）、`ChildProcess`（`ref`、`unref`、支持 `envPairs` 的底层 `spawn`）以及 `_forkChild`。不支持 IPC 句柄与文件描述符传递。
 
+### WASI
+
+`node:wasi` 和 `wasi` 需要同时开启 `node` 与 `wasm`。运行 `cargo build --release --no-default-features --features node,wasm` 即可构建支持同步文件访问和 WASI 的版本。
+
+```js
+import { WASI } from "node:wasi";
+import { readFileSync } from "node:fs";
+
+const wasi = new WASI({ version: "preview1", args: ["app"] });
+const { instance } = await WebAssembly.instantiate(
+  readFileSync("app.wasm"), wasi.getImportObject()
+);
+process.exitCode = wasi.start(instance);
+```
+
+选择 `preview1` 或 `unstable`。`getImportObject()` 将 `wasiImport` 放入对应命名空间。构造选项包括 `args`、`env`、`preopens`（客户路径到宿主目录的映射）、`stdin`、`stdout`、`stderr` 和 `returnOnExit`（默认为 true）。仅授权模块需要访问的目录，并使用可信模块。
+
+对导出内存和 `_start` 的命令调用 `start`，对可选导出 `_initialize` 的反应器调用 `initialize`，或用 `finalizeBindings` 手动绑定内存。重复绑定抛出 `ERR_WASI_ALREADY_STARTED`，绑定前调用系统接口抛出 `ERR_WASI_NOT_STARTED`。同步实现支持文件 I/O、时钟和随机数，暂不支持创建线程、发送信号和网络访问。
+
 ### `node:worker_threads`, `worker_threads`
+
+开启 `wasm` 时，消息可以携带 `WebAssembly.Module`，接收方会重新编译原始字节。
 
 **需要 `node` + `async-io`。** 每个 Worker 运行在独立 OS 线程和独立 QuickJS 实例中：`Worker`、`isMainThread`、`parentPort`、`workerData`、`threadId`、`threadName`、`argv`、`MessageChannel`/`MessagePort`（可转移）、`terminate`、跨线程 `BroadcastChannel`、`receiveMessageOnPort`、`postMessageToThread`、`getEnvironmentData`/`setEnvironmentData`、`markAsUncloneable`、`markAsUntransferable`/`isMarkedAsUntransferable`、`SHARE_ENV`、`resourceLimits` 以及线程内 `locks`。
 
@@ -221,5 +242,5 @@ Node 风格 `Console` 类（自定义 `stdout`/`stderr`、`log`/`info`/`debug`/`
 
 ## 未提供模块与平台说明
 
-- 目录之外的内置模块（如 `node:cluster`、`node:wasi`、`node:sea`、`node:inspector`、`node:domain`、`node:repl`、`node:trace_events`）在导入或 require 时直接报错。
+- 目录之外的内置模块（如 `node:cluster`、`node:sea`、`node:inspector`、`node:domain`、`node:repl`、`node:trace_events`）在导入或 require 时直接报错。
 - `node:path/win32` 跨平台可用；其余文件系统与进程能力面向 POSIX（其中 `fs.watch`、`fs.statfs`、`os.networkInterfaces` 与特定源 UDP 组播为 Linux 专属）。

@@ -440,6 +440,19 @@ fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
         )?;
     }
     hooks.set("compile", Function::new(ctx.clone(), commonjs::compile)?)?;
+    #[cfg(feature = "wasm")]
+    {
+        let bindings = nanojs_wasm::bindings(ctx, wasm_interrupted)?;
+        #[cfg(feature = "node")]
+        nanojs_wasm::wasi::install(
+            ctx,
+            &bindings,
+            crate::native::fs::handles::duplicate_for_wasi,
+        )?;
+        import(ctx, "wasm.js")?
+            .get::<_, Function>("install")?
+            .call::<_, ()>((bindings,))?;
+    }
     #[cfg(any(feature = "node", feature = "winter-tc"))]
     {
         ctx.globals()
@@ -601,4 +614,17 @@ pub(crate) fn format_thrown(ctx: &Ctx, value: Value) -> String {
 /// Detect CommonJS entry scripts with explicit require or exports syntax.
 pub fn is_commonjs(source: &str) -> bool {
     commonjs::exports(source).0
+}
+
+#[cfg(feature = "wasm")]
+pub(crate) fn wasm_interrupted() -> bool {
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    if crate::native::node_worker_threads::terminating() {
+        return true;
+    }
+    #[cfg(feature = "node")]
+    if crate::native::node_vm::timed_out() {
+        return true;
+    }
+    false
 }

@@ -4,13 +4,14 @@ Rust handles system calls, networking, TLS, and asynchronous I/O through `async-
 
 ## Cargo features
 
-All four features are enabled by default. Disable defaults to ship a smaller binary tailored to your workload:
+All five features are enabled by default. Disable defaults to ship a smaller binary tailored to your workload:
 
 | Feature | Provides |
 | --- | --- |
 | `async-io` | Event loop, timers, and asynchronous I/O |
 | `std-api` | `globalThis.njs` ([System APIs](../../api/)) |
 | `winter-tc` | [Web APIs](../../api/web/) and `Intl` (implies `async-io`) |
+| `wasm` | WebAssembly via wasmi. Combine with `node` for WASI. |
 | `node` | [Node.js built-ins](../../api/node/), Node globals, and `Intl` (implies `std-api`) |
 
 For example, a minimal Web-only build for periodic `fetch` jobs:
@@ -32,7 +33,8 @@ Active timers, open sockets, and active I/O handles keep the event loop running;
 ## Feature dependency graph
 
 ```toml
-default = ["async-io", "std-api", "winter-tc", "node"]
+default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
+wasm = ["dep:nanojs-wasm"]
 
 async-io = ["dep:async-io", "dep:async-net", "dep:async-channel",
             "dep:async-process", "dep:async-h1", "dep:async-dup",
@@ -43,7 +45,7 @@ async-io = ["dep:async-io", "dep:async-net", "dep:async-channel",
             "dep:libnghttp2-sys"]
 std-api  = ["rquickjs-sys/nanojs-heap"]
 winter-tc = ["async-io", "dep:url", "dep:ring", "dep:subtle"]
-node     = ["std-api", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
+node     = ["std-api", "nanojs-wasm?/wasi", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
             "dep:url", "dep:flate2", "dep:brotli", "dep:rusqlite"]
 ```
 
@@ -52,6 +54,7 @@ node     = ["std-api", "dep:libc", "dep:idna", "dep:ring", "dep:subtle",
 - **`async-io`** — Reactor-backed event loop, timer scheduling, blocking worker pool, `async-process`, `async-h1`, `hickory-proto` DNS, `libnghttp2-sys`, and the rustls TLS stack (`rustls`, `futures-rustls`, `webpki-roots`). Standalone `async-io` installs no JS timer globals until `winter-tc` or `node` is enabled.
 - **`std-api`** — Exposes `globalThis.njs` with filesystem, process, OS, and heap diagnostics. Adds async `njs.fs` methods when combined with `async-io`. Compiles the read-only GC visitor in `vendor/rquickjs-sys` for `njs.heap` and `node:v8`.
 - **`winter-tc`** — Installs Web globals (`console`, `fetch`, `URL`, `TextEncoder`/`TextDecoder`, `AbortController`, Web Streams, timers, `Blob`/`File`, `FormData`, `Intl`). Keeps `njs` and Node modules unmounted when built alone.
+- **`wasm`** — Installs [WebAssembly](../../api/web/#webassembly) independently of the event loop. Add `node` for [WASI](../../api/modules/#wasi).
 - **`node`** — Installs `process`, `Buffer`, `global`, WebCrypto (`crypto`, `CryptoKey`, `DOMException`), `Intl` ([ICU4C](../../api/intl/)), and synchronous Node built-ins:
   - Always available with `node`: `node:fs` (sync & fd APIs), `node:path`, `node:path/posix`, `node:path/win32`, `node:process`, `node:os`, `node:buffer`, `node:assert`, `node:assert/strict`, `node:events`, `node:stream`, `node:stream/promises`, `node:stream/web`, `node:stream/consumers`, `node:string_decoder`, `node:url`, `node:util`, `node:util/types`, `node:crypto`, `node:zlib`, `node:vm`, `node:async_hooks`, `node:readline`, `node:readline/promises`, `node:querystring`, `node:perf_hooks`, `node:console`, `node:constants`, `node:diagnostics_channel`, `node:module`, `node:v8`, `node:test`, and `node:sqlite` (`rusqlite` with bundled SQLite; session support requires `libclang` at build time, provided via `LIBCLANG_PATH` in the Nix shell).
   - Requires `node` + `async-io`: `node:fs/promises`, `node:timers`, `node:timers/promises`, `node:net`, `node:dgram`, `node:http`, `node:http2`, `node:https`, `node:tls`, `node:dns`, `node:dns/promises`, `node:tty`, `node:worker_threads`, and `node:child_process`, plus async `node:fs` exports (`promises`, streams, `cp`, `openAsBlob`, `watchFile`, `unwatchFile`). `fs.watch` additionally requires Linux.

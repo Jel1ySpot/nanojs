@@ -1,13 +1,13 @@
 {
-  "files": 4746,
+  "files": 4776,
   "results": [
     {
       "name": "Total",
-      "passed": 661,
-      "failed": 2114,
-      "ignored": 671,
-      "skipped": 1300,
-      "rate": "23.8%"
+      "passed": 673,
+      "failed": 2136,
+      "ignored": 665,
+      "skipped": 1302,
+      "rate": "24.0%"
     },
     {
       "name": "assert",
@@ -75,11 +75,11 @@
     },
     {
       "name": "dgram",
-      "passed": 21,
-      "failed": 45,
-      "ignored": 18,
-      "skipped": 0,
-      "rate": "31.8%"
+      "passed": 22,
+      "failed": 46,
+      "ignored": 15,
+      "skipped": 1,
+      "rate": "32.4%"
     },
     {
       "name": "diagnostics_channel",
@@ -124,10 +124,10 @@
     {
       "name": "http",
       "passed": 65,
-      "failed": 317,
+      "failed": 316,
       "ignored": 25,
-      "skipped": 6,
-      "rate": "17.0%"
+      "skipped": 7,
+      "rate": "17.1%"
     },
     {
       "name": "http2",
@@ -164,10 +164,10 @@
     {
       "name": "net",
       "passed": 60,
-      "failed": 100,
-      "ignored": 11,
+      "failed": 99,
+      "ignored": 12,
       "skipped": 2,
-      "rate": "37.5%"
+      "rate": "37.7%"
     },
     {
       "name": "os",
@@ -181,7 +181,7 @@
       "name": "other",
       "passed": 48,
       "failed": 228,
-      "ignored": 152,
+      "ignored": 151,
       "skipped": 58,
       "rate": "17.4%"
     },
@@ -195,11 +195,11 @@
     },
     {
       "name": "perf_hooks",
-      "passed": 4,
-      "failed": 27,
+      "passed": 5,
+      "failed": 26,
       "ignored": 8,
       "skipped": 0,
-      "rate": "12.9%"
+      "rate": "16.1%"
     },
     {
       "name": "process",
@@ -347,19 +347,35 @@
     },
     {
       "name": "vm",
-      "passed": 20,
+      "passed": 22,
       "failed": 74,
-      "ignored": 6,
+      "ignored": 4,
       "skipped": 0,
-      "rate": "21.3%"
+      "rate": "22.9%"
+    },
+    {
+      "name": "wasi",
+      "passed": 5,
+      "failed": 21,
+      "ignored": 0,
+      "skipped": 0,
+      "rate": "19.2%"
+    },
+    {
+      "name": "wasm",
+      "passed": 2,
+      "failed": 5,
+      "ignored": 0,
+      "skipped": 0,
+      "rate": "28.6%"
     },
     {
       "name": "worker_threads",
-      "passed": 18,
-      "failed": 103,
-      "ignored": 21,
+      "passed": 19,
+      "failed": 101,
+      "ignored": 20,
       "skipped": 7,
-      "rate": "14.9%"
+      "rate": "15.8%"
     },
     {
       "name": "zlib",
@@ -370,5 +386,5 @@
       "rate": "35.6%"
     }
   ],
-  "reasons": "V8 memory flag (81), deprecation (62), error wording (86), node-gyp (3), private API (439)"
+  "reasons": "V8 memory flag (81), deprecation (62), error wording (80), node-gyp (3), private API (439)"
 }

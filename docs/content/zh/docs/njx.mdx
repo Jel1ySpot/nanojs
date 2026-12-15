@@ -184,7 +184,8 @@ console.log(encodeBase64("nanojs"));
 `njx build` 基于 `esbuild` 静态分析导入图，将当前宿主 `nanojs` 运行时与所有可达的 NJC v2 包打包为单个 `NJSAP2` 可执行文件：
 
 - `--bundle`：把已锁定的依赖源码图交给 `esbuild` 做 tree-shaking，合并为单份精简字节码（如果依赖需要按模块读取静态资源或动态查找，使用默认多包模式即可）。
-- `--profile <node|node-io|winter-tc|full>`：在 nanojs 源码目录中通过 Cargo 构建精简特性运行时（可通过 `NJX_NANOJS_SOURCE` 指定源码路径）；需要本机原生构建依赖且不能同时锁定发行版运行时。
+- `--profile <node|node-io|winter-tc|wasm|full>`：在 nanojs 源码目录中通过 Cargo 构建精简特性运行时（可通过 `NJX_NANOJS_SOURCE` 指定源码路径）；需要本机原生构建依赖且不能同时锁定发行版运行时。
+- `njx build --profile wasm app.mjs` 选择独立 WebAssembly 运行时。需要 `node:wasi` 时使用 `full`。
 - `[assets].embed`：将包内静态资源直接内嵌进 NJC v2 归档，通过 `import.meta.asset("data.txt")` 零解压读取。
 - `[assets].include` 与 `--include 'public/**'`：将磁盘资源以 zstd 压缩进 `NJSAP2` 容器，首次运行时按摘要幂等解压至 `NANOJS_EXTRACT_DIR`、`$XDG_CACHE_HOME/nanojs/extract`、`~/.cache/nanojs/extract` 或 Unix 下的 `$TMPDIR/nanojs-<uid>`（目录名取 16 位十六进制前缀，完整性按完整摘要校验）。未压缩磁盘资源超过 10 MiB 时会输出体积提示。
 

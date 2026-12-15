@@ -3,13 +3,13 @@ import summary from '../../../node-suite.json';
 
 # Node.js test results
 
-Linux x64 · default release build · {summary.files.toLocaleString('en-US')} test files from [Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test) (`parallel` and `sequential`).
+Linux x64 · default release build · {summary.files.toLocaleString('en-US')} test files from [Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test) (`parallel`, `sequential`, `wasi`, `wasm-allocation`).
 
 Each bar shows passed vs. failed files. Hover or tap a bar to expand ignored and skipped counts alongside each category's share of the row. The pass rate is `passed ÷ (passed + failed)`; `—` indicates no files contributed to the rate.
 
 <NodeSuite lang={props.lang} />
 
 - **Ignored by first matching reason:** {summary.reasons}.
-- **Skipped:** skipped by the upstream test harness. Module names follow filename prefixes (`other` holds the rest).
+- **Skipped:** skipped by the upstream test harness. The `wasi` suite and filenames containing a `wasm` segment have dedicated groups. Other module names follow filename prefixes (`other` holds the rest).
 
 [Methodology & local runner](../development/#nodejs-test-suite) · [Per-file logs in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)

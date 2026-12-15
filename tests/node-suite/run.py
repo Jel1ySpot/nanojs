@@ -23,7 +23,7 @@ GROUPS = """
 assert async-hooks buffer child-process cluster console constants crypto dgram
 diagnostics-channel dns domain events fs http http2 https inspector module net
 os path perf-hooks process querystring quic readline repl sqlite stream
-string-decoder test timers tls trace-events tty url util v8 vm wasi worker-threads zlib
+string-decoder test timers tls trace-events tty url util v8 vm wasi wasm worker-threads zlib
 """
 PREFIX = {name: name.replace("-", "_") for name in GROUPS.split()}
 PREFIX.update({
@@ -45,6 +45,10 @@ PREFIX.update({
 
 
 def group(path):
+    if path.parent.name == "wasi":
+        return "wasi"
+    if "wasm" in path.stem.split("-"):
+        return "wasm"
     parts = path.stem.removeprefix("test-").split("-")
     while parts:
         key = "-".join(parts)
@@ -144,7 +148,7 @@ def main():
         with tarfile.open(bundle) as archive:
             archive.extractall(work, filter="data")
         results = []
-        for suite, jobs in [("parallel", 8), ("sequential", 1)]:
+        for suite, jobs in [("parallel", 8), ("sequential", 1), ("wasi", 1), ("wasm-allocation", 1)]:
             files = sorted((Path(work) / "test" / suite).glob("test-*.*js"))
             if not files:
                 raise RuntimeError(f"empty suite: {suite}")

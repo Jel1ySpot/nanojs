@@ -40,6 +40,23 @@ console.log(await response.text());
 - Fetch requires absolute URLs (resolve relative URLs with `new URL(path, base)`).
 - Request bodies are buffered prior to send rather than streamed incrementally.
 - Fetch options tied to browser contexts (`mode`, `credentials`, `cache`, `keepalive`, `integrity`, `referrer`) are ignored; custom `dispatcher.dispatch()` implementations are not invoked.
-- Cookies, HTTP proxies, HTTP/2 over `fetch`, cross-fetch connection pooling, `WebSocket`, `WebRTC`, `WebAssembly`, `performance.mark`/`measure` (use `node:perf_hooks`), and `new FormData(HTMLFormElement)` are outside the `winter-tc` subset.
+- Cookies, HTTP proxies, HTTP/2 over `fetch`, cross-fetch connection pooling, `WebSocket`, `WebRTC`, `performance.mark`/`measure` (use `node:perf_hooks`), and `new FormData(HTMLFormElement)` are outside the `winter-tc` subset.
 - Non-UTF-8 `TextDecoder` encodings are unsupported.
 - Self-signed HTTPS certificates require explicit trust via `ca` or `NODE_EXTRA_CA_CERTS`.
+
+## WebAssembly
+
+The independent `wasm` feature installs `globalThis.WebAssembly`. Build it alone with `cargo build --release --no-default-features --features wasm`. Pass an ArrayBuffer or a view to `validate`, `compile`, `instantiate`, or the synchronous `Module` constructor. The streaming helpers buffer successful `application/wasm` responses before compilation.
+
+```js
+const bytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0,
+  1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 102, 0, 0,
+  10, 6, 1, 4, 0, 65, 42, 11);
+const { module, instance } = await WebAssembly.instantiate(bytes);
+if (instance.exports.f() !== 42) throw Error("unexpected result");
+const another = new WebAssembly.Instance(module);
+```
+
+Use `Module.imports`, `Module.exports` and `Module.customSections` for reflection. JS calls support i32, i64 (BigInt), f32, f64, multiple results, and Promise imports via `Suspending` and `promising`. Invalid binaries, import mismatches and execution traps raise `CompileError`, `LinkError` and `RuntimeError` respectively.
+
+The interpreter supports wasm32 with unshared `Memory` up to 256 MiB, numeric `Global` values and `anyfunc` tables up to one million entries. SIMD, threads and memory64 are outside this subset. Resources already linked to separate stores cannot be combined. Accessing `memory.buffer` enables copying at JS/Wasm call boundaries. Start sections run synchronously with a 100 million fuel budget. Exported calls have no cumulative fuel limit.

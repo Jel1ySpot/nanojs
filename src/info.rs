@@ -35,6 +35,9 @@ pub mod runtime_info {
         if cfg!(feature = "node") {
             features.push("node".to_string());
         }
+        if cfg!(feature = "wasm") {
+            features.push("wasm".to_string());
+        }
         features
     }
 

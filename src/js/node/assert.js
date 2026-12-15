@@ -208,7 +208,7 @@ function isErrorConstructor(value) {
 function validateExpected(error, expected, message) {
     if (expected === undefined) return error;
     if (expected instanceof RegExp) {
-        const text = error && error.message !== undefined ? String(error.message) : String(error);
+        const text = String(error);
         if (!expected.test(text)) {
             throw assertionError(
                 text,

@@ -1430,3 +1430,12 @@ fn post_thread_message<'js>(
     )?;
     Ok(())
 }
+
+#[cfg(feature = "wasm")]
+pub(crate) fn terminating() -> bool {
+    WORKER_CONTEXT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|info| info.terminate.load(Ordering::SeqCst))
+    })
+}

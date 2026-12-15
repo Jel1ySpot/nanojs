@@ -16,8 +16,9 @@ name = "nanojs"
 path = "src/lib.rs"
 
 [features]
-default = ["async-io", "std-api", "winter-tc", "node"]
+default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
 
+wasm = ["dep:nanojs-wasm"]
 async-io = [
     "dep:async-io",
     "dep:async-net",
@@ -50,6 +51,7 @@ winter-tc = [
     "dep:zstd",
 ]
 node = [
+    "nanojs-wasm?/wasi",
     "std-api",
     "dep:libc",
     "dep:idna",
@@ -75,6 +77,7 @@ cc = "1.11.2"
 pkg-config = "0.3.34"
 
 [dependencies]
+nanojs-wasm = { path = "wasm", optional = true }
 memmap2 = "0.9"
 serde_json = "1"
 sha2 = "0.10.9"
@@ -128,5 +131,5 @@ codegen-units = 1
 strip = true
 
 [workspace]
-members = ["njx"]
+members = ["njx", "wasm"]
 default-members = [".", "njx"]

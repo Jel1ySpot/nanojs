@@ -95,6 +95,8 @@ pub const BUILTINS: &[Builtin] = &[
     builtin!("util/types", "node/util").binding("types"),
     builtin!("v8", "node/v8"),
     builtin!("vm", "node/vm"),
+    #[cfg(feature = "wasm")]
+    builtin!("wasi", "node/wasi"),
     builtin!("worker_threads", "node/worker_threads").io(),
     builtin!("zlib", "node/zlib"),
 ];

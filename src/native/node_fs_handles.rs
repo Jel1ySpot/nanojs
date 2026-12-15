@@ -691,3 +691,10 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, fs_object: &Object<'js>) -> Result<()
     fs_object.set("_fchownSync", js_fchown_sync)?;
     Ok(())
 }
+
+#[cfg(all(feature = "node", feature = "wasm"))]
+pub(crate) fn duplicate_for_wasi(fd: u32) -> io::Result<File> {
+    lookup(fd, "dup")
+        .and_then(|handle| handle.with_file("dup", |file| file.try_clone()))
+        .map_err(|error| io::Error::other(error.message))
+}

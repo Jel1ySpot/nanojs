@@ -356,5 +356,8 @@ fn enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "node") {
         features.push("node");
     }
+    if cfg!(feature = "wasm") {
+        features.push("wasm");
+    }
     features
 }

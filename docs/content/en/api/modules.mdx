@@ -108,7 +108,28 @@ A connected socket starts reading even if the only listener is for `close`. This
 
 **Requires `async-io`.** `spawn`, `exec`, `execFile`, `fork` (JSON IPC), `ChildProcess` (`ref`, `unref`, low-level `spawn` with `envPairs`), and `_forkChild`. Handle and file-descriptor passing over IPC are not implemented.
 
+### WASI
+
+`node:wasi` and `wasi` require `node` + `wasm`. Build with `cargo build --release --no-default-features --features node,wasm` for synchronous file access and WASI.
+
+```js
+import { WASI } from "node:wasi";
+import { readFileSync } from "node:fs";
+
+const wasi = new WASI({ version: "preview1", args: ["app"] });
+const { instance } = await WebAssembly.instantiate(
+  readFileSync("app.wasm"), wasi.getImportObject()
+);
+process.exitCode = wasi.start(instance);
+```
+
+Choose `preview1` or `unstable`. `getImportObject()` wraps `wasiImport` under the matching namespace. Options include `args`, `env`, `preopens` (guest to host directory map), `stdin`, `stdout`, `stderr`, and `returnOnExit` (default true). Only grant directories the guest may access. Use trusted modules.
+
+Call `start` for commands exporting memory and `_start`, `initialize` for reactors with optional `_initialize`, or `finalizeBindings` to bind memory manually. A second binding raises `ERR_WASI_ALREADY_STARTED`. Calls before binding raise `ERR_WASI_NOT_STARTED`. The synchronous provider supports file I/O, clocks and randomness. Thread spawning, signal delivery and network access are outside the supported scope.
+
 ### `node:worker_threads`, `worker_threads`
+
+With `wasm`, messages can carry `WebAssembly.Module` objects. The receiver recompiles the original bytes.
 
 **Requires `node` + `async-io`.** OS threads each running an isolated QuickJS runtime: `Worker`, `isMainThread`, `parentPort`, `workerData`, `threadId`, `threadName`, `argv`, `MessageChannel`/`MessagePort` (transferable), `terminate`, `BroadcastChannel` (cross-thread), `receiveMessageOnPort`, `postMessageToThread`, `getEnvironmentData`/`setEnvironmentData`, `markAsUncloneable`, `markAsUntransferable`/`isMarkedAsUntransferable`, `SHARE_ENV`, `resourceLimits`, and per-thread `locks`.
 
@@ -221,5 +242,5 @@ Built on [`njs.heap`](../#njsheap):
 
 ## Unavailable modules & platform notes
 
-- Modules outside the catalog (`node:cluster`, `node:wasi`, `node:sea`, `node:inspector`, `node:domain`, `node:repl`, `node:trace_events`, etc.) throw on import or require.
+- Modules outside the catalog (`node:cluster`, `node:sea`, `node:inspector`, `node:domain`, `node:repl`, `node:trace_events`, etc.) throw on import or require.
 - `node:path/win32` works on every host; other filesystem and process APIs target POSIX (with Linux-specific support for `fs.watch`, `fs.statfs`, `os.networkInterfaces`, and source-specific UDP multicast).

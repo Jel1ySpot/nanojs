@@ -3,13 +3,13 @@ import summary from '../../../node-suite.json';
 
 # Node.js 测试结果
 
-Linux x64 · 默认 Release 构建 · 来自 [Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test) 的 {summary.files.toLocaleString('zh-CN')} 个测试文件（`parallel` 与 `sequential`）。
+Linux x64 · 默认 Release 构建 · 来自 [Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test) 的 {summary.files.toLocaleString('zh-CN')} 个测试文件（`parallel`、`sequential`、`wasi`、`wasm-allocation`）。
 
 条形图默认展示通过与失败比例；鼠标悬停或点击条形可展开被忽略和被跳过的文件数及各状态占比。通过率固定按 `通过 ÷ (通过 + 失败)` 计算，`—` 表示该模块暂无计入通过率的文件。
 
 <NodeSuite lang={props.lang} />
 
 - **忽略原因（按首个命中规则统计）：** {summary.reasons}。
-- **跳过：** 由上游测试框架主动跳过。模块按测试文件名前缀归类，其余归入 `other`。
+- **跳过：** 由上游测试框架主动跳过。`wasi` 目录和文件名含独立 `wasm` 字段的测试单独分组，其他模块按测试文件名前缀归类，其余归入 `other`。
 
 [测试方法与本地运行](../development/#nodejs-test-suite) · [GitHub Actions 逐文件结果](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)

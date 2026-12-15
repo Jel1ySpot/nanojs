@@ -50,9 +50,7 @@ pub mod runtime_info {
     /// The current entry name, if any was installed.
     #[rquickjs::function]
     pub fn entry<'js>(ctx: Ctx<'js>) -> Option<String> {
-        ctx.globals()
-            .get::<_, Option<String>>("__njs_entry_identifier")
-            .ok()
-            .flatten()
+        ctx.userdata::<crate::native::SharedData>()
+            .map(|shared| shared.0.entry_display.clone())
     }
 }

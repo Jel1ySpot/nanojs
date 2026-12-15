@@ -8,23 +8,6 @@ export function callableConstructor(ctor) {
     return callable;
 }
 
-export function invalidType(name, expected) {
-    const kind = name.includes(".") ? "property" : "argument";
-    const type =
-        expected.startsWith("a ") || expected.startsWith("an ")
-            ? "of type " + expected.replace(/^an? /, "")
-            : expected;
-    return Object.assign(new TypeError('The "' + name + '" ' + kind + " must be " + type), {
-        code: "ERR_INVALID_ARG_TYPE",
-    });
-}
-
-export function outOfRange(name) {
-    return Object.assign(new RangeError('The value of "' + name + '" is out of range'), {
-        code: "ERR_OUT_OF_RANGE",
-    });
-}
-
 export function normalizePort(value, name = "port") {
     const port =
         typeof value === "number" || (typeof value === "string" && value.trim())

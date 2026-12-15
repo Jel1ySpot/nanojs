@@ -7,14 +7,14 @@
 
 use rquickjs::{Ctx, Function, Result};
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let globals = ctx.globals();
-    globals.set("__njs_timer_start", js_timer_start)?;
-    globals.set("__njs_timer_clear", js_timer_clear)?;
-    globals.set("__njs_timer_set_ref", js_timer_set_ref)?;
-    globals.set("__njs_timer_has_ref", js_timer_has_ref)?;
-    globals.set("__njs_timer_refresh", js_timer_refresh)?;
-    Ok(())
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
+    let bridge = rquickjs::Object::new(ctx.clone())?;
+    bridge.set("timer_start", js_timer_start)?;
+    bridge.set("timer_clear", js_timer_clear)?;
+    bridge.set("timer_set_ref", js_timer_set_ref)?;
+    bridge.set("timer_has_ref", js_timer_has_ref)?;
+    bridge.set("timer_refresh", js_timer_refresh)?;
+    Ok(bridge)
 }
 
 #[rquickjs::function]

@@ -3,20 +3,19 @@ import Layout from '../Layout.astro';
 import { locales, pages, sections, sidebar, sectionPages, repo, slug, url, type SectionId } from '../nav';
 
 export function getStaticPaths() {
-  const files = import.meta.glob(['../../*.md', '../../content/**/*.mdx']);
+  const files = import.meta.glob('../../content/**/*.mdx');
   return locales.flatMap(lang => pages.map(page => {
     const name = (page.path || 'index') + '.mdx';
-    const translated = `content/${lang}/${name}`;
-    const file = files['../../'+translated] ? translated : page.source ?? 'content/en/'+name;
+    const file = `content/${lang}/${name}`;
     const load = files['../../'+file];
     if (!load) throw new Error('Missing documentation page: ' + file);
     return {
       params: { slug: slug(lang, page.path) || undefined },
-      props: { lang, page, file, load, fallback: lang !== 'en' && file !== translated },
+      props: { lang, page, file, load },
     };
   }));
 }
-const { lang, page, file, load, fallback } = Astro.props;
+const { lang, page, file, load } = Astro.props;
 const { path, section, group, parent } = page;
 const { Content, getHeadings } = await load();
 const headings = getHeadings();
@@ -50,8 +49,8 @@ const crumbs = section
         </>)}
       </div>)}
     </aside>
-    <article lang={fallback ? 'en' : lang}>
-      <span class="eyebrow" lang={lang}>{crumbs.join(' / ')}{fallback && ' · 英文原文'}</span>
+    <article lang={lang}>
+      <span class="eyebrow" lang={lang}>{crumbs.join(' / ')}</span>
       <Content lang={lang} headings={headings}/>
       <div class="article-end" lang={lang}>
         <a href={repo+'/edit/main/docs/'+file}>{lang==='zh' ? '在 GitHub 上编辑' : 'Edit on GitHub'} ↗</a>

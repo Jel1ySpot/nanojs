@@ -1,3 +1,4 @@
+import nativeTimers from "njs:native/timers";
 // One implementation for globals, node:timers and node:timers/promises.
 // The native registry owns scheduling, cancellation and loop liveness.
 function timerDelay(delay) {
@@ -29,20 +30,20 @@ class Timeout {
     }
 
     ref() {
-        if (!this._destroyed) globalThis.__njs_timer_set_ref(this._id, true);
+        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, true);
         this._refed = true;
         return this;
     }
 
     unref() {
-        if (!this._destroyed) globalThis.__njs_timer_set_ref(this._id, false);
+        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, false);
         this._refed = false;
         return this;
     }
 
     hasRef() {
         if (this._destroyed) return this._refed;
-        if (globalThis.__njs_timer_has_ref(this._id)) return true;
+        if (nativeTimers.timer_has_ref(this._id)) return true;
         return this._refed;
     }
 
@@ -50,7 +51,7 @@ class Timeout {
         if (!this._destroyed) {
             const active = activeTimeouts.has(this._id);
             activeTimeouts.set(this._id, this);
-            globalThis.__njs_timer_refresh(
+            nativeTimers.timer_refresh(
                 this._id,
                 this._kind,
                 this._delay,
@@ -86,20 +87,20 @@ class Immediate {
     }
 
     ref() {
-        if (!this._destroyed) globalThis.__njs_timer_set_ref(this._id, true);
+        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, true);
         this._refed = true;
         return this;
     }
 
     unref() {
-        if (!this._destroyed) globalThis.__njs_timer_set_ref(this._id, false);
+        if (!this._destroyed) nativeTimers.timer_set_ref(this._id, false);
         this._refed = false;
         return this;
     }
 
     hasRef() {
         if (this._destroyed) return this._refed;
-        return globalThis.__njs_timer_has_ref(this._id);
+        return nativeTimers.timer_has_ref(this._id);
     }
 
     close() {
@@ -130,7 +131,7 @@ function startTimer(kind, delay, callback, args) {
         if (kind === 0) activeTimeouts.delete(handle._id);
         handle._callback.apply(handle, handle._args);
     };
-    handle._id = globalThis.__njs_timer_start(kind, delay, handle._nativeCallback);
+    handle._id = nativeTimers.timer_start(kind, delay, handle._nativeCallback);
     if (kind !== 2) activeTimeouts.set(handle._id, handle);
     return handle;
 }
@@ -156,11 +157,11 @@ function clearTimer(handle) {
     if (typeof handle === "object") {
         activeTimeouts.delete(handle._id);
         if (handle._destroyed) return;
-        globalThis.__njs_timer_clear(handle._id);
+        nativeTimers.timer_clear(handle._id);
         handle._destroyed = true;
         return;
     }
-    globalThis.__njs_timer_clear(Number(handle));
+    nativeTimers.timer_clear(Number(handle));
 }
 
 function abortError() {
@@ -176,7 +177,7 @@ function rejectionFor(_signal) {
 
 function applyRef(id, options) {
     if (options && options.ref === false) {
-        globalThis.__njs_timer_set_ref(id, false);
+        nativeTimers.timer_set_ref(id, false);
     }
 }
 
@@ -189,10 +190,10 @@ function timerPromise(ms, value, options) {
         }
         let id = 0;
         const onAbort = () => {
-            globalThis.__njs_timer_clear(id);
+            nativeTimers.timer_clear(id);
             reject(rejectionFor(signal));
         };
-        id = globalThis.__njs_timer_start(0, ms, () => {
+        id = nativeTimers.timer_start(0, ms, () => {
             if (signal) signal.removeEventListener("abort", onAbort);
             resolve(value);
         });
@@ -232,7 +233,7 @@ function intervalPromise(ms, value, options) {
     const finish = (reason) => {
         if (done) return;
         done = true;
-        if (id !== 0) globalThis.__njs_timer_clear(id);
+        if (id !== 0) nativeTimers.timer_clear(id);
         if (reason && signal && signal.aborted && waiters.length === 0) {
             abortErrorValue = reason;
         }
@@ -245,7 +246,7 @@ function intervalPromise(ms, value, options) {
     const onAbort = () => finish(rejectionFor(signal));
     const start = () => {
         if (id !== 0 || done) return;
-        id = globalThis.__njs_timer_start(1, ms, () => {
+        id = nativeTimers.timer_start(1, ms, () => {
             if (waiters.length) waiters.shift().resolve({ value, done: false });
             else if (pendingTicks < Number.MAX_SAFE_INTEGER) pendingTicks += 1;
         });

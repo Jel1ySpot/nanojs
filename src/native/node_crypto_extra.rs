@@ -16,10 +16,10 @@ use p256::elliptic_curve::sec1::ToEncodedPoint;
 use rquickjs::{Ctx, Object, Result, TypedArray};
 use scrypt::Params as ScryptParams;
 
-use super::node_crypto::{crypto_error, CryptoFailure};
+use super::crypto::{crypto_error, CryptoFailure};
 
 #[cfg(feature = "async-io")]
-use rquickjs::{Function, IntoJs, Value};
+use rquickjs::{IntoJs, Value};
 
 #[cfg(feature = "async-io")]
 use crate::engine::event_loop::TaskDelivery;
@@ -196,7 +196,7 @@ const SMALL_PRIMES: [u32; 54] = [
 ];
 
 fn random_biguint(bits: usize) -> std::result::Result<BigUint, CryptoFailure> {
-    let bytes = super::node_crypto::random_bytes_vec((bits + 7) / 8)?;
+    let bytes = super::crypto::random_bytes_vec((bits + 7) / 8)?;
     let mut value = BigUint::from_bytes_be(&bytes);
     let excess = (bits % 8) as u32;
     if excess != 0 {
@@ -441,7 +441,7 @@ fn ecdh_public_for(curve: Curve, scalar: &[u8]) -> std::result::Result<Vec<u8>, 
 fn ecdh_generate_scalar(curve: Curve) -> std::result::Result<Vec<u8>, CryptoFailure> {
     let length = curve.scalar_len();
     loop {
-        let bytes = super::node_crypto::random_bytes_vec(length)?;
+        let bytes = super::crypto::random_bytes_vec(length)?;
         let valid = match curve {
             Curve::P256 => p256::SecretKey::from_slice(&bytes).is_ok(),
             Curve::P384 => p384::SecretKey::from_slice(&bytes).is_ok(),
@@ -602,10 +602,7 @@ fn scrypt_async<'js>(
     block_size: u32,
     parallelization: u32,
     maxmem: u32,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let password = super::copy_typed_bytes(&password);
     let salt = super::copy_typed_bytes(&salt);
     let future = async move {
@@ -628,11 +625,7 @@ fn scrypt_async<'js>(
             Err(failure) => TaskDelivery::reject(move |ctx| reject_failure(ctx, failure)),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[cfg(feature = "async-io")]
@@ -649,10 +642,7 @@ fn argon2_async<'js>(
     passes: u32,
     secret: TypedArray<'js, u8>,
     associated_data: TypedArray<'js, u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let message = super::copy_typed_bytes(&message);
     let nonce = super::copy_typed_bytes(&nonce);
     let secret = super::copy_typed_bytes(&secret);
@@ -679,11 +669,7 @@ fn argon2_async<'js>(
             Err(failure) => TaskDelivery::reject(move |ctx| reject_failure(ctx, failure)),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[cfg(feature = "async-io")]
@@ -692,10 +678,7 @@ fn check_prime_async<'js>(
     ctx: Ctx<'js>,
     candidate: TypedArray<'js, u8>,
     checks: u32,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let candidate = super::copy_typed_bytes(&candidate);
     let future = async move {
         match blocking::unblock(move || check_prime_bytes(&candidate, checks)).await {
@@ -703,11 +686,7 @@ fn check_prime_async<'js>(
             Err(failure) => TaskDelivery::reject(move |ctx| reject_failure(ctx, failure)),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[cfg(feature = "async-io")]
@@ -720,10 +699,7 @@ fn generate_prime_async<'js>(
     add: Option<TypedArray<'js, u8>>,
     rem: Option<TypedArray<'js, u8>>,
     checks: u32,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let add = add.map(|value| super::copy_typed_bytes(&value));
     let rem = rem.map(|value| super::copy_typed_bytes(&value));
     let future = async move {
@@ -738,14 +714,10 @@ fn generate_prime_async<'js>(
             Err(failure) => TaskDelivery::reject(move |ctx| reject_failure(ctx, failure)),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
-/// Install the extended private primitives on `njs.crypto`.
+/// Add extended primitives to the private crypto bindings.
 pub fn install<'js>(crypto: &Object<'js>) -> Result<()> {
     crypto.set("scrypt", js_scrypt_sync)?;
     crypto.set("argon2", js_argon2_sync)?;

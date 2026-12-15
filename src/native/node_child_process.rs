@@ -11,8 +11,8 @@
 //! and lets async-process reap it. Pipes are dropped separately so a child
 //! blocked on I/O is not kept alive by its own descriptors.
 
+use super::handle::HandleTable;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::pin::Pin;
 use std::process::{Child as StdChild, Command as StdCommand, Stdio as StdStdio};
@@ -33,12 +33,9 @@ use std::os::unix::process::CommandExt;
 use async_io::Async;
 use async_process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use futures_lite::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use rquickjs::{
-    Array, Ctx, Exception, FromJs, Function, IntoJs, Object, Result, TypedArray, Value,
-};
+use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Result, TypedArray, Value};
 
 use crate::engine::event_loop::TaskDelivery;
-use crate::engine::Shared;
 
 const READ_CHUNK: usize = 64 * 1024;
 
@@ -214,20 +211,6 @@ async fn write_frame(stream: &mut Async<UnixStream>, payload: &[u8]) -> io::Resu
     stream.flush().await
 }
 
-#[derive(Default)]
-struct ChildHandles {
-    next_id: Cell<u64>,
-    handles: RefCell<HashMap<u64, Rc<ChildHandle>>>,
-}
-
-impl ChildHandles {
-    fn next_id(&self) -> u64 {
-        let id = self.next_id.get().max(1);
-        self.next_id.set(id.wrapping_add(1).max(1));
-        id
-    }
-}
-
 enum Pipe {
     Stdout(ChildStdout),
     Stderr(ChildStderr),
@@ -279,43 +262,27 @@ impl ChildHandle {
     }
 }
 
+#[derive(Default)]
 struct ChildData {
-    handles: Rc<ChildHandles>,
+    handles: RefCell<HandleTable<Rc<ChildHandle>>>,
     #[cfg(unix)]
     child_ipc: RefCell<Option<Rc<IpcChannel>>>,
-}
-
-// The state contains only OS handles and plain counters, never a JavaScript
-// value.
-unsafe impl<'js> rquickjs::JsLifetime<'js> for ChildData {
-    type Changed<'to> = ChildData;
-}
-
-fn handles(ctx: &Ctx) -> Result<Rc<ChildHandles>> {
-    ctx.userdata::<ChildData>()
-        .map(|data| data.handles.clone())
-        .ok_or_else(|| Exception::throw_internal(ctx, "child_process state is missing"))
 }
 
 fn lookup(ctx: &Ctx, id: f64) -> Result<Rc<ChildHandle>> {
     if !id.is_finite() || id < 1.0 {
         return Err(Exception::throw_type(ctx, "invalid child process handle"));
     }
-    let all = handles(ctx)?;
+    let all = super::state::<ChildData>(ctx);
     let found = all.handles.borrow().get(&(id as u64)).cloned();
     found.ok_or_else(|| Exception::throw_type(ctx, "child process handle is closed"))
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, _shared: &Rc<Shared>) -> Result<()> {
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     #[cfg(unix)]
-    let child_ipc = take_child_ipc();
-    ctx.store_userdata(ChildData {
-        handles: Rc::new(ChildHandles::default()),
-        #[cfg(unix)]
-        child_ipc: RefCell::new(child_ipc),
-    })
-    .map_err(|_| Exception::throw_internal(ctx, "child_process state already installed"))?;
-
+    super::state::<ChildData>(ctx)
+        .child_ipc
+        .replace(take_child_ipc());
     let child_process = Object::new(ctx.clone())?;
     child_process.set("spawn", js_spawn)?;
     child_process.set("spawnSync", js_spawn_sync)?;
@@ -340,8 +307,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, _shared: &Rc<Share
     child_process.set("ipcChildClose", js_ipc_child_close)?;
     child_process.set("ipcChildSetRef", js_ipc_child_set_ref)?;
     child_process.set("installProcessIpc", js_install_process_ipc)?;
-    njs.set("childProcess", child_process)?;
-    Ok(())
+    Ok(child_process)
 }
 
 #[cfg(unix)]
@@ -954,8 +920,8 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
         channel
     });
 
-    let all = handles(&ctx)?;
-    let id = all.next_id();
+    let all = super::state::<ChildData>(&ctx);
+
     let handle = Rc::new(ChildHandle {
         pid,
         exited: Cell::new(false),
@@ -974,7 +940,7 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
         #[cfg(unix)]
         ipc: ipc_channel,
     });
-    all.handles.borrow_mut().insert(id, handle);
+    let id = all.handles.borrow_mut().add(handle);
 
     let output = Object::new(ctx.clone())?;
     output.set("ok", true)?;
@@ -988,12 +954,7 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
 }
 
 #[rquickjs::function]
-pub fn wait<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn wait<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
     let child = handle.child.borrow_mut().take();
     let Some(mut child) = child else {
@@ -1003,7 +964,6 @@ pub fn wait<'js>(
         ));
     };
 
-    let shared = super::shared(&ctx)?;
     let refed = handle.refed.get();
     let completion = handle.clone();
     let future = async move {
@@ -1038,12 +998,9 @@ pub fn wait<'js>(
         }
     };
 
-    let task = shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task_with_ref(&ctx, resolve, reject, future, refed)?;
+    let (promise, task) = super::promise::spawn_tracked(&ctx, refed, future)?;
     handle.wait_task.set(task);
-    Ok(())
+    Ok(promise)
 }
 
 fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
@@ -1147,13 +1104,7 @@ fn signal_number(name: &str) -> Option<i32> {
 }
 
 #[rquickjs::function]
-pub fn read<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    which: i32,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn read<'js>(ctx: Ctx<'js>, id: f64, which: i32) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
     let Some((_, busy, _)) = handle.pipe_slot(which) else {
         return Err(Exception::throw_type(&ctx, "read fd must be 1 or 2"));
@@ -1165,7 +1116,6 @@ pub fn read<'js>(
         ));
     }
 
-    let shared = super::shared(&ctx)?;
     let read_handle = handle.clone();
     let future = async move {
         let Some((slot, busy, eof)) = read_handle.pipe_slot(which) else {
@@ -1208,11 +1158,7 @@ pub fn read<'js>(
         }
     };
 
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -1220,9 +1166,7 @@ pub fn write<'js>(
     ctx: Ctx<'js>,
     id: f64,
     data: TypedArray<'js, u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
     if handle.stdin_closed.get() || handle.stdin.borrow().is_none() {
         return Err(throw_with_code(
@@ -1240,7 +1184,6 @@ pub fn write<'js>(
     let bytes = crate::native::copy_typed_bytes(&data);
     let length = bytes.len();
 
-    let shared = super::shared(&ctx)?;
     let write_handle = handle.clone();
     let future = async move {
         let taken = write_handle.stdin.borrow_mut().take();
@@ -1273,23 +1216,13 @@ pub fn write<'js>(
         }
     };
 
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn end_stdin<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn end_stdin<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
     handle.stdin_closed.set(true);
-    let shared = super::shared(&ctx)?;
     let future = async move {
         let taken = handle.stdin.borrow_mut().take();
         match taken {
@@ -1300,11 +1233,7 @@ pub fn end_stdin<'js>(
             None => TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone()))),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -1350,20 +1279,10 @@ fn ipc_closed(ctx: &Ctx) -> rquickjs::Error {
 }
 
 #[cfg(unix)]
-fn spawn_ipc_read<'js>(
-    ctx: &Ctx<'js>,
-    channel: Rc<IpcChannel>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(ctx)?;
+fn spawn_ipc_read<'js>(ctx: &Ctx<'js>, channel: Rc<IpcChannel>) -> Result<rquickjs::Promise<'js>> {
     if channel.eof.get() || channel.closed.get() {
         let future = async { TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))) };
-        shared
-            .event_loop
-            .borrow_mut()
-            .spawn_task(ctx, resolve, reject, future)?;
-        return Ok(());
+        return super::promise::spawn_promise(ctx, true, future);
     }
     if channel.busy_read.replace(true) {
         return Err(Exception::throw_type(
@@ -1406,12 +1325,9 @@ fn spawn_ipc_read<'js>(
             }
         }
     };
-    let task = shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task_with_ref(ctx, resolve, reject, future, refed)?;
+    let (promise, task) = super::promise::spawn_tracked(ctx, refed, future)?;
     channel.pending_read_task.set(task);
-    Ok(())
+    Ok(promise)
 }
 
 #[cfg(unix)]
@@ -1419,9 +1335,7 @@ fn spawn_ipc_write<'js>(
     ctx: &Ctx<'js>,
     channel: Rc<IpcChannel>,
     payload: Vec<u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<rquickjs::Promise<'js>> {
     if payload.len() > MAX_IPC_FRAME {
         return Err(throw_with_code(
             ctx,
@@ -1441,7 +1355,6 @@ fn spawn_ipc_write<'js>(
             "an IPC write is already pending for this channel",
         ));
     }
-    let shared = super::shared(ctx)?;
     let completion = channel.clone();
     let future = async move {
         let outcome = match completion.take_write_stream() {
@@ -1476,42 +1389,27 @@ fn spawn_ipc_write<'js>(
             }
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(ctx, true, future)
 }
 
 #[cfg(unix)]
 #[rquickjs::function]
-pub fn ipc_read<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_read<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
     let Some(channel) = handle.ipc.clone() else {
         return Err(ipc_closed(&ctx));
     };
-    spawn_ipc_read(&ctx, channel, resolve, reject)
+    spawn_ipc_read(&ctx, channel)
 }
 
 #[cfg(unix)]
 #[rquickjs::function]
-pub fn ipc_write<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    data: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_write<'js>(ctx: Ctx<'js>, id: f64, data: String) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
     let Some(channel) = handle.ipc.clone() else {
         return Err(ipc_closed(&ctx));
     };
-    spawn_ipc_write(&ctx, channel, data.into_bytes(), resolve, reject)
+    spawn_ipc_write(&ctx, channel, data.into_bytes())
 }
 
 #[cfg(unix)]
@@ -1541,8 +1439,7 @@ pub fn ipc_set_ref(ctx: Ctx<'_>, id: f64, refed: bool) -> Result<()> {
 
 #[cfg(unix)]
 fn child_ipc(ctx: &Ctx<'_>) -> Option<Rc<IpcChannel>> {
-    ctx.userdata::<ChildData>()
-        .and_then(|data| data.child_ipc.borrow().clone())
+    super::state::<ChildData>(ctx).child_ipc.borrow().clone()
 }
 
 #[cfg(unix)]
@@ -1553,29 +1450,20 @@ pub fn ipc_child_available(ctx: Ctx<'_>) -> bool {
 
 #[cfg(unix)]
 #[rquickjs::function]
-pub fn ipc_child_read<'js>(
-    ctx: Ctx<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_child_read<'js>(ctx: Ctx<'js>) -> Result<rquickjs::Promise<'js>> {
     let Some(channel) = child_ipc(&ctx) else {
         return Err(ipc_closed(&ctx));
     };
-    spawn_ipc_read(&ctx, channel, resolve, reject)
+    spawn_ipc_read(&ctx, channel)
 }
 
 #[cfg(unix)]
 #[rquickjs::function]
-pub fn ipc_child_write<'js>(
-    ctx: Ctx<'js>,
-    data: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_child_write<'js>(ctx: Ctx<'js>, data: String) -> Result<rquickjs::Promise<'js>> {
     let Some(channel) = child_ipc(&ctx) else {
         return Err(ipc_closed(&ctx));
     };
-    spawn_ipc_write(&ctx, channel, data.into_bytes(), resolve, reject)
+    spawn_ipc_write(&ctx, channel, data.into_bytes())
 }
 
 #[cfg(unix)]
@@ -1610,12 +1498,7 @@ pub fn install_process_ipc<'js>(ctx: Ctx<'js>) -> Result<()> {
 // unsupported error without a missing-function TypeError.
 #[cfg(not(unix))]
 #[rquickjs::function]
-pub fn ipc_read<'js>(
-    ctx: Ctx<'js>,
-    _id: f64,
-    _resolve: Function<'js>,
-    _reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_read<'js>(ctx: Ctx<'js>, _id: f64) -> Result<rquickjs::Promise<'js>> {
     Err(throw_with_code(
         &ctx,
         "ERR_UNSUPPORTED_OPERATION",
@@ -1625,13 +1508,7 @@ pub fn ipc_read<'js>(
 
 #[cfg(not(unix))]
 #[rquickjs::function]
-pub fn ipc_write<'js>(
-    ctx: Ctx<'js>,
-    _id: f64,
-    _data: String,
-    _resolve: Function<'js>,
-    _reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_write<'js>(ctx: Ctx<'js>, _id: f64, _data: String) -> Result<rquickjs::Promise<'js>> {
     Err(throw_with_code(
         &ctx,
         "ERR_UNSUPPORTED_OPERATION",
@@ -1667,11 +1544,7 @@ pub fn ipc_child_available(_ctx: Ctx<'_>) -> bool {
 
 #[cfg(not(unix))]
 #[rquickjs::function]
-pub fn ipc_child_read<'js>(
-    ctx: Ctx<'js>,
-    _resolve: Function<'js>,
-    _reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_child_read<'js>(ctx: Ctx<'js>) -> Result<rquickjs::Promise<'js>> {
     Err(throw_with_code(
         &ctx,
         "ERR_UNSUPPORTED_OPERATION",
@@ -1681,12 +1554,7 @@ pub fn ipc_child_read<'js>(
 
 #[cfg(not(unix))]
 #[rquickjs::function]
-pub fn ipc_child_write<'js>(
-    ctx: Ctx<'js>,
-    _data: String,
-    _resolve: Function<'js>,
-    _reject: Function<'js>,
-) -> Result<()> {
+pub fn ipc_child_write<'js>(ctx: Ctx<'js>, _data: String) -> Result<rquickjs::Promise<'js>> {
     Err(throw_with_code(
         &ctx,
         "ERR_UNSUPPORTED_OPERATION",
@@ -1733,7 +1601,7 @@ pub fn release(ctx: Ctx<'_>, id: f64) -> Result<()> {
     if !id.is_finite() || id < 1.0 {
         return Ok(());
     }
-    let all = handles(&ctx)?;
+    let all = super::state::<ChildData>(&ctx);
     let removed = all.handles.borrow_mut().remove(&(id as u64));
     if let Some(handle) = removed {
         handle.stdin_closed.set(true);

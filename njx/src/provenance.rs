@@ -116,7 +116,7 @@ impl Policy<'_> {
 }
 
 fn policy<'a>(
-    security: &'a V,
+    security: &'a crate::model::Security,
     repo: &'a str,
     reference: &'a str,
     release: &'a V,
@@ -129,20 +129,32 @@ fn policy<'a>(
         commit: release["commit"]
             .as_str()
             .context("missing release commit")?,
-        workflow: security["signer_workflow"].as_str().unwrap_or(PACK),
+        workflow: security.signer_workflow.as_deref().unwrap_or(PACK),
         reference: Some(reference),
     };
     Ok(policy)
 }
 
-pub fn metadata(security: &V, repo: &str, tag: &str, release: &V, proof: &Path) -> Result<String> {
+pub fn metadata(
+    security: &crate::model::Security,
+    repo: &str,
+    tag: &str,
+    release: &V,
+    proof: &Path,
+) -> Result<String> {
     policy(security, repo, &format!("refs/tags/{tag}"), release)?.verify(
         &proof.join("nano-release.json"),
         &proof.join("provenance.intoto.jsonl"),
     )
 }
 
-pub fn package(security: &V, repo: &str, tag: &str, release: &V, proof: &Path) -> Result<String> {
+pub fn package(
+    security: &crate::model::Security,
+    repo: &str,
+    tag: &str,
+    release: &V,
+    proof: &Path,
+) -> Result<String> {
     let reference = format!("refs/tags/{tag}");
     let policy = policy(security, repo, &reference, release)?;
     let bundle = proof.join("provenance.intoto.jsonl");

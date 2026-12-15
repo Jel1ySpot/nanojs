@@ -1,13 +1,9 @@
+import { invalidArgOfType as invalidArgType, invalidArgValue } from "./errors.js";
+import native from "njs:native/dns";
 // Loaded only for node+async-io builds. The native bridge owns the OS lookup
 // path and the DNS wire protocol; this file provides Node's callback,
 // Resolver, and promises shapes on top of one shared implementation.
 
-const njs = globalThis.njs;
-if (!njs || !njs.dns) {
-    throw new Error("nanojs:node:dns requires the async-io native bridge");
-}
-
-const native = njs.dns;
 const DEFAULT_TIMEOUT = 5000;
 const DEFAULT_TRIES = 4;
 const SUPPORTED_TYPES = new Set([
@@ -55,27 +51,6 @@ const DNS_ERROR_CONSTANTS = Object.freeze({
 
 let defaultResultOrder = "verbatim";
 
-function invalidArgType(name, expected, value) {
-    const error = new TypeError(
-        'The "' +
-            name +
-            '" argument must be of type ' +
-            expected +
-            ". Received " +
-            (value === null ? "null" : typeof value)
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function invalidArgValue(name, value) {
-    const error = new TypeError(
-        "The argument '" + name + "' is invalid. Received " + String(value)
-    );
-    error.code = "ERR_INVALID_ARG_VALUE";
-    return error;
-}
-
 function cancelledError() {
     const error = new Error("DNS query cancelled");
     error.code = "ECANCELLED";
@@ -101,22 +76,12 @@ function dnsError(info) {
     return error;
 }
 
-function nativePromise(method, args) {
-    return new Promise(function (resolve, reject) {
-        try {
-            native[method].apply(
-                native,
-                args.concat([
-                    resolve,
-                    function (info) {
-                        reject(dnsError(info));
-                    },
-                ])
-            );
-        } catch (error) {
-            reject(error);
-        }
-    });
+async function nativePromise(method, args) {
+    try {
+        return await native[method](...args);
+    } catch (info) {
+        throw dnsError(info);
+    }
 }
 
 function requireCallback(callback) {

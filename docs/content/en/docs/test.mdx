@@ -81,10 +81,15 @@ nanojs monitor.test.mjs
 - Customize snapshot resolution and formatting with `snapshot.setResolveSnapshotPath()` and `snapshot.setDefaultSnapshotSerializers()`.
 - Register test-scoped custom assertions with `test.assert.register(name, fn)` (leaves `node:assert` untouched).
 
-## Programmatic runs & CLI
+## CLI test discovery
+
+`nanojs --test` scans the current directory recursively. To select files and directories, use a command such as `nanojs --test monitor.test.mjs tests/`. Explicit files can have any name ending in `.js`, `.mjs` or `.cjs`. Discovery sorts directory entries by name and skips symlinks and subdirectories named `node_modules`, `.git`, `target` or `deps`.
+
+Under `test` and `tests`, all files with these extensions qualify. Elsewhere the filename stem must be `test`, start with `test-`, or end in `.test`, `-test`, `_test` or `.spec`. The runner deduplicates canonical paths and runs each file sequentially in a fresh engine. It detects CommonJS syntax in `.js` files unless you specify a format with `--format`. If a file fails, the runner continues and returns a nonzero exit code. Put `--test-update-snapshots` before the first path to update snapshots.
+
+## Programmatic runs
 
 - Importing `node:test` has no side effects until a test, suite, or hook is registered.
-- Run a single file explicitly with `nanojs --test monitor.test.mjs`. For `.js` files, CommonJS syntax (`require`, `module.exports`) is detected automatically.
 - `run()` returns a `Readable` stream emitting `test:pass`, `test:fail`, `test:skip`, `test:todo`, and `test:summary` events.
 - With `async-io`, `run({ files: ["case.cjs", "monitor.test.mjs"] })` spawns a separate nanojs process per file sequentially and streams file-level enqueue, stdout/stderr, pass/fail, and summary events.
 
@@ -92,4 +97,4 @@ nanojs monitor.test.mjs
 
 - Signatures: `test(fn)`, `test(options, fn)`, and `test(name, options, fn)` (`options.name` and `options.fn` take precedence).
 - Supports numeric `plan`, positive finite `timeout`, and external `signal` cancellation. Pending tests left open when the event loop drains fail with exit code `1`.
-- Suites execute serially. Auto-discovery, watch mode, code coverage, sharding, named reporters, and nested `run({ files })` calls are not included.
+- Suites execute serially. Watch mode, code coverage, sharding, named reporters, and nested `run({ files })` calls are not included.

@@ -1,19 +1,17 @@
-import { Buffer as BufferClass } from "../node.js";
+import { outOfRange, codedError, invalidArgType, describeReceived as describe } from "./errors.js";
+import native from "njs:native/zlib";
+import std from "njs:native/std";
+import { Buffer as BufferClass } from "./buffer.js";
 import { Transform } from "./stream.js";
 import codec from "../codec.js";
 
-const njs = globalThis.njs;
-if (!njs || !njs.zlib) {
-    throw new Error("nanojs:node:zlib requires the native zlib bridge");
-}
 if (!codec || typeof BufferClass !== "function") {
     throw new Error("nanojs:node:zlib requires the node bootstrap");
 }
 
-const native = njs.zlib;
 const defer =
-    njs.process && typeof njs.process.nextTick === "function"
-        ? njs.process.nextTick
+    std.process && typeof std.process.nextTick === "function"
+        ? std.process.nextTick
         : function deferMicrotask(callback) {
               queueMicrotask(callback);
           };
@@ -22,56 +20,15 @@ const defer =
 // Errors
 // ---------------------------------------------------------------------------
 
-function describe(value) {
-    if (value === null) return "null";
-    if (value === undefined) return "undefined";
-    const type = typeof value;
-    if (type === "number" || type === "boolean" || type === "bigint") {
-        return "type " + type + " (" + String(value) + ")";
-    }
-    if (type === "string") return "type string ('" + value + "')";
-    if (type === "function") return "function " + (value.name || "<anonymous>");
-    const constructor = value.constructor;
-    const name = constructor && constructor.name ? constructor.name : "Object";
-    return "an instance of " + name;
-}
-
-function codeError(Constructor, code, message) {
-    const error = new Constructor(message);
-    if (code) error.code = code;
-    return error;
-}
-
-function invalidArgType(name, expected, actual) {
-    return codeError(
-        TypeError,
-        "ERR_INVALID_ARG_TYPE",
-        'The "' + name + '" argument must be ' + expected + ". Received " + describe(actual)
-    );
-}
-
-function outOfRange(name, range, value) {
-    return codeError(
-        RangeError,
-        "ERR_OUT_OF_RANGE",
-        'The value of "' +
-            name +
-            '" is out of range. It must be ' +
-            range +
-            ". Received " +
-            String(value)
-    );
-}
-
 function invalidValue(name, value, reason) {
-    return codeError(
-        TypeError,
+    return codedError(
         "ERR_INVALID_ARG_VALUE",
         "The argument '" +
             name +
             "' is invalid. Received " +
             describe(value) +
-            (reason ? " (" + reason + ")" : "")
+            (reason ? " (" + reason + ")" : ""),
+        TypeError
     );
 }
 
@@ -468,10 +425,10 @@ function validateBrotliOptions(options) {
         ) {
             continue;
         }
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_BROTLI_INVALID_PARAM",
-            "Unsupported Brotli parameter: " + key
+            "Unsupported Brotli parameter: " + key,
+            TypeError
         );
     }
 }
@@ -517,10 +474,10 @@ function zstdParams(options, decompress) {
     for (const key of Object.keys(params)) {
         const id = Number(key);
         if (!Number.isInteger(id) || id < 0 || !allowed.has(id)) {
-            throw codeError(
-                RangeError,
+            throw codedError(
                 "ERR_ZSTD_INVALID_PARAM",
-                key + " is not a valid zstd parameter"
+                key + " is not a valid zstd parameter",
+                RangeError
             );
         }
         const value = params[key];
@@ -544,13 +501,13 @@ function zstdPledgedSrcSize(options) {
     const value = options.pledgedSrcSize;
     if (value === undefined || value === null) return -1;
     if (typeof value !== "number") {
-        throw codeError(TypeError, "ERR_INVALID_ARG_TYPE", "pledgedSrcSize must be a number");
+        throw codedError("ERR_INVALID_ARG_TYPE", "pledgedSrcSize must be a number", TypeError);
     }
     if (!Number.isSafeInteger(value)) {
-        throw codeError(RangeError, "ERR_OUT_OF_RANGE", "pledgedSrcSize must be a safe integer");
+        throw codedError("ERR_OUT_OF_RANGE", "pledgedSrcSize must be a safe integer", RangeError);
     }
     if (value < 0) {
-        throw codeError(RangeError, "ERR_OUT_OF_RANGE", "pledgedSrcSize must be non-negative");
+        throw codedError("ERR_OUT_OF_RANGE", "pledgedSrcSize must be non-negative", RangeError);
     }
     return value;
 }
@@ -725,23 +682,22 @@ function runAsync(operation, codecName, data, options, callback) {
             if (operation === "compress") {
                 const pledged =
                     resolved.pledgedSrcSize >= 0 ? resolved.pledgedSrcSize : bytes.length;
-                native.compressAsync(
-                    codecName,
-                    bytes,
-                    resolved.level,
-                    resolved.lgwin,
-                    resolved.maxOutput,
-                    resolved.params,
-                    pledged,
-                    (result) => finish(null, result),
-                    (error) => finish(error)
-                );
+                native
+                    .compressAsync(
+                        codecName,
+                        bytes,
+                        resolved.level,
+                        resolved.lgwin,
+                        resolved.maxOutput,
+                        resolved.params,
+                        pledged
+                    )
+                    .then(
+                        (result) => finish(null, result),
+                        (error) => finish(error)
+                    );
             } else {
-                native.decompressAsync(
-                    codecName,
-                    bytes,
-                    resolved.maxOutput,
-                    resolved.params,
+                native.decompressAsync(codecName, bytes, resolved.maxOutput, resolved.params).then(
                     (result) => finish(null, result),
                     (error) => finish(error)
                 );
@@ -1114,11 +1070,7 @@ function makeStreamClass(codecName, operation, className) {
             ) {
                 defer(() =>
                     callback(
-                        codeError(
-                            Error,
-                            "ERR_STREAM_FLUSH",
-                            "A flush is already pending on this stream"
-                        )
+                        codedError("ERR_STREAM_FLUSH", "A flush is already pending on this stream")
                     )
                 );
                 return undefined;

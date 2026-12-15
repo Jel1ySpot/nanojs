@@ -57,3 +57,29 @@ pub fn signatures(tail: &[u8]) -> Result<Vec<Signature<'_>>, &'static str> {
     }
     Ok(records)
 }
+
+/// Append detached records only after validating their lengths and count.
+pub fn append(bytes: &mut Vec<u8>, mut block: Vec<u8>) -> Result<(), &'static str> {
+    let size = block.len();
+    if size > MAX_BLOCK {
+        return Err("signature block too large");
+    }
+    let mut rest = &block[..];
+    let mut count = 0u16;
+    while !rest.is_empty() {
+        let (header, data) = rest
+            .split_at_checked(40)
+            .ok_or("invalid signature record")?;
+        rest = data
+            .get(u32::from_le_bytes(field(header, 4)) as usize..)
+            .ok_or("truncated signature")?;
+        count += 1;
+    }
+    block.extend(SIG_MAGIC);
+    block.extend(1u16.to_le_bytes());
+    block.extend(count.to_le_bytes());
+    block.extend((size as u32).to_le_bytes());
+    signatures(&block)?;
+    bytes.extend(block);
+    Ok(())
+}

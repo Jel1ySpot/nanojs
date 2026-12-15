@@ -7,8 +7,11 @@ use crate::registry::Registry;
 use crate::spec;
 use crate::util::hex;
 use crate::workspace::Workspace;
+use crate::{
+    lockfile::LockedPackage,
+    model::{Dependency, Manifest, Replacement},
+};
 use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value as V};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,19 +20,23 @@ type FetchKey = (String, String, Option<String>, Vec<String>);
 pub struct Package {
     pub id: String,
     pub dir: PathBuf,
-    pub manifest: V,
-    pub meta: V,
+    pub manifest: Manifest,
+    pub meta: LockedPackage,
     pub src: String,
 }
 
 pub struct Sources<'a> {
     registry: Registry<'a>,
     pub workspace: &'a Workspace,
-    replace: &'a V,
+    replace: &'a BTreeMap<String, Replacement>,
     fetched: BTreeMap<FetchKey, Rc<Package>>,
 }
 impl<'a> Sources<'a> {
-    pub fn new(registry: Registry<'a>, workspace: &'a Workspace, replace: &'a V) -> Self {
+    pub fn new(
+        registry: Registry<'a>,
+        workspace: &'a Workspace,
+        replace: &'a BTreeMap<String, Replacement>,
+    ) -> Self {
         Self {
             registry,
             workspace,
@@ -37,15 +44,15 @@ impl<'a> Sources<'a> {
             fetched: BTreeMap::new(),
         }
     }
-    pub fn compatible(&self, manifest: &V) -> Result<()> {
-        self.registry.compiler.compatible(manifest)
+    pub fn compatible(&self, manifest: &Manifest) -> Result<()> {
+        self.registry.compiler.compatible(&manifest.runtime)
     }
 
     pub fn select(
         &mut self,
         dir: &Path,
         name: &str,
-        spec: &V,
+        spec: &Dependency,
         optional: bool,
         constraints: &[String],
     ) -> Result<Option<Rc<Package>>> {
@@ -55,13 +62,19 @@ impl<'a> Sources<'a> {
             "invalid dependency {name}"
         );
         let (source, range) = spec::parse(name, spec)?;
-        let replacement = &self.replace[&source];
-        let local = replacement["path"]
-            .as_str()
-            .map(|p| self.workspace.root.join(p))
+        let replacement = self.replace.get(&source);
+        let local_path = match spec {
+            Dependency::Path { path } => Some(path.as_str()),
+            _ => None,
+        };
+        let local = replacement
+            .map(|r| self.workspace.root.join(&r.path))
             .or(self.workspace.resolve(name, spec)?)
-            .or_else(|| spec["path"].as_str().map(|p| dir.join(p)));
-        let tag = spec["tag"].as_str();
+            .or_else(|| local_path.map(|p| dir.join(p)));
+        let tag = match spec {
+            Dependency::Git { tag, .. } => tag.as_deref(),
+            _ => None,
+        };
         let key = (
             source.clone(),
             range.clone(),
@@ -71,7 +84,7 @@ impl<'a> Sources<'a> {
         let remote = local.is_none();
         let (path, id, mut meta) = if let Some(path) = local {
             ensure!(
-                replacement.get("path").is_some() || !dir.starts_with(g.cache.join("src")),
+                replacement.is_some() || !dir.starts_with(g.cache.join("src")),
                 "remote path dependency"
             );
             let path = path
@@ -81,21 +94,19 @@ impl<'a> Sources<'a> {
             (
                 path,
                 id,
-                json!({"source":spec["path"].as_str().unwrap_or(&source)}),
+                LockedPackage {
+                    source: local_path.unwrap_or(&source).into(),
+                    ..Default::default()
+                },
             )
         } else {
             if g.frozen
                 && optional
-                && !g.previous["package"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|p| {
-                        p["source"] == source
-                            && p["ranges"]
-                                .as_array()
-                                .is_some_and(|a| a.contains(&json!(range)))
-                    })
+                && !g
+                    .previous
+                    .package
+                    .iter()
+                    .any(|p| p.source == source && p.ranges.contains(&range))
             {
                 return Ok(None);
             }
@@ -117,34 +128,26 @@ impl<'a> Sources<'a> {
             return Ok(None);
         }
 
-        let expected = g.previous["package"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|v| v["id"] == id)
-            .map(|p| {
-                p["dirhash"]
-                    .as_str()
-                    .context("missing locked directory hash")
-            })
-            .transpose()?;
+        let expected = g
+            .previous
+            .package
+            .iter()
+            .find(|v| v.id == id)
+            .map(|p| p.dirhash.as_str());
         let (src, h1, dest) = cache::store(g.cache, &path, &id, expected)?;
         let child = load(&dest)?;
         if path.starts_with(g.cache.join("src")) {
             ensure!(
-                !child["dependencies"]
-                    .as_object()
-                    .is_some_and(|o| o.values().any(|v| v.get("path").is_some())),
+                !child
+                    .dependencies
+                    .values()
+                    .any(|v| matches!(v, Dependency::Path { .. })),
                 "remote path dependency"
             )
         }
         self.compatible(&child)?;
-        meta["dirhash"] = json!(h1);
-        meta["runtime_features"] = child["runtime"]["features"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into();
+        meta.dirhash = h1;
+        meta.runtime_features = child.runtime.features.clone();
         let package = Rc::new(Package {
             id,
             dir: path,
@@ -159,6 +162,6 @@ impl<'a> Sources<'a> {
     }
 }
 
-fn supports_optional(path: &Path, m: &V) -> bool {
-    m["gypfile"] != true && !path.join("binding.gyp").exists() && spec::platform_matches(m)
+fn supports_optional(path: &Path, m: &Manifest) -> bool {
+    !m.gypfile && !path.join("binding.gyp").exists() && spec::platform_matches(&m.os, &m.cpu)
 }

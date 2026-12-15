@@ -1,3 +1,6 @@
+import cjsHooks from "njs:native/commonjs";
+import std from "njs:native/std";
+const annotatedErrors = new WeakSet();
 // ---------------------------------------------------------------------------
 // POSIX path helpers shared by the CJS loader and node:path.
 // ---------------------------------------------------------------------------
@@ -22,7 +25,7 @@ function normalizeParts(path) {
 }
 
 function currentDirectory() {
-    const proc = globalThis.njs && globalThis.njs.process;
+    const proc = std?.process;
     if (proc && typeof proc.cwd === "function") {
         try {
             return proc.cwd();
@@ -550,8 +553,8 @@ function matchGlobSegments(file, pattern, nocase, dot) {
 }
 
 function hostGlobNocase() {
-    const proc = globalThis.njs && globalThis.njs.os;
-    return !!proc && (proc.platform === "windows" || proc.platform === "macos");
+    const platform = std?.os.platform();
+    return platform === "windows" || platform === "macos";
 }
 
 function matchesGlobPath(path, pattern, windows) {
@@ -629,7 +632,7 @@ function cjsError(message, code, path) {
 }
 
 function cjsIsFile(path) {
-    const fs = globalThis.njs && globalThis.njs.fs;
+    const fs = std?.fs;
     if (!fs || typeof fs.statSync !== "function") return false;
     try {
         return fs.statSync(path, true).isFile;
@@ -664,7 +667,7 @@ function cjsResolveDefault(specifier, fromDirectory) {
         joinPath(base, "index.json"),
     ];
     for (const candidate of candidates) {
-        if (cjsIsFile(candidate)) return globalThis.njs.fs.realpathSync(candidate);
+        if (cjsIsFile(candidate)) return std.fs.realpathSync(candidate);
     }
     throw cjsError(
         "Cannot find module '" + specifier + "' from '" + fromDirectory + "'",
@@ -686,7 +689,7 @@ function cjsResolve(specifier, fromDirectory, parentFilename) {
     return cjsResolveDefault(specifier, fromDirectory);
 }
 
-export const cjsHooks = Object.create(null);
+export { cjsHooks };
 
 function cjsBuiltin(specifier) {
     return cjsHooks.tryBuiltin?.(specifier) ?? null;
@@ -695,7 +698,7 @@ function cjsBuiltin(specifier) {
 function cjsRead(filename) {
     const archived = cjsHooks.packageRead?.(filename);
     if (archived != null) return archived;
-    const fs = globalThis.njs && globalThis.njs.fs;
+    const fs = std?.fs;
     if (!fs || typeof fs.readTextFileSync !== "function") {
         throw cjsError(
             "Cannot load CommonJS module '" +
@@ -770,8 +773,8 @@ function cjsEvaluate(module, source, parent) {
         delete cjsCache[module.filename];
         const displayName = cjsHooks.packageDebugName?.(module.filename) ?? module.filename;
         if (error && typeof error === "object") {
-            if (!error.__njs_cjs_context) {
-                error.__njs_cjs_context = true;
+            if (!annotatedErrors.has(error)) {
+                annotatedErrors.add(error);
                 if (error.message) {
                     error.message = "[CJS " + displayName + "] " + error.message;
                 }
@@ -865,5 +868,4 @@ function cjsLoadEntry(filename) {
 }
 
 export { cjsMakeRequire, cjsCache, cjsResolve, cjsResolveDefault, cjsEvaluate };
-globalThis.__njs_cjs_execute = cjsExecuteEntry;
-globalThis.__njs_load_cjs_entry = cjsLoadEntry;
+export { cjsExecuteEntry, cjsLoadEntry };

@@ -1,3 +1,4 @@
+use nanojs_format::app;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -19,85 +20,34 @@ pub struct App {
     pub index: Vec<u8>,
     pub blobs: std::collections::HashMap<String, nanojs::engine::ArchiveBytes>,
 }
-fn take<'a>(s: &mut &'a [u8], n: usize) -> io::Result<&'a [u8]> {
-    let (b, rest) = s.split_at_checked(n).ok_or_else(invalid)?;
-    *s = rest;
-    Ok(b)
-}
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid NJSAP2 container")
 }
-fn length(s: &mut &[u8]) -> io::Result<usize> {
-    u64::from_le_bytes(take(s, 8)?.try_into().unwrap())
-        .try_into()
-        .map_err(|_| invalid())
-}
-fn word(s: &mut &[u8]) -> io::Result<usize> {
-    Ok(u32::from_le_bytes(take(s, 4)?.try_into().unwrap()) as usize)
-}
 pub fn application(path: &Path) -> io::Result<Option<App>> {
-    use sha2::{Digest, Sha256};
     let mut f = File::open(path)?;
-    let end = f.seek(SeekFrom::End(-24))?;
-    let mut trailer = [0; 24];
+    let end = f.seek(SeekFrom::End(-(app::TRAILER as i64)))?;
+    let mut trailer = [0; app::TRAILER];
     f.read_exact(&mut trailer)?;
-    if &trailer[16..] != b"NJSAP2\0\0" {
+    let Some(n) = app::payload_len(&trailer).map_err(io::Error::other)? else {
         return Ok(None);
-    }
-    let mut tail = &trailer[..];
-    let n = length(&mut tail)?;
-    if word(&mut tail)? != 2 || word(&mut tail)? != 0 || n < 64 {
-        return Err(invalid());
-    }
+    };
     let start = end.checked_sub(n as u64).ok_or_else(invalid)?;
     // SAFETY: the running executable is immutable. Each embedded archive
     // retains the same mapping even after the file handle closes.
     let bytes =
         std::sync::Arc::new(unsafe { memmap2::MmapOptions::new().offset(start).len(n).map(&f)? });
-    let mut s = &bytes[..];
-    if word(&mut s)? != 2 {
-        return Err(invalid());
-    }
-    let _entry = word(&mut s)?;
-    let count = word(&mut s)?;
-    let assets = length(&mut s)?;
-    if length(&mut s)? != 0 {
-        return Err(invalid());
-    }
-    let hash = take(&mut s, 32)?;
-    let mut h = Sha256::new();
-    h.update(&bytes[..28]);
-    h.update([0; 32]);
-    h.update(s);
-    if hash != &h.finalize()[..] {
-        return Err(invalid());
-    }
-    let len = word(&mut s)?;
-    let mut index: serde_json::Value = serde_json::from_slice(take(&mut s, len)?)?;
-    let directory: Vec<(String, usize)> = serde_json::from_value(index["directory"].take())?;
-    if directory.len() != count {
-        return Err(invalid());
-    }
+    let app = app::parse(crate::njc::ENGINE, &bytes).map_err(io::Error::other)?;
+    let mut index = app.index;
     let mut blobs = std::collections::HashMap::new();
-    for (k, v) in directory {
-        let off = n - s.len();
-        take(&mut s, off.next_multiple_of(8) - off)?;
-        let begin = n - s.len();
-        take(&mut s, v)?;
-        let view = nanojs::engine::ArchiveBytes::new(bytes.clone(), begin..n - s.len())
-            .ok_or_else(invalid)?;
-        if blobs.insert(k, view).is_some() {
-            return Err(invalid());
-        }
+    for (name, range) in app.blobs {
+        let view = nanojs::engine::ArchiveBytes::new(bytes.clone(), range).ok_or_else(invalid)?;
+        blobs.insert(name, view);
     }
-    if assets != s.len() {
-        return Err(invalid());
-    }
-    if assets > 0 {
-        index["extract_root"] = serde_json::json!(extract(hash, s)?);
+    if !app.assets.is_empty() {
+        index.extract_root = Some(extract(app.hash, app.assets)?);
     }
     Ok(Some(App {
-        index: serde_json::to_vec(&index)?,
+        index: index.encode().map_err(io::Error::other)?,
         blobs,
     }))
 }
@@ -150,16 +100,10 @@ fn extract(hash: &[u8], data: &[u8]) -> io::Result<std::path::PathBuf> {
     let result = (|| {
         let b = zstd::decode_all(data)?;
         let mut s = &b[..];
-        while !s.is_empty() {
-            let n = word(&mut s)?;
-            let name = std::str::from_utf8(take(&mut s, n)?).map_err(|_| invalid())?;
-            if name.contains(['\\', ':']) || name.split('/').any(|x| matches!(x, "" | "." | "..")) {
-                return Err(invalid());
-            }
+        while let Some((name, data)) = app::next_asset(&mut s).map_err(io::Error::other)? {
             let p = tmp.join(name);
             fs::create_dir_all(p.parent().unwrap())?;
-            let len = length(&mut s)?;
-            File::create_new(p)?.write_all(take(&mut s, len)?)?;
+            File::create_new(p)?.write_all(data)?;
         }
         File::create_new(tmp.join(".ready"))?;
         match fs::rename(&tmp, &root) {

@@ -15,7 +15,12 @@ fn intl_call(
     backend::call(ctx, group, op, args)
 }
 
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
+    let bridge = rquickjs::Object::new(ctx.clone())?;
+    bridge.set("intl_call", js_intl_call)?;
+    Ok(bridge)
+}
+
 pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-    ctx.globals().set("__njs_intl_call", js_intl_call)?;
     crate::engine::internal::import(ctx, "intl/index.js").map(|_| ())
 }

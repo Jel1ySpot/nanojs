@@ -113,12 +113,11 @@ fn cached_data_version_tag() -> u32 {
     hash
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &rquickjs::Object<'js>) -> Result<()> {
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let v8 = rquickjs::Object::new(ctx.clone())?;
     v8.set("serialize", js_serialize)?;
     v8.set("deserialize", js_deserialize)?;
     v8.set("wireVersion", js_wire_version)?;
     v8.set("cachedDataVersionTag", js_cached_data_version_tag)?;
-    njs.set("v8", v8)?;
-    Ok(())
+    Ok(v8)
 }

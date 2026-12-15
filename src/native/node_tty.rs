@@ -17,38 +17,20 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::future::Future;
 use std::io;
 
-use async_channel::{Receiver, Sender};
-use rquickjs::{Ctx, Exception, Function, Object, Result, TypedArray};
+use super::handle::CancelToken;
+use rquickjs::{Ctx, Exception, Object, Result, TypedArray};
 
 use crate::engine::event_loop::TaskDelivery;
 
 const DEFAULT_READ: usize = 64 * 1024;
 const MAX_READ: usize = 1024 * 1024;
 
-#[derive(Clone)]
-struct Cancel {
-    tx: Sender<()>,
-    rx: Receiver<()>,
-}
-
-impl Cancel {
-    fn new() -> Self {
-        let (tx, rx) = async_channel::bounded(1);
-        Self { tx, rx }
-    }
-
-    fn close(&self) {
-        self.tx.close();
-    }
-}
-
 struct ReadSlot {
     id: u64,
     task_id: u64,
-    cancel: Cancel,
+    cancel: CancelToken,
 }
 
 #[derive(Default)]
@@ -59,8 +41,18 @@ struct TtyState {
     saved_termios: HashMap<i32, libc::termios>,
 }
 
-thread_local! {
-    static STATE: RefCell<TtyState> = RefCell::new(TtyState::default());
+impl Drop for TtyState {
+    fn drop(&mut self) {
+        for (_, slot) in self.reads.drain() {
+            slot.cancel.close();
+        }
+        #[cfg(unix)]
+        for (fd, original) in self.saved_termios.drain() {
+            unsafe {
+                libc::tcsetattr(fd, libc::TCSANOW, &original);
+            }
+        }
+    }
 }
 
 struct TtyError {
@@ -122,17 +114,7 @@ fn throw_tt<'js>(ctx: &Ctx<'js>, error: TtyError) -> rquickjs::Error {
     }
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        for (_, slot) in state.reads.drain() {
-            slot.cancel.close();
-        }
-        state.next_read = 1;
-        #[cfg(unix)]
-        state.saved_termios.clear();
-    });
-
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let tty = Object::new(ctx.clone())?;
     tty.set("_isatty", js_is_tty)?;
     tty.set("_getWindowSize", js_get_window_size)?;
@@ -141,8 +123,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
     tty.set("_read", js_read)?;
     tty.set("_setReadRef", js_set_read_ref)?;
     tty.set("_cancelRead", js_cancel_read)?;
-    njs.set("tty", tty)?;
-    Ok(())
+    Ok(tty)
 }
 
 #[cfg(unix)]
@@ -219,10 +200,11 @@ pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
         ));
     }
     if enabled {
-        let original = STATE.with(|state| {
+        let original = {
+            let state = super::state::<RefCell<TtyState>>(&ctx);
             let mut state = state.borrow_mut();
             *state.saved_termios.entry(fd).or_insert(current)
-        });
+        };
         let mut raw = original;
         unsafe { libc::cfmakeraw(&mut raw) };
         if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } != 0 {
@@ -232,7 +214,10 @@ pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
             ));
         }
     } else {
-        let original = STATE.with(|state| state.borrow_mut().saved_termios.remove(&fd));
+        let original = super::state::<RefCell<TtyState>>(&ctx)
+            .borrow_mut()
+            .saved_termios
+            .remove(&fd);
         if let Some(original) = original {
             if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &original) } != 0 {
                 return Err(throw_tt(
@@ -319,13 +304,12 @@ pub fn read<'js>(
     fd: f64,
     max_bytes: f64,
     refed: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<f64> {
+) -> Result<rquickjs::Promise<'js>> {
     let fd = require_fd(&ctx, fd)?;
     let limit = normalize_limit(max_bytes);
-    let cancel = Cancel::new();
-    let read_id = STATE.with(|state| {
+    let cancel = CancelToken::new();
+    let read_id = {
+        let state = super::state::<RefCell<TtyState>>(&ctx);
         let mut state = state.borrow_mut();
         if let Some(previous) = state.reads.remove(&fd) {
             previous.cancel.close();
@@ -333,14 +317,15 @@ pub fn read<'js>(
         let id = state.next_read.max(1);
         state.next_read = id.wrapping_add(1).max(1);
         id
-    });
+    };
 
     let future = {
         let cancel = cancel.clone();
+        let registry = super::state::<RefCell<TtyState>>(&ctx);
         async move {
             let result = read_fd(fd, limit, &cancel).await;
-            STATE.with(|state| {
-                let mut state = state.borrow_mut();
+            {
+                let mut state = registry.borrow_mut();
                 let remove = state
                     .reads
                     .get(&fd)
@@ -349,7 +334,7 @@ pub fn read<'js>(
                 if remove {
                     state.reads.remove(&fd);
                 }
-            });
+            }
             match result {
                 Ok(None) => TaskDelivery::resolve(|ctx| Ok(rquickjs::Value::new_null(ctx.clone()))),
                 Ok(Some(bytes)) => TaskDelivery::resolve(move |ctx| {
@@ -360,8 +345,9 @@ pub fn read<'js>(
             }
         }
     };
-    let task_id = schedule(&ctx, resolve, reject, future, refed)?;
-    STATE.with(|state| {
+    let (promise, task_id) = super::promise::spawn_tracked(&ctx, refed, future)?;
+    {
+        let state = super::state::<RefCell<TtyState>>(&ctx);
         state.borrow_mut().reads.insert(
             fd,
             ReadSlot {
@@ -370,8 +356,9 @@ pub fn read<'js>(
                 cancel,
             },
         );
-    });
-    Ok(read_id as f64)
+    };
+    promise.set("readId", read_id as f64)?;
+    Ok(promise)
 }
 
 /// Flip event-loop liveness for the exact read generation that started on
@@ -389,14 +376,14 @@ pub fn set_read_ref(ctx: Ctx<'_>, fd: f64, read_id: f64, refed: bool) -> bool {
     let Ok(shared) = super::shared(&ctx) else {
         return false;
     };
-    let task_id = STATE.with(|state| {
-        state
+    let task_id = {
+        super::state::<RefCell<TtyState>>(&ctx)
             .borrow()
             .reads
             .get(&fd)
             .filter(|slot| slot.id == read_id)
             .map(|slot| slot.task_id)
-    });
+    };
     let Some(task_id) = task_id else {
         return false;
     };
@@ -409,39 +396,22 @@ pub fn set_read_ref(ctx: Ctx<'_>, fd: f64, read_id: f64, refed: bool) -> bool {
 }
 
 #[rquickjs::function]
-pub fn cancel_read(fd: f64) {
+pub fn cancel_read(ctx: Ctx<'_>, fd: f64) {
     let Some(fd) = fd_number(fd) else { return };
-    STATE.with(|state| {
+    {
+        let state = super::state::<RefCell<TtyState>>(&ctx);
         let mut state = state.borrow_mut();
         if let Some(slot) = state.reads.remove(&fd) {
             slot.cancel.close();
         }
-    });
-}
-
-fn schedule<'js, F>(
-    ctx: &Ctx<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-    future: F,
-    refed: bool,
-) -> Result<u64>
-where
-    F: Future<Output = TaskDelivery> + 'static,
-{
-    let shared = super::shared(ctx)?;
-    let task_id = shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task_with_ref(ctx, resolve, reject, future, refed)?;
-    Ok(task_id)
+    };
 }
 
 #[cfg(unix)]
 async fn read_fd(
     fd: i32,
     limit: usize,
-    cancel: &Cancel,
+    cancel: &CancelToken,
 ) -> std::result::Result<Option<Vec<u8>>, TtyError> {
     use std::os::fd::BorrowedFd;
 
@@ -476,7 +446,7 @@ async fn read_fd(
     let mut buffer = vec![0u8; limit];
     loop {
         let ready = Box::pin(source.readable());
-        let closed = Box::pin(cancel.rx.recv());
+        let closed = Box::pin(cancel.cancelled());
         match futures_util::future::select(ready, closed).await {
             futures_util::future::Either::Right((_, _)) => return Err(TtyError::cancelled()),
             futures_util::future::Either::Left((Err(error), _)) => {
@@ -512,7 +482,7 @@ async fn read_fd(
 async fn read_nonpollable(
     fd: i32,
     limit: usize,
-    cancel: &Cancel,
+    cancel: &CancelToken,
 ) -> std::result::Result<Option<Vec<u8>>, TtyError> {
     use std::os::fd::AsRawFd;
 
@@ -532,7 +502,7 @@ async fn read_nonpollable(
         }
     });
     let ready = Box::pin(read);
-    let closed = Box::pin(cancel.rx.recv());
+    let closed = Box::pin(cancel.cancelled());
     match futures_util::future::select(ready, closed).await {
         futures_util::future::Either::Right((_, _)) => Err(TtyError::cancelled()),
         futures_util::future::Either::Left((result, _)) => result,
@@ -650,7 +620,7 @@ fn is_nonpollable_error(error: &io::Error) -> bool {
 async fn read_fd(
     _fd: i32,
     _limit: usize,
-    _cancel: &Cancel,
+    _cancel: &CancelToken,
 ) -> std::result::Result<Option<Vec<u8>>, TtyError> {
     Err(TtyError::new(
         "ENOTSUP",

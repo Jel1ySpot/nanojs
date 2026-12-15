@@ -1,9 +1,7 @@
 //! POSIX signal delivery for `process.on('SIG…')` and TTY resize events.
 //!
-//! A single non-blocking self-pipe bridges the async-signal-safe handler and
-//! the `async-io` reactor. Signal bytes are read on the JS-owning thread and
-//! dispatched to `globalThis.__njs_on_signal`, which maintains the Node process
-//! emitter and the tty `resize` event.
+//! A process-wide self-pipe carries signal bytes to a dispatcher. Each
+//! engine receives only the signals it watches and runs JS on its own thread.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,20 +11,52 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use rquickjs::{Ctx, Exception, Function, Result, Value};
 
 use crate::engine::event_loop::TaskDelivery;
-use crate::engine::Shared;
+use async_channel::{Receiver, Sender};
+use std::sync::{LazyLock, Mutex};
 
 static PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
 
+struct Subscription {
+    previous: libc::sighandler_t,
+    listeners: Vec<Sender<i32>>,
+}
+
+static SUBSCRIPTIONS: LazyLock<Mutex<HashMap<i32, Subscription>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 #[derive(Default)]
 struct SignalState {
-    read_fd: Option<OwnedFd>,
+    inbox: Option<(Sender<i32>, Receiver<i32>)>,
     watched: HashMap<i32, bool>,
-    pumping: bool,
     task_id: Option<u64>,
 }
 
-thread_local! {
-    static STATE: RefCell<SignalState> = RefCell::new(SignalState::default());
+impl SignalState {
+    fn unsubscribe(&mut self, signal: i32) {
+        if self.watched.remove(&signal).is_none() {
+            return;
+        }
+        let Some((tx, _)) = &self.inbox else {
+            return;
+        };
+        let mut subscriptions = SUBSCRIPTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(sub) = subscriptions.get_mut(&signal) {
+            sub.listeners.retain(|other| !tx.same_channel(other));
+            if sub.listeners.is_empty() {
+                unsafe {
+                    libc::signal(signal, sub.previous);
+                }
+                subscriptions.remove(&signal);
+            }
+        }
+    }
+}
+impl Drop for SignalState {
+    fn drop(&mut self) {
+        for signal in self.watched.keys().copied().collect::<Vec<_>>() {
+            self.unsubscribe(signal);
+        }
+    }
 }
 
 extern "C" fn handle_signal(signal: libc::c_int) {
@@ -42,35 +72,47 @@ extern "C" fn handle_signal(signal: libc::c_int) {
     }
 }
 
-fn ensure_pipe() -> std::io::Result<OwnedFd> {
-    if let Some(fd) = STATE.with(|state| state.borrow().read_fd.as_ref().map(|fd| fd.try_clone())) {
-        return fd;
+// Called under SUBSCRIPTIONS. The signal handler can be in flight even
+// after the last listener is removed, so the pipe lives for the process.
+fn ensure_pipe() -> std::io::Result<()> {
+    if PIPE_WRITE.load(Ordering::Relaxed) >= 0 {
+        return Ok(());
     }
-    let mut fds = [0i32; 2];
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    PIPE_WRITE.store(fds[1], Ordering::Relaxed);
-    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-    let clone = read_fd.try_clone()?;
-    STATE.with(|state| state.borrow_mut().read_fd = Some(read_fd));
-    Ok(clone)
-}
-
-fn set_handler(signal: i32, handler: libc::sighandler_t) {
-    unsafe {
-        libc::signal(signal, handler);
+    let read = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+    let write = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    if unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
     }
+    std::thread::Builder::new()
+        .name("nanojs-signals".into())
+        .spawn(move || {
+            use std::io::Read;
+            let mut read = std::fs::File::from(read);
+            let mut byte = [0u8];
+            while read.read_exact(&mut byte).is_ok() {
+                let signal = i32::from(byte[0]);
+                let subscriptions = SUBSCRIPTIONS.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(sub) = subscriptions.get(&signal) {
+                    for listener in &sub.listeners {
+                        let _ = listener.try_send(signal);
+                    }
+                }
+            }
+        })?;
+    use std::os::fd::IntoRawFd;
+    PIPE_WRITE.store(write.into_raw_fd(), Ordering::Relaxed);
+    Ok(())
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let globals = ctx.globals();
-    globals.set("__njs_signal_watch", Function::new(ctx.clone(), js_watch)?)?;
-    globals.set(
-        "__njs_signal_unwatch",
-        Function::new(ctx.clone(), js_unwatch)?,
-    )?;
-    Ok(())
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
+    let bridge = rquickjs::Object::new(ctx.clone())?;
+    bridge.set("signal_watch", Function::new(ctx.clone(), js_watch)?)?;
+    bridge.set("signal_unwatch", Function::new(ctx.clone(), js_unwatch)?)?;
+    Ok(bridge)
 }
 
 #[rquickjs::function]
@@ -81,108 +123,92 @@ pub fn watch<'js>(ctx: Ctx<'js>, name: String, refed: bool) -> Result<bool> {
             &format!("unknown signal: {name}"),
         ));
     };
-    let shared = super::shared(&ctx)?;
-    ensure_pipe().map_err(|error| {
-        Exception::throw_internal(&ctx, &format!("cannot create signal pipe: {error}"))
-    })?;
-    set_handler(signal, handle_signal as *const () as libc::sighandler_t);
-    let need_start = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        state.watched.insert(signal, refed);
-        if state.pumping {
-            false
-        } else {
-            state.pumping = true;
-            true
+    let registry = super::state::<RefCell<SignalState>>(&ctx);
+    {
+        let mut state = registry.borrow_mut();
+        if !state.watched.contains_key(&signal) {
+            let mut subscriptions = SUBSCRIPTIONS.lock().unwrap_or_else(|e| e.into_inner());
+            ensure_pipe().map_err(|err| {
+                Exception::throw_internal(&ctx, &format!("cannot create signal pipe: {err}"))
+            })?;
+            let sub = match subscriptions.entry(signal) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let previous = unsafe {
+                        libc::signal(signal, handle_signal as *const () as libc::sighandler_t)
+                    };
+                    if previous == libc::SIG_ERR {
+                        return Err(Exception::throw_internal(
+                            &ctx,
+                            "cannot install signal handler",
+                        ));
+                    }
+                    e.insert(Subscription {
+                        previous,
+                        listeners: Vec::new(),
+                    })
+                }
+            };
+            let (tx, _) = state
+                .inbox
+                .get_or_insert_with(|| async_channel::bounded(1024));
+            sub.listeners.push(tx.clone());
         }
-    });
-    if need_start {
-        start_pump(&ctx, &shared)?;
-    } else if let Some(id) = STATE.with(|state| state.borrow().task_id) {
-        let any_ref = STATE.with(|state| state.borrow().watched.values().any(|refed| *refed));
-        shared.event_loop.borrow_mut().set_task_ref(id, any_ref);
+        state.watched.insert(signal, refed);
     }
+    update_pump(&ctx)?;
     Ok(true)
 }
 
 #[rquickjs::function]
-pub fn unwatch(ctx: Ctx<'_>, name: String) {
-    let Some(signal) = signal_number(&name) else {
-        return;
-    };
-    let any = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        state.watched.remove(&signal);
-        state.watched.values().any(|refed| *refed)
-    });
-    // Restoring the default disposition matches Node: a removed listener must
-    // not swallow a signal that previously had a handler.
-    set_handler(signal, libc::SIG_DFL);
-    if let Ok(shared) = super::shared(&ctx) {
-        if let Some(id) = STATE.with(|state| state.borrow().task_id) {
-            shared.event_loop.borrow_mut().set_task_ref(id, any);
-        }
+pub fn unwatch(ctx: Ctx<'_>, name: String) -> Result<()> {
+    if let Some(signal) = signal_number(&name) {
+        super::state::<RefCell<SignalState>>(&ctx)
+            .borrow_mut()
+            .unsubscribe(signal);
+        update_pump(&ctx)?;
     }
-}
-
-fn start_pump(ctx: &Ctx, shared: &Shared) -> Result<()> {
-    let read_fd = ensure_pipe().map_err(|error| {
-        Exception::throw_internal(ctx, &format!("cannot create signal pipe: {error}"))
-    })?;
-    let any_ref = STATE.with(|state| state.borrow().watched.values().any(|refed| *refed));
-    let shared_for_delivery = super::shared(ctx)?;
-    let future = async move {
-        let signal = read_signal(read_fd).await;
-        let _ = shared;
-        TaskDelivery::resolve(move |ctx| {
-            STATE.with(|state| state.borrow_mut().pumping = false);
-            if let Some(name) = signal_name(signal) {
-                if let Ok(callback) = ctx.globals().get::<_, Function>("__njs_on_signal") {
-                    let _ = callback.call::<_, ()>((name,));
-                }
-            }
-            let watched = STATE.with(|state| !state.borrow().watched.is_empty());
-            if watched {
-                STATE.with(|state| state.borrow_mut().pumping = true);
-                let _ = start_pump(ctx, &shared_for_delivery);
-            }
-            Ok(Value::new_undefined(ctx.clone()))
-        })
-    };
-
-    let resolve = Function::new(ctx.clone(), |_value: Value| {})?;
-    let reject = Function::new(ctx.clone(), |_value: Value| {})?;
-    let id = shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task_with_ref(ctx, resolve, reject, future, any_ref)?;
-    STATE.with(|state| state.borrow_mut().task_id = Some(id));
     Ok(())
 }
 
-async fn read_signal(fd: OwnedFd) -> i32 {
-    let guard = match async_io::Async::new(fd) {
-        Ok(guard) => guard,
-        Err(_) => return 0,
-    };
-    loop {
-        if guard.readable().await.is_err() {
-            return 0;
+fn update_pump(ctx: &Ctx) -> Result<()> {
+    let registry = super::state::<RefCell<SignalState>>(ctx);
+    let receiver;
+    let refed;
+    {
+        let state = registry.borrow();
+        refed = state.watched.values().any(|r| *r);
+        if let Some(id) = state.task_id {
+            super::shared(ctx)?
+                .event_loop
+                .borrow_mut()
+                .set_task_ref(id, refed);
+            return Ok(());
         }
-        let mut byte = [0u8; 1];
-        let count = unsafe { libc::read(guard.as_raw_fd(), byte.as_mut_ptr().cast(), byte.len()) };
-        if count == 1 {
-            return byte[0] as i32;
+        if state.watched.is_empty() {
+            return Ok(());
         }
-        if count < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::WouldBlock
-                && error.kind() != std::io::ErrorKind::Interrupted
-            {
-                return 0;
-            }
-        }
+        receiver = state.inbox.as_ref().unwrap().1.clone();
     }
+    let (_, id) = super::promise::spawn_tracked(ctx, refed, async move {
+        let signal = receiver.recv().await.ok();
+        TaskDelivery::resolve(move |ctx| {
+            let registry = super::state::<RefCell<SignalState>>(ctx);
+            registry.borrow_mut().task_id = None;
+            update_pump(ctx)?;
+            if let Some(name) = signal
+                .filter(|s| registry.borrow().watched.contains_key(s))
+                .and_then(signal_name)
+            {
+                if let Some(callback) = super::hook(ctx, "signal")? {
+                    callback.call::<_, ()>((name,))?;
+                }
+            }
+            Ok(Value::new_undefined(ctx.clone()))
+        })
+    })?;
+    registry.borrow_mut().task_id = Some(id);
+    Ok(())
 }
 
 fn signal_number(name: &str) -> Option<i32> {

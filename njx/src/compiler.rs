@@ -1,8 +1,8 @@
 //! Invoke esbuild and the reusable nanojs bytecode compiler process.
 use crate::{toolchain::tool, util::output};
 use anyhow::{ensure, Context, Result};
-use serde_json::Value as V;
-use sha2::{Digest, Sha256};
+use nanojs_format::{njc, Format};
+use serde::Deserialize;
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -36,9 +36,16 @@ impl Drop for Worker {
     }
 }
 
+#[derive(Deserialize)]
+struct CompilerInfo {
+    fingerprint: [u8; 8],
+    version: String,
+    features: Vec<String>,
+}
+
 pub struct Compiler {
     pub bin: PathBuf,
-    pub fp: Vec<u8>,
+    pub fp: [u8; 8],
     pub version: String,
     pub features: Vec<String>,
     worker: std::cell::RefCell<Option<Worker>>,
@@ -46,13 +53,20 @@ pub struct Compiler {
 
 impl Compiler {
     pub fn new(bin: PathBuf) -> Result<Self> {
-        let info: V = serde_json::from_slice(&output(Command::new(&bin).arg("--compiler-info"))?)?;
+        let info: CompilerInfo =
+            serde_json::from_slice(&output(Command::new(&bin).arg("--compiler-info"))?)
+                .with_context(|| {
+                    format!(
+                        "invalid {} --compiler-info (fingerprint, version, features)",
+                        bin.display()
+                    )
+                })?;
         Ok(Self {
             bin,
             worker: Default::default(),
-            fp: serde_json::from_value(info["fingerprint"].clone())?,
-            version: serde_json::from_value(info["version"].clone())?,
-            features: serde_json::from_value(info["features"].clone())?,
+            fp: info.fingerprint,
+            version: info.version,
+            features: info.features,
         })
     }
     pub fn compile(&self, src: &[u8], cjs: bool) -> Result<Vec<u8>> {
@@ -82,13 +96,33 @@ impl Compiler {
             return Err(CompileError(String::from_utf8(b)?).into());
         }
         ensure!(head[0] == 0, "invalid compiler status");
+        let module = njc::parse(&self.fp, &b)
+            .map_err(anyhow::Error::msg)
+            .context("invalid compiler output")?;
         ensure!(
-            b.len() >= 64
-                && &b[..10] == b"NJSQBC\0\0\x01\0"
-                && (self.fp.is_empty() || b[24..32] == self.fp)
-                && Sha256::digest(&b[64..])[..] == b[32..64],
-            "invalid compiler output"
+            module.format == if cjs { Format::Cjs } else { Format::Esm },
+            "incorrect compiler output format"
         );
-        Ok(b)
+        Ok(module.payload.to_vec())
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Metafile {
+    pub inputs: std::collections::BTreeMap<String, Input>,
+}
+#[derive(Deserialize)]
+pub struct Input {
+    #[serde(default)]
+    pub imports: Vec<Import>,
+}
+#[derive(Deserialize)]
+pub struct Import {
+    pub path: String,
+}
+impl Metafile {
+    pub fn read(path: &Path) -> Result<Self> {
+        serde_json::from_slice(&std::fs::read(path)?)
+            .with_context(|| format!("invalid esbuild inputs in {}", path.display()))
     }
 }

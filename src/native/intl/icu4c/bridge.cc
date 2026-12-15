@@ -1,4 +1,4 @@
-// Dispatch from the Rust `__njs_intl_call` bridge to the group backends.
+// Dispatch from the Rust `intl_call` bridge to the group backends.
 #include "bridge.hpp"
 
 #include <cstdlib>

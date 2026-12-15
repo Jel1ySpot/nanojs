@@ -1,39 +1,191 @@
 import codec from "../codec.js";
-import { bufferModule } from "../node.js";
 import { Blob, File, resolveObjectURL } from "../blob.js";
+import { invalidArgType, outOfRange, validateInteger } from "./errors.js";
+class Buffer extends Uint8Array {
+    constructor(value, encodingOrOffset, length) {
+        if (typeof value === "number") {
+            super(value);
+        } else if (typeof value === "string") {
+            super(codec.encodeString(value, encodingOrOffset));
+        } else if (value instanceof ArrayBuffer) {
+            super(value, encodingOrOffset || 0, length);
+        } else if (ArrayBuffer.isView(value)) {
+            super(value.buffer, value.byteOffset, value.byteLength);
+        } else if (Array.isArray(value)) {
+            super(value);
+        } else if (value === undefined || value === null) {
+            super(0);
+        } else if (
+            typeof value === "object" &&
+            value.type === "Buffer" &&
+            Array.isArray(value.data)
+        ) {
+            super(value.data);
+        } else {
+            super(value);
+        }
+    }
 
-// Extends the Buffer class created by the node bootstrap. The additions stay
-// on the shared `node:buffer` object/prototype so CJS and ESM keep identity.
+    static from(value, encodingOrOffset, length) {
+        if (typeof value === "string") {
+            return new Buffer(value, encodingOrOffset);
+        }
+        if (value instanceof ArrayBuffer) {
+            return new Buffer(value, encodingOrOffset, length);
+        }
+        if (ArrayBuffer.isView(value)) {
+            // Copy, matching Node's Buffer.from(typedArray).
+            const view = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+            const output = new Buffer(view.length);
+            output.set(view);
+            return output;
+        }
+        if (Array.isArray(value)) {
+            return new Buffer(value);
+        }
+        if (
+            typeof value === "object" &&
+            value !== null &&
+            value.type === "Buffer" &&
+            Array.isArray(value.data)
+        ) {
+            return new Buffer(value.data);
+        }
+        throw new TypeError("Buffer.from expects a string, array, ArrayBuffer, or view");
+    }
 
-Object.assign(bufferModule, { Blob, File, resolveObjectURL });
-const Buffer = bufferModule && bufferModule.Buffer;
-if (typeof Buffer !== "function" || !codec) {
-    throw new Error("nanojs:node:buffer compatibility requires next Buffer and codec");
+    static byteLength(value, encoding) {
+        if (typeof value === "string") return codec.encodeString(value, encoding).length;
+        if (ArrayBuffer.isView(value)) return value.byteLength;
+        if (value instanceof ArrayBuffer) return value.byteLength;
+        throw new TypeError("Buffer.byteLength expects a string, ArrayBuffer, or view");
+    }
+
+    static concat(list, totalLength) {
+        if (!Array.isArray(list)) throw new TypeError("Buffer.concat expects an array");
+        let total = totalLength;
+        if (total === undefined) {
+            total = list.reduce((sum, item) => sum + item.length, 0);
+        }
+        const output = new Buffer(Number(total));
+        let offset = 0;
+        for (const item of list) {
+            if (!(item instanceof Uint8Array)) throw new TypeError("Buffer.concat expects buffers");
+            const available = Math.min(item.length, output.length - offset);
+            output.set(item.subarray(0, available), offset);
+            offset += available;
+            if (offset >= output.length) break;
+        }
+        return output;
+    }
+
+    static isBuffer(value) {
+        return value instanceof Buffer;
+    }
+
+    static isEncoding(encoding) {
+        try {
+            codec.normalizeEncoding(encoding);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    static compare(left, right) {
+        return Buffer.from(left).compare(Buffer.from(right));
+    }
+
+    toString(encoding = "utf8", start = 0, end = this.length) {
+        return codec.decodeBytes(this, encoding, start, end);
+    }
+
+    toJSON() {
+        return { type: "Buffer", data: Array.from(this) };
+    }
+
+    equals(other) {
+        if (!(other instanceof Uint8Array) || other.length !== this.length) return false;
+        for (let index = 0; index < this.length; index += 1) {
+            if (this[index] !== other[index]) return false;
+        }
+        return true;
+    }
+
+    compare(other) {
+        const length = Math.min(this.length, other.length);
+        for (let index = 0; index < length; index += 1) {
+            if (this[index] !== other[index]) return this[index] < other[index] ? -1 : 1;
+        }
+        if (this.length === other.length) return 0;
+        return this.length < other.length ? -1 : 1;
+    }
+
+    copy(target, targetStart = 0, sourceStart = 0, sourceEnd = this.length) {
+        const start = Math.max(0, Number(sourceStart) || 0);
+        const end = Math.min(
+            this.length,
+            sourceEnd === undefined ? this.length : Number(sourceEnd)
+        );
+        const destination = Math.max(0, Number(targetStart) || 0);
+        if (end <= start) return 0;
+        const count = Math.min(end - start, target.length - destination);
+        if (count <= 0) return 0;
+        target.set(this.subarray(start, start + count), destination);
+        return count;
+    }
+
+    fill(value, start = 0, end = this.length, encoding = "utf8") {
+        start = Math.max(0, Math.trunc(Number(start) || 0));
+        end = Math.min(
+            this.length,
+            end === undefined ? this.length : Math.max(0, Math.trunc(Number(end)))
+        );
+        if (end <= start) return this;
+        if (typeof value === "number") {
+            for (let index = start; index < end; index += 1) this[index] = value & 0xff;
+        } else {
+            const bytes =
+                typeof value === "string"
+                    ? codec.encodeString(value, encoding)
+                    : codec.bytesFrom(value);
+            if (bytes.length === 0) return this;
+            let source = 0;
+            for (let index = start; index < end; index += 1) {
+                this[index] = bytes[source];
+                source = (source + 1) % bytes.length;
+            }
+        }
+        return this;
+    }
+
+    write(string, offset = 0, length, encoding = "utf8") {
+        if (typeof length === "string") {
+            encoding = length;
+            length = undefined;
+        }
+        const bytes = codec.encodeString(String(string), encoding);
+        const start = Math.max(0, Math.trunc(Number(offset) || 0));
+        const count = Math.min(
+            length === undefined ? bytes.length : Number(length),
+            bytes.length,
+            this.length - start
+        );
+        for (let index = 0; index < count; index += 1) this[start + index] = bytes[index];
+        return Math.max(0, count);
+    }
 }
 
+// Node installs Buffer methods by assignment. Consumers copy these enumerable
+// properties when wrapping the constructor or its prototype.
+for (const target of [Buffer, Buffer.prototype]) {
+    for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(target))) {
+        if (name !== "constructor" && typeof descriptor.value === "function") {
+            Object.defineProperty(target, name, { enumerable: true });
+        }
+    }
+}
 const MAX_SAFE = 9007199254740991;
-
-function invalidArgType(name, expected, actual) {
-    const shown = actual === null ? "null" : typeof actual === "bigint" ? "bigint" : typeof actual;
-    const error = new TypeError(
-        'The "' + name + '" argument must be ' + expected + ". Received type " + shown
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function outOfRange(name, range, value) {
-    const error = new RangeError(
-        'The value of "' +
-            name +
-            '" is out of range. It must be ' +
-            range +
-            ". Received " +
-            String(value)
-    );
-    error.code = "ERR_OUT_OF_RANGE";
-    return error;
-}
 
 function checkOffset(offset, byteLength, length, name) {
     name = name || "offset";
@@ -46,30 +198,6 @@ function checkOffset(offset, byteLength, length, name) {
     const max = length - byteLength;
     if (offset < 0 || offset > max) {
         throw outOfRange(name, ">= 0 and <= " + (max < 0 ? 0 : max), offset);
-    }
-}
-
-function checkByteLength(byteLength) {
-    if (typeof byteLength !== "number") {
-        throw invalidArgType("byteLength", "of type number", byteLength);
-    }
-    if (!Number.isInteger(byteLength)) {
-        throw outOfRange("byteLength", "an integer", byteLength);
-    }
-    if (byteLength < 1 || byteLength > 6) {
-        throw outOfRange("byteLength", ">= 1 and <= 6", byteLength);
-    }
-}
-
-function checkInteger(value, name, min, max) {
-    if (typeof value !== "number") {
-        throw invalidArgType(name, "of type number", value);
-    }
-    if (!Number.isInteger(value)) {
-        throw outOfRange(name, "an integer", value);
-    }
-    if (value < min || value > max) {
-        throw outOfRange(name, ">= " + String(min) + " and <= " + String(max), value);
     }
 }
 
@@ -97,7 +225,7 @@ function dataView(buffer) {
 }
 
 function readUInt(buffer, offset, byteLength, littleEndian) {
-    checkByteLength(byteLength);
+    validateInteger(byteLength, "byteLength", 1, 6);
     checkOffset(offset, byteLength, buffer.length);
     let value = 0;
     if (littleEndian) {
@@ -119,9 +247,9 @@ function readInt(buffer, offset, byteLength, littleEndian) {
 }
 
 function writeUInt(buffer, value, offset, byteLength, littleEndian) {
-    checkByteLength(byteLength);
+    validateInteger(byteLength, "byteLength", 1, 6);
     const max = Math.pow(2, byteLength * 8) - 1;
-    checkInteger(value, "value", 0, max);
+    validateInteger(value, "value", 0, max);
     checkOffset(offset, byteLength, buffer.length);
     let remaining = value;
     if (littleEndian) {
@@ -139,9 +267,9 @@ function writeUInt(buffer, value, offset, byteLength, littleEndian) {
 }
 
 function writeInt(buffer, value, offset, byteLength, littleEndian) {
-    checkByteLength(byteLength);
+    validateInteger(byteLength, "byteLength", 1, 6);
     const limit = Math.pow(2, byteLength * 8 - 1);
-    checkInteger(value, "value", -limit, limit - 1);
+    validateInteger(value, "value", -limit, limit - 1);
     return writeUInt(
         buffer,
         value < 0 ? value + limit * 2 : value,
@@ -361,9 +489,6 @@ function SlowBuffer(size) {
     return Buffer.allocUnsafe(length);
 }
 SlowBuffer.prototype = Buffer.prototype;
-bufferModule.SlowBuffer = SlowBuffer;
-bufferModule.INSPECT_MAX_BYTES = 50;
-bufferModule.kMaxLength = 0x7fffffff;
 
 // ---------------------------------------------------------------------------
 // Integer reads/writes, including the Uint aliases.
@@ -771,8 +896,6 @@ Buffer.copyBytesFrom = function copyBytesFrom(view, offset, length) {
     return output;
 };
 
-bufferModule.kStringMaxLength = bufferModule.constants.MAX_STRING_LENGTH;
-
 // ---------------------------------------------------------------------------
 // Byte inspection and Unicode transcoding
 // ---------------------------------------------------------------------------
@@ -838,9 +961,6 @@ function utf8Bytes(input) {
     }
     return true;
 }
-
-bufferModule.isAscii = asciiBytes;
-bufferModule.isUtf8 = utf8Bytes;
 
 function transcodeArgumentError() {
     const error = new Error("Unable to transcode Buffer [U_ILLEGAL_ARGUMENT_ERROR]");
@@ -1075,7 +1195,7 @@ function transcodeBuffer(source, fromEnc, toEnc) {
     return Buffer.from(encodeSingleByteUnits(decoded.units, to === "ascii" ? 0x7f : 0xff));
 }
 
-bufferModule.transcode = function transcode(source, fromEnc, toEnc) {
+function transcode(source, fromEnc, toEnc) {
     if (!(source instanceof Uint8Array)) {
         throw invalidArgType("source", "an instance of Buffer or Uint8Array", source);
     }
@@ -1090,7 +1210,24 @@ bufferModule.transcode = function transcode(source, fromEnc, toEnc) {
         }
         throw transcodeArgumentError();
     }
-};
+}
 
-// Keep the old name reachable for callers that used it through the module.
-bufferModule.Buffer = Buffer;
+const constants = { MAX_LENGTH: 0x7fffffff, MAX_STRING_LENGTH: 0x1fffffe8 };
+const bufferModule = {
+    Buffer,
+    constants,
+    atob: codec.atob,
+    btoa: codec.btoa,
+    Blob,
+    File,
+    resolveObjectURL,
+    SlowBuffer,
+    INSPECT_MAX_BYTES: 50,
+    kMaxLength: constants.MAX_LENGTH,
+    kStringMaxLength: constants.MAX_STRING_LENGTH,
+    isAscii: asciiBytes,
+    isUtf8: utf8Bytes,
+    transcode,
+};
+export { Buffer, bufferModule };
+export default bufferModule;

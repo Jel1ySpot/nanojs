@@ -5,8 +5,11 @@ use crate::spec;
 use crate::util::hash;
 use crate::version;
 use crate::Map;
+use crate::{
+    lockfile::LockedPackage,
+    model::{Dependency, Manifest},
+};
 use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value as V};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -37,25 +40,21 @@ struct Peer {
     optional: bool,
 }
 
-fn peers(m: &V, owner: &str, groups: &mut BTreeMap<String, Vec<Peer>>) -> Result<()> {
-    if m.get("nano").is_some() {
+fn peers(m: &Manifest, owner: &str, groups: &mut BTreeMap<String, Vec<Peer>>) -> Result<()> {
+    if m.nano {
         return Ok(());
     }
-    for (name, spec) in m["peerDependencies"].as_object().into_iter().flatten() {
-        if m["optionalDependencies"].get(name).is_some()
-            || (!owner.is_empty() && m["dependencies"].get(name).is_some())
+    for (name, spec) in &m.peers {
+        if m.optional.contains_key(name) || (!owner.is_empty() && m.dependencies.contains_key(name))
         {
             continue;
         }
-        let (_, range) = spec::parse(name, spec)?;
-        ensure!(
-            spec.is_string() && !name.contains(':'),
-            "invalid peer dependency {name}"
-        );
+        let (_, range) = spec::parse(name, &Dependency::Range(spec.clone()))?;
+        ensure!(!name.contains(':'), "invalid peer dependency {name}");
         groups.entry(name.clone()).or_default().push(Peer {
             owner: owner.to_owned(),
             range,
-            optional: m["peerDependenciesMeta"][name]["optional"] == true,
+            optional: m.peer_meta.get(name).is_some_and(|v| v.optional),
         });
     }
     Ok(())
@@ -63,10 +62,11 @@ fn peers(m: &V, owner: &str, groups: &mut BTreeMap<String, Vec<Peer>>) -> Result
 
 impl Package {
     fn version(&self) -> Option<&str> {
-        self.meta["version"]
-            .as_str()
-            .or_else(|| self.manifest["version"].as_str())
-            .or_else(|| self.manifest["package"]["version"].as_str())
+        self.meta
+            .version
+            .as_deref()
+            .or(self.manifest.version.as_deref())
+            .or(self.manifest.package.version.as_deref())
     }
     fn satisfies(&self, range: &str) -> Result<bool> {
         // Local paths and replacements can be unversioned.
@@ -85,7 +85,7 @@ impl Resolver {
         &mut self,
         sources: &mut Sources,
         dir: &Path,
-        root: Option<&V>,
+        root: Option<&Manifest>,
         local: &mut Packages,
         inherited: &Edges,
         used: &mut BTreeSet<String>,
@@ -121,32 +121,27 @@ impl Resolver {
                 }
                 let constraints: Vec<_> = requests.iter().map(|r| r.range.clone()).collect();
                 let spec = if let Some(p) = current {
-                    if !p.meta["source"]
-                        .as_str()
-                        .is_some_and(|s| s.starts_with("npm:"))
-                        || p.meta["version"].is_null()
-                    {
+                    if !p.meta.source.starts_with("npm:") || p.meta.version.is_none() {
                         continue;
                     }
+                    let range = p.meta.range.as_deref().context("missing npm range")?;
                     let mut matches = true;
                     for range in &constraints {
                         matches &= p.satisfies(range)?;
                     }
-                    if matches
-                        || semver::Version::parse(
-                            p.meta["range"].as_str().unwrap().trim_start_matches('v'),
-                        )
-                        .is_ok()
-                    {
+                    if matches || semver::Version::parse(range.trim_start_matches('v')).is_ok() {
                         continue;
                     }
-                    json!(format!(
-                        "{}@{}",
-                        p.meta["source"].as_str().unwrap(),
-                        p.meta["range"].as_str().unwrap()
-                    ))
+                    Dependency::Range(format!("{}@{range}", p.meta.source))
                 } else {
-                    json!(requests.iter().find(|r| !r.optional).unwrap().range)
+                    Dependency::Range(
+                        requests
+                            .iter()
+                            .find(|r| !r.optional)
+                            .context("missing required peer range")?
+                            .range
+                            .clone(),
+                    )
                 };
                 let pkg = sources
                     .select(dir, &key, &spec, false, &constraints)
@@ -169,7 +164,7 @@ impl Resolver {
     fn scope(
         &mut self,
         sources: &mut Sources,
-        m: &V,
+        m: &Manifest,
         dir: &Path,
         root: bool,
         inherited: &Edges,
@@ -177,28 +172,24 @@ impl Resolver {
         let mut local = BTreeMap::new();
         let mut result = Edges::new();
         let mut used = BTreeSet::new();
-        for table in [
-            "dependencies",
-            "dev-dependencies",
-            "devDependencies",
-            "optionalDependencies",
+        for (deps, enabled, npm_dev, optional) in [
+            (&m.dependencies, true, false, false),
+            (&m.dev, root, false, false),
+            (&m.npm_dev, root && !m.nano, true, false),
+            (&m.optional, !m.nano, false, true),
         ] {
-            if table == "devDependencies" && m.get("nano").is_some()
-                || matches!(table, "dev-dependencies" | "devDependencies") && !root
-                || table == "optionalDependencies" && m.get("nano").is_some()
-            {
+            if !enabled {
                 continue;
             }
-            for (key, spec) in m[table].as_object().into_iter().flatten() {
-                if table == "devDependencies" && local.contains_key(key)
-                    || matches!(table, "dependencies" | "devDependencies")
-                        && m.get("nano").is_none()
-                        && m["optionalDependencies"].get(key).is_some()
+            for (key, spec) in deps {
+                if npm_dev && local.contains_key(key)
+                    || !m.nano && !optional && m.optional.contains_key(key)
                 {
                     continue;
                 }
-                if let Some(pkg) =
-                    sources.select(dir, key, spec, table == "optionalDependencies", &[])?
+                if let Some(pkg) = sources
+                    .select(dir, key, spec, optional, &[])
+                    .with_context(|| format!("{}: dependency {key}", dir.display()))?
                 {
                     ensure!(
                         local.insert(key.clone(), pkg).is_none(),
@@ -221,7 +212,7 @@ impl Resolver {
         for (key, pkg) in &local {
             let id = if let Some(&ancestor) = self.active.get(&pkg.id) {
                 ensure!(
-                    pkg.id.starts_with("npm:") || pkg.manifest.get("nano").is_none(),
+                    pkg.id.starts_with("npm:") || !pkg.manifest.nano,
                     "cyclic package graph at {}",
                     pkg.id
                 );
@@ -236,7 +227,7 @@ impl Resolver {
                 });
                 id
             };
-            if let Some(range) = pkg.meta.get("range").and_then(V::as_str) {
+            if let Some(range) = pkg.meta.range.as_deref() {
                 self.nodes[id].ranges.push(range.to_owned());
             }
             siblings.insert(key.clone(), id);
@@ -403,17 +394,19 @@ pub struct ResolvedPackage {
     pub hash: String,
     pub source: Rc<Package>,
     pub deps: Map,
-    pub meta: V,
+    pub meta: LockedPackage,
 }
 
-pub fn solve(sources: &mut Sources, root: &V) -> Result<Resolution> {
+pub fn solve(sources: &mut Sources, root: &Manifest) -> Result<Resolution> {
     let mut resolver = Resolver::default();
     let mut projects = BTreeMap::new();
     let workspace = sources.workspace;
     for (path, m) in std::iter::once((&workspace.root, root))
         .chain(workspace.members.values().map(|(p, m)| (p, m)))
     {
-        sources.compatible(m)?;
+        sources
+            .compatible(m)
+            .with_context(|| format!("{}: runtime", path.display()))?;
         let (edges, _) = resolver.scope(sources, m, path, true, &Edges::new())?;
         projects.insert(path.clone(), edges);
     }
@@ -448,20 +441,18 @@ fn visit(
     }
     let source = &pkg.node.package;
     let mut meta = source.meta.clone();
-    meta["id"] = json!(pkg.id);
+    meta.id = pkg.id.clone();
     let deps = locked(&pkg.node.deps, packages);
-    if meta.get("version").is_some() {
+    meta.deps = deps.clone();
+    if meta.version.is_some() {
         let mut ranges = Vec::new();
         for range in &pkg.node.ranges {
             if !ranges.contains(&range) {
                 ranges.push(range);
             }
         }
-        meta["ranges"] = json!(ranges);
-        meta.as_object_mut().unwrap().remove("peer_ranges");
-        if !pkg.node.peers.is_empty() {
-            meta["peer_ranges"] = json!(pkg.node.peers);
-        }
+        meta.ranges = ranges.into_iter().cloned().collect();
+        meta.peer_ranges = pkg.node.peers.iter().cloned().collect();
     }
 
     out.push(ResolvedPackage {

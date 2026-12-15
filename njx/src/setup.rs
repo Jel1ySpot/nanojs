@@ -3,7 +3,7 @@ use crate::cache::cache_dir;
 use crate::toolchain;
 use crate::toolchain::tool;
 use anyhow::{ensure, Context, Result};
-use serde_json::Value as V;
+
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -27,7 +27,7 @@ pub fn setup() -> Result<()> {
     for name in ["src", "njc", "scripts", "toolchains"] {
         fs::create_dir_all(cache_dir()?.join(name))?
     }
-    let (runtime, _) = toolchain::compiler(&V::Null, &V::Null, false)?;
+    let (runtime, _) = toolchain::compiler(&Default::default(), &Default::default(), false)?;
     for (name, path) in [
         ("njx", env::current_exe()?),
         ("nanojs", runtime),

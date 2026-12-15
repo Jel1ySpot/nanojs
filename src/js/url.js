@@ -1,12 +1,14 @@
+import { createObjectURL, revokeObjectURL } from "./blob.js";
+import native from "njs:native/url";
 // URL and URLSearchParams are shared by WinterTC globals and node:url. This
 // bootstrap only publishes a private namespace; node-only builds therefore do
 // not create Web globals.
 
 if (
-    typeof __njs_url_parse !== "function" ||
-    typeof __njs_url_update !== "function" ||
-    typeof __njs_url_params_parse !== "function" ||
-    typeof __njs_url_params_serialize !== "function"
+    typeof native.url_parse !== "function" ||
+    typeof native.url_update !== "function" ||
+    typeof native.url_params_parse !== "function" ||
+    typeof native.url_params_serialize !== "function"
 ) {
     throw new Error("nanojs:url bootstrap requires the native URL primitives");
 }
@@ -14,8 +16,8 @@ if (
 function parseUrl(input, base) {
     const parsed =
         arguments.length > 1
-            ? __njs_url_parse(String(input), base)
-            : __njs_url_parse(String(input));
+            ? native.url_parse(String(input), base)
+            : native.url_parse(String(input));
     if (!parsed || parsed.ok !== true) {
         const error = new TypeError("Invalid URL");
         error.code = "ERR_INVALID_URL";
@@ -37,7 +39,7 @@ class URLSearchParams {
         if (typeof init === "string") {
             let input = init;
             if (input.startsWith("?")) input = input.slice(1);
-            const parsed = __njs_url_params_parse(input);
+            const parsed = native.url_params_parse(input);
             for (const pair of parsed) this._pairs.push([pair[0], pair[1]]);
             return;
         }
@@ -65,7 +67,7 @@ class URLSearchParams {
 
     _resetFromSearch(search) {
         const input = search.startsWith("?") ? search.slice(1) : search;
-        const parsed = __njs_url_params_parse(input);
+        const parsed = native.url_params_parse(input);
         this._pairs = [];
         for (const pair of parsed) this._pairs.push([pair[0], pair[1]]);
     }
@@ -164,7 +166,7 @@ class URLSearchParams {
     }
 
     toString() {
-        return __njs_url_params_serialize(this._pairs);
+        return native.url_params_serialize(this._pairs);
     }
 }
 
@@ -187,12 +189,12 @@ class URL {
     }
 
     _update(component, value) {
-        const href = __njs_url_update(this._data.href, component, String(value));
+        const href = native.url_update(this._data.href, component, String(value));
         this._set(parseUrl(href));
     }
 
     _syncSearchFromParams() {
-        const href = __njs_url_update(this._data.href, "search", this._params.toString());
+        const href = native.url_update(this._data.href, "search", this._params.toString());
         this._set(parseUrl(href));
     }
 
@@ -293,4 +295,5 @@ class URL {
     }
 }
 
+Object.assign(URL, { createObjectURL, revokeObjectURL });
 export default Object.freeze({ URL, URLSearchParams });

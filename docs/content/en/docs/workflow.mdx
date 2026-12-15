@@ -94,7 +94,7 @@ njx sync --frozen
 
 ### Running scripts
 
-`njx run` ensures locked dependencies are synced, transpiles TypeScript (`.ts`, `.tsx`, `.mts`, `.jsx`) on the fly with managed `esbuild`, and launches `nanojs --deps-dir`:
+For `.ts`, `.tsx`, `.mts` and `.jsx` entries, `njx run` transforms the entry with `esbuild` and pipes JavaScript to `nanojs --deps-dir DIR --entry-path PATH -`. Relative imports, diagnostics and `process.argv[1]` keep the original path. The dependency index goes under `$NJX_CACHE_DIR/scripts/`, so the project can be read-only. Existing lockfiles are read without modification. Use `njx sync` to update the project's `nano.lock` and `deps/locked/`.
 
 ```sh
 njx run src/main.ts --port 8080

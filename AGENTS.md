@@ -15,36 +15,42 @@ If you are an agent assisting an external contributor, follow these requirements
 
 - Respect the existing layers and keep each component responsible for one concern. Reduce framework failures to independently reproducible differences in API or engine behavior. Fix the root cause in the layer responsible for that behavior and reuse shared implementations.
 - Avoid one-off workarounds. Never add runtime branches based on framework names, package versions, call stacks, or bundle contents. Never modify the framework under test or its dependencies, swallow exceptions, or return placeholder values to pass tests.
-- Capture the underlying behavior in a minimal regression test, then verify it end to end with a real framework bundle. See `docs/development.md` for HTTP framework acceptance commands.
+- Capture the underlying behavior in a minimal regression test, then verify it end to end with a real framework bundle. See `docs/content/en/docs/development.mdx` for HTTP framework acceptance commands.
 
 ## Documentation and writing
 
 - Review the relevant sections of `README.md` and `docs/` after every change. Update affected documentation in the same change. Verify commands, examples, and links against the current implementation.
-- Whenever you change documentation, update every language version of the affected pages in the same change. Check that all versions describe the same behavior, examples, and limitations. English source pages may live directly under `docs/`, such as `docs/njx.md` for `docs/content/zh/docs/njx.mdx`.
+- Whenever you change documentation, update every language version of the affected pages in the same change. Check that all versions describe the same behavior, examples, and limitations. Mirror MDX paths under `docs/content/en/` and `docs/content/zh/`. Register both titles in `docs/src/nav.ts` and run `npm run build` from `docs/`.
 - Trust readers to understand qualifiers. State the scope directly and avoid restating it with “not …” or similar negative phrasing. For example, “nanojs supports selected Node.js APIs” is sufficient.
 
 ## Where to start
 
 | Task | Main entry points |
 | --- | --- |
+| CLI syntax, dispatch, stdin, expression evaluation and interactive prompt | `src/cli.rs`, `src/commands.rs`, `src/engine/expression.rs`, `src/repl.rs` |
+| njx arguments, dispatch, project and lock selection, shared data types | `njx/src/cli.rs`, `njx/src/commands.rs`, `njx/src/project.rs`, `njx/src/model.rs` |
+| Shared package and bytecode formats | `crates/format/` |
+| CLI integration tests and helpers | `tests/cli/main.rs`, `tests/cli/common.rs`, topic modules in `tests/cli/` |
 | Module names, aliases, implementation files, exported objects, and feature gates | `src/builtins/catalog.rs` |
 | ESM resolution and loading, native module declaration and evaluation | `src/engine/loader.rs`, `src/builtins.rs` |
 | Built-in module caching, named export inference, CommonJS loading and hooks | `src/js/registry.js`, `src/js/core.js`, `src/js/node/compat_module.js` |
 | Internal ESM indexing, bytecode compilation, and synchronous loading | `build.rs`, `build/javascript.rs`, `src/engine/internal.rs` |
 | Globals, startup order, and Node compatibility | `bootstrap()` in `src/engine/mod.rs`, `src/js/node.js`, `src/js/node/` |
+| Node filesystem and OS APIs | `src/js/node/fs/index.js`, `src/js/node/fs/`, `src/js/node/os.js` |
 | System operations, native bindings, and asynchronous result delivery | `src/native/`, `src/engine/loop.rs`, `src/engine/jobs.rs` |
 
-Rust handles system operations and integrates with QuickJS through the `rquickjs` loader and macros. Expose public system primitives through `njs`. Prefer the JS compatibility layer for argument overloads, error shapes, and object behavior. When Node and WinterTC share underlying capabilities, reuse existing primitives and constructors and control public exposure separately.
+Rust handles system operations and integrates with QuickJS through the `rquickjs` loader and macros. Keep the public `njs` surface limited to `fs`, `process`, `os`, and `heap`. Keep low-level environment, stdio and exit helpers private. Prefer the JS compatibility layer for argument overloads, error shapes, and object behavior. When Node and WinterTC share underlying capabilities, reuse existing primitives and constructors and control public exposure separately.
 
 ## Features and platforms
 
-Default builds enable all four features below. When making changes, check Cargo dependencies, Rust `#[cfg]` attributes, embedded files, and startup paths together.
+Default builds enable all five features below. When making changes, check Cargo dependencies, Rust `#[cfg]` attributes, embedded files, and startup paths together.
 
 | Feature | Scope |
 | --- | --- |
 | `async-io` | Provides the event loop, timers, and asynchronous I/O. Keep it free of Tokio and libuv dependencies. |
 | `std-api` | Exposes `globalThis.njs` and system primitives. |
 | `winter-tc` | Requires `async-io` and installs Web globals. When enabled alone, it keeps `njs` and Node modules private. |
+| `wasm` | Installs WebAssembly. Combine with `node` for `node:wasi`. |
 | `node` | Requires `std-api` and installs Node globals and built-in modules. Supports synchronous entry points when enabled alone. |
 
 Combine features according to their actual dependencies. Make shared private primitives available in each supported combination. Select platform-specific capabilities by target platform. Read `CARGO_CFG_TARGET_OS` in build scripts and use the corresponding `#[cfg(target_os = "...")]` in runtime code. For example, Linux file watching requires checks for both Linux and asynchronous I/O.
@@ -61,7 +67,7 @@ Combine features according to their actual dependencies. Make shared private pri
    ```
 
    Regular entries support both bare names and `node:` names. Use `prefixed` for modules that require the prefix. The catalog uses the internal module's `default` export by default. Use `.binding(...)` to select an export from a shared implementation and `.io()` to require asynchronous I/O.
-3. The catalog automatically includes public entry points in the build. Add new private helpers to `files()` in `build/javascript.rs` under the appropriate feature gates. Use relative imports for internal dependencies and avoid new `globalThis.__njs_*` intermediaries. Keep application code and custom VM filenames out of the `njs:internal/` and `njs:builtin:` namespaces.
+3. The catalog automatically includes public entry points in the build. QuickJS discovers static relative imports and re-exports from enabled catalog modules and Rust entry points. Register additional Rust entry points in `entries()` in `build/javascript.rs` under the appropriate feature gates. Use default imports for private `njs:native/*` modules and never install private bridges on the global object. Reserve `njs:internal/`, `njs:native/` and `njs:builtin:` for the runtime, including when handling custom VM filenames.
 4. Keep internal modules synchronously evaluable. Synchronous `require()` must never run microtasks queued by the application. Limit side effects in `bootstrap()` to startup essentials such as installing globals, registering hooks, and extending shared objects. Check whether static dependencies inadvertently load large modules early.
 5. Verify actual public API behavior. Explicitly report unsupported operations when underlying capabilities are missing. Avoid placeholder exports and false success reports. Document new entry points, overloads, errors, and platform restrictions.
 
@@ -89,14 +95,17 @@ Combine features according to their actual dependencies. Make shared private pri
 
 ## Verification
 
-Run commands from the repository root. Enter the development environment with `nix develop path:./nix`. See `docs/development.md` for the toolchain and native dependencies. Choose checks based on the scope of the change. Run focused tests first, then expand coverage.
+Run commands from the repository root. Enter the development environment with `nix develop path:./nix`. See `docs/content/en/docs/development.mdx` for the toolchain and native dependencies. Choose checks based on the scope of the change. Run focused tests first, then expand coverage.
 
 ```sh
 ./scripts/format.sh --check
-cargo test --test cli native_builtin_facades_and_lazy_loading
+cargo test --test cli repl_eval
+cargo test --test cli builtins::native_builtin_facades_and_lazy_loading
 cargo test
 git diff --check
 ```
+
+For CLI changes, cover the argument boundary, stdin, `-e`, `-p`, the fresh context per prompt line and `--test` discovery as applicable. Keep transformed `njx run` entries read-only in the project. Pipe source to `nanojs --deps-dir DIR --entry-path PATH -` and preserve the original path and arguments. After building the workspace, run `bash tests/njx_commands.sh` and `bash tests/njx_readonly.sh`.
 
 When changing internal ES modules, the loader, or the build process, verify both source and bytecode modes. The following commands select the modes explicitly. The first command can replace the default test run above.
 
@@ -111,7 +120,7 @@ When changing feature gates, shared primitives, or startup order, test with all 
 
 ```sh
 cargo test --no-default-features
-for features in async-io std-api winter-tc node node,async-io; do
+for features in async-io std-api winter-tc wasm node node,async-io; do
     cargo test --no-default-features --features "$features" || exit 1
 done
 ```

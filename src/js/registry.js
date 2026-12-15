@@ -1,8 +1,9 @@
+import bridge from "njs:native/registry";
 // Per-realm records. The catalog controls availability independently of
 // evaluation. QuickJS caches the implementation module, including failures.
 import { cjsHooks } from "./core.js";
 
-const { catalog, load, sync } = globalThis.__njs_node_bridge;
+const { catalog, load, sync } = bridge;
 const records = new Map();
 const own = Object.hasOwn;
 const keys = Object.keys;
@@ -30,8 +31,8 @@ function initialize(record) {
     return record.value;
 }
 
-// Internal consumers may load objects before bootstrap finishes extending
-// them (fs, buffer, process). Only a public load snapshots the export names.
+// Internal consumers may load objects during bootstrap. Only a public load
+// snapshots the export names.
 export function getBuiltin(id) {
     const record = records.get(id);
     if (!record?.spec.enabled) throw new Error("Unavailable builtin: " + id);

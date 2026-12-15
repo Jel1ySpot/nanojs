@@ -1,0 +1,102 @@
+# `node:http2`
+
+`node:http2` 基于 `nghttp2` 和 `rustls` 实现 HTTP/2 多路复用客户端与服务器。需要默认构建中的 `node` 和 `async-io` 特性。
+
+## 明文服务器（h2c）
+
+保存为 `server.mjs`，运行 `nanojs server.mjs`。每个请求都会打开一条流，先用 `respond()` 发送响应头，再用 `end()` 结束响应。
+
+```js
+import { createServer } from "node:http2";
+
+const server = createServer();
+server.on("stream", (stream, headers) => {
+  stream.respond({ ":status": 200, "content-type": "text/plain" });
+  stream.end("Ready on " + headers[":path"]);
+});
+server.listen(8082, "127.0.0.1");
+```
+
+`createServer()` 要求客户端直接使用 h2c 协议，暂不支持从 HTTP/1.1 升级。
+
+## 客户端请求
+
+保存为 `client.mjs`，在另一个终端运行 `nanojs client.mjs`，应看到 `200` 和 `Ready on /health`。
+
+```js
+import { connect } from "node:http2";
+
+const session = connect("http://127.0.0.1:8082");
+session.on("error", console.error);
+const request = session.request({ ":path": "/health" });
+request.setEncoding("utf8");
+request.on("response", headers => console.log(headers[":status"]));
+request.on("data", chunk => console.log(chunk));
+request.on("end", () => session.close());
+request.on("error", () => session.destroy());
+request.end();
+```
+
+`connect(authority[, options][, listener])` 立即返回 `ClientHttp2Session`。连接就绪前，`session.request()` 会将请求排队，并为 `:method`、`:path`、`:scheme` 和 `:authority` 提供默认值。
+
+每个 `ClientHttp2Stream` 都是一个 `Duplex`。用 `write()` 和 `end()` 发送请求体，多个请求可以复用同一会话，完成后关闭会话。
+
+## 选择请求处理接口
+
+每个请求选择一种接口。
+
+- 监听 `stream` 事件可直接访问 HTTP/2 伪标头和流方法。如果在 `respond()` 前调用 `write()` 或 `end()`，默认发送 `:status: 200`。
+- 监听 `request` 事件或使用 `createServer(options, onRequest)` 可通过 `Http2ServerRequest` 和 `Http2ServerResponse` 操作底层流。
+
+对于 `HEAD` 请求及 `1xx`、`204`、`304` 响应，运行时会自动省略响应体。
+
+## TLS（通过 ALPN 协商 h2）
+
+将 PEM 密钥和证书传给 `createSecureServer()`。
+
+```js
+import { createSecureServer } from "node:http2";
+import { readFileSync } from "node:fs";
+
+const server = createSecureServer({
+  key: readFileSync("server.key"),
+  cert: readFileSync("server.pem"),
+});
+```
+
+双方通过 ALPN 协商 `h2`。客户端默认信任 Mozilla 根证书，可通过 `ca` 传入自定义根证书（PEM 字符串、Buffer、视图或数组），通过 `servername` 指定 SNI 和需验证的主机名。
+
+- `rejectUnauthorized: false` 抛出 `ERR_NOT_SUPPORTED`。
+- 自定义 TLS 上下文、客户端证书或双向 TLS、PFX、密码、锁定 TLS 版本、自定义密码套件、曲线或 DH 参数、`allowHTTP1` 和加密的服务器密钥均会触发 `ERR_NANOJS_UNSUPPORTED`。
+
+## 生命周期与关闭
+
+| 操作 | 方法 |
+| --- | --- |
+| 取消一条流 | `stream.close(code)` 或 `stream.destroy()` |
+| 正常关闭会话 | `session.close()` 或 `session.goaway()` |
+| 立即销毁会话 | `session.destroy()` |
+| 停止接受新连接 | `server.close(callback)` |
+| 关闭空闲或全部连接 | `server.closeIdleConnections()` 或 `server.closeAllConnections()` |
+
+`server.close()` 保留活跃会话。对后台客户端调用 `session.unref()`，允许事件循环在其他任务完成后退出，调用 `ref()` 可恢复。用 `setTimeout()` 设置空闲超时。`session.goaway()` 使用默认错误码。
+
+## 内存和流量控制
+
+- 即使要丢弃响应体，也要读完每条响应流。`pause()` 暂停向 JS 交付数据，传输层继续确认帧。调用 `resume()` 可继续读取。
+- 输出字节队列和待处理原生事件没有全局字节上限，请在应用层限制并发写入和负载大小。
+- 每个标头块最多 64 KiB、256 对标头。原生轮询每批最多返回 64 个事件。
+
+## 支持范围
+
+模块导出会话、流和服务器类、`constants` 及 `getDefaultSettings()`。
+
+- `session.ping()` 通过回调报告 `ERR_NANOJS_UNSUPPORTED`。`getPackedSettings()` 和 `getUnpackedSettings()` 直接抛出该错误。
+- 暂不支持实时对端设置、`session.settings()`、发送尾部标头、服务器推送、`CONNECT` 及其上的 WebSocket、流优先级、填充或对已有套接字调用 `performServerHandshake()`。
+- 运行时忽略 `options.settings`、`options.createConnection`、流权重和大多数单次请求的套接字选项。
+
+## 实现说明
+
+内置的 `nghttp2`（`libnghttp2-sys`）处理分帧、HPACK 和流量控制，`rustls` 提供 TLS，`async-net` 提供套接字。`src/js/node/http2.js` 与 `src/native/node_http2.rs` 通过整数句柄通信。原生层在等待套接字写入前从 `nghttp2` 复制字节，并将拥有独立数据的事件排队发往 JS 线程。
+
+运行 `cargo test --test cli node_fixture_http2` 可测试 h2c 和 TLS。

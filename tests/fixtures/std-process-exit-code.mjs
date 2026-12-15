@@ -18,4 +18,4 @@ try {
 proc.exitCode = undefined;
 if (proc.exitCode !== undefined) throw new Error("final unset must restore undefined");
 
-proc.stdoutWrite("std-process-exit-code-ok\n");
+proc.stdout.write("std-process-exit-code-ok\n");

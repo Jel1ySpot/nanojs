@@ -94,7 +94,7 @@ njx sync --frozen
 
 ### 运行脚本
 
-`njx run` 会确保锁定依赖已同步，使用受管 `esbuild` 即时转译 TypeScript（`.ts`、`.tsx`、`.mts`、`.jsx`），并通过 `nanojs --deps-dir` 启动程序：
+`njx run` 用 `esbuild` 转译 `.ts`、`.tsx`、`.mts` 和 `.jsx` 入口，再通过标准输入将 JavaScript 传给 `nanojs --deps-dir DIR --entry-path PATH -`。相对导入、错误信息与 `process.argv[1]` 沿用原始路径。依赖索引写入 `$NJX_CACHE_DIR/scripts/`，项目目录可只读。已有锁文件仅供读取。要更新项目的 `nano.lock` 和 `deps/locked/`，请运行 `njx sync`。
 
 ```sh
 njx run src/main.ts --port 8080

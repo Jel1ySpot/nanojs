@@ -108,7 +108,8 @@ pub(super) unsafe fn evaluate<'js>(
         Format::Esm => value.get(),
         Format::Cjs => {
             let wrapper: Function = value.get()?;
-            let execute: Function = ctx.globals().get("__njs_cjs_execute")?;
+            let execute: Function =
+                super::internal::import(ctx, "core.js")?.get("cjsExecuteEntry")?;
             execute.call::<_, Value>((wrapper, name, true))?;
             ctx.eval("Promise.resolve()")
         }

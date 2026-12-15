@@ -1,15 +1,9 @@
 //! Deliver compiler results on the QuickJS thread, also in standalone builds
 //! that have no timers or I/O driver.
+#[cfg(not(feature = "async-io"))]
 use super::Shared;
 use nanojs_wasm::compiler::Job;
 use rquickjs::{Ctx, Exception, Promise, Result, Value};
-use std::rc::Weak;
-
-pub(super) struct Compiler(pub Weak<Shared>);
-// SAFETY: a weak reference to engine state, valid only on this runtime's thread.
-unsafe impl<'js> rquickjs::JsLifetime<'js> for Compiler {
-    type Changed<'to> = Self;
-}
 
 #[cfg(not(feature = "async-io"))]
 pub(super) struct Pending {
@@ -19,32 +13,30 @@ pub(super) struct Pending {
 }
 
 pub(crate) fn schedule(ctx: Ctx, job: Job) -> Result<Promise> {
-    let shared = ctx
-        .userdata::<Compiler>()
-        .and_then(|c| c.0.upgrade())
-        .ok_or_else(|| Exception::throw_internal(&ctx, "Missing WebAssembly compiler"))?;
-    let (promise, resolve, reject) = ctx.promise()?;
     #[cfg(feature = "async-io")]
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, async move {
-            use super::event_loop::TaskDelivery;
-            match job.recv().await.unwrap_or_else(|e| Err(e.to_string())) {
-                Ok(Some(module)) => TaskDelivery::resolve(move |ctx| module.into_js(ctx)),
-                Ok(None) => TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone()))),
-                Err(message) => TaskDelivery::reject(move |ctx| {
-                    Ok(Exception::from_message(ctx.clone(), &message)?.into_value())
-                }),
-            }
-        })?;
-    #[cfg(not(feature = "async-io"))]
-    shared.compilations.borrow_mut().push_back(Pending {
-        job,
-        resolve: rquickjs::Persistent::save(&ctx, resolve),
-        reject: rquickjs::Persistent::save(&ctx, reject),
+    return crate::native::promise::spawn_promise(&ctx, true, async move {
+        use super::event_loop::TaskDelivery;
+        match job.recv().await.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(Some(module)) => TaskDelivery::resolve(move |ctx| module.into_js(ctx)),
+            Ok(None) => TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone()))),
+            Err(message) => TaskDelivery::reject(move |ctx| {
+                Ok(Exception::from_message(ctx.clone(), &message)?.into_value())
+            }),
+        }
     });
-    Ok(promise)
+    #[cfg(not(feature = "async-io"))]
+    {
+        let (promise, resolve, reject) = ctx.promise()?;
+        crate::native::shared(&ctx)?
+            .compilations
+            .borrow_mut()
+            .push_back(Pending {
+                job,
+                resolve: rquickjs::Persistent::save(&ctx, resolve),
+                reject: rquickjs::Persistent::save(&ctx, reject),
+            });
+        Ok(promise)
+    }
 }
 
 #[cfg(not(feature = "async-io"))]

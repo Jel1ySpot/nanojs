@@ -1,4 +1,5 @@
-import { process as processObject } from "../node.js";
+import { codedError } from "./errors.js";
+import processObject from "./process.js";
 import util from "./util.js";
 import { getBuiltin } from "../registry.js";
 
@@ -28,12 +29,6 @@ const optionsMap = new WeakMap();
 // Errors and validation
 // ---------------------------------------------------------------------------
 
-function codedError(Constructor, code, message) {
-    const error = new Constructor(message);
-    error.code = code;
-    return error;
-}
-
 function describeReceived(value) {
     if (typeof value === "string") return "'" + value + "'";
     if (value === null) return "null";
@@ -48,9 +43,9 @@ function describeReceived(value) {
 function validateWritable(name, value) {
     if (!value || typeof value.write !== "function") {
         throw codedError(
-            TypeError,
             "ERR_CONSOLE_WRITABLE_STREAM",
-            "Console expects a writable stream instance for " + name
+            "Console expects a writable stream instance for " + name,
+            TypeError
         );
     }
 }
@@ -61,31 +56,30 @@ function validateOneOf(value, name, allowed) {
         .map((item) => (typeof item === "string" ? "'" + item + "'" : String(item)))
         .join(", ");
     throw codedError(
-        TypeError,
         "ERR_INVALID_ARG_VALUE",
         "The argument '" +
             name +
             "' must be one of: " +
             rendered +
             ". Received " +
-            describeReceived(value)
+            describeReceived(value),
+        TypeError
     );
 }
 
 function validateInteger(value, name, min, max) {
     if (typeof value !== "number" || !Number.isInteger(value)) {
         throw codedError(
-            RangeError,
             "ERR_OUT_OF_RANGE",
             'The value of "' +
                 name +
                 '" is out of range. It must be an integer. Received ' +
-                describeReceived(value)
+                describeReceived(value),
+            RangeError
         );
     }
     if (value < min || value > max) {
         throw codedError(
-            RangeError,
             "ERR_OUT_OF_RANGE",
             'The value of "' +
                 name +
@@ -94,7 +88,8 @@ function validateInteger(value, name, min, max) {
                 " && <= " +
                 max +
                 ". Received " +
-                value
+                value,
+            RangeError
         );
     }
 }
@@ -102,10 +97,10 @@ function validateInteger(value, name, min, max) {
 function validateInspectOptions(value) {
     if (value === null || typeof value !== "object") {
         throw codedError(
-            TypeError,
             "ERR_INVALID_ARG_TYPE",
             'The "options.inspectOptions" property must be of type object. Received ' +
-                describeReceived(value)
+                describeReceived(value),
+            TypeError
         );
     }
 }
@@ -272,9 +267,9 @@ function Console(options /* or: stdout, stderr, ignoreErrors */) {
         for (const value of map.values()) {
             if (value && value.colors !== undefined && settings.colorMode !== undefined) {
                 throw codedError(
-                    TypeError,
                     "ERR_INCOMPATIBLE_OPTION_PAIR",
-                    'Option "options.inspectOptions.color" cannot be used in combination with option "colorMode"'
+                    'Option "options.inspectOptions.color" cannot be used in combination with option "colorMode"',
+                    TypeError
                 );
             }
         }
@@ -516,10 +511,10 @@ const consoleMethods = {
     table(tabularData, properties) {
         if (properties !== undefined && !Array.isArray(properties)) {
             throw codedError(
-                TypeError,
                 "ERR_INVALID_ARG_TYPE",
                 'The "properties" argument must be an instance of Array. Received ' +
-                    describeReceived(properties)
+                    describeReceived(properties),
+                TypeError
             );
         }
         if (tabularData === null || typeof tabularData !== "object") {
@@ -1026,19 +1021,5 @@ Object.defineProperty(consoleObject, "context", {
     configurable: true,
     value: boundContext,
 });
-
-// Keep WinterTC's object and output sinks, sharing Node's placeholder formatter.
-if (globalThis.console) {
-    for (const name of ["log", "info", "debug", "warn", "error"]) {
-        const write = globalThis.console[name];
-        globalThis.console[name] = (...args) => {
-            if (args.length > 1 && typeof args[0] === "string" && args[0].includes("%")) {
-                write(util.format(...args));
-            } else {
-                write(...args);
-            }
-        };
-    }
-}
 
 export default consoleObject;

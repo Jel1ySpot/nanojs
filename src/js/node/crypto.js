@@ -1,73 +1,29 @@
+import { outOfRange, codedError, invalidArgType } from "./errors.js";
+import native from "njs:native/crypto";
+import std from "njs:native/std";
 import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
-import { cryptoKeyFromHandle, cryptoKeyStateOf } from "../webcrypto.js";
+import { crypto as webcrypto, cryptoKeyFromHandle, cryptoKeyStateOf } from "../webcrypto.js";
 import { keyObjectStates } from "./key_object.js";
-import { Buffer as BufferClass } from "../node.js";
+import { Buffer as BufferClass } from "./buffer.js";
 import codec from "../codec.js";
 import groups from "./crypto_dh_groups.js";
 
-const njs = globalThis.njs;
-if (!njs || !njs.crypto) {
-    throw new Error("nanojs:node:crypto requires the native crypto bridge");
-}
 if (!codec || typeof BufferClass !== "function") {
     throw new Error("nanojs:node:crypto requires the node bootstrap");
 }
-if (!njs.process || typeof njs.process.nextTick !== "function") {
+if (!std.process || typeof std.process.nextTick !== "function") {
     throw new Error("nanojs:node:crypto requires process.nextTick");
 }
 
-const native = njs.crypto;
-const defer = njs.process.nextTick;
+const defer = std.process.nextTick;
 const MAX_LENGTH = 2147483647;
 
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
-function codeError(ErrorType, code, message) {
-    const error = new ErrorType(message);
-    if (code) error.code = code;
-    return error;
-}
-
-function describe(value) {
-    if (value === null) return "null";
-    if (value === undefined) return "undefined";
-    const type = typeof value;
-    if (type === "number" || type === "boolean" || type === "bigint") {
-        return "type " + type + " (" + String(value) + ")";
-    }
-    if (type === "string") return "type string ('" + value + "')";
-    if (type === "symbol") return "type symbol";
-    if (type === "function") return "function " + (value.name || "<anonymous>");
-    const constructor = value.constructor;
-    const name = constructor && constructor.name ? constructor.name : "Object";
-    return "an instance of " + name;
-}
-
-function invalidArgType(name, expected, actual) {
-    return codeError(
-        TypeError,
-        "ERR_INVALID_ARG_TYPE",
-        'The "' + name + '" argument must be ' + expected + ". Received " + describe(actual)
-    );
-}
-
-function outOfRange(name, range, value) {
-    return codeError(
-        RangeError,
-        "ERR_OUT_OF_RANGE",
-        'The value of "' +
-            name +
-            '" is out of range. It must be ' +
-            range +
-            ". Received " +
-            String(value)
-    );
-}
-
 function finalizedError() {
-    return codeError(Error, "ERR_CRYPTO_HASH_FINALIZED", "Digest already called");
+    return codedError("ERR_CRYPTO_HASH_FINALIZED", "Digest already called");
 }
 
 // ---------------------------------------------------------------------------
@@ -245,7 +201,11 @@ function canonicalAlgorithm(algorithm, hmac) {
     const canonical = native.canonicalAlgorithm(algorithm);
     if (canonical === null || canonical === undefined) {
         if (hmac) {
-            throw codeError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", "Invalid digest: " + algorithm);
+            throw codedError(
+                "ERR_CRYPTO_INVALID_DIGEST",
+                "Invalid digest: " + algorithm,
+                TypeError
+            );
         }
         throw new Error("Digest method not supported");
     }
@@ -442,7 +402,7 @@ function checkDigest(value) {
     }
     const canonical = native.canonicalAlgorithm(value);
     if (canonical === null || canonical === undefined) {
-        throw codeError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", "Invalid digest: " + value);
+        throw codedError("ERR_CRYPTO_INVALID_DIGEST", "Invalid digest: " + value, TypeError);
     }
     return canonical;
 }
@@ -466,12 +426,7 @@ function pbkdf2(password, salt, iterations, keylen, digest, callback) {
     const length = checkKeylen(keylen);
     const algorithm = checkDigest(digest);
     if (typeof native.pbkdf2Async === "function") {
-        native.pbkdf2Async(
-            passwordBytes,
-            saltBytes,
-            iterationCount,
-            length,
-            algorithm,
+        native.pbkdf2Async(passwordBytes, saltBytes, iterationCount, length, algorithm).then(
             (bytes) => callback(null, toBuffer(bytes)),
             (error) => callback(error)
         );
@@ -495,7 +450,7 @@ const DIGEST_LENGTHS = { sha1: 20, sha256: 32, sha384: 48, sha512: 64 };
 function checkHkdfLength(algorithm, keylen) {
     const maximum = 255 * DIGEST_LENGTHS[algorithm];
     if (keylen > maximum) {
-        throw codeError(RangeError, "ERR_CRYPTO_INVALID_KEYLEN", "Invalid key length");
+        throw codedError("ERR_CRYPTO_INVALID_KEYLEN", "Invalid key length", RangeError);
     }
     return keylen;
 }
@@ -523,12 +478,7 @@ function hkdf(digest, ikm, salt, info, keylen, callback) {
     const infoBytes = deriveBytes(info, "info");
     const length = checkHkdfLength(algorithm, checkKeylen(keylen));
     if (typeof native.hkdfAsync === "function") {
-        native.hkdfAsync(
-            algorithm,
-            ikmBytes,
-            saltBytes,
-            infoBytes,
-            length,
+        native.hkdfAsync(algorithm, ikmBytes, saltBytes, infoBytes, length).then(
             (bytes) => callback(null, toArrayBuffer(bytes)),
             (error) => callback(error)
         );
@@ -611,31 +561,31 @@ function normalizeScryptOptions(options) {
     const p = opts.p === undefined ? 1 : opts.p;
     const maxmem = opts.maxmem === undefined ? 32 * 1024 * 1024 : opts.maxmem;
     if (typeof N !== "number" || !Number.isInteger(N) || N < 2 || !(N > 0) || (N & (N - 1)) !== 0) {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: N must be a power of two greater than 1"
+            "Invalid scrypt params: N must be a power of two greater than 1",
+            TypeError
         );
     }
     if (typeof r !== "number" || !Number.isInteger(r) || r < 1) {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: r must be a positive integer"
+            "Invalid scrypt params: r must be a positive integer",
+            TypeError
         );
     }
     if (typeof p !== "number" || !Number.isInteger(p) || p < 1) {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: p must be a positive integer"
+            "Invalid scrypt params: p must be a positive integer",
+            TypeError
         );
     }
     if (typeof maxmem !== "number" || !Number.isInteger(maxmem) || maxmem < 0) {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_CRYPTO_INVALID_SCRYPT_PARAMS",
-            "Invalid scrypt params: maxmem must be a non-negative integer"
+            "Invalid scrypt params: maxmem must be a non-negative integer",
+            TypeError
         );
     }
     return { N, r, p, maxmem };
@@ -666,17 +616,20 @@ function scrypt(password, salt, keylen, options, callback) {
     const length = checkDerivedLength(keylen, "keylen");
     const normalized = normalizeScryptOptions(opts);
     if (typeof native.scryptAsync === "function") {
-        native.scryptAsync(
-            passwordBytes,
-            saltBytes,
-            length,
-            normalized.N,
-            normalized.r,
-            normalized.p,
-            normalized.maxmem,
-            (bytes) => done(null, toBuffer(bytes)),
-            (error) => done(error)
-        );
+        native
+            .scryptAsync(
+                passwordBytes,
+                saltBytes,
+                length,
+                normalized.N,
+                normalized.r,
+                normalized.p,
+                normalized.maxmem
+            )
+            .then(
+                (bytes) => done(null, toBuffer(bytes)),
+                (error) => done(error)
+            );
         return undefined;
     }
     defer(() => {
@@ -708,12 +661,12 @@ function argon2Options(algorithm, parameters) {
     }
     const name = algorithm.toLowerCase();
     if (name !== "argon2d" && name !== "argon2i" && name !== "argon2id") {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_INVALID_ARG_VALUE",
             "The argument 'algorithm' must be one of: 'argon2d', 'argon2i', 'argon2id'. Received '" +
                 algorithm +
-                "'"
+                "'",
+            TypeError
         );
     }
     if (parameters === null || typeof parameters !== "object") {
@@ -732,18 +685,18 @@ function argon2Options(algorithm, parameters) {
         );
     }
     if (nonce.byteLength < 8) {
-        throw codeError(
-            RangeError,
+        throw codedError(
             "ERR_OUT_OF_RANGE",
-            'The value of "parameters.nonce" is out of range. It must be >= 8 bytes'
+            'The value of "parameters.nonce" is out of range. It must be >= 8 bytes',
+            RangeError
         );
     }
     const check = (value, label, minimum) => {
         if (typeof value !== "number" || !Number.isInteger(value) || value < minimum) {
-            throw codeError(
-                RangeError,
+            throw codedError(
                 "ERR_OUT_OF_RANGE",
-                'The value of "parameters.' + label + '" is out of range. It must be >= ' + minimum
+                'The value of "parameters.' + label + '" is out of range. It must be >= ' + minimum,
+                RangeError
             );
         }
         return value;
@@ -804,19 +757,22 @@ function argon2(algorithm, parameters, callback) {
     }
     const opts = argon2Options(algorithm, parameters);
     if (typeof native.argon2Async === "function") {
-        native.argon2Async(
-            opts.name,
-            opts.message,
-            opts.nonce,
-            opts.parallelism,
-            opts.tagLength,
-            opts.memory,
-            opts.passes,
-            opts.secret,
-            opts.associatedData,
-            (bytes) => callback(null, toBuffer(bytes)),
-            (error) => callback(error)
-        );
+        native
+            .argon2Async(
+                opts.name,
+                opts.message,
+                opts.nonce,
+                opts.parallelism,
+                opts.tagLength,
+                opts.memory,
+                opts.passes,
+                opts.secret,
+                opts.associatedData
+            )
+            .then(
+                (bytes) => callback(null, toBuffer(bytes)),
+                (error) => callback(error)
+            );
         return undefined;
     }
     defer(() => {
@@ -889,9 +845,7 @@ function checkPrime(candidate, options, callback) {
     const { checks } = primeChecks(opts);
     const bytes = candidateBytes(candidate);
     if (typeof native.checkPrimeAsync === "function") {
-        native.checkPrimeAsync(
-            bytes,
-            checks,
+        native.checkPrimeAsync(bytes, checks).then(
             (value) => done(null, value),
             (error) => done(error)
         );
@@ -945,7 +899,7 @@ function generatePrimeSync(size, options) {
         throw outOfRange("size", ">= 1 && <= " + MAX_LENGTH, size);
     }
     if (size === 1) {
-        throw codeError(Error, "ERR_OSSL_BN_BITS_TOO_SMALL", "bits too small");
+        throw codedError("ERR_OSSL_BN_BITS_TOO_SMALL", "bits too small");
     }
     const opts = generatePrimeOptions(options);
     const bytes = native.generatePrime(size, opts.safe, opts.add, opts.rem, opts.checks);
@@ -969,21 +923,21 @@ function generatePrime(size, options, callback) {
         throw outOfRange("size", ">= 1 && <= " + MAX_LENGTH, size);
     }
     if (size === 1) {
-        throw codeError(Error, "ERR_OSSL_BN_BITS_TOO_SMALL", "bits too small");
+        throw codedError("ERR_OSSL_BN_BITS_TOO_SMALL", "bits too small");
     }
     const normalized = generatePrimeOptions(opts);
     const finish = (bytes) =>
         done(null, normalized.bigint ? bytesToBigInt(bytes) : toArrayBuffer(new Uint8Array(bytes)));
     if (typeof native.generatePrimeAsync === "function") {
-        native.generatePrimeAsync(
-            size,
-            normalized.safe,
-            normalized.add,
-            normalized.rem,
-            normalized.checks,
-            finish,
-            done
-        );
+        native
+            .generatePrimeAsync(
+                size,
+                normalized.safe,
+                normalized.add,
+                normalized.rem,
+                normalized.checks
+            )
+            .then(finish, done);
         return undefined;
     }
     defer(() => {
@@ -1024,7 +978,7 @@ function normalizeCipherAlgorithm(algorithm) {
     }
     const normalized = algorithm.toLowerCase();
     if (!(normalized in GCM_ALGORITHMS)) {
-        throw codeError(Error, "ERR_CRYPTO_UNKNOWN_CIPHER", "Unknown cipher");
+        throw codedError("ERR_CRYPTO_UNKNOWN_CIPHER", "Unknown cipher");
     }
     return normalized;
 }
@@ -1045,7 +999,7 @@ function normalizeKey(algorithm, key) {
         );
     }
     if (bytes.byteLength !== GCM_ALGORITHMS[algorithm]) {
-        throw codeError(RangeError, "ERR_CRYPTO_INVALID_KEYLEN", "Invalid key length");
+        throw codedError("ERR_CRYPTO_INVALID_KEYLEN", "Invalid key length", RangeError);
     }
     return new Uint8Array(bytes);
 }
@@ -1068,10 +1022,10 @@ function normalizeIv(iv) {
     // other IV lengths internally; this layer rejects them instead of running
     // a different construction under the same algorithm name.
     if (bytes.byteLength !== 12) {
-        throw codeError(
-            RangeError,
+        throw codedError(
             "ERR_CRYPTO_INVALID_IV",
-            "Invalid initialization vector: AES-GCM requires a 12-byte IV"
+            "Invalid initialization vector: AES-GCM requires a 12-byte IV",
+            RangeError
         );
     }
     return new Uint8Array(bytes);
@@ -1084,10 +1038,10 @@ function checkAuthTagLength(options) {
     }
     if (options.authTagLength === undefined) return;
     if (options.authTagLength !== AUTH_TAG_LENGTH) {
-        throw codeError(
-            RangeError,
+        throw codedError(
             "ERR_CRYPTO_INVALID_AUTH_TAG",
-            "Invalid authentication tag length: " + String(options.authTagLength)
+            "Invalid authentication tag length: " + String(options.authTagLength),
+            RangeError
         );
     }
 }
@@ -1125,7 +1079,7 @@ class Cipheriv {
 
     update(data, inputEncoding, outputEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Cipher is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Cipher is already finalized");
         }
         const bytes = cipherUpdateBytes(data, inputEncoding);
         this._chunks.push(bytes);
@@ -1136,7 +1090,7 @@ class Cipheriv {
 
     setAAD(aad) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Cipher is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Cipher is already finalized");
         }
         const view = bufferView(aad);
         if (view === null) {
@@ -1156,7 +1110,7 @@ class Cipheriv {
 
     final(outputEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Cipher is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Cipher is already finalized");
         }
         this._finalized = true;
         const plaintext = concatChunks(this._chunks);
@@ -1173,8 +1127,7 @@ class Cipheriv {
 
     getAuthTag() {
         if (!this._finalized || this._tag === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "Attempting to get an authentication tag before finalizing"
             );
@@ -1197,7 +1150,7 @@ class Decipheriv {
 
     update(data, inputEncoding, outputEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
         }
         const bytes = cipherUpdateBytes(data, inputEncoding);
         this._chunks.push(bytes);
@@ -1206,7 +1159,7 @@ class Decipheriv {
 
     setAAD(aad) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
         }
         const view = bufferView(aad);
         if (view === null) {
@@ -1222,7 +1175,7 @@ class Decipheriv {
 
     setAuthTag(tag) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
         }
         const view = bufferView(tag);
         if (view === null) {
@@ -1233,10 +1186,10 @@ class Decipheriv {
             );
         }
         if (view.byteLength !== AUTH_TAG_LENGTH) {
-            throw codeError(
-                RangeError,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_AUTH_TAG",
-                "Invalid authentication tag length"
+                "Invalid authentication tag length",
+                RangeError
             );
         }
         this._tag = new Uint8Array(view);
@@ -1249,12 +1202,11 @@ class Decipheriv {
 
     final(outputEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Decipher is already finalized");
         }
         this._finalized = true;
         if (this._tag === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "Unable to authenticate data without a tag"
             );
@@ -1327,10 +1279,10 @@ function timingSafeEqual(left, right) {
         );
     }
     if (leftBytes.byteLength !== rightBytes.byteLength) {
-        throw codeError(
-            RangeError,
+        throw codedError(
             "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH",
-            "Input buffers must have the same byte length"
+            "Input buffers must have the same byte length",
+            RangeError
         );
     }
     return native.timingSafeEqual(leftBytes, rightBytes);
@@ -1341,7 +1293,7 @@ function timingSafeEqual(left, right) {
 // ---------------------------------------------------------------------------
 
 function unsupported(message) {
-    return codeError(Error, "ERR_NANOJS_UNSUPPORTED", message);
+    return codedError("ERR_NANOJS_UNSUPPORTED", message);
 }
 
 function keyStateOf(key) {
@@ -1390,15 +1342,11 @@ function decodePem(text) {
         text.indexOf("ENCRYPTED PRIVATE KEY") !== -1 ||
         text.indexOf("Proc-Type: 4,ENCRYPTED") !== -1
     ) {
-        throw codeError(
-            Error,
-            "ERR_CRYPTO_ENCRYPTED_KEY",
-            "Encrypted private keys are not supported"
-        );
+        throw codedError("ERR_CRYPTO_ENCRYPTED_KEY", "Encrypted private keys are not supported");
     }
     const match = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/.exec(text);
     if (!match) {
-        throw codeError(Error, "ERR_OSSL_UNSUPPORTED", "Failed to read asymmetric key");
+        throw codedError("ERR_OSSL_UNSUPPORTED", "Failed to read asymmetric key");
     }
     let body = "";
     for (const line of match[2].split(/\r?\n/)) {
@@ -1410,7 +1358,7 @@ function decodePem(text) {
     try {
         der = codec.base64ToBytes(body, false);
     } catch (_) {
-        throw codeError(Error, "ERR_OSSL_UNSUPPORTED", "Failed to read asymmetric key");
+        throw codedError("ERR_OSSL_UNSUPPORTED", "Failed to read asymmetric key");
     }
     switch (match[1]) {
         case "PRIVATE KEY":
@@ -1424,17 +1372,12 @@ function decodePem(text) {
         case "RSA PUBLIC KEY":
             return { der, type: "pkcs1", private: false };
         case "ENCRYPTED PRIVATE KEY":
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_ENCRYPTED_KEY",
                 "Encrypted private keys are not supported"
             );
         default:
-            throw codeError(
-                Error,
-                "ERR_CRYPTO_INVALID_KEYTYPE",
-                "Unsupported key type: " + match[1]
-            );
+            throw codedError("ERR_CRYPTO_INVALID_KEYTYPE", "Unsupported key type: " + match[1]);
     }
 }
 
@@ -1463,18 +1406,13 @@ function decodeKeyInput(input, wantPrivate) {
         );
     }
     if (input.passphrase !== undefined || input.cipher !== undefined) {
-        throw codeError(
-            Error,
-            "ERR_CRYPTO_ENCRYPTED_KEY",
-            "Encrypted private keys are not supported"
-        );
+        throw codedError("ERR_CRYPTO_ENCRYPTED_KEY", "Encrypted private keys are not supported");
     }
     const value = input.key;
     if (typeof value === "string") {
         const decoded = decodePem(value);
         if (input.type !== undefined && String(input.type) !== decoded.type) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_KEYTYPE",
                 "The key type does not match its encoding"
             );
@@ -1489,8 +1427,7 @@ function decodeKeyInput(input, wantPrivate) {
         ) {
             const decoded = decodePem(valueText);
             if (input.type !== undefined && String(input.type) !== decoded.type) {
-                throw codeError(
-                    Error,
+                throw codedError(
                     "ERR_CRYPTO_INVALID_KEYTYPE",
                     "The key type does not match its encoding"
                 );
@@ -1499,8 +1436,7 @@ function decodeKeyInput(input, wantPrivate) {
         }
         const format = input.format === undefined ? "der" : String(input.format);
         if (format !== "der") {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_INVALID_ARG_VALUE",
                 "The property 'options.format' is invalid. Received '" + format + "'"
             );
@@ -1592,8 +1528,7 @@ class KeyObject {
         }
         if (cryptoState.type === "secret") {
             if (!cryptoState.raw) {
-                throw codeError(
-                    Error,
+                throw codedError(
                     "ERR_CRYPTO_INVALID_KEYTYPE",
                     "The CryptoKey has no secret material"
                 );
@@ -1646,12 +1581,12 @@ class KeyObject {
                 return { kty: "oct", k: b64url(state.secret) };
             }
             if (format !== "buffer") {
-                throw codeError(
-                    TypeError,
+                throw codedError(
                     "ERR_INVALID_ARG_VALUE",
                     "The property 'options.format' must be one of: undefined, 'buffer', 'jwk'. Received '" +
                         format +
-                        "'"
+                        "'",
+                    TypeError
                 );
             }
             return toBuffer(new Uint8Array(state.secret));
@@ -1664,10 +1599,10 @@ class KeyObject {
             return keyJwk(state);
         }
         if (format !== "pem" && format !== "der") {
-            throw codeError(
-                TypeError,
+            throw codedError(
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'options.format' is invalid. Received '" + format + "'"
+                "The property 'options.format' is invalid. Received '" + format + "'",
+                TypeError
             );
         }
         if (options.cipher !== undefined || options.passphrase !== undefined) {
@@ -1688,8 +1623,7 @@ class KeyObject {
                 der = state.handle.exportSec1();
                 label = pemLabelFor("sec1");
             } else {
-                throw codeError(
-                    Error,
+                throw codedError(
                     "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS",
                     "The selected key encoding " +
                         type +
@@ -1704,8 +1638,7 @@ class KeyObject {
                 der = state.handle.exportPkcs1();
                 label = pemLabelFor("pkcs1_public");
             } else {
-                throw codeError(
-                    Error,
+                throw codedError(
                     "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS",
                     "The selected key encoding " + type + " is not compatible with this public key."
                 );
@@ -1777,10 +1710,10 @@ function generateKeySync(type, options) {
     }
     const name = type.toLowerCase();
     if (name !== "hmac" && name !== "aes") {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_INVALID_ARG_VALUE",
-            "The argument 'type' must be a supported key type. Received '" + type + "'"
+            "The argument 'type' must be a supported key type. Received '" + type + "'",
+            TypeError
         );
     }
     const length = options.length;
@@ -1794,11 +1727,11 @@ function generateKeySync(type, options) {
         return createSecretKey(toBuffer(native.randomBytes(Math.ceil(length / 8))));
     }
     if (length !== 128 && length !== 192 && length !== 256) {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_INVALID_ARG_VALUE",
             "The property 'options.length' must be one of: 128, 192, 256. Received " +
-                String(length)
+                String(length),
+            TypeError
         );
     }
     return createSecretKey(toBuffer(native.randomBytes(length / 8)));
@@ -1831,17 +1764,17 @@ function createMac(algorithm, key, options) {
         throw invalidArgType("algorithm", "of type string", algorithm);
     }
     if (algorithm.toLowerCase() !== "hmac") {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_INVALID_ARG_VALUE",
-            "The argument 'algorithm' must be 'hmac' in this build"
+            "The argument 'algorithm' must be 'hmac' in this build",
+            TypeError
         );
     }
     if (options === null || typeof options !== "object" || typeof options.digest !== "string") {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_INVALID_ARG_VALUE",
-            "The property 'options.digest' is required for HMAC"
+            "The property 'options.digest' is required for HMAC",
+            TypeError
         );
     }
     return createHmac(options.digest, key, options);
@@ -1850,10 +1783,10 @@ function createMac(algorithm, key, options) {
 function createPrivateKey(key) {
     if (key instanceof KeyObject) {
         if (key.type !== "private") {
-            throw codeError(
-                TypeError,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
-                "Invalid key object type public, expected private."
+                "Invalid key object type public, expected private.",
+                TypeError
             );
         }
         return key;
@@ -1863,11 +1796,7 @@ function createPrivateKey(key) {
     }
     const decoded = decodeKeyInput(key, true);
     if (!decoded.private) {
-        throw codeError(
-            Error,
-            "ERR_CRYPTO_INVALID_KEYTYPE",
-            "Invalid key type: expected a private key"
-        );
+        throw codedError("ERR_CRYPTO_INVALID_KEYTYPE", "Invalid key type: expected a private key");
     }
     let handle;
     if (decoded.type === "pkcs8") {
@@ -1877,8 +1806,7 @@ function createPrivateKey(key) {
     } else if (decoded.type === "sec1") {
         handle = native.privateFromSec1(decoded.der, null);
     } else {
-        throw codeError(
-            Error,
+        throw codedError(
             "ERR_CRYPTO_INVALID_KEYTYPE",
             "Unsupported private key encoding: " + decoded.type
         );
@@ -1904,8 +1832,7 @@ function createPublicKey(key) {
     } else if (decoded.type === "pkcs1") {
         handle = native.publicFromPkcs1(decoded.der);
     } else {
-        throw codeError(
-            Error,
+        throw codedError(
             "ERR_CRYPTO_INVALID_KEYTYPE",
             "Unsupported public key encoding: " + decoded.type
         );
@@ -2025,7 +1952,7 @@ class Sign {
 
     update(data, inputEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Sign is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Sign is already finalized");
         }
         this._chunks.push(updateBytes(data, inputEncoding, "data"));
         return this;
@@ -2033,7 +1960,7 @@ class Sign {
 
     sign(key, outputEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Sign is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Sign is already finalized");
         }
         this._finalized = true;
         const privateKey = createPrivateKey(key);
@@ -2062,7 +1989,7 @@ class Verify {
 
     update(data, inputEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Verify is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Verify is already finalized");
         }
         this._chunks.push(updateBytes(data, inputEncoding, "data"));
         return this;
@@ -2070,7 +1997,7 @@ class Verify {
 
     verify(key, signature, signatureEncoding) {
         if (this._finalized) {
-            throw codeError(Error, "ERR_CRYPTO_INVALID_STATE", "Verify is already finalized");
+            throw codedError("ERR_CRYPTO_INVALID_STATE", "Verify is already finalized");
         }
         this._finalized = true;
         const publicKey = createPublicKey(key);
@@ -2127,7 +2054,7 @@ function nodeCurve(options) {
     if (normalized === "secp384r1" || normalized === "p-384" || normalized === "p384") {
         return { kind: "p384", name: "secp384r1" };
     }
-    throw codeError(Error, "ERR_CRYPTO_INVALID_CURVE", "Invalid named curve: " + namedCurve);
+    throw codedError("ERR_CRYPTO_INVALID_CURVE", "Invalid named curve: " + namedCurve);
 }
 
 function encodeKeyOutput(keyObject, encoding, isPrivate) {
@@ -2169,7 +2096,7 @@ function generateKeyPairSync(type, options) {
     ) {
         throw unsupported("Key generation for " + typeName + " is not supported by this build");
     } else {
-        throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "Invalid key type: " + type);
+        throw codedError("ERR_CRYPTO_INVALID_KEYTYPE", "Invalid key type: " + type);
     }
     const privateHandle = native.generatePrivateKey(kind);
     const publicHandle = native.publicFromPrivate(privateHandle);
@@ -2311,11 +2238,7 @@ function getFips() {
 
 function setFips(value) {
     if (value) {
-        throw codeError(
-            Error,
-            "ERR_CRYPTO_FIPS_UNAVAILABLE",
-            "FIPS mode is not available in this build"
-        );
+        throw codedError("ERR_CRYPTO_FIPS_UNAVAILABLE", "FIPS mode is not available in this build");
     }
 }
 
@@ -2323,7 +2246,7 @@ function setEngine(id) {
     if (typeof id !== "string") {
         throw invalidArgType("id", "of type string", id);
     }
-    throw codeError(Error, "ERR_CRYPTO_ENGINE_UNKNOWN", 'Engine "' + id + '" was not found');
+    throw codedError("ERR_CRYPTO_ENGINE_UNKNOWN", 'Engine "' + id + '" was not found');
 }
 
 // ---------------------------------------------------------------------------
@@ -2366,7 +2289,7 @@ class DiffieHellman {
         const bytes = keyBytesFor(key, encoding, "privateKey");
         const value = bytesToBigInt(bytes);
         if (value <= 1n || value >= this._prime - 1n) {
-            throw codeError(Error, "ERR_CRYPTO_OPERATION_FAILED", "Invalid private key");
+            throw codedError("ERR_CRYPTO_OPERATION_FAILED", "Invalid private key");
         }
         this._privateKey = value;
         this._publicKey = this._derivePublic();
@@ -2384,10 +2307,10 @@ class DiffieHellman {
 
     generateKeys(encoding, format) {
         if (format !== undefined && String(format) !== "buffer") {
-            throw codeError(
-                TypeError,
+            throw codedError(
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'format' must be 'buffer'"
+                "The property 'format' must be 'buffer'",
+                TypeError
             );
         }
         const byteLength = dhPrivateKeySize(bitLength(this._prime));
@@ -2404,8 +2327,7 @@ class DiffieHellman {
 
     computeSecret(otherPublicKey, inputEncoding, outputEncoding) {
         if (this._privateKey === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "No private key - did you forget to generate one?"
             );
@@ -2439,11 +2361,7 @@ class DiffieHellman {
         }
         const peer = bytesToBigInt(peerBytes);
         if (peer <= 1n || peer >= this._prime - 1n) {
-            throw codeError(
-                Error,
-                "ERR_CRYPTO_OPERATION_FAILED",
-                "Failed to compute the shared secret"
-            );
+            throw codedError("ERR_CRYPTO_OPERATION_FAILED", "Failed to compute the shared secret");
         }
         const secret = modPow(peer, this._privateKey, this._prime);
         return encodeOutput(
@@ -2462,8 +2380,7 @@ class DiffieHellman {
 
     getPublicKey(encoding) {
         if (this._publicKey === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "No public key - did you forget to generate one?"
             );
@@ -2476,8 +2393,7 @@ class DiffieHellman {
 
     getPrivateKey(encoding) {
         if (this._privateKey === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "No private key - did you forget to generate one?"
             );
@@ -2496,7 +2412,7 @@ class DiffieHellmanGroup extends DiffieHellman {
         }
         const group = groups[name.toLowerCase()];
         if (!group) {
-            throw codeError(Error, "ERR_CRYPTO_UNKNOWN_DH_GROUP", "Unknown DH group");
+            throw codedError("ERR_CRYPTO_UNKNOWN_DH_GROUP", "Unknown DH group");
         }
         super(BigInt("0x" + group.prime), BigInt("0x" + group.generator));
     }
@@ -2508,7 +2424,7 @@ function createDiffieHellman(sizeOrKey, keyEncodingOrGenerator, generatorEncodin
     const privateKey = undefined;
     if (typeof sizeOrKey === "number") {
         if (!Number.isInteger(sizeOrKey) || sizeOrKey < 2) {
-            throw codeError(TypeError, "ERR_INVALID_ARG_VALUE", "Invalid DH parameters");
+            throw codedError("ERR_INVALID_ARG_VALUE", "Invalid DH parameters", TypeError);
         }
         const generated = native.generatePrime(sizeOrKey, false, undefined, undefined, 1);
         prime = bytesToBigInt(generated);
@@ -2537,10 +2453,10 @@ function createDiffieHellman(sizeOrKey, keyEncodingOrGenerator, generatorEncodin
         }
     }
     if (prime < 3n) {
-        throw codeError(Error, "ERR_OSSL_DH_BAD_PRIME", "bad prime");
+        throw codedError("ERR_OSSL_DH_BAD_PRIME", "bad prime");
     }
     if (generator < 2n || generator >= prime - 1n) {
-        throw codeError(Error, "ERR_OSSL_DH_BAD_GENERATOR", "bad generator");
+        throw codedError("ERR_OSSL_DH_BAD_GENERATOR", "bad generator");
     }
     return new DiffieHellman(prime, generator, privateKey);
 }
@@ -2574,17 +2490,17 @@ function validCurveName(name) {
     if (normalized === "secp384r1" || normalized === "p-384" || normalized === "p384") {
         return "secp384r1";
     }
-    throw codeError(Error, "ERR_CRYPTO_INVALID_CURVE", "Invalid EC curve name");
+    throw codedError("ERR_CRYPTO_INVALID_CURVE", "Invalid EC curve name");
 }
 
 function ecdhFormat(value) {
     if (value === undefined || value === null) return "uncompressed";
     const format = String(value);
     if (format !== "compressed" && format !== "uncompressed" && format !== "hybrid") {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_CRYPTO_ECDH_INVALID_FORMAT",
-            "Invalid ECDH format: " + format
+            "Invalid ECDH format: " + format,
+            TypeError
         );
     }
     return format;
@@ -2615,10 +2531,10 @@ class ECDH {
 
     generateKeys(encoding, format) {
         if (format !== undefined && format !== null && String(format) !== "buffer") {
-            throw codeError(
-                TypeError,
+            throw codedError(
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'format' must be 'buffer'"
+                "The property 'format' must be 'buffer'",
+                TypeError
             );
         }
         this._privateKey = new Uint8Array(native.ecdhGenerate(this._curve));
@@ -2640,8 +2556,7 @@ class ECDH {
 
     getPrivateKey(encoding) {
         if (this._privateKey === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "No private key - did you forget to generate one?"
             );
@@ -2651,8 +2566,7 @@ class ECDH {
 
     getPublicKey(encoding, format) {
         if (this._publicKey === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "No public key - did you forget to generate one?"
             );
@@ -2669,8 +2583,7 @@ class ECDH {
 
     computeSecret(otherPublicKey, inputEncoding, outputEncoding) {
         if (this._privateKey === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "No private key - did you forget to generate one?"
             );
@@ -2680,8 +2593,7 @@ class ECDH {
                 ? this._publicKey
                 : new Uint8Array(keyBytesFor(otherPublicKey, inputEncoding, "otherPublicKey"));
         if (peer === null) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_CRYPTO_INVALID_STATE",
                 "No public key - did you forget to generate one?"
             );
@@ -2775,8 +2687,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
     let block;
     if (padding === 3) {
         if (messageBytes.byteLength > k) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
                 "data too large for key size"
             );
@@ -2787,11 +2698,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
         const hashLength = createHash(options.oaepHash).digest().byteLength;
         const maximum = k - 2 * hashLength - 2;
         if (messageBytes.byteLength > maximum) {
-            throw codeError(
-                Error,
-                "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
-                "data too large for key size"
-            );
+            throw codedError("ERR_OSSL_RSA_OAEP_DECODING_ERROR", "data too large for key size");
         }
         const labelHash = createHash(options.oaepHash).update(options.oaepLabel).digest();
         const dataBlock = new Uint8Array(k - hashLength - 1);
@@ -2815,8 +2722,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
         block.set(dataBlock, 1 + hashLength);
     } else if (padding === 1 || padding === 2) {
         if (messageBytes.byteLength > k - 11) {
-            throw codeError(
-                Error,
+            throw codedError(
                 "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
                 "data too large for key size"
             );
@@ -2832,7 +2738,7 @@ function rsaEncryptBlock(message, keyObject, padding, options) {
         block[2 + paddingLength] = 0;
         block.set(messageBytes, k - messageBytes.byteLength);
     } else {
-        throw codeError(Error, "ERR_CRYPTO_INVALID_PADDING", "Invalid padding: " + padding);
+        throw codedError("ERR_CRYPTO_INVALID_PADDING", "Invalid padding: " + padding);
     }
     const value = modPow(bytesToBigInt(block), e, n);
     return toBuffer(bigIntToBytes(value, k));
@@ -2850,14 +2756,13 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
         );
     }
     if (cipherBytes.byteLength !== k) {
-        throw codeError(
-            Error,
+        throw codedError(
             "ERR_OSSL_RSA_DATA_LEN_NOT_EQUAL_TO_MOD_LEN",
             "data length is not equal to the modulus length"
         );
     }
     if (privateOperation && d === null) {
-        throw codeError(Error, "ERR_CRYPTO_INVALID_KEYTYPE", "A private key is required");
+        throw codedError("ERR_CRYPTO_INVALID_KEYTYPE", "A private key is required");
     }
     const value = modPow(
         bytesToBigInt(cipherBytes),
@@ -2871,7 +2776,7 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
     if (padding === 4) {
         const hashLength = createHash(options.oaepHash).digest().byteLength;
         if (k < 2 * hashLength + 2) {
-            throw codeError(Error, "ERR_OSSL_RSA_OAEP_DECODING_ERROR", "oaep decoding error");
+            throw codedError("ERR_OSSL_RSA_OAEP_DECODING_ERROR", "oaep decoding error");
         }
         const labelHash = createHash(options.oaepHash).update(options.oaepLabel).digest();
         const maskedSeed = block.subarray(1, 1 + hashLength);
@@ -2897,7 +2802,7 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
             break;
         }
         if (!valid || separator === -1) {
-            throw codeError(Error, "ERR_OSSL_RSA_OAEP_DECODING_ERROR", "oaep decoding error");
+            throw codedError("ERR_OSSL_RSA_OAEP_DECODING_ERROR", "oaep decoding error");
         }
         return toBuffer(dataBlock.subarray(separator + 1));
     }
@@ -2907,11 +2812,11 @@ function rsaDecryptBlock(ciphertext, keyObject, padding, options, privateOperati
         while (index < block.byteLength && block[index] !== 0) index += 1;
         valid = valid && index > 8 && index < block.byteLength;
         if (!valid) {
-            throw codeError(Error, "ERR_OSSL_BAD_DECRYPT", "bad decrypt");
+            throw codedError("ERR_OSSL_BAD_DECRYPT", "bad decrypt");
         }
         return toBuffer(block.subarray(index + 1));
     }
-    throw codeError(Error, "ERR_CRYPTO_INVALID_PADDING", "Invalid padding: " + padding);
+    throw codedError("ERR_CRYPTO_INVALID_PADDING", "Invalid padding: " + padding);
 }
 
 function publicEncrypt(key, buffer, options) {
@@ -2948,11 +2853,7 @@ function privateEncrypt(key, buffer, options) {
         throw unsupported("Only RSA PKCS#1 v1.5 encryption padding is implemented");
     }
     if (messageBytes.byteLength > k - 11) {
-        throw codeError(
-            Error,
-            "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
-            "data too large for key size"
-        );
+        throw codedError("ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE", "data too large for key size");
     }
     const block = new Uint8Array(k);
     block[0] = 0;
@@ -2979,8 +2880,7 @@ function publicDecrypt(key, buffer, options) {
         );
     }
     if (cipherBytes.byteLength !== k) {
-        throw codeError(
-            Error,
+        throw codedError(
             "ERR_OSSL_RSA_DATA_LEN_NOT_EQUAL_TO_MOD_LEN",
             "data length is not equal to the modulus length"
         );
@@ -2994,7 +2894,7 @@ function publicDecrypt(key, buffer, options) {
     while (index < block.byteLength && block[index] === 0xff) index += 1;
     valid = valid && index > 2 && index < block.byteLength && block[index] === 0;
     if (!valid) {
-        throw codeError(Error, "ERR_OSSL_BAD_DECRYPT", "bad decrypt");
+        throw codedError("ERR_OSSL_BAD_DECRYPT", "bad decrypt");
     }
     return toBuffer(block.subarray(index + 1));
 }
@@ -3012,23 +2912,21 @@ function diffieHellman(options) {
         throw invalidArgType("options.publicKey", "an instance of KeyObject", publicKey);
     }
     if (privateKey.type !== "private" || publicKey.type !== "public") {
-        throw codeError(
-            TypeError,
+        throw codedError(
             "ERR_CRYPTO_INVALID_KEYTYPE",
-            "Invalid key object type; expected a private and a public key"
+            "Invalid key object type; expected a private and a public key",
+            TypeError
         );
     }
     if (privateKey.asymmetricKeyType !== "ec" || publicKey.asymmetricKeyType !== "ec") {
-        throw codeError(
-            Error,
+        throw codedError(
             "ERR_CRYPTO_INVALID_KEYTYPE",
             "Only EC key objects are supported by this build"
         );
     }
     const curve = validCurveName(keyStateOf(privateKey).details.namedCurve);
     if (keyStateOf(publicKey).details.namedCurve !== keyStateOf(privateKey).details.namedCurve) {
-        throw codeError(
-            Error,
+        throw codedError(
             "ERR_CRYPTO_INVALID_KEYTYPE",
             "The private and public keys use different curves"
         );
@@ -3082,7 +2980,7 @@ const SIGNATURE_ALGORITHMS = {
 
 function derRead(bytes, offset) {
     if (offset + 2 > bytes.byteLength) {
-        throw codeError(Error, "ERR_OSSL_ASN1_HEADER_TOO_LONG", "Invalid DER header");
+        throw codedError("ERR_OSSL_ASN1_HEADER_TOO_LONG", "Invalid DER header");
     }
     const start = offset;
     const tag = bytes[offset];
@@ -3092,7 +2990,7 @@ function derRead(bytes, offset) {
     if (length & 0x80) {
         const count = length & 0x7f;
         if (count === 0 || count > 4 || position + count > bytes.byteLength) {
-            throw codeError(Error, "ERR_OSSL_ASN1_HEADER_TOO_LONG", "Invalid DER length");
+            throw codedError("ERR_OSSL_ASN1_HEADER_TOO_LONG", "Invalid DER length");
         }
         length = 0;
         for (let index = 0; index < count; index += 1) {
@@ -3103,7 +3001,7 @@ function derRead(bytes, offset) {
     const contentStart = position;
     const end = contentStart + length;
     if (end > bytes.byteLength) {
-        throw codeError(Error, "ERR_OSSL_ASN1_UNEXPECTED_EOF", "Unexpected end of DER data");
+        throw codedError("ERR_OSSL_ASN1_UNEXPECTED_EOF", "Unexpected end of DER data");
     }
     return { tag, start, contentStart, end };
 }
@@ -3151,7 +3049,7 @@ function decodeOidContent(content) {
         }
     }
     if (started) {
-        throw codeError(Error, "ERR_OSSL_ASN1_OBJECT_DECODE", "Invalid DER object identifier");
+        throw codedError("ERR_OSSL_ASN1_OBJECT_DECODE", "Invalid DER object identifier");
     }
     return parts.join(".");
 }
@@ -3215,7 +3113,7 @@ function parseAsn1Time(bytes, node) {
     let second;
     if (node.tag === 0x17) {
         const match = /^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?Z?$/.exec(text);
-        if (!match) throw codeError(Error, "ERR_OSSL_ASN1_TIME", "Invalid certificate time");
+        if (!match) throw codedError("ERR_OSSL_ASN1_TIME", "Invalid certificate time");
         const yy = Number(match[1]);
         year = yy < 50 ? 2000 + yy : 1900 + yy;
         month = Number(match[2]);
@@ -3225,7 +3123,7 @@ function parseAsn1Time(bytes, node) {
         second = Number(match[6] || 0);
     } else {
         const match = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?/.exec(text);
-        if (!match) throw codeError(Error, "ERR_OSSL_ASN1_TIME", "Invalid certificate time");
+        if (!match) throw codedError("ERR_OSSL_ASN1_TIME", "Invalid certificate time");
         year = Number(match[1]);
         month = Number(match[2]);
         day = Number(match[3]);
@@ -3444,10 +3342,10 @@ function parseCertificateInput(input) {
     if (typeof input === "string") {
         const match = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/.exec(input);
         if (!match) {
-            throw codeError(
-                TypeError,
+            throw codedError(
                 "ERR_INVALID_ARG_TYPE",
-                'The "buffer" argument must be a certificate string or an instance of Buffer, TypedArray, or DataView'
+                'The "buffer" argument must be a certificate string or an instance of Buffer, TypedArray, or DataView',
+                TypeError
             );
         }
         let body = "";
@@ -3510,7 +3408,7 @@ class X509Certificate {
         const certificate = derRead(bytes, 0);
         const certificateParts = derChildren(bytes, certificate.contentStart, certificate.end);
         if (certificateParts.length < 3) {
-            throw codeError(Error, "ERR_OSSL_ASN1_UNEXPECTED_EOF", "Invalid certificate");
+            throw codedError("ERR_OSSL_ASN1_UNEXPECTED_EOF", "Invalid certificate");
         }
         const tbs = certificateParts[0];
         this._tbs = bytes.subarray(tbs.start, tbs.end);
@@ -3994,19 +3892,15 @@ crypto.constants = Object.freeze({
     POINT_CONVERSION_HYBRID: 6,
     defaultCipherList: DEFAULT_CIPHER_LIST,
 });
-if (globalThis.crypto && globalThis.crypto.subtle) {
-    crypto.webcrypto = globalThis.crypto;
-}
-if (globalThis.crypto) {
-    Object.defineProperty(crypto, "subtle", {
-        configurable: false,
-        enumerable: true,
-        get: () => globalThis.crypto.subtle,
-    });
-    crypto.getRandomValues = function getRandomValues(array) {
-        return globalThis.crypto.getRandomValues(array);
-    };
-}
+crypto.webcrypto = webcrypto;
+Object.defineProperty(crypto, "subtle", {
+    configurable: false,
+    enumerable: true,
+    get: () => webcrypto.subtle,
+});
+crypto.getRandomValues = function getRandomValues(array) {
+    return webcrypto.getRandomValues(array);
+};
 let legacyRandomBytes = randomBytes;
 Object.defineProperties(crypto, {
     prng: {

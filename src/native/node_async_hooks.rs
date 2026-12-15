@@ -15,43 +15,33 @@ use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 use std::ptr::NonNull;
 
-use rquickjs::{qjs, Ctx, Function, Object, Result, Value};
+use rquickjs::{qjs, Ctx, Object, Result, Value};
 
-thread_local! {
-    static MAIN_CONTEXT: Cell<usize> = const { Cell::new(0) };
-    static TRACKING_ENABLED: Cell<bool> = const { Cell::new(false) };
-    static HOOK_INSTALLED: Cell<usize> = const { Cell::new(0) };
-    static IN_HOOK: Cell<bool> = const { Cell::new(false) };
+#[derive(Default)]
+struct PromiseHooks {
+    main: Cell<usize>,
+    in_hook: Cell<bool>,
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
-    MAIN_CONTEXT.with(|cell| cell.set(ctx.as_raw().as_ptr() as usize));
-    TRACKING_ENABLED.with(|cell| cell.set(false));
-    HOOK_INSTALLED.with(|cell| cell.set(0));
-    IN_HOOK.with(|cell| cell.set(false));
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
+    super::state::<PromiseHooks>(ctx)
+        .main
+        .set(ctx.as_raw().as_ptr() as usize);
     let async_hooks = Object::new(ctx.clone())?;
     async_hooks.set("setPromiseTracking", js_set_promise_tracking)?;
-    njs.set("asyncHooks", async_hooks)?;
-    Ok(())
+    Ok(async_hooks)
 }
 
 #[rquickjs::function]
 fn set_promise_tracking<'js>(ctx: Ctx<'js>, enabled: bool) -> Result<()> {
-    TRACKING_ENABLED.with(|cell| cell.set(enabled));
-    let runtime = unsafe { qjs::JS_GetRuntime(ctx.as_raw().as_ptr()) } as usize;
-    if enabled && HOOK_INSTALLED.with(|cell| cell.get()) != runtime {
-        // SAFETY: a single promise hook is installed for this runtime.  The
-        // callback only forwards events while TRACKING_ENABLED is true and
-        // never captures Rust values across threads.
-        unsafe {
-            qjs::JS_SetPromiseHook(
-                runtime as *mut qjs::JSRuntime,
-                Some(promise_hook),
-                std::ptr::null_mut(),
-            );
-        }
-        HOOK_INSTALLED.with(|cell| cell.set(runtime));
-    }
+    let runtime = unsafe { qjs::JS_GetRuntime(ctx.as_raw().as_ptr()) };
+    unsafe {
+        qjs::JS_SetPromiseHook(
+            runtime,
+            if enabled { Some(promise_hook) } else { None },
+            std::ptr::null_mut(),
+        )
+    };
     Ok(())
 }
 
@@ -65,24 +55,21 @@ unsafe extern "C" fn promise_hook(
     if ctx.is_null() {
         return;
     }
-    let enabled = TRACKING_ENABLED
-        .try_with(|cell| cell.get())
-        .unwrap_or(false);
-    if !enabled {
-        return;
-    }
-    let main = MAIN_CONTEXT.try_with(|cell| cell.get()).unwrap_or(0);
-    if main == 0 || ctx as usize != main {
-        return;
-    }
-    if IN_HOOK.try_with(|cell| cell.get()).unwrap_or(true) {
-        return;
-    }
-    IN_HOOK.with(|cell| cell.set(true));
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let owner = unsafe { Ctx::from_raw(NonNull::new_unchecked(ctx)) };
+        let hooks = super::state::<PromiseHooks>(&owner);
+        if hooks.main.get() != ctx as usize || hooks.in_hook.replace(true) {
+            return;
+        }
+        struct Reset<'a>(&'a Cell<bool>);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        let _reset = Reset(&hooks.in_hook);
         dispatch(ctx, kind, promise, parent);
     }));
-    IN_HOOK.with(|cell| cell.set(false));
     // A panic in the hook must not unwind through QuickJS.  The JavaScript
     // dispatcher already reports hook exceptions through its own queue; a
     // Rust panic here is an internal bug and is deliberately swallowed.
@@ -107,12 +94,8 @@ unsafe fn dispatch(
     // `node:async_hooks` and `node:v8` promise hooks are independent
     // consumers of the same QuickJS hook.  Each dispatcher duplicates the
     // borrowed values it needs and is responsible for its own error handling.
-    for name in ["__njs_async_promise_event", "__njs_v8_promise_event"] {
-        let dispatcher: Option<Function> = ctx
-            .globals()
-            .get::<_, Option<Function>>(name)
-            .ok()
-            .flatten();
+    for name in ["asyncPromise", "v8Promise"] {
+        let dispatcher = super::hook(&ctx, name).ok().flatten();
         let Some(dispatcher) = dispatcher else {
             continue;
         };

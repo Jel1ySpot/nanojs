@@ -7,22 +7,19 @@
 //! missing `stat` mode bits).  Reading them from libc keeps the legacy object
 //! aligned with the host ABI instead of duplicating a large numeric table.
 //!
-//! The bridge is installed before the `node.js` bootstrap and consumed (then
-//! deleted) by `src/js/node/constants.js`.  Non-Linux targets get empty
-//! objects; the JavaScript module still exposes the values already present in
+//! Non-Linux targets get empty objects. The JavaScript module still exposes
 //! the `fs`/`os`/`crypto` facades, but the repository's tested platform is
 //! Linux.
 
 use rquickjs::{Ctx, Object, Result};
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
     bridge.set("errno", errno_object(ctx)?)?;
     bridge.set("signals", signals_object(ctx)?)?;
     bridge.set("dlopen", dlopen_object(ctx)?)?;
     bridge.set("fs", fs_object(ctx)?)?;
-    ctx.globals().set("__njs_node_constants", bridge)?;
-    Ok(())
+    Ok(bridge)
 }
 
 macro_rules! set_fields {

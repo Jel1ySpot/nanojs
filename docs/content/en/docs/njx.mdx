@@ -51,6 +51,8 @@ build = "njx build src/main.ts -o app"
 example = "./src/main.ts"
 ```
 
+For `.ts`, `.tsx`, `.mts` and `.jsx` entries, `njx run` transforms the entry with `esbuild` and pipes JavaScript to `nanojs --deps-dir DIR --entry-path PATH -`. Relative imports, diagnostics and `process.argv[1]` keep the original path. The dependency index goes under `$NJX_CACHE_DIR/scripts/`, so the project can be read-only. Existing lockfiles are read without modification. Use `njx sync` to update the project's `nano.lock` and `deps/locked/`.
+
 - `njx task dev [args...]` runs a command from `[tasks]` with positional arguments forwarded.
 - `njx bin example [args...]` runs a command declared in the project's `[bin]` table, or in a direct dependency when unambiguous.
 - `njx install .` installs the project's commands into `$NJX_ROOT/bin` as standalone executables; `njx install <alias>` installs from a declared dependency, and `njx install npm:pkg@version` resolves and installs an external package directly.
@@ -210,7 +212,7 @@ Pure-bytecode executables run directly from a read-only `mmap` of the appended c
 - Input tags `0` (ESM) and `1` (CommonJS) accept UTF-8 source up to 256 MiB.
 - Output tag `0` returns an NJC v1 binary; tag `1` returns a UTF-8 error message while keeping the worker alive for subsequent requests.
 
-To attach opaque `NJSSIG\0\0` v1 signature records to NJC v2 archives, set `NJX_SIGNATURE_DIR` to a directory containing `<sha256-of-unsigned-njc>.sig` files. Each record encodes little-endian algorithm (`u16`), flags (`u16`), length (`u32`), a 32-byte key ID, and signature bytes. NJC v2 checksums cover everything up to the end of the payload; the runtime validates signature framing structurally.
+To attach opaque `NJSSIG\0\0` v1 signature records to NJC v2 archives, set `NJX_SIGNATURE_DIR` to a directory containing `<sha256-of-unsigned-njc>.sig` files. Each record encodes little-endian algorithm (`u16`), flags (`u16`), length (`u32`), a 32-byte key ID, and signature bytes. NJC v2 checksums cover everything up to the end of the payload; the runtime checks only the record structure. Verify authenticity before loading archives.
 
 ## Verification
 
@@ -219,6 +221,7 @@ After building the workspace (`cargo build`), run the `njx` test scripts from th
 ```sh
 bash tests/njx_acceptance.sh    # offline sync, execution, assets, scripts, NJSAP2
 bash tests/njx_commands.sh      # tasks, bin, install, --bundle, stdio, pseudo-versions, signatures
+bash tests/njx_readonly.sh      # transformed entries in a read-only project
 bash tests/njx_registry.sh      # loopback mirror, reproducibility, cooldown, retract, digests
 bash tests/njx_workspace.sh     # workspace isolation and Linux mmap checks
 bash tests/njx_toolchains.sh    # pinned tool downloads, offline reuse, corruption checks

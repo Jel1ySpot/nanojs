@@ -4,7 +4,7 @@ use crate::{
     registry::Registry, resolve, source::Sources, toolchain, version,
 };
 use anyhow::{ensure, Result};
-use serde_json::json;
+
 use std::fs;
 
 pub fn prepare(
@@ -17,8 +17,7 @@ pub fn prepare(
     let mut previous = lockfile::read(project.lock.as_deref(), frozen)?;
     let (bin, release) = if let Some(name) = profile {
         ensure!(
-            project.root["toolchain"]["release"].is_null()
-                && previous["toolchain"]["release"].is_null(),
+            project.root.toolchain.release.is_none() && previous.toolchain.release.is_none(),
             "source profile conflicts with pinned runtime release"
         );
         (toolchain::profile(name)?, None)
@@ -27,9 +26,9 @@ pub fn prepare(
     };
     let compiler = Compiler::new(bin)?;
     let tools = lockfile::toolchains(&compiler, release, &previous, frozen)?;
-    let mut security = project.root["security"].clone();
+    let mut security = project.root.security.clone();
     if options.no_cooldown {
-        security["cooldown"] = json!("0h");
+        security.cooldown = Some("0h".into());
     }
     for _ in 0..32 {
         let registry = Registry {
@@ -39,16 +38,16 @@ pub fn prepare(
             previous: &previous,
             frozen,
         };
-        let mut sources = Sources::new(registry, &project.workspace, &project.root["replace"]);
+        let mut sources = Sources::new(registry, &project.workspace, &project.root.replace);
         let resolved = resolve::solve(&mut sources, &project.root)?;
         let lock = lockfile::snapshot(&project, &tools, &resolved)?;
-        if let Some(selection) = version::unify(&lock)? {
+        if let Some(selection) = version::unify(&lock.package)? {
             ensure!(!frozen, "inconsistent version selection");
-            previous = selection;
+            previous.package = selection;
             continue;
         }
         ensure!(!frozen || lock == previous, "frozen lock mismatch");
-        let path = project.lock.clone();
+        let path = project.lock.clone().filter(|_| !project.read_only);
         let graph = Graph::install(project, compiler, resolved)?;
         if !frozen {
             lockfile::save(path.as_deref(), &lock)?;

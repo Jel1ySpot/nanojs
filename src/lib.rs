@@ -8,10 +8,9 @@ pub mod builtins;
 pub mod cjs_exports;
 pub mod engine;
 pub mod info;
-#[cfg(any(feature = "std-api", feature = "winter-tc"))]
-pub mod native;
+mod native;
 #[cfg(feature = "node")]
 pub mod node_url;
-pub mod signatures;
+pub use nanojs_format::signatures;
 
 pub use engine::{Engine, EngineError, EngineOptions, Format, RunOutcome};

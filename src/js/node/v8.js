@@ -1,4 +1,9 @@
-import { Buffer as BufferCtor, fs as fsModule } from "../node.js";
+import runtime from "njs:native/runtime";
+import nativeV8 from "njs:native/v8";
+import asyncHooks from "njs:native/async_hooks";
+import { fs as fsModule } from "./fs/index.js";
+import std from "njs:native/std";
+import { Buffer as BufferCtor } from "./buffer.js";
 import { Readable } from "./stream.js";
 
 // node:v8 is a thin adapter over the native `njs.heap` primitive. QuickJS
@@ -6,8 +11,7 @@ import { Readable } from "./stream.js";
 // allocator/GC counters and emits a DevTools-format heap snapshot from the
 // real `gc_obj_list` graph. Nothing here fabricates V8 heap spaces.
 
-const njs = globalThis.njs;
-const heap = njs && njs.heap;
+const heap = std.heap;
 if (!heap || typeof heap.statistics !== "function" || typeof heap.capture !== "function") {
     throw new Error("nanojs:node:v8 requires the native njs.heap primitive");
 }
@@ -428,7 +432,6 @@ function getHeapSnapshot() {
 // Value serialization and the Serializer/Deserializer classes
 // ---------------------------------------------------------------------------
 
-const nativeV8 = njs && njs.v8;
 if (
     !nativeV8 ||
     typeof nativeV8.serialize !== "function" ||
@@ -893,10 +896,10 @@ let promiseHooksEnabled = false;
 function ensurePromiseHooks() {
     if (promiseHooksEnabled) return;
     promiseHooksEnabled = true;
-    if (!njs.asyncHooks || typeof njs.asyncHooks.setPromiseTracking !== "function") {
+    if (!asyncHooks || typeof asyncHooks.setPromiseTracking !== "function") {
         throw new Error("nanojs:node:v8 requires the native promise hook bridge");
     }
-    globalThis.__njs_v8_promise_event = function v8PromiseEvent(kind, promise, parent) {
+    runtime.setHook("v8Promise", function v8PromiseEvent(kind, promise, parent) {
         const hooks =
             kind === 0
                 ? promiseInitHooks
@@ -915,8 +918,8 @@ function ensurePromiseHooks() {
                 });
             }
         }
-    };
-    njs.asyncHooks.setPromiseTracking(true);
+    });
+    asyncHooks.setPromiseTracking(true);
 }
 
 function addPromiseHook(set, callback) {

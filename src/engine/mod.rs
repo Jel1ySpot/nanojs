@@ -1,10 +1,11 @@
 //! Engine construction, bootstrap, and entry execution.
 
 pub mod bytecode;
-mod commonjs;
+pub(crate) mod commonjs;
 #[cfg(feature = "async-io")]
 #[path = "loop.rs"]
 pub(crate) mod event_loop;
+mod expression;
 pub(crate) mod internal;
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 #[path = "../native/intl/mod.rs"]
@@ -12,6 +13,9 @@ pub(crate) mod intl;
 mod jobs;
 pub mod loader;
 mod packages;
+mod specifier;
+#[cfg(all(test, feature = "node", feature = "async-io"))]
+mod tests;
 #[cfg(feature = "wasm")]
 pub(crate) mod wasm;
 pub use packages::ArchiveBytes;
@@ -25,12 +29,7 @@ use rquickjs::{
     CaughtError, Context, Ctx, Error as JsError, Function, Persistent, Promise, Runtime, Value,
 };
 
-/// Module format chosen for the entry point.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Format {
-    Esm,
-    Cjs,
-}
+pub use nanojs_format::Format;
 
 /// Inputs for one engine run.
 #[derive(Clone, Debug)]
@@ -238,8 +237,21 @@ impl Engine {
         })?;
         Ok(self)
     }
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    pub(crate) fn with_userdata<
+        T: 'static + for<'js> rquickjs::JsLifetime<'js, Changed<'static> = T>,
+    >(
+        self,
+        data: T,
+    ) -> Result<Self, EngineError> {
+        self.context.as_ref().unwrap().with(|ctx| {
+            ctx.store_userdata(data)
+                .map_err(|_| EngineError::new("cannot install worker context"))
+        })?;
+        Ok(self)
+    }
     pub fn run(self) -> Result<RunOutcome, EngineError> {
-        self.run_entry(None)
+        self.run_entry(None, None)
     }
 
     /// Execute a precompiled entry using the configured path and format.
@@ -248,10 +260,14 @@ impl Engine {
     /// Supply trusted bytes produced by bytecode::compile with this engine.
     /// A checksum or a version match alone cannot establish trust.
     pub unsafe fn run_compiled(self, bytes: &[u8]) -> Result<RunOutcome, EngineError> {
-        self.run_entry(Some(bytes))
+        self.run_entry(Some(bytes), None)
     }
 
-    fn run_entry(mut self, bytes: Option<&[u8]>) -> Result<RunOutcome, EngineError> {
+    fn run_entry(
+        mut self,
+        bytes: Option<&[u8]>,
+        output: Option<&mut Option<String>>,
+    ) -> Result<RunOutcome, EngineError> {
         let shared = self
             .shared
             .clone()
@@ -261,7 +277,7 @@ impl Engine {
             .take()
             .ok_or_else(|| EngineError::new("engine has no context"))?;
 
-        let result = context.with(|ctx| self.run_in_context(&ctx, &shared, bytes));
+        let result = context.with(|ctx| self.run_in_context(&ctx, &shared, bytes, output));
 
         #[cfg(all(feature = "wasm", not(feature = "async-io")))]
         shared.compilations.borrow_mut().clear();
@@ -269,12 +285,6 @@ impl Engine {
         shared.unhandled.borrow_mut().clear();
         #[cfg(feature = "async-io")]
         shared.event_loop.borrow_mut().clear();
-
-        #[cfg(all(feature = "node", feature = "async-io"))]
-        crate::native::node_worker_threads::shutdown();
-
-        #[cfg(feature = "node")]
-        crate::native::node_sqlite::shutdown();
 
         // Drop JS-owning state before the runtime.
         self.context = None;
@@ -290,26 +300,13 @@ impl Engine {
         ctx: &Ctx,
         shared: &Rc<Shared>,
         bytes: Option<&[u8]>,
+        output: Option<&mut Option<String>>,
     ) -> Result<i32, EngineError> {
-        let globals = ctx.globals();
-        globals
-            .set("__njs_argv", shared.argv.clone())
-            .map_err(js_error)?;
-        globals
-            .set("__njs_entry_identifier", shared.entry_display.clone())
-            .map_err(js_error)?;
-        globals
-            .set("__njs_package_version", env!("CARGO_PKG_VERSION"))
-            .map_err(js_error)?;
-
-        #[cfg(any(feature = "std-api", feature = "winter-tc"))]
         crate::native::install(ctx, shared).map_err(|error| caught(ctx, error))?;
-
-        #[cfg(feature = "wasm")]
-        ctx.store_userdata(wasm::Compiler(Rc::downgrade(shared)))
-            .map_err(|_| EngineError::new("cannot install WebAssembly compiler"))?;
         bootstrap(ctx).map_err(|error| caught(ctx, error))?;
-
+        if let Some(output) = output {
+            return self.expression(ctx, shared, output);
+        }
         if let Some(bytes) = bytes {
             // SAFETY: only run_compiled supplies bytecode.
             let evaluated = unsafe {
@@ -386,9 +383,8 @@ impl Engine {
             .to_string();
         let filename = self.options.entry.to_string_lossy().into_owned();
 
-        let execute: Function = ctx
-            .globals()
-            .get("__njs_cjs_execute")
+        let execute: Function = internal::import(ctx, "core.js")
+            .and_then(|ns| ns.get("cjsExecuteEntry"))
             .map_err(|error| caught(ctx, error))?;
         if let Err(error) = execute.call::<_, Value>((source, filename.clone(), true)) {
             if shared.exiting.get() {
@@ -424,94 +420,30 @@ impl Engine {
 
 fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
     use internal::import;
-    let hooks: rquickjs::Object = import(ctx, "core.js")?.get("cjsHooks")?;
-    if ctx.userdata::<packages::Packages>().is_some() {
-        hooks.set(
-            "packageResolve",
-            Function::new(ctx.clone(), |ctx: Ctx, base: String, name: String| {
-                if !matches!(
-                    crate::builtins::resolve(&name),
-                    crate::builtins::Resolution::NotBuiltin
-                ) {
-                    return Ok(None);
-                }
-                packages::resolve(&ctx, &base, &name, true)
-            })?,
-        )?;
-        hooks.set(
-            "packageDebugName",
-            Function::new(ctx.clone(), |ctx: Ctx, name: String| {
-                ctx.userdata::<packages::Packages>()
-                    .map(|p| p.debug_name(&name))
-            })?,
-        )?;
-        hooks.set(
-            "packageRead",
-            Function::new(ctx.clone(), packages::cjs_read)?,
-        )?;
-    }
-    hooks.set("compile", Function::new(ctx.clone(), commonjs::compile)?)?;
+    import(ctx, "core.js")?;
     #[cfg(feature = "wasm")]
-    {
-        let bindings = nanojs_wasm::bindings(ctx, wasm_interrupted, wasm::schedule)?;
-        #[cfg(feature = "node")]
-        nanojs_wasm::wasi::install(
-            ctx,
-            &bindings,
-            crate::native::fs::handles::duplicate_for_wasi,
-        )?;
-        import(ctx, "wasm.js")?
-            .get::<_, Function>("install")?
-            .call::<_, ()>((bindings,))?;
-    }
+    import(ctx, "wasm.js")?
+        .get::<_, Function>("install")?
+        .call::<_, ()>(())?;
     #[cfg(any(feature = "node", feature = "winter-tc"))]
     {
-        ctx.globals()
-            .set("__njs_expose_web_globals", cfg!(feature = "winter-tc"))?;
-        import(ctx, "webcrypto.js")?;
+        import(ctx, "web_platform.js")?;
         intl::install(ctx)?;
     }
     #[cfg(feature = "std-api")]
     import(ctx, "std_api.js")?;
     #[cfg(feature = "winter-tc")]
     import(ctx, "wintertc.js")?;
-
-    // Only modules that install globals, hooks or extend shared objects
-    // must run before the entry point. The registry loads the rest on demand.
     #[cfg(feature = "node")]
     {
-        import(ctx, "node.js")?;
-        import(ctx, "node/console.js")?;
-        import(ctx, "node/async_hooks.js")?;
+        import(ctx, "node/bootstrap.js")?;
         #[cfg(feature = "async-io")]
         {
-            import(ctx, "node/timer_refs.js")?;
-            #[cfg(target_os = "linux")]
-            import(ctx, "node/fs_watch.js")?;
-        }
-        import(ctx, "node/compat_buffer.js")?;
-        import(ctx, "node/compat_module.js")?;
-        import(ctx, "node/path_win32.js")?;
-        #[cfg(feature = "async-io")]
-        {
-            import(ctx, "node/tty.js")?;
-            import(ctx, "node/process_ipc.js")?;
-            if ctx.globals().get::<_, Option<bool>>("__njs_worker_mode")? == Some(true) {
+            import(ctx, "node/bootstrap_io.js")?;
+            if crate::native::node_worker_threads::is_worker(ctx) {
                 import(ctx, "node/worker_threads.js")?;
             }
         }
-    }
-    #[cfg(any(feature = "node", feature = "winter-tc"))]
-    {
-        let globals = ctx.globals();
-        #[cfg(feature = "node")]
-        {
-            import(ctx, "node/platform_extra.js")?;
-            import(ctx, "node/fs_copy.js")?;
-        }
-        #[cfg(feature = "winter-tc")]
-        import(ctx, "web_form_data.js")?;
-        globals.remove("__njs_expose_web_globals")?;
     }
     Ok(())
 }
@@ -637,13 +569,13 @@ pub fn is_commonjs(source: &str) -> bool {
 }
 
 #[cfg(feature = "wasm")]
-pub(crate) fn wasm_interrupted() -> bool {
+pub(crate) fn wasm_interrupted(_ctx: &Ctx) -> bool {
     #[cfg(all(feature = "node", feature = "async-io"))]
-    if crate::native::node_worker_threads::terminating() {
+    if crate::native::node_worker_threads::terminating(_ctx) {
         return true;
     }
     #[cfg(feature = "node")]
-    if crate::native::node_vm::timed_out() {
+    if crate::native::node_vm::timed_out(_ctx) {
         return true;
     }
     false

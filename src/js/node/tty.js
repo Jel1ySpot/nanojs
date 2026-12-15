@@ -1,3 +1,7 @@
+import { invalidArgOfType as invalidArgType } from "./errors.js";
+import native from "njs:native/tty";
+import signals from "njs:native/signals";
+import processObject from "./process.js";
 import { Readable, Writable } from "./stream.js";
 import codec from "../codec.js";
 
@@ -6,16 +10,9 @@ import codec from "../codec.js";
 // mode come from the native bridge. The host's descriptors are borrowed and
 // never closed.
 
-const njs = globalThis.njs;
-if (!njs || !njs.tty || !codec) {
-    throw new Error("nanojs:node:tty requires the async-io native bridge");
-}
-
 if (typeof Readable !== "function" || typeof Writable !== "function") {
     throw new Error("nanojs:node:tty requires node:stream");
 }
-
-const native = njs.tty;
 
 function ttyError(info) {
     if (info instanceof Error) return info;
@@ -60,19 +57,6 @@ function windowSizeError(caught) {
     return error;
 }
 
-function invalidArgType(name, expected, value) {
-    const error = new TypeError(
-        'The "' +
-            name +
-            '" argument must be of type ' +
-            expected +
-            ". Received " +
-            (value === null ? "null" : typeof value)
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
 class ReadStream extends Readable {
     constructor(fd, options) {
         super(options || {});
@@ -89,10 +73,9 @@ class ReadStream extends Readable {
     _read() {
         if (this._njsPendingRead || this._njsReadEnded || this.destroyed) return;
         this._njsPendingRead = true;
-        this._njsReadId = native._read(
-            this.fd,
-            65536,
-            this._njsRefed,
+        const read = native._read(this.fd, 65536, this._njsRefed);
+        this._njsReadId = read.readId;
+        read.then(
             (chunk) => {
                 this._njsPendingRead = false;
                 this._njsReadId = 0;
@@ -357,25 +340,19 @@ function clearScreenDown(target, callback) {
 // process stdio
 // ---------------------------------------------------------------------------
 
-const processObject = globalThis.process;
-if (processObject) {
+export function createStdio() {
     const stdin = new ReadStream(0);
     const stdout = new WriteStream(1);
     const stderr = new WriteStream(2);
-    processObject.stdin = stdin;
-    processObject.stdout = stdout;
-    processObject.stderr = stderr;
-    njs.process.stdin = stdin;
-    njs.process.stdout = stdout;
-    njs.process.stderr = stderr;
-    if (stdout.isTTY && typeof globalThis.__njs_signal_watch === "function") {
+    if (stdout.isTTY && signals) {
         try {
             // The TTY watcher must not keep an otherwise idle process alive.
-            globalThis.__njs_signal_watch("SIGWINCH", false);
+            signals.signal_watch("SIGWINCH", false);
         } catch (_) {
             // Resize events are best-effort on platforms without SIGWINCH.
         }
     }
+    return { stdin, stdout, stderr };
 }
 
 const tty = {

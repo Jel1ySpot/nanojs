@@ -1,21 +1,91 @@
+import native from "njs:native/std";
+import runtime from "njs:native/runtime";
+import { defineGlobal } from "./globals.js";
 import codec from "./codec.js";
-const njs = globalThis.njs;
-if (!njs || typeof njs !== "object") {
-    throw new Error("nanojs:std-api bootstrap requires globalThis.njs");
-}
-if (!codec) {
-    throw new Error("nanojs:std-api bootstrap requires the private codec");
-}
-const nativeFs = globalThis.__njs_fs;
+
+const { nativeFs, process: nativeProcess } = native;
 const { asUint8Array, bytesFrom, encodeString } = codec;
 
-const argv = Array.isArray(globalThis.__njs_argv) ? globalThis.__njs_argv.slice() : [];
+// Keep the public surface independent of private native bindings.
+function select(source, names) {
+    return Object.fromEntries(
+        names.filter((name) => Object.hasOwn(source, name)).map((name) => [name, source[name]])
+    );
+}
+
+const njs = {
+    fs: select(native.fs, [
+        "readFileSync",
+        "readTextFileSync",
+        "writeFileSync",
+        "appendFileSync",
+        "readdirSync",
+        "mkdirSync",
+        "removeSync",
+        "renameSync",
+        "copyFileSync",
+        "statSync",
+        "realpathSync",
+        "accessSync",
+    ]),
+    process: select(nativeProcess, [
+        "cwd",
+        "chdir",
+        "platform",
+        "arch",
+        "pid",
+        "ppid",
+        "hostname",
+        "release",
+    ]),
+    os: select(native.os, [
+        "platform",
+        "arch",
+        "type",
+        "release",
+        "machine",
+        "version",
+        "hostname",
+        "homedir",
+        "tmpdir",
+        "endianness",
+        "eol",
+        "devNull",
+        "availableParallelism",
+        "totalmem",
+        "freemem",
+        "uptime",
+        "loadavg",
+        "cpus",
+        "userInfo",
+        "getPriority",
+        "setPriority",
+        "networkInterfaces",
+    ]),
+    heap: select(native.heap, [
+        "statistics",
+        "capture",
+        "nodeKinds",
+        "edgeKinds",
+        "NODE_OBJECT",
+        "NODE_BYTECODE",
+        "NODE_SHAPE",
+        "NODE_VAR_REF",
+        "NODE_ASYNC_FUNCTION",
+        "NODE_CONTEXT",
+        "EDGE_INTERNAL",
+        "EDGE_PROPERTY",
+        "EDGE_PROTOTYPE",
+        "EDGE_GETTER",
+        "EDGE_SETTER",
+    ]),
+};
 
 // ---------------------------------------------------------------------------
 // Public njs.process adaptation.
 // ---------------------------------------------------------------------------
 
-njs.process.argv = argv;
+njs.process.argv = runtime.argv.slice();
 njs.process.execArgv = [];
 
 let exitCode;
@@ -49,7 +119,7 @@ function setExitCode(value) {
     if (value === null || value === undefined) {
         hasExitCode = false;
         exitCode = undefined;
-        njs.process.setExitCode(0);
+        nativeProcess.setExitCode(0);
         return;
     }
     let code = value;
@@ -68,7 +138,7 @@ function setExitCode(value) {
     }
     exitCode = code | 0;
     hasExitCode = true;
-    njs.process.setExitCode(exitCode);
+    nativeProcess.setExitCode(exitCode);
 }
 
 Object.defineProperty(njs.process, "exitCode", {
@@ -82,7 +152,7 @@ Object.defineProperty(njs.process, "exitCode", {
     },
 });
 
-const nativeExit = njs.process.exit;
+const nativeExit = nativeProcess.exit;
 njs.process.exit = function exit(code) {
     if (arguments.length !== 0) {
         setExitCode(code);
@@ -91,19 +161,19 @@ njs.process.exit = function exit(code) {
 };
 
 function makeEnv() {
-    const target = njs.process.envSnapshot();
+    const target = nativeProcess.envSnapshot();
     return new Proxy(target, {
         set(object, key, value) {
             if (typeof key !== "string") return false;
             const text = String(value);
             object[key] = text;
-            njs.process.setEnv(key, text);
+            nativeProcess.setEnv(key, text);
             return true;
         },
         deleteProperty(object, key) {
             if (typeof key !== "string") return false;
             delete object[key];
-            njs.process.unsetEnv(key);
+            nativeProcess.unsetEnv(key);
             return true;
         },
         defineProperty(object, key, descriptor) {
@@ -116,7 +186,7 @@ function makeEnv() {
                 writable: true,
                 value: text,
             });
-            njs.process.setEnv(key, text);
+            nativeProcess.setEnv(key, text);
             return true;
         },
     });
@@ -124,7 +194,7 @@ function makeEnv() {
 
 njs.process.env = makeEnv();
 
-const nativeNextTick = njs.process.nextTick;
+const nativeNextTick = nativeProcess.nextTick;
 njs.process.nextTick = function nextTick(callback, ...args) {
     if (typeof callback !== "function") {
         throw new TypeError("The callback argument must be a function");
@@ -161,38 +231,29 @@ function makeStream(writeNative) {
     };
 }
 
-njs.process.stdout = makeStream(njs.process.stdoutWrite);
-njs.process.stderr = makeStream(njs.process.stderrWrite);
+njs.process.stdout = makeStream(nativeProcess.stdoutWrite);
+njs.process.stderr = makeStream(nativeProcess.stderrWrite);
 
 // ---------------------------------------------------------------------------
 // Async filesystem primitives. Only present when async-io is enabled.
 // ---------------------------------------------------------------------------
 
-function promiseFromNative(name, ...args) {
-    return new Promise((resolve, reject) => {
-        nativeFs[name](...args, resolve, reject);
-    });
+if (nativeFs && typeof nativeFs._readFile === "function") {
+    njs.fs.readFile = (path) => nativeFs._readFile(String(path));
+    njs.fs.readTextFile = (path) => nativeFs._readTextFile(String(path));
+    njs.fs.writeFile = (path, data) => nativeFs._writeFile(String(path), bytesFrom(data));
+    njs.fs.appendFile = (path, data) => nativeFs._appendFile(String(path), bytesFrom(data));
+    njs.fs.readdir = (path) => nativeFs._readdir(String(path));
+    njs.fs.mkdir = (path, recursive = false) => nativeFs._mkdir(String(path), Boolean(recursive));
+    njs.fs.remove = (path, recursive = false, force = false) =>
+        nativeFs._remove(String(path), Boolean(recursive), Boolean(force));
+    njs.fs.rename = (from, to) => nativeFs._rename(String(from), String(to));
+    njs.fs.copyFile = (from, to, mode = 0) => nativeFs._copyFile(String(from), String(to), mode);
+    njs.fs.stat = (path, follow = true) => nativeFs._stat(String(path), Boolean(follow));
+    njs.fs.lstat = (path) => nativeFs._stat(String(path), false);
+    njs.fs.realpath = (path) => nativeFs._realpath(String(path));
+    njs.fs.access = (path) => nativeFs._access(String(path));
 }
 
-if (nativeFs && typeof nativeFs._readFile === "function") {
-    njs.fs.readFile = (path) => promiseFromNative("_readFile", String(path));
-    njs.fs.readTextFile = (path) => promiseFromNative("_readTextFile", String(path));
-    njs.fs.writeFile = (path, data) =>
-        promiseFromNative("_writeFile", String(path), bytesFrom(data));
-    njs.fs.appendFile = (path, data) =>
-        promiseFromNative("_appendFile", String(path), bytesFrom(data));
-    njs.fs.readdir = (path) => promiseFromNative("_readdir", String(path));
-    njs.fs.mkdir = (path, recursive = false) =>
-        promiseFromNative("_mkdir", String(path), Boolean(recursive));
-    njs.fs.remove = (path, recursive = false, force = false) =>
-        promiseFromNative("_remove", String(path), Boolean(recursive), Boolean(force));
-    njs.fs.rename = (from, to) => promiseFromNative("_rename", String(from), String(to));
-    njs.fs.copyFile = (from, to, mode = 0) =>
-        promiseFromNative("_copyFile", String(from), String(to), mode);
-    njs.fs.stat = (path, follow = true) =>
-        promiseFromNative("_stat", String(path), Boolean(follow));
-    njs.fs.lstat = (path) => promiseFromNative("_stat", String(path), false);
-    njs.fs.realpath = (path) => promiseFromNative("_realpath", String(path));
-    njs.fs.access = (path) => promiseFromNative("_access", String(path));
-}
-if (!globalThis.__njs_node_bridge) delete globalThis.__njs_fs;
+defineGlobal("njs", njs);
+export default njs;

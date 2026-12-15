@@ -49,7 +49,7 @@ chmod +x check.ts
 ./check.ts
 ```
 
-`njx` 会在 `$NJX_CACHE_DIR/scripts/<manifest-hash>/deps/locked` 下为该脚本编译隔离的依赖归档，按需转译 TypeScript，并传入该依赖目录启动 `nanojs`。
+依赖索引位于 `$NJX_CACHE_DIR/scripts/<key>/deps/locked`。运行转译入口时，键由入口的规范路径和清单指纹共同决定。普通 JavaScript 脚本使用清单指纹。转译后的代码通过标准输入传给 `nanojs`，脚本目录可只读。
 
 ## 锁定依赖（`njx lock`）
 

@@ -1,9 +1,7 @@
-import { fs, path } from "../node.js";
-import url from "./url.js";
-import util from "./util.js";
-
-const { fileURLToPath } = url;
-
+import * as fs from "./sync.js";
+import { path } from "../../core.js";
+import { Buffer } from "../buffer.js";
+import { getBuiltin } from "../../registry.js";
 function copyError(code, message, dest) {
     return Object.assign(new Error(message), { code, path: dest, syscall: "cp" });
 }
@@ -11,7 +9,7 @@ function copyError(code, message, dest) {
 function toPath(value) {
     if (typeof value === "string") return value;
     if (value instanceof Uint8Array) return Buffer.from(value).toString();
-    return fileURLToPath(value);
+    return getBuiltin("node:url").fileURLToPath(value);
 }
 
 // The synchronous driver feeds each result back immediately. The asynchronous
@@ -103,15 +101,15 @@ for (const name of [
 ]) {
     sync[name] = fs[name + "Sync"];
 }
-fs.cpSync = function cpSync(src, dest, options) {
+export function cpSync(src, dest, options) {
     const steps = copyTree(sync, src, dest, options);
     let step = steps.next();
     while (!step.done) step = steps.next(step.value);
-};
+}
 
-if (fs.promises) {
-    fs.promises.cp = async function cp(src, dest, options) {
-        const steps = copyTree(fs.promises, src, dest, options);
+export function copyAsync(promises) {
+    return async function cp(src, dest, options) {
+        const steps = copyTree(promises, src, dest, options);
         let step = steps.next();
         while (!step.done) {
             let value;
@@ -124,5 +122,4 @@ if (fs.promises) {
             step = steps.next(value);
         }
     };
-    fs.cp = util.callbackify(fs.promises.cp);
 }

@@ -17,6 +17,7 @@
 //! (URLs, byte buffers, sockets) and never hold a `Ctx` or a JS value across
 //! an await.
 
+use super::handle::{CancelToken, HandleTable};
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -25,7 +26,6 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, Write as _};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -38,7 +38,7 @@ use futures_lite::StreamExt;
 use futures_rustls::{TlsAcceptor, TlsConnector};
 use futures_util::future::{select, Either};
 use futures_util::stream::FuturesUnordered;
-use rquickjs::{Array, Ctx, Exception, Function, Object, Result, TypedArray, Value};
+use rquickjs::{Array, Ctx, Exception, Object, Promise, Result, TypedArray, Value};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use url::Url;
@@ -55,36 +55,14 @@ const DEFAULT_SERVER_REQUEST_TIMEOUT_MS: u64 = 30_000;
 
 #[derive(Default)]
 struct HttpHandles {
-    next_id: Cell<u64>,
-    servers: RefCell<HashMap<u64, Rc<ServerShared>>>,
+    servers: RefCell<HandleTable<Rc<ServerShared>>>,
     pool: RefCell<HashMap<String, Vec<PooledConnection>>>,
-    responses: RefCell<HashMap<u64, ResponseSlot>>,
-    clients: RefCell<HashMap<u64, Arc<AbortToken>>>,
+    responses: RefCell<HandleTable<ResponseSlot>>,
+    clients: RefCell<HandleTable<CancelToken>>,
 }
 
-impl HttpHandles {
-    fn next_id(&self) -> u64 {
-        let id = self.next_id.get().max(1);
-        self.next_id.set(id.wrapping_add(1).max(1));
-        id
-    }
-}
-
-struct HttpData {
-    handles: Rc<HttpHandles>,
-}
-
-// HttpData contains no JavaScript values and is safe to keep as static
-// userdata for the lifetime of the context.
-unsafe impl<'js> rquickjs::JsLifetime<'js> for HttpData {
-    type Changed<'to> = HttpData;
-}
-
-fn http_handles(ctx: &Ctx) -> Result<Rc<HttpHandles>> {
-    let data = ctx
-        .userdata::<HttpData>()
-        .ok_or_else(|| Exception::throw_internal(ctx, "http state is missing"))?;
-    Ok(data.handles.clone())
+fn http_handles(ctx: &Ctx) -> Rc<HttpHandles> {
+    super::state(ctx)
 }
 
 struct ServerShared {
@@ -94,8 +72,7 @@ struct ServerShared {
     closed: Cell<bool>,
     driver_started: Cell<bool>,
     timeout_ms: Cell<u64>,
-    close_sender: Sender<()>,
-    close_receiver: Receiver<()>,
+    close: CancelToken,
     ready_sender: Sender<ServerEvent>,
     ready_receiver: Receiver<ServerEvent>,
 }
@@ -228,13 +205,7 @@ enum ClientMode {
     },
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    ctx.store_userdata(HttpData {
-        handles: Rc::new(HttpHandles::default()),
-    })
-    .map_err(|_| Exception::throw_internal(ctx, "http state is already installed"))?;
-
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let http = Object::new(ctx.clone())?;
     http.set("clientRequest", js_client_request)?;
     http.set("httpsClientRequest", js_https_client_request)?;
@@ -247,8 +218,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
     http.set("serverAbort", js_server_abort)?;
     http.set("serverClose", js_server_close)?;
     http.set("parseUrl", js_parse_url)?;
-    njs.set("http", http)?;
-    Ok(())
+    Ok(http)
 }
 
 #[rquickjs::function]
@@ -261,9 +231,7 @@ pub fn client_request<'js>(
     body: TypedArray<'js, u8>,
     agent_id: f64,
     keep_alive: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<f64> {
+) -> Result<Promise<'js>> {
     start_client_request(
         ctx,
         method,
@@ -273,8 +241,6 @@ pub fn client_request<'js>(
         ClientMode::Http,
         agent_id,
         keep_alive,
-        resolve,
-        reject,
     )
 }
 
@@ -291,9 +257,7 @@ pub fn https_client_request<'js>(
     reject_unauthorized: bool,
     agent_id: f64,
     keep_alive: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<f64> {
+) -> Result<Promise<'js>> {
     start_client_request(
         ctx,
         method,
@@ -307,8 +271,6 @@ pub fn https_client_request<'js>(
         },
         agent_id,
         keep_alive,
-        resolve,
-        reject,
     )
 }
 
@@ -322,9 +284,7 @@ fn start_client_request<'js>(
     mode: ClientMode,
     agent_id: f64,
     keep_alive: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<f64> {
+) -> Result<Promise<'js>> {
     if !valid_method(&method) {
         return Err(Exception::throw_type(
             &ctx,
@@ -371,7 +331,7 @@ fn start_client_request<'js>(
         0
     };
     let request_keep_alive = keep_alive && !header_has_connection_token(&headers, "close");
-    let pool_key = client_pool_key(agent_id, &connect_host, port, &mode);
+    let pool_key = client_pool_key(&ctx, agent_id, &connect_host, port, &mode);
 
     let mut host_header = None;
     for (name, value) in &headers {
@@ -406,12 +366,11 @@ fn start_client_request<'js>(
         )?),
     };
 
-    let handles = http_handles(&ctx)?;
-    let (abort, receiver) = AbortToken::new();
-    let id = handles.next_id();
-    handles.clients.borrow_mut().insert(id, abort);
+    let handles = http_handles(&ctx);
+    let abort = CancelToken::new();
+    let receiver = abort.rx.clone();
+    let id = handles.clients.borrow_mut().add(abort);
 
-    let shared = super::shared(&ctx)?;
     let completion_handles = handles.clone();
     let future = async move {
         let outcome = client_exchange(
@@ -436,15 +395,11 @@ fn start_client_request<'js>(
             }),
         }
     };
-    if let Err(error) = shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)
-    {
+    let promise = super::promise::spawn_promise(&ctx, true, future).inspect_err(|_| {
         handles.clients.borrow_mut().remove(&id);
-        return Err(error);
-    }
-    Ok(id as f64)
+    })?;
+    promise.set("id", id as f64)?;
+    Ok(promise)
 }
 
 #[rquickjs::function]
@@ -452,11 +407,10 @@ pub fn client_abort(ctx: Ctx<'_>, id: f64) {
     if !id.is_finite() || id <= 0.0 {
         return;
     }
-    if let Ok(handles) = http_handles(&ctx) {
-        if let Some(token) = handles.clients.borrow().get(&(id as u64)) {
-            token.abort();
-        }
-    }
+    let handles = http_handles(&ctx);
+    if let Some(token) = handles.clients.borrow().get(&(id as u64)) {
+        token.close();
+    };
 }
 
 /// Close every idle pooled socket created by one JS Agent.
@@ -466,13 +420,12 @@ pub fn agent_destroy(ctx: Ctx<'_>, agent_id: f64) {
         return;
     }
     let agent_id = agent_id as u64;
-    if let Ok(handles) = http_handles(&ctx) {
-        let mut pool = handles.pool.borrow_mut();
-        pool.retain(|_, connections| {
-            connections.retain(|item| item.agent_id != agent_id);
-            !connections.is_empty()
-        });
-    }
+    let handles = http_handles(&ctx);
+    let mut pool = handles.pool.borrow_mut();
+    pool.retain(|_, connections| {
+        connections.retain(|item| item.agent_id != agent_id);
+        !connections.is_empty()
+    });
 }
 
 #[rquickjs::function]
@@ -481,10 +434,8 @@ pub fn server_listen<'js>(
     server_id: f64,
     port: f64,
     host: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    start_server(ctx, server_id, port, host, None, resolve, reject)
+) -> Result<Promise<'js>> {
+    start_server(ctx, server_id, port, host, None)
 }
 
 #[rquickjs::function]
@@ -496,11 +447,9 @@ pub fn https_server_listen<'js>(
     host: String,
     cert: String,
     key: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<Promise<'js>> {
     let tls = build_server_tls(&ctx, &cert, &key)?;
-    start_server(ctx, server_id, port, host, Some(tls), resolve, reject)
+    start_server(ctx, server_id, port, host, Some(tls))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -510,9 +459,7 @@ fn start_server<'js>(
     port: f64,
     host: String,
     tls: Option<Arc<rustls::ServerConfig>>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<Promise<'js>> {
     if !server_id.is_finite() || server_id <= 0.0 || server_id > u64::MAX as f64 {
         return Err(Exception::throw_type(&ctx, "invalid server id"));
     }
@@ -524,11 +471,10 @@ fn start_server<'js>(
     }
     let id = server_id as u64;
     let port = port as u16;
-    let handles = http_handles(&ctx)?;
+    let handles = http_handles(&ctx);
     if handles.servers.borrow().contains_key(&id) {
         return Err(Exception::throw_type(&ctx, "server is already listening"));
     }
-    let (close_sender, close_receiver) = async_channel::bounded(1);
     let (ready_sender, ready_receiver) = async_channel::unbounded();
     let server = Rc::new(ServerShared {
         id,
@@ -537,15 +483,13 @@ fn start_server<'js>(
         closed: Cell::new(false),
         driver_started: Cell::new(false),
         timeout_ms: Cell::new(DEFAULT_SERVER_REQUEST_TIMEOUT_MS),
-        close_sender,
-        close_receiver,
+        close: CancelToken::new(),
         ready_sender,
         ready_receiver,
     });
     handles.servers.borrow_mut().insert(id, server.clone());
 
-    let shared = super::shared(&ctx)?;
-    let completion_servers = handles.servers.clone();
+    let completion_handles = handles.clone();
     let future_server = server.clone();
     let future = async move {
         match TcpListener::bind((host.as_str(), port)).await {
@@ -561,21 +505,15 @@ fn start_server<'js>(
             }
             Err(error) => {
                 future_server.closed.set(true);
-                future_server.close_sender.close();
-                completion_servers.borrow_mut().remove(&id);
+                future_server.close.close();
+                completion_handles.servers.borrow_mut().remove(&id);
                 TaskDelivery::reject(move |ctx| HttpError::from_io(error).to_js(ctx))
             }
         }
     };
-    if let Err(error) = shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)
-    {
+    super::promise::spawn_promise(&ctx, true, future).inspect_err(|_| {
         handles.servers.borrow_mut().remove(&id);
-        return Err(error);
-    }
-    Ok(())
+    })
 }
 
 #[rquickjs::function]
@@ -583,23 +521,21 @@ pub fn server_accept<'js>(
     ctx: Ctx<'js>,
     server_id: f64,
     timeout_ms: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<bool> {
+) -> Result<Option<Promise<'js>>> {
     if !server_id.is_finite() || server_id <= 0.0 {
-        return Ok(false);
+        return Ok(None);
     }
     let id = server_id as u64;
-    let handles = http_handles(&ctx)?;
+    let handles = http_handles(&ctx);
     let server = match handles.servers.borrow().get(&id) {
         Some(server) => server.clone(),
-        None => return Ok(false),
+        None => return Ok(None),
     };
     if server.closed.get() {
-        return Ok(false);
+        return Ok(None);
     }
     if server.listener.borrow().is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     let timeout = if timeout_ms.is_finite() && timeout_ms > 0.0 {
         timeout_ms.min(86_400_000.0) as u64
@@ -608,30 +544,19 @@ pub fn server_accept<'js>(
     };
     server.timeout_ms.set(timeout);
 
-    let shared = super::shared(&ctx)?;
     if !server.driver_started.get() {
-        let driver_resolve = Function::new(ctx.clone(), || {})?;
-        let driver_reject = Function::new(ctx.clone(), || {})?;
         let driver_server = server.clone();
         let driver_handles = handles.clone();
         let driver = async move {
             run_server(driver_server, driver_handles).await;
             TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone())))
         };
-        if let Err(error) = shared.event_loop.borrow_mut().spawn_task_with_ref(
-            &ctx,
-            driver_resolve,
-            driver_reject,
-            driver,
-            true,
-        ) {
-            return Err(error);
-        }
+        super::promise::spawn_promise(&ctx, true, driver)?;
         server.driver_started.set(true);
     }
 
     let ready = server.ready_receiver.clone();
-    let close = server.close_receiver.clone();
+    let close = server.close.rx.clone();
     let future = async move {
         let closed = close.recv();
         let closed = std::pin::pin!(closed);
@@ -653,11 +578,7 @@ pub fn server_accept<'js>(
             }
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(true)
+    super::promise::spawn_promise(&ctx, true, future).map(Some)
 }
 
 #[rquickjs::function]
@@ -669,11 +590,9 @@ pub fn server_respond<'js>(
     status_message: String,
     headers: Array<'js>,
     body: TypedArray<'js, u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<bool> {
+) -> Result<Option<Promise<'js>>> {
     if !request_id.is_finite() || request_id <= 0.0 {
-        return Ok(false);
+        return Ok(None);
     }
     let id = request_id as u64;
     let headers = copy_header_pairs(&ctx, &headers)?;
@@ -683,10 +602,10 @@ pub fn server_respond<'js>(
     } else {
         500
     };
-    let handles = http_handles(&ctx)?;
+    let handles = http_handles(&ctx);
     let slot = handles.responses.borrow_mut().remove(&id);
     let Some(slot) = slot else {
-        return Ok(false);
+        return Ok(None);
     };
 
     let (ack_sender, ack_receiver) = async_channel::bounded(1);
@@ -698,10 +617,9 @@ pub fn server_respond<'js>(
         ack: ack_sender,
     };
     if slot.sender.try_send(ServerCommand::Respond(job)).is_err() {
-        return Ok(false);
+        return Ok(None);
     }
 
-    let shared = super::shared(&ctx)?;
     let future = async move {
         match ack_receiver.recv().await {
             Ok(Ok(())) => TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))),
@@ -711,11 +629,7 @@ pub fn server_respond<'js>(
             }),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(true)
+    super::promise::spawn_promise(&ctx, true, future).map(Some)
 }
 
 /// Cancels a pending server response, closing the connection before any
@@ -726,15 +640,16 @@ pub fn server_abort(ctx: Ctx<'_>, request_id: f64) -> bool {
     if !request_id.is_finite() || request_id <= 0.0 {
         return false;
     }
-    match http_handles(&ctx) {
-        Ok(handles) => match handles.responses.borrow_mut().remove(&(request_id as u64)) {
-            Some(slot) => {
-                let _ = slot.sender.try_send(ServerCommand::Abort);
-                true
-            }
-            None => false,
-        },
-        Err(_) => false,
+    match http_handles(&ctx)
+        .responses
+        .borrow_mut()
+        .remove(&(request_id as u64))
+    {
+        Some(slot) => {
+            let _ = slot.sender.try_send(ServerCommand::Abort);
+            true
+        }
+        None => false,
     }
 }
 
@@ -744,17 +659,16 @@ pub fn server_close(ctx: Ctx<'_>, server_id: f64) {
         return;
     }
     let id = server_id as u64;
-    if let Ok(handles) = http_handles(&ctx) {
-        if let Some(server) = handles.servers.borrow_mut().remove(&id) {
-            server.closed.set(true);
-            server.listener.borrow_mut().take();
-            handles
-                .responses
-                .borrow_mut()
-                .retain(|_, slot| slot.server_id != id);
-            server.close_sender.close();
-        }
-    }
+    let handles = http_handles(&ctx);
+    if let Some(server) = handles.servers.borrow_mut().remove(&id) {
+        server.closed.set(true);
+        server.listener.borrow_mut().take();
+        handles
+            .responses
+            .borrow_mut()
+            .retain(|_, slot| slot.server_id != id);
+        server.close.close();
+    };
 }
 
 #[rquickjs::function]
@@ -802,7 +716,7 @@ struct PreparedRequest {
 }
 
 struct ClientUpgrade {
-    socket_id: u64,
+    stream: TcpStream,
     head: Vec<u8>,
     local: Option<std::net::SocketAddr>,
     remote: Option<std::net::SocketAddr>,
@@ -828,7 +742,10 @@ impl ClientResponsePayload {
         object.set("reusedSocket", self.reused)?;
         if let Some(upgrade) = self.upgrade {
             object.set("upgrade", true)?;
-            object.set("socketId", upgrade.socket_id as f64)?;
+            object.set(
+                "socketId",
+                super::node_net::adopt_tcp_stream(ctx, upgrade.stream) as f64,
+            )?;
             object.set("head", TypedArray::new(ctx.clone(), upgrade.head)?)?;
             set_socket_addresses(ctx, &object, upgrade.local, upgrade.remote)?;
         }
@@ -836,7 +753,13 @@ impl ClientResponsePayload {
     }
 }
 
-fn client_pool_key(agent_id: u64, connect_host: &str, port: u16, mode: &ClientMode) -> String {
+fn client_pool_key(
+    ctx: &Ctx,
+    agent_id: u64,
+    connect_host: &str,
+    port: u16,
+    mode: &ClientMode,
+) -> String {
     let host = connect_host.to_ascii_lowercase();
     match mode {
         ClientMode::Http => format!("{agent_id}|http|{host}|{port}"),
@@ -848,7 +771,7 @@ fn client_pool_key(agent_id: u64, connect_host: &str, port: u16, mode: &ClientMo
             let mut hasher = DefaultHasher::new();
             ca.hash(&mut hasher);
             if ca.is_none() {
-                super::node_tls::ca::generation().hash(&mut hasher);
+                super::node_tls::ca::generation(ctx).hash(&mut hasher);
             }
             let ca_hash = hasher.finish();
             format!(
@@ -900,7 +823,6 @@ async fn client_exchange(
                 HttpIo::Plain(stream) => stream,
                 _ => unreachable!(),
             };
-            let socket_id = super::node_net::adopt_tcp_stream(stream);
             return Ok(ClientResponsePayload {
                 status: head.status,
                 status_text: head.reason,
@@ -908,7 +830,7 @@ async fn client_exchange(
                 body: Vec::new(),
                 reused,
                 upgrade: Some(ClientUpgrade {
-                    socket_id,
+                    stream,
                     head: buffer,
                     local,
                     remote,
@@ -1098,7 +1020,7 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
         }
         let accept = listener.accept();
         let accept = std::pin::pin!(accept);
-        let close = server.close_receiver.recv();
+        let close = server.close.rx.recv();
         let close = std::pin::pin!(close);
 
         enum Event {
@@ -1186,10 +1108,9 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                         HttpIo::Plain(stream) => stream,
                         _ => unreachable!(),
                     };
-                    let socket_id = super::node_net::adopt_tcp_stream(stream);
                     let payload = ServerUpgradePayload {
                         request,
-                        socket_id,
+                        stream,
                         head: buffer,
                         local,
                         remote,
@@ -1202,7 +1123,7 @@ async fn serve_connection(stream: TcpStream, server: Rc<ServerShared>, handles: 
                     return;
                 }
 
-                let request_id = handles.next_id();
+                let request_id = handles.responses.borrow_mut().allocate();
                 let keep_alive = request.keep_alive;
                 let method = request.method.clone();
                 let (command_sender, command_receiver) = async_channel::bounded(1);
@@ -1393,7 +1314,7 @@ impl ServerRequestPayload {
 
 struct ServerUpgradePayload {
     request: ServerRequest,
-    socket_id: u64,
+    stream: TcpStream,
     head: Vec<u8>,
     local: Option<std::net::SocketAddr>,
     remote: Option<std::net::SocketAddr>,
@@ -1410,7 +1331,10 @@ impl ServerUpgradePayload {
         object.set("headers", headers_array(ctx, &self.request.headers)?)?;
         object.set("body", TypedArray::new(ctx.clone(), self.request.body)?)?;
         object.set("peer", self.peer)?;
-        object.set("socketId", self.socket_id as f64)?;
+        object.set(
+            "socketId",
+            super::node_net::adopt_tcp_stream(ctx, self.stream) as f64,
+        )?;
         object.set("head", TypedArray::new(ctx.clone(), self.head)?)?;
         set_socket_addresses(ctx, &object, self.local, self.remote)?;
         Ok(object.into_value())
@@ -1892,12 +1816,11 @@ pub(crate) fn build_client_tls_with_alpn(
 
     let roots = match ca {
         Some(pem) => super::node_tls::parse_roots(ctx, pem)?,
-        None => super::node_tls::ca::default_roots(),
+        None => super::node_tls::ca::default_roots(ctx),
     };
 
-    let mut config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut config = super::tls_config::client(roots, rustls::DEFAULT_VERSIONS, None)
+        .map_err(|e| Exception::throw_type(ctx, &e.to_string()))?;
     config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();
     Ok(ClientTls {
         config: Arc::new(config),
@@ -1931,9 +1854,7 @@ pub(crate) fn build_server_tls_with_alpn(
     let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|error| {
         Exception::throw_type(ctx, &format!("invalid private key PEM: {error}"))
     })?;
-    let mut config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(certificates, key)
+    let mut config = super::tls_config::server(certificates, key, rustls::DEFAULT_VERSIONS)
         .map_err(|error| {
             Exception::throw_type(ctx, &format!("invalid https certificate or key: {error}"))
         })?;
@@ -2025,31 +1946,6 @@ pub(crate) fn tls_error_code(error: &rustls::Error) -> &'static str {
         rustls::Error::InvalidCertificate(_) => "ERR_TLS_CERT_INVALID",
         rustls::Error::AlertReceived(_) => "ERR_TLS_ALERT",
         _ => "ERR_TLS_HANDSHAKE",
-    }
-}
-
-#[derive(Clone)]
-struct AbortToken {
-    aborted: Arc<AtomicBool>,
-    sender: Sender<()>,
-}
-
-impl AbortToken {
-    fn new() -> (Arc<Self>, Receiver<()>) {
-        let (sender, receiver) = async_channel::bounded(1);
-        (
-            Arc::new(Self {
-                aborted: Arc::new(AtomicBool::new(false)),
-                sender,
-            }),
-            receiver,
-        )
-    }
-
-    fn abort(&self) {
-        if !self.aborted.swap(true, Ordering::SeqCst) {
-            let _ = self.sender.try_send(());
-        }
     }
 }
 
@@ -2369,7 +2265,7 @@ mod tests {
             let upgrade = payload.upgrade.expect("upgrade");
             assert_eq!(upgrade.head, b"first-bytes");
             server.join().unwrap();
-            super::super::node_net::destroy_adopted_socket(upgrade.socket_id);
+            drop(upgrade.stream);
         });
     }
 

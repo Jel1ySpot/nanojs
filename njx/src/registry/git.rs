@@ -100,7 +100,7 @@ fn pseudo(v: &str) -> Option<(&str, &str)> {
     .then_some((date, sha))
 }
 
-fn snapshot(name: &str, version: &str, dest: &Path, meta: &mut V) -> Result<()> {
+fn snapshot(name: &str, version: &str, dest: &Path, meta: &mut super::LockedPackage) -> Result<()> {
     let (date, sha) = pseudo(version).context("invalid pseudo-version")?;
     let repo = tempfile::tempdir()?;
     // Use a bare repository so no checkout filters or package hooks run.
@@ -126,9 +126,9 @@ fn snapshot(name: &str, version: &str, dest: &Path, meta: &mut V) -> Result<()> 
     ensure!(stamp == date, "pseudo-version timestamp mismatch");
     let archive = git(&["archive", "--format=tar", commit])?;
     unpack(&archive[..], dest, false)?;
-    meta["pseudo"] = json!(true);
-    meta["commit"] = json!(commit);
-    meta["published_at"] = json!(time.format(&time::format_description::well_known::Rfc3339)?);
+    meta.pseudo = true;
+    meta.commit = Some(commit.into());
+    meta.published_at = Some(time.format(&time::format_description::well_known::Rfc3339)?);
     Ok(())
 }
 
@@ -137,7 +137,7 @@ pub(super) fn check_notice(
     name: &str,
     source: &str,
     tag: Option<&str>,
-    old: &V,
+    old: &super::LockedPackage,
 ) -> Result<()> {
     let notice = g.cache.join("notices").join(hash(source));
     if !g.frozen {
@@ -160,8 +160,11 @@ pub(super) fn check_notice(
     }
     if notice.exists() {
         let doc: V = serde_json::from_slice(&fs::read(notice)?)?;
-        if withdrawn(&doc, &Version::parse(old["version"].as_str().unwrap())?)? {
-            eprintln!("warning: {} was retracted", old["id"])
+        if withdrawn(
+            &doc,
+            &Version::parse(old.version.as_deref().context("missing locked version")?)?,
+        )? {
+            eprintln!("warning: {} was retracted", old.id)
         }
     }
 
@@ -172,7 +175,7 @@ pub(super) fn fetch(
     g: &Registry,
     request: &Request,
     tag: Option<&str>,
-    meta: &mut V,
+    meta: &mut super::LockedPackage,
 ) -> Result<String> {
     let Request {
         source,
@@ -181,7 +184,7 @@ pub(super) fn fetch(
         prior,
         dest,
     } = *request;
-    let required = g.security["require_attestation"] == true;
+    let required = g.security.require_attestation;
     if pseudo(pin).is_some() && tag.is_none() {
         ensure!(!required, "commit snapshots lack release provenance");
         ensure!(
@@ -190,7 +193,7 @@ pub(super) fn fetch(
         );
         snapshot(name, pin, dest, meta)?;
         ensure!(
-            prior.is_some() || eligible(g, source, meta["published_at"].as_str())?,
+            prior.is_some() || eligible(g, source, meta.published_at.as_deref())?,
             "commit in cooldown"
         );
 
@@ -224,7 +227,11 @@ pub(super) fn fetch(
             "release identity mismatch"
         );
         let notice = i == 0 && version.pre.is_empty();
-        if !notice && g.compiler.compatible(&release).is_err() {
+        let runtime =
+            serde_json::from_value::<Option<crate::model::Runtime>>(release["runtime"].clone())
+                .context("nano-release.json runtime")?
+                .unwrap_or_default();
+        if !notice && g.compiler.compatible(&runtime).is_err() {
             continue;
         }
         if !notice && withdrawn(&latest_doc, &version)? {
@@ -236,7 +243,7 @@ pub(super) fn fetch(
         let signed = required
             || release.get("attestation").is_some()
             || all[&v]["signed"] == true
-            || prior.is_some_and(|p| p["provenance"].is_string());
+            || prior.is_some_and(|p| p.provenance.is_some());
         if !notice
             && prior.is_none()
             && tag.is_none()
@@ -294,10 +301,10 @@ pub(super) fn fetch(
         if signed && prior.is_none() && tag.is_none() && !eligible(g, source, published.as_str())? {
             continue;
         }
-        meta["tag"] = json!(actual_tag);
+        meta.tag = Some(actual_tag.into());
         let bytes = if let Some((pin, bytes)) = attested {
-            meta["provenance"] = json!(pin);
-            meta["commit"] = release["commit"].clone();
+            meta.provenance = Some(pin);
+            meta.commit = release["commit"].as_str().map(str::to_owned);
             bytes
         } else {
             get(&format!("{rel}/{v}.njp"), &format!("{url}/{file}"))?
@@ -306,8 +313,8 @@ pub(super) fn fetch(
             release["archive"]["sha256"] == hash(&bytes),
             "release integrity mismatch"
         );
-        meta["archive_sha256"] = json!(hash(&bytes));
-        meta["published_at"] = published;
+        meta.archive_sha256 = Some(hash(&bytes));
+        meta.published_at = published.as_str().map(str::to_owned);
         unpack(zstd::Decoder::new(&bytes[..])?, dest, false)?;
         ensure!(
             release["archive"]["dirhash"]

@@ -1,5 +1,4 @@
 import codec from "./codec.js";
-import urlClasses from "./url.js";
 import webStreams from "./web_streams.js";
 // Blob is implemented once and shared by node:buffer and the WinterTC global.
 // It stores an immutable copy of its bytes; every accessor returns a fresh
@@ -269,37 +268,4 @@ function resolveObjectURL(id) {
     return objectURLs.get(id);
 }
 
-if (urlClasses && typeof urlClasses.URL === "function") {
-    const URLClass = urlClasses.URL;
-    if (typeof URLClass.createObjectURL !== "function") {
-        Object.defineProperty(URLClass, "createObjectURL", {
-            value: createObjectURL,
-            writable: true,
-            enumerable: true,
-            configurable: true,
-        });
-    }
-    if (typeof URLClass.revokeObjectURL !== "function") {
-        Object.defineProperty(URLClass, "revokeObjectURL", {
-            value: revokeObjectURL,
-            writable: true,
-            enumerable: true,
-            configurable: true,
-        });
-    }
-}
-
-export { Blob, File, resolveObjectURL };
-
-if (globalThis.__njs_expose_web_globals) {
-    Object.defineProperty(globalThis, "Blob", {
-        value: Blob,
-        writable: true,
-        configurable: true,
-    });
-    Object.defineProperty(globalThis, "File", {
-        value: File,
-        writable: true,
-        configurable: true,
-    });
-}
+export { Blob, File, createObjectURL, revokeObjectURL, resolveObjectURL };

@@ -1,17 +1,14 @@
+import { codedError as dgramError, invalidArgOfType as invalidArgType } from "./errors.js";
+import native from "njs:native/dgram";
 import util from "./util.js";
-import netModule from "./net.js";
+import netModule, { socketOperations } from "./net.js";
 import EventEmitter from "./events.js";
-import { Buffer as BufferCtor } from "../node.js";
+import { Buffer as BufferCtor } from "./buffer.js";
 
 // Loaded after node:events and the Buffer compatibility layer. The native
 // async-io bridge owns the UDP socket; this file owns Node's argument
 // normalization, implicit bind, EventEmitter surface, and the receive loop.
 
-const njs = globalThis.njs;
-if (!njs || !njs.dgram) {
-    throw new Error("nanojs:node:dgram requires the async-io native bridge");
-}
-const native = njs.dgram;
 const deprecate = util.deprecate;
 
 if (typeof EventEmitter !== "function") {
@@ -32,50 +29,7 @@ const isIP =
               return /^[0-9.]+$/.test(value) || value.includes(":") ? 1 : 0;
           };
 
-function dgramError(code, message) {
-    const error = new Error(message);
-    error.code = code;
-    return error;
-}
-
-function nodeError(info) {
-    if (info instanceof Error) return info;
-    const message =
-        info && typeof info.message === "string" && info.message
-            ? info.message
-            : "socket operation failed";
-    const error = new Error(message);
-    if (info && typeof info === "object") {
-        if (typeof info.code === "string") error.code = info.code;
-        if (info.errno !== undefined) error.errno = info.errno;
-        if (typeof info.syscall === "string") error.syscall = info.syscall;
-        if (info.address !== undefined) error.address = info.address;
-        if (info.port !== undefined) error.port = info.port;
-    }
-    return error;
-}
-
-function nativeCall(fn, args, onResolve, onReject) {
-    try {
-        fn.apply(
-            native,
-            args.concat([
-                onResolve,
-                function (info) {
-                    onReject(nodeError(info));
-                },
-            ])
-        );
-    } catch (error) {
-        onReject(error);
-    }
-}
-
-function nativePromise(fn, args) {
-    return new Promise(function (resolve, reject) {
-        nativeCall(fn, args, resolve, reject);
-    });
-}
+const { nodeError, nativeCall, nativePromise } = socketOperations();
 
 function syncNative(fn, args) {
     const result = fn.apply(native, args);
@@ -116,22 +70,7 @@ function badBufferSize() {
     return dgramError("ERR_SOCKET_BAD_BUFFER_SIZE", "Buffer size must be a positive integer");
 }
 
-function invalidArgType(name, expected, actual) {
-    const actualType = actual === null ? "null" : typeof actual;
-    let received = actualType;
-    if (actualType === "string") {
-        received += " ('" + String(actual) + "')";
-    } else if (actualType === "number" || actualType === "boolean" || actualType === "bigint") {
-        received += " (" + String(actual) + ")";
-    }
-    const error = new TypeError(
-        'The "' + name + '" argument must be of type ' + expected + ". Received " + received
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function invalidArgValue(name, value, reason) {
+function invalidPropertyValue(name, value, reason) {
     const error = new TypeError(
         "The property '" + name + "' " + reason + ". Received '" + String(value) + "'"
     );
@@ -555,7 +494,7 @@ class Socket extends EventEmitter {
                 throw invalidArgType("options.address", "string", address);
             }
             if (!isIP(address)) {
-                throw invalidArgValue(
+                throw invalidPropertyValue(
                     "options.address",
                     address,
                     "must be a numeric IP address; bindSync does not perform DNS resolution"
@@ -716,7 +655,7 @@ class Socket extends EventEmitter {
                 throw invalidArgType("address", "string", remoteAddress);
             }
             if (!isIP(remoteAddress)) {
-                throw invalidArgValue(
+                throw invalidPropertyValue(
                     "address",
                     remoteAddress,
                     "must be a numeric IP address; connectSync does not perform DNS resolution"

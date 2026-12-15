@@ -1,3 +1,4 @@
+import native from "njs:native/tls";
 import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
 import { getBuiltin } from "../registry.js";
 import {
@@ -6,15 +7,9 @@ import {
     checkServerIdentity,
     convertALPNProtocols,
 } from "./tls_helpers.js";
-import netModule from "./net.js";
-import { Buffer as BufferCtor } from "../node.js";
+import netModule, { socketOperations } from "./net.js";
+import { Buffer as BufferCtor } from "./buffer.js";
 
-const njs = globalThis.njs;
-if (!njs || !njs.tls) {
-    throw new Error("nanojs:node:tls requires the async-io native TLS bridge");
-}
-
-const native = njs.tls;
 const NetSocket = netModule.Socket;
 const NetServer = netModule.Server;
 
@@ -22,44 +17,7 @@ const DEFAULT_MIN_VERSION = "TLSv1.2";
 const DEFAULT_MAX_VERSION = "TLSv1.3";
 const DEFAULT_HANDSHAKE_TIMEOUT = 120000;
 
-function nodeError(info) {
-    if (info instanceof Error) return info;
-    const message =
-        info && typeof info.message === "string" && info.message
-            ? info.message
-            : "TLS operation failed";
-    const error = new Error(message);
-    if (info && typeof info === "object") {
-        if (typeof info.code === "string") error.code = info.code;
-        if (info.errno !== undefined) error.errno = info.errno;
-        if (typeof info.syscall === "string") error.syscall = info.syscall;
-        if (info.address !== undefined) error.address = info.address;
-        if (info.port !== undefined) error.port = info.port;
-    }
-    return error;
-}
-
-function nativeCall(fn, args, onResolve, onReject) {
-    try {
-        fn.apply(
-            native,
-            args.concat([
-                onResolve,
-                function (info) {
-                    onReject(nodeError(info));
-                },
-            ])
-        );
-    } catch (error) {
-        onReject(error);
-    }
-}
-
-function nativePromise(fn, args) {
-    return new Promise(function (resolve, reject) {
-        nativeCall(fn, args, resolve, reject);
-    });
-}
+const { nodeError, nativeCall, nativePromise } = socketOperations("TLS operation failed");
 
 function invalidArgument(message, code) {
     const error = new TypeError(message);

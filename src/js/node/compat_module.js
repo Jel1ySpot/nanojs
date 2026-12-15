@@ -1,4 +1,5 @@
-import { Module } from "../node.js";
+import std from "njs:native/std";
+import Module from "./module_base.js";
 import urlModule from "./url.js";
 import { path, cjsHooks, cjsCache, cjsResolve, cjsResolveDefault, cjsEvaluate } from "../core.js";
 import { getBuiltin, tryBuiltin, resolveBuiltin, syncBuiltinESMExports } from "../registry.js";
@@ -7,8 +8,8 @@ import { getBuiltin, tryBuiltin, resolveBuiltin, syncBuiltinESMExports } from ".
 // map helpers, and the remaining `node:module` utilities to the shared built-in object.
 
 const { createRequire, isBuiltin } = Module;
-const processObject = globalThis.process;
-const nativeFs = globalThis.njs && globalThis.njs.fs;
+import processObject from "./process.js";
+const nativeFs = std.fs;
 
 function moduleError(code, message, Base = TypeError) {
     const error = new Base(message);
@@ -21,8 +22,7 @@ function receivedType(value) {
 }
 
 // ---------------------------------------------------------------------------
-// Filesystem helpers. Always prefer the native `njs.fs` bridge so these
-// helpers behave the same during bootstrap and after `node:fs` is patched.
+// CommonJS lookup uses native stat before node:fs is initialized.
 // ---------------------------------------------------------------------------
 
 function statPath(filename, follow) {
@@ -208,7 +208,7 @@ function load(request, parent, isMain) {
     const base =
         parent && typeof parent.filename === "string" && parent.filename
             ? parent.filename
-            : path.join(currentDirectory(), "__njs_module_loader__.js");
+            : path.join(currentDirectory(), "module-loader.js");
     return createRequire(base)(filename);
 }
 
@@ -1706,3 +1706,5 @@ Object.defineProperty(Module, "wrap", {
 });
 
 initializeGlobalPaths();
+
+export default Module;

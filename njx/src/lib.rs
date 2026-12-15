@@ -13,6 +13,7 @@ mod files;
 mod graph;
 mod lockfile;
 mod manifest;
+mod model;
 mod pack;
 mod project;
 mod provenance;

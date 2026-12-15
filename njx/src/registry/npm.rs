@@ -7,14 +7,21 @@ use crate::version;
 use crate::version::latest_versions;
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde_json::{json, Value as V};
+use serde_json::Value as V;
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct Platform {
+    os: Vec<String>,
+    cpu: Vec<String>,
+}
+
 use sha2::Digest;
 
 pub(super) fn fetch(
     g: &Registry,
     request: &Request,
     peers: &[String],
-    meta: &mut V,
+    meta: &mut super::LockedPackage,
 ) -> Result<String> {
     let Request {
         source,
@@ -31,8 +38,10 @@ pub(super) fn fetch(
             continue;
         }
         let version = v.to_string();
+        let platform: Platform = serde_json::from_value(doc["versions"][&version].clone())
+            .with_context(|| format!("{name}@{version} os/cpu"))?;
         if prior.is_some()
-            || platform_matches(&doc["versions"][&version])
+            || platform_matches(&platform.os, &platform.cpu)
                 && eligible(g, source, doc["time"][&version].as_str())?
         {
             found = Some(version);
@@ -51,8 +60,8 @@ pub(super) fn fetch(
         STANDARD.encode(sha2::Sha512::digest(&bytes)) == sri,
         "npm integrity mismatch"
     );
-    meta["archive_sha256"] = json!(hash(&bytes));
-    meta["published_at"] = doc["time"][&v].clone();
+    meta.archive_sha256 = Some(hash(&bytes));
+    meta.published_at = doc["time"][&v].as_str().map(str::to_owned);
     unpack(flate2::read::GzDecoder::new(&bytes[..]), dest, true)
         .with_context(|| format!("unpacking {source}@{v}"))?;
 

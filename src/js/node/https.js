@@ -1,3 +1,4 @@
+import native from "njs:native/http";
 import { getBuiltin } from "../registry.js";
 
 import http, { createHttpModule } from "./http.js";
@@ -5,17 +6,12 @@ import http, { createHttpModule } from "./http.js";
 // node:https reuses the node:http implementation through its shared
 // factory. Only the protocol defaults, TLS credentials,
 // and the native transport entry points differ.
-const njs = globalThis.njs;
-if (!njs || !njs.http || typeof njs.http.httpsClientRequest !== "function") {
-    throw new Error("nanojs:https requires the node and async-io features");
-}
-const native = njs.http;
 const httpsModule = createHttpModule({
     protocol: "https:",
     defaultPort: 443,
     secure: true,
     agentBase: http.Agent,
-    clientRequest(method, url, headers, body, tls, agentId, keepAlive, resolve, reject) {
+    clientRequest(method, url, headers, body, tls, agentId, keepAlive) {
         return native.httpsClientRequest(
             method,
             url,
@@ -25,13 +21,11 @@ const httpsModule = createHttpModule({
             tls && tls.ca,
             !(tls && tls.rejectUnauthorized === false),
             agentId,
-            keepAlive,
-            resolve,
-            reject
+            keepAlive
         );
     },
-    serverListen(id, port, host, tls, resolve, reject) {
-        return native.httpsServerListen(id, port, host, tls.cert, tls.key, resolve, reject);
+    serverListen(id, port, host, tls) {
+        return native.httpsServerListen(id, port, host, tls.cert, tls.key);
     },
 });
 

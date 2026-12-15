@@ -12,44 +12,41 @@ use rquickjs::function::Opt;
 use rquickjs::{Array, Ctx, Function, Object, Result};
 use url::{form_urlencoded, quirks, Url};
 
-/// Install the private URL globals.
-pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let globals = ctx.globals();
-    globals.set("__njs_url_parse", Function::new(ctx.clone(), js_url_parse)?)?;
-    globals.set(
-        "__njs_url_update",
-        Function::new(ctx.clone(), js_url_update)?,
-    )?;
-    globals.set(
-        "__njs_url_params_parse",
+/// Create the private URL bindings.
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
+    let bridge = rquickjs::Object::new(ctx.clone())?;
+    bridge.set("url_parse", Function::new(ctx.clone(), js_url_parse)?)?;
+    bridge.set("url_update", Function::new(ctx.clone(), js_url_update)?)?;
+    bridge.set(
+        "url_params_parse",
         Function::new(ctx.clone(), js_url_params_parse)?,
     )?;
-    globals.set(
-        "__njs_url_params_serialize",
+    bridge.set(
+        "url_params_serialize",
         Function::new(ctx.clone(), js_url_params_serialize)?,
     )?;
 
     #[cfg(feature = "node")]
     {
-        globals.set(
-            "__njs_url_path_to_file_url",
+        bridge.set(
+            "url_path_to_file_url",
             Function::new(ctx.clone(), js_url_path_to_file_url)?,
         )?;
-        globals.set(
-            "__njs_url_file_to_path",
+        bridge.set(
+            "url_file_to_path",
             Function::new(ctx.clone(), js_url_file_to_path)?,
         )?;
-        globals.set(
-            "__njs_url_domain_to_ascii",
+        bridge.set(
+            "url_domain_to_ascii",
             Function::new(ctx.clone(), js_url_domain_to_ascii)?,
         )?;
-        globals.set(
-            "__njs_url_domain_to_unicode",
+        bridge.set(
+            "url_domain_to_unicode",
             Function::new(ctx.clone(), js_url_domain_to_unicode)?,
         )?;
     }
 
-    Ok(())
+    Ok(bridge)
 }
 
 #[rquickjs::function]

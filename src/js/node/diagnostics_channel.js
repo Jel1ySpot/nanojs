@@ -1,3 +1,4 @@
+import { invalidArgType, validateFunction } from "./errors.js";
 // Node-compatible `node:diagnostics_channel` subset.
 //
 // Channel identity, subscription ordering, snapshot iteration, subscriber
@@ -20,42 +21,6 @@
 // lifetime of the process, which is observable only after a channel has
 // become unreachable and been garbage-collected in Node.
 const channels = new Map();
-
-function describeReceived(value) {
-    if (value === null) return "null";
-    if (value === undefined) return "undefined";
-    const type = typeof value;
-    if (type === "string") return "type string ('" + value + "')";
-    if (type === "number" || type === "bigint" || type === "boolean") {
-        return "type " + type + " (" + String(value) + ")";
-    }
-    if (type === "symbol") return "type symbol (" + String(value) + ")";
-    if (type === "function") return "function " + (value.name || "");
-    const constructor = value.constructor;
-    return "an instance of " + (constructor && constructor.name ? constructor.name : "Object");
-}
-
-function invalidArgType(name, expected, value) {
-    const error = new TypeError(
-        'The "' + name + '" argument must be ' + expected + ". Received " + describeReceived(value)
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function invalidArgTypeProperty(name, expected, value) {
-    const error = new TypeError(
-        'The "' + name + '" property must be ' + expected + ". Received " + describeReceived(value)
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function validateFunction(value, name) {
-    if (typeof value !== "function") {
-        throw invalidArgType(name, "of type function", value);
-    }
-}
 
 // Node reports subscriber and transform failures through
 // `triggerUncaughtException` on the next tick.  nanojs has no
@@ -253,7 +218,7 @@ function assertChannel(value, name) {
     // `instanceof` intentionally routes through Channel[Symbol.hasInstance],
     // matching Node's TypeError for undefined/null properties.
     if (!(value instanceof Channel)) {
-        throw invalidArgTypeProperty(name, "an instance of Channel", value);
+        throw invalidArgType(name, "an instance of Channel", value, "property");
     }
 }
 

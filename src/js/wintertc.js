@@ -1,24 +1,16 @@
+import runtime from "njs:native/runtime";
+import web from "njs:native/web";
+import nativeTimers from "njs:native/timers";
+import nativeFetch from "njs:native/fetch";
+import { defineGlobal } from "./globals.js";
+import { FormData, encodeFormData } from "./web_form_data.js";
+import { Blob, File } from "./blob.js";
 import codec from "./codec.js";
 import urlClasses from "./url.js";
 import webPlatform from "./web_platform.js";
-const nativeProcess = globalThis.njs && globalThis.njs.process;
-if (typeof __njs_timer_start !== "function" || typeof codec !== "object") {
-    throw new Error("nanojs:winter-tc bootstrap requires async-io");
-}
-
-function writeStdout(text) {
-    if (nativeProcess && nativeProcess.stdout) nativeProcess.stdout.write(text);
-    else __njs_stdout_write(text);
-}
-
-function writeStderr(text) {
-    if (nativeProcess && nativeProcess.stderr) nativeProcess.stderr.write(text);
-    else __njs_stderr_write(text);
-}
-
-function deferMicrotask(callback) {
-    __njs_defer(callback);
-}
+const writeStdout = web.stdout_write;
+const writeStderr = web.stderr_write;
+const deferMicrotask = web.defer;
 
 // ---------------------------------------------------------------------------
 // console
@@ -86,6 +78,10 @@ function inspect(value, depth, seen) {
 }
 
 function writeLine(writer, args) {
+    if (runtime.node && args.length > 1 && typeof args[0] === "string" && args[0].includes("%")) {
+        writer(runtime.load("node/util.js").default.format(...args) + "\n");
+        return;
+    }
     writer(
         args.map((value) => (typeof value === "string" ? value : inspect(value, 0))).join(" ") +
             "\n"
@@ -105,12 +101,12 @@ consoleObject.assert = (condition, ...args) => {
 };
 const timers = new Map();
 consoleObject.time = (label = "default") => {
-    timers.set(String(label), __njs_perf_now());
+    timers.set(String(label), web.perf_now());
 };
 consoleObject.timeEnd = (label = "default") => {
     const key = String(label);
     if (!timers.has(key)) return;
-    const elapsed = __njs_perf_now() - timers.get(key);
+    const elapsed = web.perf_now() - timers.get(key);
     timers.delete(key);
     writeLine(writeStdout, [key + ": " + elapsed.toFixed(3) + "ms"]);
 };
@@ -118,30 +114,37 @@ consoleObject.timeLog = (label = "default", ...args) => {
     const key = String(label);
     if (!timers.has(key)) return;
     writeLine(writeStdout, [
-        key + ": " + (__njs_perf_now() - timers.get(key)).toFixed(3) + "ms",
+        key + ": " + (web.perf_now() - timers.get(key)).toFixed(3) + "ms",
         ...args,
     ]);
 };
-globalThis.console = consoleObject;
+defineGlobal("console", consoleObject);
 
 // ---------------------------------------------------------------------------
 // performance and microtasks
 // ---------------------------------------------------------------------------
 
-const timeOrigin = __njs_perf_time_origin();
-globalThis.performance = Object.freeze({
-    timeOrigin,
-    now() {
-        return __njs_perf_now();
-    },
-});
+const timeOrigin = web.perf_time_origin();
+defineGlobal(
+    "performance",
+    Object.freeze({
+        timeOrigin,
+        now() {
+            return web.perf_now();
+        },
+    })
+);
 
-globalThis.queueMicrotask = function queueMicrotask(callback) {
-    if (typeof callback !== "function") {
-        throw new TypeError("queueMicrotask expects a function");
-    }
-    deferMicrotask(callback);
-};
+defineGlobal(
+    "queueMicrotask",
+    function queueMicrotask(callback) {
+        if (typeof callback !== "function") {
+            throw new TypeError("queueMicrotask expects a function");
+        }
+        deferMicrotask(callback);
+    },
+    true
+);
 
 // ---------------------------------------------------------------------------
 // timers
@@ -154,34 +157,51 @@ function timerDelay(value) {
     return delay;
 }
 
-globalThis.setTimeout = function setTimeout(callback, delay = 0, ...args) {
-    if (typeof callback !== "function") {
-        throw new TypeError("setTimeout expects a function");
-    }
-    return __njs_timer_start(0, timerDelay(delay), () => callback(...args));
-};
+defineGlobal(
+    "setTimeout",
+    function setTimeout(callback, delay = 0, ...args) {
+        if (typeof callback !== "function") {
+            throw new TypeError("setTimeout expects a function");
+        }
+        return nativeTimers.timer_start(0, timerDelay(delay), () => callback(...args));
+    },
+    true
+);
 
-globalThis.setInterval = function setInterval(callback, delay = 0, ...args) {
-    if (typeof callback !== "function") {
-        throw new TypeError("setInterval expects a function");
-    }
-    return __njs_timer_start(1, timerDelay(delay), () => callback(...args));
-};
+defineGlobal(
+    "setInterval",
+    function setInterval(callback, delay = 0, ...args) {
+        if (typeof callback !== "function") {
+            throw new TypeError("setInterval expects a function");
+        }
+        return nativeTimers.timer_start(1, timerDelay(delay), () => callback(...args));
+    },
+    true
+);
 
-globalThis.clearTimeout = function clearTimeout(handle) {
-    if (handle === undefined || handle === null) return;
-    __njs_timer_clear(Number(handle));
-};
+defineGlobal(
+    "clearTimeout",
+    function clearTimeout(handle) {
+        if (handle === undefined || handle === null) return;
+        nativeTimers.timer_clear(Number(handle));
+    },
+    true
+);
 
-globalThis.clearInterval = function clearInterval(handle) {
-    if (handle === undefined || handle === null) return;
-    __njs_timer_clear(Number(handle));
-};
+defineGlobal(
+    "clearInterval",
+    function clearInterval(handle) {
+        if (handle === undefined || handle === null) return;
+        nativeTimers.timer_clear(Number(handle));
+    },
+    true
+);
 
 const { TextDecoder, AbortSignal } = webPlatform;
-Object.assign(globalThis, webPlatform);
-globalThis.atob = codec.atob;
-globalThis.btoa = codec.btoa;
+for (const [name, value] of Object.entries({ ...webPlatform, Blob, File, FormData }))
+    defineGlobal(name, value);
+defineGlobal("atob", codec.atob, true);
+defineGlobal("btoa", codec.btoa, true);
 
 // ---------------------------------------------------------------------------
 // URL / URLSearchParams
@@ -193,8 +213,8 @@ globalThis.btoa = codec.btoa;
 if (!urlClasses) {
     throw new Error("nanojs:winter-tc bootstrap requires nanojs:url");
 }
-globalThis.URL = urlClasses.URL;
-globalThis.URLSearchParams = urlClasses.URLSearchParams;
+defineGlobal("URL", urlClasses.URL);
+defineGlobal("URLSearchParams", urlClasses.URLSearchParams);
 
 // ---------------------------------------------------------------------------
 // Headers / Request / Response / fetch
@@ -313,7 +333,7 @@ function bodyToBytes(body) {
     }
     const FormDataClass = globalThis.FormData;
     if (typeof FormDataClass === "function" && body instanceof FormDataClass) {
-        return globalThis.__njs_form_data_encode(body);
+        return encodeFormData(body);
     }
     const BlobClass = globalThis.Blob;
     if (typeof BlobClass === "function" && body instanceof BlobClass) {
@@ -448,7 +468,7 @@ const bodyFinalizer =
     typeof FinalizationRegistry === "function"
         ? new FinalizationRegistry((handle) => {
               try {
-                  __njs_fetch_cancel(handle);
+                  nativeFetch.cancel(handle);
               } catch (_) {
                   // The context is already gone.
               }
@@ -456,9 +476,7 @@ const bodyFinalizer =
         : null;
 
 function readFetchChunk(handle) {
-    return new Promise((resolve, reject) => {
-        __njs_fetch_read(handle, resolve, reject);
-    }).then((chunk) => {
+    return nativeFetch.read(handle).then((chunk) => {
         if (chunk === null || chunk === undefined) return null;
         return chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
     });
@@ -777,7 +795,7 @@ function createFetchBody(payload, signal, abortRequest) {
         cancel() {
             if (this.finished) return;
             this.zero();
-            __njs_fetch_cancel(handle);
+            nativeFetch.cancel(handle);
         },
     };
 
@@ -793,7 +811,7 @@ function createFetchBody(payload, signal, abortRequest) {
                 return;
             }
             try {
-                __njs_fetch_cancel(handle);
+                nativeFetch.cancel(handle);
             } catch (_) {
                 // The context is already gone.
             }
@@ -1120,9 +1138,9 @@ class Response {
     }
 }
 
-globalThis.Headers = Headers;
-globalThis.Request = Request;
-globalThis.Response = Response;
+defineGlobal("Headers", Headers);
+defineGlobal("Request", Request);
+defineGlobal("Response", Response);
 
 function tlsOptionValue(value) {
     if (value === undefined || value === null) return undefined;
@@ -1163,69 +1181,46 @@ function tlsOptions(init) {
     return output;
 }
 
-globalThis.fetch = async function fetch(input, init = {}) {
-    const request = new Request(input, init);
-    const pairs = Array.from(request.headers.entries());
-    const signal = request.signal;
-    const tls = tlsOptions(init);
-    if (signal.aborted) throw signal.reason;
-    const body =
-        request._stream && request._bytes === null
-            ? await readAllBytes(request._stream, signal)
-            : (request._bytes ?? undefined);
-    if (signal.aborted) throw signal.reason;
-    return new Promise((resolve, reject) => {
-        let cancel = null;
-        let fetchId = 0;
-        let cleanup = () => {};
-        const onAbort = () => {
-            if (cancel) cancel();
-        };
-        const settleResolve = (payload) => {
-            cleanup();
+defineGlobal(
+    "fetch",
+    async function fetch(input, init = {}) {
+        const request = new Request(input, init);
+        const pairs = Array.from(request.headers.entries());
+        const signal = request.signal;
+        const tls = tlsOptions(init);
+        if (signal.aborted) throw signal.reason;
+        const body =
+            request._stream && request._bytes === null
+                ? await readAllBytes(request._stream, signal)
+                : (request._bytes ?? undefined);
+        if (signal.aborted) throw signal.reason;
+        let pending;
+        const cancel = () => nativeFetch.abort(pending.id);
+        try {
+            pending = nativeFetch.start(request.method, request.url, {
+                headers: pairs,
+                body,
+                redirect: request.redirect,
+                ...tls,
+            });
+            signal.addEventListener("abort", cancel, { once: true });
+            if (signal.aborted) cancel();
+            const payload = await pending;
             try {
-                if (payload && payload.bodyHandle) {
-                    resolve(
-                        Response.__fromFetch(payload, signal, () => __njs_abort_fetch(fetchId))
-                    );
-                } else {
-                    resolve(Response.__fromFetch(payload));
-                }
+                return payload.bodyHandle
+                    ? Response.__fromFetch(payload, signal, cancel)
+                    : Response.__fromFetch(payload);
             } catch (error) {
-                try {
-                    __njs_fetch_cancel(fetchId);
-                } catch (_) {
-                    // The native body may already be gone.
-                }
-                reject(error);
+                if (payload.bodyHandle) nativeFetch.cancel(payload.bodyHandle);
+                throw error;
             }
-        };
-        const settleReject = (error) => {
-            cleanup();
-            reject(error);
-        };
-        fetchId = __njs_fetch(
-            request.method,
-            request.url,
-            { headers: pairs, body, redirect: request.redirect, ...tls },
-            settleResolve,
-            settleReject
-        );
-        cancel = () => __njs_abort_fetch(fetchId);
-        if (signal) {
-            if (signal.aborted) {
-                onAbort();
-            } else {
-                signal.addEventListener("abort", onAbort, { once: true });
-                cleanup = () => signal.removeEventListener("abort", onAbort);
-            }
-        }
-    }).then(
-        (response) => response,
-        (error) => {
-            if (signal && signal.aborted) throw signal.reason;
+        } catch (error) {
+            if (signal.aborted) throw signal.reason;
             if (error && error.name === "AbortError") throw error;
             throw new TypeError(error && error.message ? error.message : String(error));
+        } finally {
+            signal.removeEventListener("abort", cancel);
         }
-    );
-};
+    },
+    true
+);

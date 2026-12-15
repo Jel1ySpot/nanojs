@@ -1,3 +1,4 @@
+import utf8 from "njs:native/codec";
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -147,7 +148,7 @@ function encodeString(text, encoding) {
     const normalized = normalizeEncoding(encoding);
     switch (normalized) {
         case "utf8":
-            return globalThis.__njs_utf8_encode(String(text));
+            return utf8.encode(String(text));
         case "utf16le":
             return utf16leEncode(String(text));
         case "latin1":
@@ -178,7 +179,7 @@ function decodeBytes(bytes, encoding, start, end) {
     );
     switch (normalized) {
         case "utf8":
-            return globalThis.__njs_utf8_decode(view, false, true);
+            return utf8.decode(view, false, true);
         case "utf16le":
             return utf16leDecode(view);
         case "latin1":

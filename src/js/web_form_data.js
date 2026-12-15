@@ -310,16 +310,4 @@ Object.defineProperty(FormData.prototype, Symbol.toStringTag, {
     value: "FormData",
 });
 
-Object.defineProperty(globalThis, "FormData", {
-    configurable: true,
-    enumerable: false,
-    writable: true,
-    value: FormData,
-});
-
-Object.defineProperty(globalThis, "__njs_form_data_encode", {
-    configurable: true,
-    enumerable: false,
-    writable: false,
-    value: encodeFormData,
-});
+export { FormData, encodeFormData };

@@ -1,7 +1,8 @@
 //! Semver matching, candidate ordering and compatible version merging.
+use crate::lockfile::{Lock, LockedPackage};
 use anyhow::{Context, Result};
 use semver::Version;
-use serde_json::{json, Value as V};
+use serde_json::Value as V;
 use std::collections::BTreeMap;
 
 pub fn matches(range: &str, v: &Version) -> Result<bool> {
@@ -40,13 +41,13 @@ pub fn mvs_versions(value: &V, range: &str) -> Result<Vec<Version>> {
     Ok(candidates)
 }
 // Only merge versions in the same major when each edge accepts the result.
-pub fn unify(lock: &V) -> Result<Option<V>> {
-    let mut groups: BTreeMap<(&str, u64), Vec<(Version, &V)>> = BTreeMap::new();
-    for p in lock["package"].as_array().unwrap() {
-        if let Some(v) = p["version"].as_str() {
+pub fn unify(lock: &[LockedPackage]) -> Result<Option<Vec<LockedPackage>>> {
+    let mut groups: BTreeMap<(&str, u64), Vec<(Version, &LockedPackage)>> = BTreeMap::new();
+    for p in lock {
+        if let Some(v) = p.version.as_deref() {
             let version = Version::parse(v)?;
             groups
-                .entry((p["source"].as_str().unwrap(), version.major))
+                .entry((p.source.as_str(), version.major))
                 .or_default()
                 .push((version, p));
         }
@@ -62,16 +63,13 @@ pub fn unify(lock: &V) -> Result<Option<V>> {
                 selected.push((*other).clone());
                 continue;
             }
-            let ranges = other["ranges"].as_array().unwrap();
-            if ranges
+            if other
+                .ranges
                 .iter()
-                .chain(other["peer_ranges"].as_array().into_iter().flatten())
-                .all(|r| matches(r.as_str().unwrap(), max).unwrap_or(false))
+                .chain(&other.peer_ranges)
+                .all(|r| matches(r, max).unwrap_or(false))
             {
-                merged["ranges"]
-                    .as_array_mut()
-                    .unwrap()
-                    .extend(ranges.clone());
+                merged.ranges.extend(other.ranges.clone());
                 changed = true;
             } else {
                 selected.push((*other).clone())
@@ -79,7 +77,7 @@ pub fn unify(lock: &V) -> Result<Option<V>> {
         }
         selected.push(merged)
     }
-    Ok(changed.then(|| json!({"package":selected})))
+    Ok(changed.then_some(selected))
 }
 
 pub fn compatible(v: &Version, peers: &[String]) -> Result<bool> {
@@ -92,31 +90,24 @@ pub fn compatible(v: &Version, peers: &[String]) -> Result<bool> {
 }
 
 pub fn locked<'a>(
-    previous: &'a V,
+    previous: &'a Lock,
     source: &str,
     range: &str,
     tag: Option<&str>,
     peers: &[String],
-) -> Result<Option<&'a V>> {
+) -> Result<Option<&'a LockedPackage>> {
     // One npm range can select several versions when sibling peer constraints
     // differ. Start with the highest compatible pin regardless of lock order.
     let mut prior = None;
     let mut best = None;
-    for entry in previous["package"].as_array().into_iter().flatten() {
-        if entry["source"] != source
-            || tag.is_some_and(|t| entry["tag"] != t)
-            || (entry["range"] != range
-                && !entry["ranges"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|x| x == range)))
+    for entry in &previous.package {
+        if entry.source != source
+            || tag.is_some_and(|t| entry.tag.as_deref() != Some(t))
+            || (entry.range.as_deref() != Some(range) && !entry.ranges.iter().any(|x| x == range))
         {
             continue;
         }
-        let version = Version::parse(
-            entry["version"]
-                .as_str()
-                .context("missing locked version")?,
-        )?;
+        let version = Version::parse(entry.version.as_deref().context("missing locked version")?)?;
         if compatible(&version, peers)? && best.as_ref().is_none_or(|v| version > *v) {
             prior = Some(entry);
             best = Some(version);
@@ -132,7 +123,8 @@ pub fn locked<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec;
+    use crate::{model::Dependency, spec};
+    use serde_json::json;
     #[test]
     fn scoped_imports_and_constraints() {
         assert_eq!(spec::split("npm:@scope/pkg"), ("npm:@scope/pkg", "*"));
@@ -163,19 +155,21 @@ mod tests {
             "1.2.0"
         );
         assert_eq!(mvs_versions(&versions_doc, "*").unwrap()[0], version);
-        assert!(spec::parse("owner/repo", &json!("*")).is_err());
-        assert!(spec::parse("@owner/repo", &json!("*")).is_ok());
+        assert!(spec::parse("owner/repo", &Dependency::Range("*".into())).is_err());
+        assert!(spec::parse("@owner/repo", &Dependency::Range("*".into())).is_ok());
     }
     #[test]
     fn minimum_compatible_versions() {
-        let lock = json!({"package":[
-        {"source":"npm:a","version":"1.0.0","ranges":["^1"]},
-        {"source":"npm:a","version":"1.3.0","ranges":["^1.3"]},
-        {"source":"npm:a","version":"2.0.0","ranges":["^2"]}
-        ]});
+        let lock =
+            [("1.0.0", "^1"), ("1.3.0", "^1.3"), ("2.0.0", "^2")].map(|(v, r)| LockedPackage {
+                source: "npm:a".into(),
+                version: Some(v.into()),
+                ranges: vec![r.into()],
+                ..Default::default()
+            });
         let selection = unify(&lock).unwrap().unwrap();
-        assert_eq!(selection["package"][0]["version"], "1.3.0");
-        assert_eq!(selection["package"][1]["version"], "2.0.0");
+        assert_eq!(selection[0].version.as_deref(), Some("1.3.0"));
+        assert_eq!(selection[1].version.as_deref(), Some("2.0.0"));
         assert!(unify(&selection).unwrap().is_none());
     }
 }

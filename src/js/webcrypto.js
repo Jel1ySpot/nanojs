@@ -1,20 +1,11 @@
+import bridge from "njs:native/webcrypto";
 import codec from "./codec.js";
-import webPlatform from "./web_platform.js";
-// Shared WinterTC/Node WebCrypto facade. Loaded before the Node bootstrap so
-// `require("node:crypto").webcrypto === globalThis.crypto` is a single object.
+import webPlatform, { cryptoKeyStates as keyStates } from "./web_platform.js";
 // The native bridge owns key material and every cryptographic operation; this
 // file owns WebCrypto argument normalization, CryptoKey state, usages, and
 // DOMException error names.
 
-const bridge = globalThis.__njs_webcrypto;
-delete globalThis.__njs_webcrypto;
-if (!bridge || !codec) {
-    throw new Error("nanojs:webcrypto requires the native WebCrypto bridge and codec");
-}
-
 const DOMExceptionClass = webPlatform.DOMException;
-// WebCrypto also exposes DOMException in node-only builds.
-globalThis.DOMException = DOMExceptionClass;
 
 function webError(name, message) {
     return new DOMExceptionClass(message, name);
@@ -261,8 +252,6 @@ function validateAsymmetricUsages(usages, type, label) {
     const allowed = type === "private" ? ["sign"] : ["verify"];
     return validateUsages(usages, allowed, label);
 }
-
-const keyStates = new WeakMap();
 
 class CryptoKey {
     constructor() {
@@ -1031,14 +1020,6 @@ Object.defineProperty(Crypto.prototype, Symbol.toStringTag, {
 
 const crypto = Object.freeze(Object.create(Crypto.prototype));
 
-if (typeof globalThis.Crypto !== "function") globalThis.Crypto = Crypto;
-if (typeof globalThis.SubtleCrypto !== "function") globalThis.SubtleCrypto = SubtleCrypto;
-if (typeof globalThis.CryptoKey !== "function") globalThis.CryptoKey = CryptoKey;
-
-export function isCryptoKey(value) {
-    return keyStates.has(value);
-}
-
 export function cryptoKeyStateOf(value) {
     const state = keyStates.get(value);
     if (!state) return null;
@@ -1158,9 +1139,4 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
     );
 }
 
-Object.defineProperty(globalThis, "crypto", {
-    configurable: true,
-    enumerable: false,
-    writable: false,
-    value: crypto,
-});
+export { crypto, Crypto, SubtleCrypto, CryptoKey };

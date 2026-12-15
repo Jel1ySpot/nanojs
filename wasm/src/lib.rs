@@ -67,7 +67,7 @@ struct Start<'js> {
 }
 struct Host<'js> {
     views: Vec<memory::View<'js>>,
-    interrupt: fn() -> bool,
+    interrupt: fn(&Ctx) -> bool,
     limits: StoreLimits,
     start: Option<Start<'js>>,
     error: Option<rquickjs::Error>,
@@ -259,7 +259,7 @@ fn returned<'js>(ctx: &Ctx<'js>, vals: &[Val]) -> Result<Value<'js>> {
     }
 }
 
-fn create<'js>(ctx: Ctx<'js>, interrupt: fn() -> bool) -> Result<Class<'js, Machine<'js>>> {
+fn create<'js>(ctx: Ctx<'js>, interrupt: fn(&Ctx) -> bool) -> Result<Class<'js, Machine<'js>>> {
     let limits = StoreLimitsBuilder::new()
         .memory_size(256 * 1024 * 1024)
         .table_elements(1_000_000)
@@ -541,7 +541,7 @@ impl<'js> Machine<'js> {
         };
         memory::invalidate(&mut self.store, None);
         while let Ok(ResumableCall::OutOfFuel(call)) = result {
-            if (self.store.data().interrupt)() {
+            if (self.store.data().interrupt)(&ctx) {
                 return Err(Exception::throw_internal(&ctx, "interrupted"));
             }
             self.store
@@ -643,7 +643,7 @@ impl<'js> Machine<'js> {
 
 pub fn bindings<'js>(
     ctx: &Ctx<'js>,
-    interrupt: fn() -> bool,
+    interrupt: fn(&Ctx) -> bool,
     schedule: compiler::Schedule,
 ) -> Result<Object<'js>> {
     let obj = Object::new(ctx.clone())?;

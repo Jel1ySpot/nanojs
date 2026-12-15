@@ -1,5 +1,5 @@
 //! Job checkpoints and process lifecycle shared by both engine drivers.
-use rquickjs::{promise::PromiseState, Ctx, Function, Promise, Value};
+use rquickjs::{promise::PromiseState, Ctx, Promise, Value};
 
 use super::{caught, format_thrown, js_error, EngineError, Shared};
 
@@ -51,12 +51,8 @@ pub(super) fn emit_natural_exit(
     shared: &Shared,
     entry: &Promise,
 ) -> Result<Option<i32>, EngineError> {
-    let emit: Function = match ctx.globals().get("__njs_process_emit_event") {
-        Ok(function) => function,
-        Err(_) => {
-            // A build without the Node process facade has no lifecycle events.
-            return Ok(Some(shared.exit_code.get()));
-        }
+    let Some(emit) = crate::native::hook(ctx, "processEvent").map_err(|e| caught(ctx, e))? else {
+        return Ok(Some(shared.exit_code.get()));
     };
     emit.call::<_, ()>(("beforeExit", shared.exit_code.get()))
         .map_err(|error| caught(ctx, error))?;
@@ -111,10 +107,7 @@ fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
 }
 
 fn dispatch_unhandled_rejections(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
-    let emit = ctx
-        .globals()
-        .get::<_, Function>("__njs_emit_unhandled_rejection")
-        .ok();
+    let emit = crate::native::hook(ctx, "unhandledRejection").map_err(|e| caught(ctx, e))?;
     // No RefCell borrow across JS calls, including error formatting. A listener
     // can attach a handler to another pending rejection or enqueue more jobs.
     let pending = std::mem::take(&mut *shared.unhandled.borrow_mut());
@@ -150,7 +143,11 @@ pub(super) fn drain_microtasks(ctx: &Ctx, shared: &Shared) -> Result<(), EngineE
     while !shared.exiting.get() {
         match super::execute_pending_job(ctx) {
             Ok(true) => continue,
-            Ok(false) => break,
+            Ok(false) => {
+                #[cfg(feature = "node")]
+                crate::native::node_vm::release_retired(ctx);
+                break;
+            }
             Err(_) if shared.exiting.get() => return Ok(()),
             Err(error) => return Err(error),
         }

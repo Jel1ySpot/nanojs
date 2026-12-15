@@ -8,7 +8,12 @@ use crate::{
     util::run,
 };
 use anyhow::{Context, Result};
-use std::{env, fs, path::Path, process::Command};
+use std::{
+    env,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 pub fn execute(command: Cli) -> Result<()> {
     match command {
@@ -60,8 +65,18 @@ pub fn execute(command: Cli) -> Result<()> {
         }
         Cli::Run(invocation) => {
             let file = Path::new(invocation.name());
-            let graph = sync::prepare(Project::entry(file)?, Default::default(), None)?;
-            script(&graph.compiler.bin, &graph.dir, file, invocation.args())
+            let transformed = matches!(
+                file.extension().and_then(|x| x.to_str()),
+                Some("ts" | "tsx" | "jsx" | "mts")
+            );
+            let graph = sync::prepare(Project::run(file, transformed)?, Default::default(), None)?;
+            script(
+                &graph.compiler.bin,
+                &graph.dir,
+                file,
+                invocation.args(),
+                transformed,
+            )
         }
         Cli::Build(build) => {
             let graph = sync::prepare(Project::entry(&build.file)?, build.options, build.profile)?;
@@ -89,19 +104,36 @@ pub fn execute(command: Cli) -> Result<()> {
     }
 }
 
-fn script(runtime: &Path, deps: &Path, file: &Path, args: &[String]) -> Result<()> {
+fn script(
+    runtime: &Path,
+    deps: &Path,
+    file: &Path,
+    args: &[String],
+    transformed: bool,
+) -> Result<()> {
     let mut cmd = Command::new(runtime);
     cmd.arg("--deps-dir").arg(deps);
-    let temp;
-    if file
-        .extension()
-        .is_some_and(|x| matches!(x.to_str(), Some("ts" | "tsx" | "jsx" | "mts")))
-    {
-        temp = tempfile::Builder::new()
-            .suffix(".mjs")
-            .tempfile_in(file.parent().unwrap())?;
-        fs::write(temp.path(), compiler::transform(file, true)?)?;
-        cmd.arg(temp.path());
+    if transformed {
+        let path = file.canonicalize()?;
+        let source = compiler::transform(&path, true)?;
+        let mut child = cmd
+            .arg("--entry-path")
+            .arg(&path)
+            .arg("-")
+            .args(args)
+            .stdin(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("starting {}", runtime.display()))?;
+        let written = child
+            .stdin
+            .take()
+            .context("missing nanojs stdin")?
+            .write_all(&source);
+        let status = child.wait()?;
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        return written.with_context(|| format!("sending {} to nanojs", path.display()));
     } else {
         cmd.arg(file);
     }
@@ -110,7 +142,7 @@ fn script(runtime: &Path, deps: &Path, file: &Path, args: &[String]) -> Result<(
 
 fn task(name: &str, rest: &[String]) -> Result<()> {
     let m = manifest::load(Path::new("."))?;
-    let script = m["tasks"][name].as_str().context("unknown task")?;
+    let script = m.tasks.get(name).context("unknown task")?;
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg(format!("{script} \"$@\""))

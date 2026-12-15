@@ -1,21 +1,22 @@
 //! Materialize a resolved graph into NJC files and per-project runtime indexes.
 use crate::compiler::Compiler;
+use crate::model::Manifest;
 use crate::project::Project;
 use crate::resolve::Resolution;
-use crate::util::{atomic, hex};
+use crate::util::atomic;
 use crate::workspace::Workspace;
 use crate::{artifact, Map};
 use anyhow::{Context, Result};
-use serde_json::{json, Value as V};
+use nanojs_format::index::Index;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub struct Graph {
     pub compiler: Compiler,
-    pub root: V,
+    pub root: Manifest,
     pub dir: PathBuf,
-    pub index: V,
+    pub index: Index,
     pub routes: BTreeMap<String, Map>,
     cache: PathBuf,
     _isolated: Option<tempfile::TempDir>,
@@ -37,10 +38,12 @@ impl Graph {
             entry,
             cache,
             isolated,
+            read_only,
             ..
         } = project;
         fs::create_dir_all(&dir)?;
-        let mut index = json!({"schema":1,"engine_fingerprint":hex(&compiler.fp),"packages":{},"src_cache_hint":cache.join("src")});
+        let mut index = Index::new(&compiler.fp);
+        index.src_cache_hint = Some(cache.join("src"));
         // Back edges use the instance directory until an archive name exists.
         let mut files: Map = resolved
             .packages
@@ -50,7 +53,7 @@ impl Graph {
         for p in &resolved.packages {
             let deps = translate(&p.deps, &files);
             let (file, record) = artifact::compile(&compiler, &cache, &dir, p, &deps)?;
-            index["packages"][&file] = record;
+            index.packages.insert(file.clone(), record);
             files.insert(p.id.clone(), file);
         }
         let routes = resolved
@@ -72,13 +75,16 @@ impl Graph {
             .into_iter()
             .map(|(path, edges)| (path, translate(&edges, &files)))
             .collect();
-        g.dir = g.install_indexes(&workspace, projects, &entry)?;
+        g.dir = g.install_indexes(&workspace, projects, &entry, read_only)?;
         Ok(g)
     }
     pub fn source(&self, file: &str) -> Result<PathBuf> {
-        let hash = self.index["packages"][file]["src_hash"]
-            .as_str()
-            .context("missing source")?;
+        let hash = &self
+            .index
+            .packages
+            .get(file)
+            .context("missing source")?
+            .src_hash;
         Ok(self.cache.join("src").join(&hash[..16]))
     }
     fn install_indexes(
@@ -86,20 +92,29 @@ impl Graph {
         workspace: &Workspace,
         routes: BTreeMap<PathBuf, Map>,
         entry: &Path,
+        read_only: bool,
     ) -> Result<PathBuf> {
         let mut selected = self.dir.clone();
-        let mut depth = 0;
+        let active = routes
+            .keys()
+            .filter(|path| entry.starts_with(path))
+            .max_by_key(|path| path.components().count())
+            .cloned()
+            .unwrap_or_else(|| workspace.root.clone());
         for (path, deps) in routes {
-            let dir = if path == workspace.root {
+            if read_only && path != active {
+                continue;
+            }
+            let dir = if read_only || path == workspace.root {
                 self.dir.clone()
             } else {
                 path.join("deps/locked")
             };
             fs::create_dir_all(&dir)?;
             let mut index = self.index.clone();
-            index["root_deps"] = json!(deps);
+            index.root_deps = deps;
             if dir != self.dir {
-                for name in index["packages"].as_object().unwrap().keys() {
+                for name in index.packages.keys() {
                     let from = self.dir.join(name);
                     let to = dir.join(name);
                     if !to.exists() && fs::hard_link(&from, &to).is_err() {
@@ -107,11 +122,13 @@ impl Graph {
                     }
                 }
             }
-            atomic(&dir.join("index.njl"), &serde_json::to_vec_pretty(&index)?)?;
-            if entry.starts_with(&path) && path.components().count() > depth {
-                depth = path.components().count();
+            atomic(
+                &dir.join("index.njl"),
+                &index.encode().map_err(anyhow::Error::msg)?,
+            )?;
+            if path == active {
                 selected = dir;
-                self.index["root_deps"] = index["root_deps"].clone();
+                self.index.root_deps = index.root_deps;
                 if let Some((_, m)) = workspace.members.values().find(|(p, _)| p == &path) {
                     self.root = m.clone()
                 }

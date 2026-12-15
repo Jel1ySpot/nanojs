@@ -26,7 +26,7 @@ use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use futures_rustls::{TlsAcceptor, TlsConnector};
 use futures_util::future::{select, Either};
 use libnghttp2_sys as ng;
-use rquickjs::{Array, Ctx, Exception, Function, Object, Result, TypedArray, Value};
+use rquickjs::{Array, Ctx, Exception, Object, Promise, Result, TypedArray, Value};
 
 use crate::engine::event_loop::TaskDelivery;
 
@@ -40,54 +40,12 @@ const MAX_DEBUG_BYTES: usize = 1024;
 // Handles
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
-struct Cancel {
-    tx: Sender<()>,
-    rx: Receiver<()>,
-}
+use super::handle::{CancelToken as Cancel, HandleTable};
 
-impl Cancel {
-    fn new() -> Self {
-        let (tx, rx) = async_channel::bounded(1);
-        Self { tx, rx }
-    }
-
-    fn close(&self) {
-        self.tx.close();
-    }
-}
-
-struct Http2Data {
-    handles: Rc<RefCell<Http2Handles>>,
-}
-
-// Http2Data contains no JavaScript values and may outlive the context.
-unsafe impl<'js> rquickjs::JsLifetime<'js> for Http2Data {
-    type Changed<'to> = Http2Data;
-}
-
+#[derive(Default)]
 struct Http2Handles {
-    next_id: u64,
-    sessions: HashMap<u64, SessionEntry>,
-    servers: HashMap<u64, ServerEntry>,
-}
-
-impl Default for Http2Handles {
-    fn default() -> Self {
-        Self {
-            next_id: 1,
-            sessions: HashMap::new(),
-            servers: HashMap::new(),
-        }
-    }
-}
-
-impl Http2Handles {
-    fn allocate_id(&mut self) -> u64 {
-        let id = self.next_id.max(1);
-        self.next_id = self.next_id.wrapping_add(1).max(1);
-        id
-    }
+    sessions: HandleTable<SessionEntry>,
+    servers: HandleTable<ServerEntry>,
 }
 
 /// The driver only needs `AsyncRead`/`AsyncWrite`; the variant preserves the
@@ -166,32 +124,33 @@ struct ServerEntry {
     cancel: Cancel,
 }
 
-fn http2_handles(ctx: &Ctx<'_>) -> Result<Rc<RefCell<Http2Handles>>> {
-    let data = ctx
-        .userdata::<Http2Data>()
-        .ok_or_else(|| Exception::throw_internal(ctx, "http2 state is missing"))?;
-    Ok(data.handles.clone())
+fn http2_handles(ctx: &Ctx<'_>) -> Rc<RefCell<Http2Handles>> {
+    super::state(ctx)
 }
 
-fn session_entry(ctx: &Ctx<'_>, value: f64) -> Result<SessionEntry> {
-    let id = numeric_id(value)
-        .ok_or_else(|| Exception::throw_type(ctx, "invalid HTTP/2 session handle"))?;
-    http2_handles(ctx)?
+fn find_session(ctx: &Ctx, value: f64) -> Option<SessionEntry> {
+    http2_handles(ctx)
         .borrow()
         .sessions
-        .get(&id)
+        .get(&numeric_id(value)?)
         .cloned()
+}
+
+fn session_entry(ctx: &Ctx, value: f64) -> Result<SessionEntry> {
+    find_session(ctx, value)
         .ok_or_else(|| Exception::throw_type(ctx, "HTTP/2 session is not registered"))
 }
 
-fn server_entry(ctx: &Ctx<'_>, value: f64) -> Result<ServerEntry> {
-    let id = numeric_id(value)
-        .ok_or_else(|| Exception::throw_type(ctx, "invalid HTTP/2 server handle"))?;
-    http2_handles(ctx)?
+fn find_server(ctx: &Ctx, value: f64) -> Option<ServerEntry> {
+    http2_handles(ctx)
         .borrow()
         .servers
-        .get(&id)
+        .get(&numeric_id(value)?)
         .cloned()
+}
+
+fn server_entry(ctx: &Ctx, value: f64) -> Result<ServerEntry> {
+    find_server(ctx, value)
         .ok_or_else(|| Exception::throw_type(ctx, "HTTP/2 server is not registered"))
 }
 
@@ -440,9 +399,7 @@ fn register_session(
     };
     let id = {
         let mut handles = handles.borrow_mut();
-        let id = handles.allocate_id();
-        handles.sessions.insert(id, entry.clone());
-        id
+        handles.sessions.add(entry.clone())
     };
     (id, entry)
 }
@@ -451,7 +408,7 @@ fn register_server(
     ctx: &Ctx<'_>,
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
 ) -> Result<u64> {
-    let handles = http2_handles(ctx)?;
+    let handles = http2_handles(ctx);
     let entry = ServerEntry {
         listener: Rc::new(RefCell::new(None)),
         tls,
@@ -460,9 +417,7 @@ fn register_server(
     };
     let id = {
         let mut handles = handles.borrow_mut();
-        let id = handles.allocate_id();
-        handles.servers.insert(id, entry);
-        id
+        handles.servers.add(entry)
     };
     Ok(id)
 }
@@ -722,13 +677,7 @@ fn ng_error(code: c_int) -> String {
 // Install and session lifecycle
 // ---------------------------------------------------------------------------
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    ctx.store_userdata(Http2Data {
-        handles: Rc::new(RefCell::new(Http2Handles::default())),
-    })
-    .map_err(|_| Exception::throw_internal(ctx, "http2 state is already installed"))?;
-
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let http2 = Object::new(ctx.clone())?;
     http2.set("_createClient", js_create_client)?;
     http2.set("_connect", js_connect)?;
@@ -747,8 +696,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
     http2.set("_accept", js_accept)?;
     http2.set("_closeServer", js_close_server)?;
     http2.set("_disposeServer", js_dispose_server)?;
-    njs.set("http2", http2)?;
-    Ok(())
+    Ok(http2)
 }
 
 #[rquickjs::function]
@@ -756,7 +704,7 @@ pub fn create_client(ctx: Ctx<'_>) -> Result<f64> {
     let core = Core::new(true).map_err(|message| {
         Exception::throw_internal(&ctx, &format!("failed to create HTTP/2 client: {message}"))
     })?;
-    let handles = http2_handles(&ctx)?;
+    let handles = http2_handles(&ctx);
     let (id, _) = register_session(&handles, core, None, None);
     Ok(id as f64)
 }
@@ -771,12 +719,10 @@ pub fn connect<'js>(
     secure: bool,
     servername: Option<String>,
     ca: Option<String>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<bool> {
+) -> Result<Option<Promise<'js>>> {
     let entry = session_entry(&ctx, session_id)?;
     if entry.socket.borrow().is_some() || entry.closed.get() {
-        return Ok(false);
+        return Ok(None);
     }
     let id = numeric_id(session_id).expect("validated id");
     let port = port_number(&ctx, port)?;
@@ -792,7 +738,7 @@ pub fn connect<'js>(
     } else {
         None
     };
-    let handles = http2_handles(&ctx)?;
+    let handles = http2_handles(&ctx);
     let socket = entry.socket.clone();
     let shutdown_slot = entry.shutdown.clone();
     let cancel = entry.cancel.clone();
@@ -868,36 +814,21 @@ pub fn connect<'js>(
             }
         }
     };
-    let shared = super::shared(&ctx)?;
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(true)
+    super::promise::spawn_promise(&ctx, true, future).map(Some)
 }
 
 #[rquickjs::function]
-pub fn start_session<'js>(
-    ctx: Ctx<'js>,
-    session_id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<bool> {
+pub fn start_session<'js>(ctx: Ctx<'js>, session_id: f64) -> Result<Option<Promise<'js>>> {
     let entry = session_entry(&ctx, session_id)?;
     if entry.closed.get() {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(transport) = entry.socket.borrow_mut().take() else {
-        return Ok(false);
+        return Ok(None);
     };
     entry.driver.set(true);
-    let shared = super::shared(&ctx)?;
     let future = drive_session(transport, entry);
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(true)
+    super::promise::spawn_promise(&ctx, true, future).map(Some)
 }
 
 async fn drive_session(mut stream: Transport, entry: SessionEntry) -> TaskDelivery {
@@ -1016,12 +947,7 @@ fn push_io_error(entry: &SessionEntry, syscall: &str, error: &io::Error) {
 }
 
 #[rquickjs::function]
-pub fn read_events<'js>(
-    ctx: Ctx<'js>,
-    session_id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<bool> {
+pub fn read_events<'js>(ctx: Ctx<'js>, session_id: f64) -> Result<Promise<'js>> {
     let entry = session_entry(&ctx, session_id)?;
     let core = entry.core.clone();
     let events = entry.events_rx.clone();
@@ -1054,12 +980,7 @@ pub fn read_events<'js>(
             let _ = events.recv().await;
         }
     };
-    let shared = super::shared(&ctx)?;
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(true)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 // ---------------------------------------------------------------------------
@@ -1276,7 +1197,7 @@ pub fn close_stream(
 
 #[rquickjs::function]
 pub fn close_session(ctx: Ctx<'_>, session_id: f64, error_code: f64) {
-    let Ok(entry) = session_entry(&ctx, session_id) else {
+    let Some(entry) = find_session(&ctx, session_id) else {
         return;
     };
     let code = if error_code.is_finite() && error_code >= 0.0 && error_code <= u32::MAX as f64 {
@@ -1301,7 +1222,7 @@ pub fn close_session(ctx: Ctx<'_>, session_id: f64, error_code: f64) {
 
 #[rquickjs::function]
 pub fn destroy_session(ctx: Ctx<'_>, session_id: f64) {
-    let Ok(entry) = session_entry(&ctx, session_id) else {
+    let Some(entry) = find_session(&ctx, session_id) else {
         return;
     };
     entry.cancel.close();
@@ -1318,9 +1239,7 @@ fn shutdown_socket(entry: &SessionEntry) {
 
 #[rquickjs::function]
 pub fn dispose_session(ctx: Ctx<'_>, session_id: f64) {
-    let Ok(handles) = http2_handles(&ctx) else {
-        return;
-    };
+    let handles = http2_handles(&ctx);
     let entry = handles.borrow_mut().sessions.remove(&(session_id as u64));
     if let Some(entry) = entry {
         if !entry.closed.get() {
@@ -1356,14 +1275,7 @@ pub fn create_secure_server(ctx: Ctx<'_>, cert: String, key: String) -> Result<f
 }
 
 #[rquickjs::function]
-pub fn listen<'js>(
-    ctx: Ctx<'js>,
-    server_id: f64,
-    port: f64,
-    host: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<bool> {
+pub fn listen<'js>(ctx: Ctx<'js>, server_id: f64, port: f64, host: String) -> Result<Promise<'js>> {
     let entry = server_entry(&ctx, server_id)?;
     if entry.listener.borrow().is_some() {
         return Err(Exception::throw_type(
@@ -1373,7 +1285,7 @@ pub fn listen<'js>(
     }
     let id = numeric_id(server_id).expect("validated id");
     let port = port_number(&ctx, port)?;
-    let handles = http2_handles(&ctx)?;
+    let handles = http2_handles(&ctx);
     let listener = entry.listener.clone();
     let closed = entry.closed.clone();
     let future = async move {
@@ -1393,29 +1305,19 @@ pub fn listen<'js>(
             }
         }
     };
-    let shared = super::shared(&ctx)?;
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(true)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn accept<'js>(
-    ctx: Ctx<'js>,
-    server_id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<bool> {
+pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Option<Promise<'js>>> {
     let entry = server_entry(&ctx, server_id)?;
     if entry.closed.get() {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(listener) = entry.listener.borrow().clone() else {
-        return Ok(false);
+        return Ok(None);
     };
-    let handles = http2_handles(&ctx)?;
+    let handles = http2_handles(&ctx);
     let cancel = entry.cancel.clone();
     let server_closed = entry.closed.clone();
     let tls = entry.tls.clone();
@@ -1484,17 +1386,12 @@ pub fn accept<'js>(
             Either::Right((_, _)) => TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))),
         }
     };
-    let shared = super::shared(&ctx)?;
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(true)
+    super::promise::spawn_promise(&ctx, true, future).map(Some)
 }
 
 #[rquickjs::function]
 pub fn close_server(ctx: Ctx<'_>, server_id: f64) {
-    let Ok(entry) = server_entry(&ctx, server_id) else {
+    let Some(entry) = find_server(&ctx, server_id) else {
         return;
     };
     entry.closed.set(true);
@@ -1504,9 +1401,7 @@ pub fn close_server(ctx: Ctx<'_>, server_id: f64) {
 
 #[rquickjs::function]
 pub fn dispose_server(ctx: Ctx<'_>, server_id: f64) {
-    let Ok(handles) = http2_handles(&ctx) else {
-        return;
-    };
+    let handles = http2_handles(&ctx);
     let removed = handles.borrow_mut().servers.remove(&(server_id as u64));
     if let Some(entry) = removed {
         entry.cancel.close();

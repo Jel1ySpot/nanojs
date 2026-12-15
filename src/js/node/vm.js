@@ -1,10 +1,8 @@
-const njs = globalThis.njs;
-if (!njs || !njs.vm || typeof njs.vm.createContext !== "function") {
-    throw new Error("nanojs:node:vm requires the native vm bridge");
-}
+import { invalidArgOfType as invalidArgType, invalidArgValue, outOfRange } from "./errors.js";
+import native from "njs:native/vm";
+import std from "njs:native/std";
 
-const native = njs.vm;
-const heap = njs.heap;
+const heap = std.heap;
 const DEFAULT_FILENAME = "evalmachine.<anonymous>";
 const DONT_CONTEXTIFY = Symbol("vm_context_no_contextify");
 const USE_MAIN_CONTEXT_DEFAULT_LOADER = Symbol("vm_dynamic_import_main_context_default");
@@ -33,36 +31,6 @@ const moduleFinalizer =
               }
           })
         : null;
-
-function invalidArgType(name, expected, actual) {
-    const type = actual === null ? "null" : typeof actual;
-    const error = new TypeError(
-        'The "' + name + '" argument must be of type ' + expected + ". Received " + type
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function invalidArgValue(name, value, reason) {
-    const error = new TypeError(
-        "The argument '" + name + "' " + reason + ". Received " + String(value)
-    );
-    error.code = "ERR_INVALID_ARG_VALUE";
-    return error;
-}
-
-function outOfRange(name, range, value) {
-    const error = new RangeError(
-        'The value of "' +
-            name +
-            '" is out of range. It must be ' +
-            range +
-            ". Received " +
-            String(value)
-    );
-    error.code = "ERR_OUT_OF_RANGE";
-    return error;
-}
 
 function checkCode(code) {
     if (typeof code !== "string") {

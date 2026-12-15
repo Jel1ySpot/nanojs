@@ -1,3 +1,4 @@
+import { invalidArgValue, invalidArgOfType as invalidArgType } from "./errors.js";
 import codec from "../codec.js";
 import { getBuiltin } from "../registry.js";
 
@@ -36,27 +37,6 @@ const kSawReturnAt = Symbol("_sawReturnAt");
 
 const KEYPRESS_DECODER = Symbol("keypress-decoder");
 const ESCAPE_DECODER = Symbol("escape-decoder");
-
-function invalidArgType(name, expected, value) {
-    const error = new TypeError(
-        'The "' +
-            name +
-            '" argument must be of type ' +
-            expected +
-            ". Received " +
-            (value === null ? "null" : typeof value)
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function invalidArgValue(name, value) {
-    const error = new TypeError(
-        "The argument '" + name + "' is invalid. Received " + String(value)
-    );
-    error.code = "ERR_INVALID_ARG_VALUE";
-    return error;
-}
 
 function useAfterClose() {
     const error = new Error("readline was closed");

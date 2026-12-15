@@ -304,10 +304,14 @@ fn compiler_version(p: &Path) -> Result<Version> {
     )?)
 }
 
-pub fn compiler(root: &V, previous: &V, frozen: bool) -> Result<(PathBuf, Option<String>)> {
-    let range = root["runtime"]["nanojs"].as_str().unwrap_or("*");
-    let pinned = previous["toolchain"]["nanojs"]
-        .as_str()
+pub fn compiler(
+    root: &crate::model::Manifest,
+    previous: &crate::lockfile::Lock,
+    frozen: bool,
+) -> Result<(PathBuf, Option<String>)> {
+    let range = root.runtime.nanojs.as_deref().unwrap_or("*");
+    let pinned = (!previous.toolchain.nanojs.is_empty())
+        .then_some(previous.toolchain.nanojs.as_str())
         .map(Version::parse)
         .transpose()?;
     let range = match pinned {
@@ -315,14 +319,14 @@ pub fn compiler(root: &V, previous: &V, frozen: bool) -> Result<(PathBuf, Option
         Some(_) if frozen => bail!("locked runtime violates manifest"),
         _ => range.to_owned(),
     };
-    let tag = root["toolchain"]["release"].as_str().or_else(|| {
-        previous["toolchain"]["release"].as_str().filter(|t| {
+    let tag = root.toolchain.release.as_deref().or_else(|| {
+        previous.toolchain.release.as_deref().filter(|t| {
             parse_tag(t).is_ok_and(|(v, _)| version::matches(&range, &v).unwrap_or(false))
         })
     });
     if let Some(tag) = tag {
         ensure!(
-            !frozen || previous["toolchain"]["release"] == tag,
+            !frozen || previous.toolchain.release.as_deref() == Some(tag),
             "release differs from lock"
         );
         ensure!(

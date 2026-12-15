@@ -34,7 +34,11 @@ fn jsr_dependencies(info: &V, m: &mut V) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn fetch(g: &Registry, request: &Request, meta: &mut V) -> Result<String> {
+pub(super) fn fetch(
+    g: &Registry,
+    request: &Request,
+    meta: &mut super::LockedPackage,
+) -> Result<String> {
     let Request {
         source,
         name,
@@ -62,7 +66,7 @@ pub(super) fn fetch(g: &Registry, request: &Request, meta: &mut V) -> Result<Str
     }
     let v = found.context("no eligible JSR version")?;
     let info: V = serde_json::from_slice(&fetch(&format!("{v}_meta.json"))?)?;
-    meta["published_at"] = doc["versions"][&v]["createdAt"].clone();
+    meta.published_at = doc["versions"][&v]["createdAt"].as_str().map(str::to_owned);
     let mut m = json!({"schema":1,"exports":info["exports"]});
     jsr_dependencies(&info, &mut m)?;
     let entries: Vec<_> = info["manifest"]

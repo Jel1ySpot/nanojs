@@ -1,10 +1,10 @@
 //! Workspace members share a solver and lockfile. Each entry directory gets
 //! its own root routes so a sibling cannot supply undeclared dependencies.
 use crate::manifest::load;
+use crate::model::{Dependency, Manifest, Member};
 use crate::util::safe;
 use crate::version;
 use anyhow::{ensure, Context, Result};
-use serde_json::Value as V;
 use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub struct Workspace {
     pub root: PathBuf,
-    pub members: BTreeMap<String, (PathBuf, V)>,
+    pub members: BTreeMap<String, (PathBuf, Manifest)>,
 }
 
 impl Workspace {
@@ -23,15 +23,14 @@ impl Workspace {
                 continue;
             }
             let m = load(dir)?;
-            let Some(patterns) = m["workspace"]["members"].as_array() else {
+            let Some(workspace) = m.workspace else {
                 continue;
             };
             let mut ws = Self {
                 root: dir.into(),
                 ..Default::default()
             };
-            for pattern in patterns {
-                let pattern = pattern.as_str().context("invalid workspace glob")?;
+            for pattern in &workspace.members {
                 ensure!(safe(pattern), "workspace glob must stay inside the root");
                 let glob = format!(
                     "{}/{}",
@@ -50,9 +49,11 @@ impl Workspace {
                     }
                     found = true;
                     let member = load(&path)?;
-                    let name = member["package"]["name"]
-                        .as_str()
-                        .or_else(|| member["name"].as_str())
+                    let name = member
+                        .package
+                        .name
+                        .as_deref()
+                        .or(member.name.as_deref())
                         .or_else(|| path.file_name()?.to_str())
                         .context("missing workspace name")?
                         .to_owned();
@@ -72,27 +73,31 @@ impl Workspace {
             ..Default::default()
         })
     }
-    pub fn resolve(&self, key: &str, spec: &V) -> Result<Option<PathBuf>> {
-        let shorthand = spec.as_str().and_then(|s| s.strip_prefix("workspace:"));
-        if shorthand.is_none() && spec.get("workspace").is_none() {
-            return Ok(None);
-        }
-        let name = spec["workspace"].as_str().unwrap_or(key);
-        ensure!(
-            shorthand.is_some() || spec["workspace"] == true || spec["workspace"].is_string(),
-            "invalid workspace dependency {key}"
-        );
+    pub fn resolve(&self, key: &str, spec: &Dependency) -> Result<Option<PathBuf>> {
+        let (name, range) = match spec {
+            Dependency::Range(s) if s.starts_with("workspace:") => {
+                (key, s.strip_prefix("workspace:"))
+            }
+            Dependency::Workspace { workspace, version } => {
+                let name = match workspace {
+                    Member::Named(name) => name.as_str(),
+                    Member::Local(true) => key,
+                    Member::Local(false) => anyhow::bail!("invalid workspace dependency {key}"),
+                };
+                (name, version.as_deref())
+            }
+            _ => return Ok(None),
+        };
         let (dir, m) = self
             .members
             .get(name)
             .with_context(|| format!("unknown workspace member {name}"))?;
-        if let Some(range) = shorthand
-            .or_else(|| spec["version"].as_str())
-            .filter(|v| !matches!(*v, "*" | "^" | "~"))
-        {
-            let version = m["package"]["version"]
-                .as_str()
-                .or_else(|| m["version"].as_str())
+        if let Some(range) = range.filter(|v| !matches!(*v, "*" | "^" | "~")) {
+            let version = m
+                .package
+                .version
+                .as_deref()
+                .or(m.version.as_deref())
                 .context("workspace version required")?;
             ensure!(
                 version::matches(range, &semver::Version::parse(version)?)?,

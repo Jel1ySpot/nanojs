@@ -1,5 +1,5 @@
 import codec from "../codec.js";
-import { Buffer, bufferModule } from "../node.js";
+import { Buffer, bufferModule } from "./buffer.js";
 
 // node:stream/consumers over Node Readables, Web ReadableStreams, and async
 // iterables. Chunks are accumulated as bytes; strings are UTF-8. Iterators and

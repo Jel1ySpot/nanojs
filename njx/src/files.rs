@@ -1,7 +1,7 @@
 //! Source tree enumeration, file classification and content digests.
 use crate::util::{hex, safe};
 use anyhow::{ensure, Context, Result};
-use serde_json::Value as V;
+
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -51,16 +51,10 @@ pub fn digest(files: &Files) -> [u8; 32] {
     h.finalize().into()
 }
 
-pub fn patterns(m: &V, field: &str) -> Result<Vec<glob::Pattern>> {
-    m["assets"][field]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|p| {
-            Ok(glob::Pattern::new(
-                p.as_str().context("invalid asset pattern")?,
-            )?)
-        })
+pub fn patterns(values: &[String]) -> Result<Vec<glob::Pattern>> {
+    values
+        .iter()
+        .map(|p| glob::Pattern::new(p).with_context(|| format!("invalid asset pattern {p}")))
         .collect()
 }
 

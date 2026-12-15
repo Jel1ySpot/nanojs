@@ -2165,6 +2165,7 @@ dependencies = [
  "blocking",
  "brotli",
  "cc",
+ "clap",
  "fixed_decimal",
  "flate2",
  "futures-lite 2.6.1",
@@ -2179,6 +2180,7 @@ dependencies = [
  "libc",
  "libnghttp2-sys",
  "memmap2",
+ "nanojs-format",
  "nanojs-quickjs",
  "nanojs-wasm",
  "num-bigint",
@@ -2200,6 +2202,15 @@ dependencies = [
  "webpki-roots",
  "writeable",
  "zstd",
+]
+
+[[package]]
+name = "nanojs-format"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -2238,11 +2249,13 @@ dependencies = [
  "flate2",
  "glob",
  "nanojs",
+ "nanojs-format",
  "node-semver",
  "p256",
  "p384",
  "rsa",
  "semver",
+ "serde",
  "serde_json",
  "sha2",
  "sigstore-verify",

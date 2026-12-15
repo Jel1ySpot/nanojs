@@ -1,6 +1,10 @@
 //! Read-only NJC v2 routing. The CLI supplies trusted local compiler output.
 //! The digest detects corruption, it cannot authenticate QuickJS bytecode.
 use super::{bytecode::njs_read_entry, loader::normalize_lexical};
+use nanojs_format::{
+    archive::{self, File},
+    index::Index,
+};
 use rquickjs::{qjs, Ctx, Exception, Function, Module, Result, TypedArray, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -45,11 +49,6 @@ impl std::ops::Deref for ArchiveBytes {
     }
 }
 
-struct File {
-    kind: u8,
-    names: String,
-    range: Range<usize>,
-}
 struct Package {
     logical: String,
     self_name: Option<String>,
@@ -79,19 +78,6 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for Packages {
     type Changed<'to> = Self;
 }
 
-fn field<const N: usize>(b: &[u8], i: usize) -> Checked<[u8; N]> {
-    b.get(i..i.checked_add(N).ok_or("NJC overflow")?)
-        .and_then(|x| x.try_into().ok())
-        .ok_or("truncated NJC".into())
-}
-fn word(b: &[u8], i: usize) -> Checked<usize> {
-    Ok(u32::from_le_bytes(field(b, i)?) as usize)
-}
-fn size(b: &[u8], i: usize) -> Checked<usize> {
-    u64::from_le_bytes(field(b, i)?)
-        .try_into()
-        .map_err(|_| "NJC overflow".into())
-}
 fn hex(b: &[u8]) -> String {
     b.iter().map(|v| format!("{v:02x}")).collect()
 }
@@ -100,104 +86,12 @@ fn valid(path: &str) -> bool {
 }
 impl Package {
     fn parse(data: ArchiveBytes, root: PathBuf, hash: &str) -> Checked<Self> {
-        let b = &data[..];
-        if &field::<10>(b, 0)? != b"NJSQBC\0\0\x02\0"
-            || !matches!(field::<2>(b, 10)?, [0 | 2, 0])
-            || word(b, 12)? != 64
-            || &field::<8>(b, 24)? != ENGINE
-            || hex(&field::<32>(b, 68)?) != hash
-        {
-            return Err("invalid NJC header, engine or digest".into());
-        }
-        let end = size(b, 16)?
-            .checked_add(64)
-            .filter(|&v| v <= b.len())
-            .ok_or("invalid NJC metadata")?;
-        let n = word(b, 112)?;
-        let start = end
-            .checked_sub(word(b, 116)?)
-            .filter(|&s| s >= 120)
-            .ok_or("invalid string pool")?;
-        let tables = [word(b, 100)?, word(b, 104)?, word(b, 108)?];
-        if tables.iter().map(|&x| x as u64).sum::<u64>() * 8 + n as u64 * 28 + 120 != start as u64 {
-            return Err("invalid table lengths".into());
-        }
-        let string = |i| -> Checked<String> {
-            let s = b[start..end]
-                .get(word(b, i)?..)
-                .ok_or("bad NJC string offset")?;
-            let z = s
-                .iter()
-                .position(|&v| v == 0)
-                .ok_or("unterminated NJC string")?;
-            String::from_utf8(s[..z].to_vec()).map_err(|e| e.to_string())
-        };
-        let logical = string(64)?;
-        let mut files = HashMap::new();
-        let mut names: Vec<String> = Vec::new();
-        let mut last = end;
-        for i in (start - 28 * n..start).step_by(28) {
-            let name = string(i)?;
-            let kind = b[i + 4];
-            let off = size(b, i + 8)?;
-            let limit = off.checked_add(size(b, i + 16)?).ok_or("NJC overflow")?;
-            if !valid(&name)
-                || kind > 4
-                || off % 8 != 0
-                || off < last
-                || limit > b.len()
-                || names.last().is_some_and(|x| x >= &name)
-            {
-                return Err("invalid NJC file".into());
-            }
-            last = limit;
-            files.insert(
-                name.clone(),
-                File {
-                    kind,
-                    names: if kind == 1 && word(b, i + 24)? != 0 {
-                        let names = string(i + 24)?;
-                        if !names.split(',').all(|name| {
-                            !name.is_empty()
-                                && name
-                                    .bytes()
-                                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
-                        }) {
-                            return Err("invalid CJS export name".into());
-                        }
-                        names
-                    } else {
-                        String::new()
-                    },
-                    range: off..limit,
-                },
-            );
-            names.push(name);
-        }
-        crate::signatures::signatures(&b[last..])?;
-        if field::<32>(b, 32)?[..] != Sha256::digest(&b[64..last])[..] {
-            return Err("NJC checksum mismatch".into());
-        }
-        let mut deps = Map::new();
-        let mut exports = [Map::new(), Map::new()];
-        let mut i = 120;
-        for (t, len) in tables.into_iter().enumerate() {
-            for _ in 0..len {
-                let key = string(i)?;
-                let old = if t == 0 {
-                    deps.insert(key, string(i + 4)?)
-                } else {
-                    exports[t - 1].insert(
-                        key,
-                        names.get(word(b, i + 4)?).ok_or("invalid export")?.clone(),
-                    )
-                };
-                if old.is_some() {
-                    return Err("duplicate NJC key".into());
-                }
-                i += 8;
-            }
-        }
+        let archive::Archive {
+            logical,
+            deps,
+            exports,
+            files,
+        } = archive::parse(ENGINE, &data, hash)?;
         // A package can use its own public name only through its exports map.
         let mut missing_peers = Vec::new();
         let self_name = files
@@ -236,50 +130,33 @@ impl Packages {
         index: &[u8],
         mut blobs: Option<HashMap<String, ArchiveBytes>>,
     ) -> Checked<Self> {
-        let j: serde_json::Value = serde_json::from_slice(index).map_err(|e| e.to_string())?;
-        if j["schema"] != 1 || j["engine_fingerprint"] != hex(ENGINE) {
-            return Err("incompatible index.njl".into());
-        }
-        let src = j["extract_root"]
-            .as_str()
-            .map(PathBuf::from)
+        let j = Index::parse(index, ENGINE)?;
+        let src = j
+            .extract_root
             .or_else(|| std::env::var_os("NJX_SRC_CACHE").map(PathBuf::from))
-            .or_else(|| j["src_cache_hint"].as_str().map(PathBuf::from))
+            .or(j.src_cache_hint)
             .unwrap_or_else(|| {
                 PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache/njx/src")
             });
         let src = std::path::absolute(src).map_err(|e| e.to_string())?;
-        let root: Map =
-            serde_json::from_value(j["root_deps"].clone()).map_err(|e| e.to_string())?;
+        let root = j.root_deps.into_iter().collect();
         let mut packages = HashMap::new();
         let mut by_hash = Map::new();
-        for (name, meta) in j["packages"].as_object().ok_or("invalid packages")? {
-            if !valid(name) || name.contains('/') || !name.ends_with(".njc") {
-                return Err("invalid NJC name".into());
-            }
-            let hash = meta["src_hash"].as_str().ok_or("missing src_hash")?;
+        for (name, meta) in j.packages {
             // A source may have separate module identities under different peer providers.
-            let instance = meta["instance_hash"].as_str().unwrap_or(hash);
-            if [hash, instance]
-                .iter()
-                .any(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()))
-                || by_hash
-                    .insert(instance[..16].into(), name.clone())
-                    .is_some()
-            {
-                return Err("invalid or ambiguous source directory".into());
-            }
+            let instance = meta.instance().to_owned();
+            by_hash.insert(instance[..16].into(), name.clone());
             let embedded = match &mut blobs {
-                Some(m) => Some(m.remove(name).ok_or("missing embedded NJC")?),
+                Some(m) => Some(m.remove(&name).ok_or("missing embedded NJC")?),
                 None => None,
             };
             packages.insert(
                 name.clone(),
                 Archive {
-                    path: dir.join(name),
-                    hash: hash.into(),
-                    instance: instance.into(),
-                    sha: meta["sha256"].as_str().map(str::to_owned),
+                    path: dir.join(&name),
+                    hash: meta.src_hash,
+                    instance,
+                    sha: meta.sha256,
                     embedded: std::cell::Cell::new(embedded),
                     package: Default::default(),
                 },
@@ -566,6 +443,9 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
             TypedArray::<u8>::new_copy(ctx.clone(), bytes)
         })?,
     )?;
+    if kind == 1 {
+        super::loader::install_cjs_loader(ctx, &module)?;
+    }
     Ok(Some(module))
 }
 pub(super) fn cjs_read<'js>(ctx: Ctx<'js>, name: String) -> Result<Option<Value<'js>>> {

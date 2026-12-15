@@ -31,7 +31,7 @@ use rquickjs::{
     Ctx, Object, Result, TypedArray,
 };
 
-use super::node_crypto::{crypto_error, Algorithm, CryptoFailure};
+use super::crypto::{crypto_error, Algorithm, CryptoFailure};
 
 const OID_ED25519: &[u8] = &[0x2b, 0x65, 0x70];
 const OID_EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
@@ -1397,7 +1397,7 @@ fn wc_digest<'js>(
     data: TypedArray<'js, u8>,
 ) -> Result<TypedArray<'js, u8>> {
     let bytes = super::copy_typed_bytes(&data);
-    let output = super::node_crypto::digest_bytes(&algorithm, &bytes)
+    let output = super::crypto::digest_bytes(&algorithm, &bytes)
         .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
     TypedArray::new(ctx, output)
 }
@@ -1411,7 +1411,7 @@ fn wc_hmac_sign<'js>(
 ) -> Result<TypedArray<'js, u8>> {
     let key = super::copy_typed_bytes(&key);
     let data = super::copy_typed_bytes(&data);
-    let output = super::node_crypto::hmac_sign_bytes(&algorithm, &key, &data)
+    let output = super::crypto::hmac_sign_bytes(&algorithm, &key, &data)
         .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
     TypedArray::new(ctx, output)
 }
@@ -1427,7 +1427,7 @@ fn wc_hmac_verify<'js>(
     let key = super::copy_typed_bytes(&key);
     let data = super::copy_typed_bytes(&data);
     let signature = super::copy_typed_bytes(&signature);
-    super::node_crypto::hmac_verify_bytes(&algorithm, &key, &data, &signature)
+    super::crypto::hmac_verify_bytes(&algorithm, &key, &data, &signature)
         .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))
 }
 
@@ -1445,7 +1445,7 @@ fn wc_aes_gcm_seal<'js>(
     let aad = super::copy_typed_bytes(&aad);
     let plaintext = super::copy_typed_bytes(&plaintext);
     let (ciphertext, tag) =
-        super::node_crypto::aes_gcm_seal_bytes(&algorithm, &key, &nonce, &aad, &plaintext)
+        super::crypto::aes_gcm_seal_bytes(&algorithm, &key, &nonce, &aad, &plaintext)
             .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
     let output = Object::new(ctx.clone())?;
     output.set("ciphertext", TypedArray::new(ctx.clone(), ciphertext)?)?;
@@ -1469,14 +1469,14 @@ fn wc_aes_gcm_open<'js>(
     let ciphertext = super::copy_typed_bytes(&ciphertext);
     let tag = super::copy_typed_bytes(&tag);
     let plaintext =
-        super::node_crypto::aes_gcm_open_bytes(&algorithm, &key, &nonce, &aad, &ciphertext, &tag)
+        super::crypto::aes_gcm_open_bytes(&algorithm, &key, &nonce, &aad, &ciphertext, &tag)
             .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
     TypedArray::new(ctx, plaintext)
 }
 
 #[rquickjs::function]
 fn wc_random_bytes<'js>(ctx: Ctx<'js>, size: u32) -> Result<TypedArray<'js, u8>> {
-    let output = super::node_crypto::random_bytes_vec(size as usize)
+    let output = super::crypto::random_bytes_vec(size as usize)
         .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
     TypedArray::new(ctx, output)
 }
@@ -1494,13 +1494,14 @@ fn wc_random_fill<'js>(ctx: Ctx<'js>, target: TypedArray<'js, u8>) -> Result<u32
     // SAFETY: see `node_crypto::random_fill`; no JavaScript runs while the
     // slice is borrowed.
     let bytes = unsafe { std::slice::from_raw_parts_mut(raw.as_ptr() as *mut u8, length) };
-    super::node_crypto::random_fill_bytes(bytes)
+    super::crypto::random_fill_bytes(bytes)
         .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
     Ok(length as u32)
 }
 
-/// Install key constructors on the private `njs.crypto` object used by
+/// Install key constructors on the private crypto bindings used by
 /// `node:crypto`.
+#[cfg(feature = "node")]
 pub(crate) fn install_node_keys<'js>(crypto: &Object<'js>) -> Result<()> {
     crypto.set("generatePrivateKey", js_wc_generate_private_key)?;
     crypto.set("privateFromPkcs8", js_wc_private_from_pkcs8)?;
@@ -1515,7 +1516,7 @@ pub(crate) fn install_node_keys<'js>(crypto: &Object<'js>) -> Result<()> {
 }
 
 /// Install the private bridge consumed by `src/js/webcrypto.js`.
-pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
     bridge.set("generatePrivateKey", js_wc_generate_private_key)?;
     bridge.set("privateFromPkcs8", js_wc_private_from_pkcs8)?;
@@ -1533,6 +1534,5 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> Result<()> {
     bridge.set("aesGcmOpen", js_wc_aes_gcm_open)?;
     bridge.set("randomBytes", js_wc_random_bytes)?;
     bridge.set("randomFill", js_wc_random_fill)?;
-    ctx.globals().set("__njs_webcrypto", bridge)?;
-    Ok(())
+    Ok(bridge)
 }

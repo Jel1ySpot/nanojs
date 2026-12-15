@@ -1,52 +1,45 @@
+import native from "njs:native/net";
 import { callableConstructor, normalizePort, listenPort } from "./compat_helpers.js";
 import EventEmitter from "./events.js";
 import { Duplex } from "./stream.js";
-import { Buffer as BufferCtor } from "../node.js";
+import { Buffer as BufferCtor } from "./buffer.js";
 
-const njs = globalThis.njs;
-if (!njs || !njs.net) {
-    throw new Error("nanojs:node:net requires the async-io native bridge");
-}
-
-const native = njs.net;
-function nodeError(info) {
-    if (info instanceof Error) return info;
-    const message =
-        info && typeof info.message === "string" && info.message
-            ? info.message
-            : "socket operation failed";
-    const error = new Error(message);
-    if (info && typeof info === "object") {
-        if (typeof info.code === "string") error.code = info.code;
-        if (info.errno !== undefined) error.errno = info.errno;
-        if (typeof info.syscall === "string") error.syscall = info.syscall;
-        if (info.address !== undefined) error.address = info.address;
-        if (info.port !== undefined) error.port = info.port;
+// TCP, TLS and UDP share the native error record and completion convention.
+export function socketOperations(fallback = "socket operation failed") {
+    function nodeError(info) {
+        if (info instanceof Error) return info;
+        const message =
+            info && typeof info.message === "string" && info.message ? info.message : fallback;
+        const error = new Error(message);
+        if (info && typeof info === "object") {
+            if (typeof info.code === "string") error.code = info.code;
+            if (info.errno !== undefined) error.errno = info.errno;
+            if (typeof info.syscall === "string") error.syscall = info.syscall;
+            if (info.address !== undefined) error.address = info.address;
+            if (info.port !== undefined) error.port = info.port;
+        }
+        return error;
     }
-    return error;
-}
 
-function nativeCall(fn, args, onResolve, onReject) {
-    try {
-        fn.apply(
-            native,
-            args.concat([
-                onResolve,
-                function (info) {
-                    onReject(nodeError(info));
-                },
-            ])
-        );
-    } catch (error) {
-        onReject(error);
+    function nativeCall(fn, args, onResolve, onReject) {
+        try {
+            fn(...args).then(onResolve, (info) => onReject(nodeError(info)));
+        } catch (error) {
+            onReject(error);
+        }
     }
+    async function nativePromise(fn, args) {
+        try {
+            return await fn(...args);
+        } catch (info) {
+            throw nodeError(info);
+        }
+    }
+
+    return { nodeError, nativeCall, nativePromise };
 }
 
-function nativePromise(fn, args) {
-    return new Promise(function (resolve, reject) {
-        nativeCall(fn, args, resolve, reject);
-    });
-}
+const { nativeCall, nativePromise } = socketOperations();
 
 function invalidArgument(message, code) {
     const error = new TypeError(message);

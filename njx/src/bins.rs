@@ -1,27 +1,28 @@
 //! Select, package and install or run bin entries.
 use crate::app;
 use crate::manifest::load;
+use crate::model::{Bin, Manifest};
 use crate::setup;
 use crate::util::run;
 use crate::util::safe;
 use crate::{graph::Graph, Map};
 use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value as V};
 use std::env;
 use std::process::Command;
 
-fn bins(m: &V) -> Result<Map> {
+fn bins(m: &Manifest) -> Result<Map> {
     let mut bins = Map::new();
-    if let Some(path) = m["bin"].as_str() {
-        let name = m["name"]
-            .as_str()
+    if let Some(Bin::Path(path)) = &m.bin {
+        let name = m
+            .name
+            .as_deref()
             .context("unnamed bin")?
             .rsplit('/')
             .next()
             .unwrap();
         bins.insert(name.into(), path.into());
-    } else if let Some(table) = m.get("bin") {
-        bins = serde_json::from_value(table.clone())?;
+    } else if let Some(Bin::Commands(table)) = &m.bin {
+        bins = table.clone();
     }
     for (name, path) in &mut bins {
         ensure!(
@@ -41,10 +42,10 @@ pub fn execute(mut g: Graph, requested: &str, args: Option<&[String]>) -> Result
         candidates.push((
             env::current_dir()?,
             g.root.clone(),
-            g.index["root_deps"].clone(),
+            g.index.root_deps.clone(),
         ));
     } else {
-        for (alias, file) in serde_json::from_value::<Map>(g.index["root_deps"].clone())? {
+        for (alias, file) in g.index.root_deps.clone() {
             if install && alias != *requested {
                 continue;
             }
@@ -54,7 +55,7 @@ pub fn execute(mut g: Graph, requested: &str, args: Option<&[String]>) -> Result
                 continue;
             }
             let routes = g.routes[&file].clone();
-            candidates.push((dir, m, json!(routes)));
+            candidates.push((dir, m, routes));
         }
     }
     ensure!(
@@ -65,7 +66,7 @@ pub fn execute(mut g: Graph, requested: &str, args: Option<&[String]>) -> Result
     let entries = bins(&m)?;
     ensure!(!entries.is_empty(), "package has no bin entries");
     g.root = m;
-    g.index["root_deps"] = deps;
+    g.index.root_deps = deps;
     let temp = tempfile::tempdir()?;
     for (name, path) in entries {
         if !install && name != *requested {

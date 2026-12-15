@@ -1,0 +1,123 @@
+# `node:sqlite`
+
+启用 `node` 特性后，运行时通过 `rusqlite` 和内置的 SQLite 源码提供同步接口。导入时需使用 `node:` 前缀。
+
+## 快速示例
+
+保存为 `starts.mjs`，连续运行两次 `nanojs starts.mjs`，输出从 `1` 变为 `2`。
+
+```js
+import { DatabaseSync } from "node:sqlite";
+
+const db = new DatabaseSync("state.db");
+db.exec("CREATE TABLE IF NOT EXISTS starts (service TEXT)");
+const insert = db.prepare("INSERT INTO starts VALUES (?)");
+insert.run("monitor");
+
+const count = db.prepare("SELECT count(*) AS n FROM starts WHERE service = ?");
+console.log(count.get("monitor").n);
+db.close();
+```
+
+传入 `":memory:"` 可创建临时内存数据库。
+
+## 打开数据库
+
+`new DatabaseSync(path, options)` 接受文件路径、`file:` URL 或 `":memory:"`。`db.location()` 返回数据库路径，内存数据库返回 `null`。
+
+| 选项 | 作用 |
+| --- | --- |
+| `readOnly` | 以只读方式打开已有数据库 |
+| `timeout` | 数据库忙时的等待时间，单位为毫秒 |
+| `open` | 设为 `false` 时可稍后调用 `db.open()` |
+| `enableForeignKeyConstraints` | 启用外键约束，默认 `true` |
+| `defensive` | 启用 SQLite 防御模式，默认 `true` |
+| `allowExtension` | 允许加载 SQLite 扩展，默认 `false` |
+| `enableDoubleQuotedStringLiterals` | 允许双引号字符串字面量，默认 `false` |
+
+用 `db.isOpen` 和 `db.isTransaction` 查看状态。用 `db.exec()` 执行多条语句、DDL 或事务命令（`BEGIN`、`COMMIT`、`ROLLBACK`）。
+
+## 绑定参数
+
+可以使用位置参数（`?`）或命名参数（`:name`、`@name`、`$name`）。
+
+```js
+const query = db.prepare("SELECT * FROM starts WHERE service = :service");
+const rows = query.all({ service: "monitor" });
+console.log(rows.length);
+```
+
+默认接受带前缀和不带前缀的键。通过 `setAllowBareNamedParameters()` 和 `setAllowUnknownNamedParameters()` 调整匹配规则。
+
+参数支持 `null`、`number`、`bigint`、`string`、`Uint8Array`、`Buffer`、`ArrayBuffer` 和 `boolean`（存为 `0` 或 `1`）。传入 `undefined` 会抛出异常。
+
+## 语句与结果
+
+| `StatementSync` 方法 | 用途 |
+| --- | --- |
+| `run(...)` | 执行写入并返回 `{ changes, lastInsertRowid }` |
+| `get(...)` | 读取首行 |
+| `all(...)` | 读取全部结果 |
+| `iterate(...)` | 遍历已载入内存的结果行 |
+| `columns()` | 查看列名、来源和声明类型 |
+| `close()` | 释放语句 |
+
+- `run()` 只执行一次语句，并读完 `RETURNING` 的所有结果。`changes` 反映该连接上最近一次写入。
+- 结果行的原型为 `null`。列别名重复时保留最后一个值。`BLOB` 返回 `Uint8Array`。
+- 调用 `setReturnArrays(true)` 可按数组返回每行。读取超出 JS 安全整数范围的 64 位整数时，调用 `setReadBigInts(true)`。
+- `all()` 和 `iterate()` 都会将全部结果载入内存，数据量较大时应在 SQL 中分页。`prepare()` 只接受单条 SQL 语句。
+
+## 缓存标签模板查询
+
+`db.createTagStore(maxSize)` 创建以 SQL 模板文本为键的 LRU 语句缓存，默认容量为 1,000。插值按位置参数绑定。
+
+```js
+const sql = db.createTagStore();
+const service = "monitor";
+console.log(sql.get`SELECT count(*) AS n FROM starts WHERE service = ${service}`);
+```
+
+支持 `sql.get`、`sql.all`、`sql.iterate`、`sql.run`、`sql.size`、`sql.capacity`、`sql.db` 和 `sql.clear()`。
+
+## 备份与序列化
+
+```js
+import { backup } from "node:sqlite";
+
+const pages = await backup(db, "backup.db", { rate: 100 });
+console.log(pages);
+```
+
+- 目标可以是路径字符串、`Buffer` 或 `file:` URL。选项包括 `source`、`target`、`rate`（默认每步 100 页）和 `progress({ remainingPages, totalPages })`。
+- 复制同步执行，期间源连接禁止重入。避免在对延迟敏感的处理函数中执行大型备份。
+- 用 `db.serialize(dbName)` 将数据库快照写入 `Uint8Array`，再用 `db.deserialize(buffer, { dbName })` 加载为可写的内存副本。
+
+## 会话与变更集
+
+1. 用 `const session = db.createSession({ db, table })` 开始跟踪。省略 `table` 可跟踪全部表。
+2. 会话打开期间可用 `session.changeset()` 或 `session.patchset()` 读取二进制差异。
+3. 在目标数据库上调用 `db.applyChangeset(bytes, { filter, onConflict })`，应用成功时返回 `true`。
+4. 调用 `session.close()` 关闭会话。关闭数据库也会关闭其所有会话。
+
+`filter(table)` 选择要应用的表。`onConflict(code)` 返回 `constants` 中的 `SQLITE_CHANGESET_OMIT`、`SQLITE_CHANGESET_REPLACE` 或默认的 `SQLITE_CHANGESET_ABORT`。
+
+## 自定义函数、授权与扩展
+
+- 标量函数通过 `db.function(name, options, fn)` 注册。可选项有 `deterministic`、`directOnly`、`varargs` 和 `useBigIntArguments`，参数个数默认为 `fn.length`。返回值可以是 `null` 或 `undefined`（NULL）、`number`（REAL）、`bigint`（INTEGER）、`string`（TEXT）或二进制数据（BLOB）。
+- 用 `db.aggregate(name, { start, step, result, inverse })` 注册聚合函数。提供 `inverse` 即可用于窗口查询。
+- `db.setAuthorizer(cb)` 的回调接收 `(actionCode, arg1, arg2, dbName, triggerOrView)`，返回 `SQLITE_OK`、`SQLITE_DENY` 或 `SQLITE_IGNORE`。传入 `null` 清除回调。
+- 用 `db.enableDefensive(active)` 切换防御模式。构造时传入 `allowExtension: true` 后，可通过 `db.enableLoadExtension(allow)` 控制加载权限，用 `db.loadExtension(path, entryPoint)` 加载共享扩展。
+
+## 错误与限制
+
+SQLite 错误包含 `code`、`errcode` 和 `errstr`。自定义函数抛出的异常直接传给调用方。
+
+| 错误码 | 原因 |
+| --- | --- |
+| `ERR_SQLITE_ERROR` | SQL 语法错误、违反约束或自定义函数返回值无效 |
+| `ERR_INVALID_STATE` | 句柄已关闭、扩展已禁用或回调重入 |
+| `ERR_INVALID_ARG_TYPE` | 参数类型无效 |
+| `ERR_OUT_OF_RANGE` | 整数越界 |
+| `ERR_LOAD_SQLITE_EXTENSION` | 扩展加载失败 |
+
+暂不支持 `StatementSync.expandedSQL`、`database.limits` 和惰性流式游标。构建会话支持需要 `libclang`，Nix 开发环境已包含该工具。

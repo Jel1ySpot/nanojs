@@ -1,3 +1,4 @@
+import { codedError } from "./errors.js";
 import { getBuiltin } from "../registry.js";
 
 const errorMonitor = Symbol("events.errorMonitor");
@@ -13,12 +14,12 @@ function eventKey(type) {
 
 function checkListener(listener) {
     if (typeof listener !== "function") {
-        const error = new TypeError(
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
             'The "listener" argument must be of type function. Received ' +
-                (listener === null ? "null" : typeof listener)
+                (listener === null ? "null" : typeof listener),
+            TypeError
         );
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
     }
 }
 
@@ -27,12 +28,12 @@ function validateMaxListeners(count) {
         count !== Infinity &&
         (typeof count !== "number" || !Number.isInteger(count) || count < 0)
     ) {
-        const error = new RangeError(
+        throw codedError(
+            "ERR_OUT_OF_RANGE",
             'The value of "count" is out of range. It must be a non-negative integer or Infinity. Received ' +
-                String(count)
+                String(count),
+            RangeError
         );
-        error.code = "ERR_OUT_OF_RANGE";
-        throw error;
     }
 }
 
@@ -107,11 +108,11 @@ function init(options) {
     let capture = defaultCaptureRejections;
     if (options && options.captureRejections) {
         if (typeof options.captureRejections !== "boolean") {
-            const error = new TypeError(
-                'The "options.captureRejections" property must be a boolean'
+            throw codedError(
+                "ERR_INVALID_ARG_TYPE",
+                'The "options.captureRejections" property must be a boolean',
+                TypeError
             );
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
         }
         capture = options.captureRejections;
     }
@@ -317,11 +318,11 @@ Object.defineProperty(EventEmitter, "captureRejections", {
     },
     set(value) {
         if (typeof value !== "boolean") {
-            const error = new TypeError(
-                'The "EventEmitter.captureRejections" property must be a boolean'
+            throw codedError(
+                "ERR_INVALID_ARG_TYPE",
+                'The "EventEmitter.captureRejections" property must be a boolean',
+                TypeError
             );
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
         }
         defaultCaptureRejections = value;
     },
@@ -337,12 +338,12 @@ const EventEmitterAsyncResource = class EventEmitterAsyncResource extends EventE
             if (new.target === EventEmitterAsyncResource) {
                 const candidate = options && options.name;
                 if (typeof candidate !== "string") {
-                    const error = new TypeError(
+                    throw codedError(
+                        "ERR_INVALID_ARG_TYPE",
                         'The "options.name" property must be of type string. Received ' +
-                            (candidate === null ? "null" : typeof candidate)
+                            (candidate === null ? "null" : typeof candidate),
+                        TypeError
                     );
-                    error.code = "ERR_INVALID_ARG_TYPE";
-                    throw error;
                 }
             }
             name = (options && options.name) || new.target.name;
@@ -381,9 +382,11 @@ const EventEmitterAsyncResource = class EventEmitterAsyncResource extends EventE
 function resolveAsyncResource() {
     const hooks = getBuiltin("node:async_hooks");
     if (!hooks || typeof hooks.AsyncResource !== "function") {
-        const error = new Error("EventEmitterAsyncResource requires the node:async_hooks built-in");
-        error.code = "ERR_UNSUPPORTED_OPERATION";
-        throw error;
+        throw codedError(
+            "ERR_UNSUPPORTED_OPERATION",
+            "EventEmitterAsyncResource requires the node:async_hooks built-in",
+            Error
+        );
     }
     return hooks.AsyncResource;
 }
@@ -431,9 +434,11 @@ function on(emitter, name, options) {
     const signal = options.signal;
     const closeEvents = options.close === undefined ? [] : options.close;
     if (!Array.isArray(closeEvents) || closeEvents.some((event) => typeof event !== "string")) {
-        const error = new TypeError('The "options.close" argument must be an array of strings');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "options.close" argument must be an array of strings',
+            TypeError
+        );
     }
     const queue = [];
     const waiters = [];
@@ -560,11 +565,11 @@ function getMaxListeners(emitterOrTarget) {
     if (emitterOrTarget && typeof emitterOrTarget[kMaxEventTargetListeners] === "number") {
         return emitterOrTarget[kMaxEventTargetListeners];
     }
-    const error = new TypeError(
-        'The "emitter" argument must be an instance of EventEmitter or EventTarget'
+    throw codedError(
+        "ERR_INVALID_ARG_TYPE",
+        'The "emitter" argument must be an instance of EventEmitter or EventTarget',
+        TypeError
     );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    throw error;
 }
 
 function setMaxListeners(count, ...emitters) {
@@ -580,11 +585,11 @@ function setMaxListeners(count, ...emitters) {
         } else if (typeof emitter.setMaxListeners === "function") {
             emitter.setMaxListeners(count);
         } else {
-            const error = new TypeError(
-                'The "eventTargets" argument must be an instance of EventEmitter or EventTarget'
+            throw codedError(
+                "ERR_INVALID_ARG_TYPE",
+                'The "eventTargets" argument must be an instance of EventEmitter or EventTarget',
+                TypeError
             );
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
         }
     }
 }

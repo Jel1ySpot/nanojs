@@ -1,3 +1,5 @@
+import { invalidArgOfType as invalidArgType, validateInteger } from "./errors.js";
+
 import readline from "./readline.js";
 
 // Promise facade over node:readline. It reuses the callback module's
@@ -20,44 +22,10 @@ const nextTick =
         ? globalThis.process.nextTick.bind(globalThis.process)
         : (callback) => queueMicrotask(callback);
 
-function invalidArgType(name, expected, value) {
-    const error = new TypeError(
-        'The "' +
-            name +
-            '" argument must be of type ' +
-            expected +
-            ". Received " +
-            (value === null ? "null" : typeof value)
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function outOfRange(name, range, value) {
-    const error = new RangeError(
-        'The value of "' +
-            name +
-            '" is out of range. It must be ' +
-            range +
-            ". Received " +
-            String(value)
-    );
-    error.code = "ERR_OUT_OF_RANGE";
-    return error;
-}
-
 function useAfterClose() {
     const error = new Error("readline was closed");
     error.code = "ERR_USE_AFTER_CLOSE";
     return error;
-}
-
-function validateInteger(value, name, min, max) {
-    if (typeof value !== "number") throw invalidArgType(name, "number", value);
-    if (!Number.isInteger(value)) throw outOfRange(name, "an integer", value);
-    if (min !== undefined && (value < min || value > max)) {
-        throw outOfRange(name, ">= " + min + " && <= " + max, value);
-    }
 }
 
 class Interface extends BaseInterface {

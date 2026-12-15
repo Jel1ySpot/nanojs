@@ -4,13 +4,9 @@
 //! worker pool. Only plain owned payloads cross the thread boundary; JS values
 //! and the event loop remain on the JS thread.
 
-use std::future::Future;
-use std::rc::Rc;
-
-use rquickjs::{Array, Ctx, Function, IntoJs, Object, Result, TypedArray, Value};
+use rquickjs::{Array, Ctx, IntoJs, Object, Result, TypedArray, Value};
 
 use crate::engine::event_loop::TaskDelivery;
-use crate::engine::Shared;
 
 use super::copy_typed_bytes;
 use super::fs::{self, DirEntryData};
@@ -58,13 +54,7 @@ pub(crate) fn install<'js>(native_fs: &Object<'js>) -> Result<()> {
 }
 
 #[rquickjs::function]
-pub fn read_file_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn read_file_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::read_file(&path)).await {
             Ok(bytes) => TaskDelivery::resolve(move |ctx| {
@@ -74,24 +64,18 @@ pub fn read_file_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn read_text_file_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn read_text_file_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::read_text_file(&path)).await {
             Ok(text) => TaskDelivery::resolve(move |ctx| text.into_js(ctx)),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -99,10 +83,8 @@ pub fn write_file_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     data: TypedArray<'js, u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    write_async(ctx, path, data, resolve, reject, false)
+) -> Result<rquickjs::Promise<'js>> {
+    write_async(ctx, path, data, false)
 }
 
 #[rquickjs::function]
@@ -110,21 +92,16 @@ pub fn append_file_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     data: TypedArray<'js, u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    write_async(ctx, path, data, resolve, reject, true)
+) -> Result<rquickjs::Promise<'js>> {
+    write_async(ctx, path, data, true)
 }
 
 fn write_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     data: TypedArray<'js, u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
     append: bool,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let bytes = copy_typed_bytes(&data);
     let future = async move {
         match blocking::unblock(move || fs::write_file(&path, &bytes, append)).await {
@@ -132,24 +109,18 @@ fn write_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn readdir_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn readdir_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::readdir(&path)).await {
             Ok(entries) => TaskDelivery::resolve(move |ctx| entries_to_array(ctx, &entries)),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -157,17 +128,14 @@ pub fn mkdir_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     recursive: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::mkdir(&path, recursive)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -176,17 +144,14 @@ pub fn remove_async<'js>(
     path: String,
     recursive: bool,
     force: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::remove(&path, recursive, force)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -195,17 +160,14 @@ pub fn remove_entry_async<'js>(
     path: String,
     directory: bool,
     recursive: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::remove_entry(&path, directory, recursive)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -213,17 +175,14 @@ pub fn rename_async<'js>(
     ctx: Ctx<'js>,
     from: String,
     to: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::rename(&from, &to)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -232,17 +191,14 @@ pub fn copy_file_async<'js>(
     from: String,
     to: String,
     mode: u32,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::copy_file(&from, &to, mode)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -250,10 +206,7 @@ pub fn stat_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     follow: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::stat(&path, follow)).await {
             Ok(stat) => TaskDelivery::resolve(move |ctx| {
@@ -263,41 +216,29 @@ pub fn stat_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn realpath_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn realpath_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::realpath(&path)).await {
             Ok(path) => TaskDelivery::resolve(move |ctx| path.into_js(ctx)),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn access_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn access_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::access(&path)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -305,35 +246,25 @@ pub fn access_mode_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     mode: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::access_mode(&path, mode as i32)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn chmod_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    mode: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn chmod_async<'js>(ctx: Ctx<'js>, path: String, mode: f64) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::chmod(&path, mode as u32)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -342,17 +273,14 @@ pub fn chown_async<'js>(
     path: String,
     uid: f64,
     gid: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::chown(&path, uid as u32, gid as u32, true)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -361,17 +289,14 @@ pub fn lchown_async<'js>(
     path: String,
     uid: f64,
     gid: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::chown(&path, uid as u32, gid as u32, false)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -379,17 +304,14 @@ pub fn truncate_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     length: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::truncate(&path, length.max(0.0) as u64)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -397,34 +319,25 @@ pub fn symlink_async<'js>(
     ctx: Ctx<'js>,
     target: String,
     path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::symlink(&target, &path)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn readlink_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn readlink_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::readlink(&path)).await {
             Ok(target) => TaskDelivery::resolve(move |ctx| target.into_js(ctx)),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -432,34 +345,25 @@ pub fn link_async<'js>(
     ctx: Ctx<'js>,
     existing: String,
     path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::hard_link(&existing, &path)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn mkdtemp_async<'js>(
-    ctx: Ctx<'js>,
-    prefix: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn mkdtemp_async<'js>(ctx: Ctx<'js>, prefix: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::mkdtemp(&prefix)).await {
             Ok(path) => TaskDelivery::resolve(move |ctx| path.into_js(ctx)),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -468,17 +372,14 @@ pub fn utimes_async<'js>(
     path: String,
     atime: f64,
     mtime: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::utimes(&path, atime, mtime, true)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -487,17 +388,14 @@ pub fn lutimes_async<'js>(
     path: String,
     atime: f64,
     mtime: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::utimes(&path, atime, mtime, false)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -506,45 +404,29 @@ pub fn futimes_async<'js>(
     fd: f64,
     atime: f64,
     mtime: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::handles::futimes(fd as u32, atime, mtime)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn lchmod_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    mode: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn lchmod_async<'js>(ctx: Ctx<'js>, path: String, mode: f64) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::lchmod(&path, mode as u32)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn statfs_async<'js>(
-    ctx: Ctx<'js>,
-    path: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn statfs_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::statfs(&path)).await {
             Ok(data) => TaskDelivery::resolve(move |ctx| {
@@ -554,7 +436,7 @@ pub fn statfs_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -563,10 +445,7 @@ pub fn open_async<'js>(
     path: String,
     flags: String,
     mode: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         let mode = Some(mode as u32 & 0o7777);
         match blocking::unblock(move || {
@@ -580,7 +459,7 @@ pub fn open_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -589,10 +468,7 @@ pub fn open_numeric_async<'js>(
     path: String,
     flags: f64,
     mode: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         let mode = Some(mode as u32 & 0o7777);
         match blocking::unblock(move || {
@@ -606,24 +482,18 @@ pub fn open_numeric_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn close_async<'js>(
-    ctx: Ctx<'js>,
-    fd: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn close_async<'js>(ctx: Ctx<'js>, fd: f64) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::handles::close(fd as u32)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -632,10 +502,7 @@ pub fn read_async<'js>(
     fd: f64,
     length: f64,
     position: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || {
             fs::handles::read(fd as u32, length.max(0.0) as usize, position)
@@ -649,7 +516,7 @@ pub fn read_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -658,10 +525,7 @@ pub fn handle_write_async<'js>(
     fd: f64,
     data: TypedArray<'js, u8>,
     position: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let bytes = copy_typed_bytes(&data);
     let future = async move {
         match blocking::unblock(move || fs::handles::write(fd as u32, &bytes, position)).await {
@@ -669,17 +533,11 @@ pub fn handle_write_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn fstat_async<'js>(
-    ctx: Ctx<'js>,
-    fd: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn fstat_async<'js>(ctx: Ctx<'js>, fd: f64) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::handles::fstat(fd as u32)).await {
             Ok(stat) => TaskDelivery::resolve(move |ctx| {
@@ -689,38 +547,21 @@ pub fn fstat_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn fsync_async<'js>(
-    ctx: Ctx<'js>,
-    fd: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    handle_unit_async(ctx, fd, resolve, reject, fs::handles::fsync)
+pub fn fsync_async<'js>(ctx: Ctx<'js>, fd: f64) -> Result<rquickjs::Promise<'js>> {
+    handle_unit_async(ctx, fd, fs::handles::fsync)
 }
 
 #[rquickjs::function]
-pub fn fdatasync_async<'js>(
-    ctx: Ctx<'js>,
-    fd: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    handle_unit_async(ctx, fd, resolve, reject, fs::handles::fdatasync)
+pub fn fdatasync_async<'js>(ctx: Ctx<'js>, fd: f64) -> Result<rquickjs::Promise<'js>> {
+    handle_unit_async(ctx, fd, fs::handles::fdatasync)
 }
 
 #[rquickjs::function]
-pub fn ftruncate_async<'js>(
-    ctx: Ctx<'js>,
-    fd: f64,
-    length: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn ftruncate_async<'js>(ctx: Ctx<'js>, fd: f64, length: f64) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::handles::ftruncate(fd as u32, length.max(0.0) as u64))
             .await
@@ -729,25 +570,18 @@ pub fn ftruncate_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn fchmod_async<'js>(
-    ctx: Ctx<'js>,
-    fd: f64,
-    mode: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+pub fn fchmod_async<'js>(ctx: Ctx<'js>, fd: f64, mode: f64) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::handles::fchmod(fd as u32, mode as u32)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -756,10 +590,7 @@ pub fn fchown_async<'js>(
     fd: f64,
     uid: f64,
     gid: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
-    let shared = super::shared(&ctx)?;
+) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
         match blocking::unblock(move || fs::handles::fchown(fd as u32, uid as u32, gid as u32))
             .await
@@ -768,44 +599,20 @@ pub fn fchown_async<'js>(
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
-fn schedule<'js, F>(
-    shared: &Rc<Shared>,
-    ctx: &Ctx<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-    future: F,
-) -> Result<()>
-where
-    F: Future<Output = TaskDelivery> + 'static,
-{
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(ctx, resolve, reject, future)?;
-    Ok(())
-}
-
-fn handle_unit_async<'js, F>(
-    ctx: Ctx<'js>,
-    fd: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-    operation: F,
-) -> Result<()>
+fn handle_unit_async<'js, F>(ctx: Ctx<'js>, fd: f64, operation: F) -> Result<rquickjs::Promise<'js>>
 where
     F: FnOnce(u32) -> std::result::Result<(), fs::SysError> + Send + 'static,
 {
-    let shared = super::shared(&ctx)?;
     let future = async move {
         match blocking::unblock(move || operation(fd as u32)).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
-    schedule(&shared, &ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 fn reject_delivery(error: fs::SysError) -> TaskDelivery {

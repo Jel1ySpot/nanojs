@@ -15,7 +15,10 @@ use crate::builtins::Resolution;
 // Keep caller-supplied labels out of the engine's module cache and
 // private relative-import namespace.
 pub(crate) fn script_label<'a>(name: &'a str, kind: &str) -> std::borrow::Cow<'a, str> {
-    if name.starts_with("njs:internal/") || name.starts_with("njs:builtin:") {
+    if name.starts_with("njs:native/")
+        || name.starts_with("njs:internal/")
+        || name.starts_with("njs:builtin:")
+    {
         format!("{kind}:{name}").into()
     } else {
         name.into()
@@ -131,6 +134,9 @@ impl Loader for NanoLoader {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> Result<Module<'js, rquickjs::module::Declared>> {
+        if name.starts_with("njs:native/") {
+            return Module::declare_def::<super::internal::Native, _>(ctx.clone(), name);
+        }
         if name.starts_with("njs:internal/") {
             return super::internal::load(ctx, name);
         }
@@ -168,16 +174,25 @@ impl Loader for NanoLoader {
             let (common, names) = super::commonjs::exports(text);
             if ext == Some("cjs") || common {
                 let source = cjs_facade(name, names);
-                return declare_file_module(ctx, name, source);
+                let module = declare_file_module(ctx, name, source)?;
+                install_cjs_loader(ctx, &module)?;
+                return Ok(module);
             }
         }
         declare_file_module(ctx, name, text.to_string())
     }
 }
 
+// Generated facades alone have this metadata. User modules cannot import
+// the private loader and CommonJS source runs in its own script wrapper.
+pub(super) fn install_cjs_loader<'js>(ctx: &Ctx<'js>, module: &Module<'js>) -> Result<()> {
+    let load: rquickjs::Function = super::internal::import(ctx, "core.js")?.get("cjsLoadEntry")?;
+    module.meta()?.set("load", load)
+}
+
 pub(super) fn cjs_facade<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> String {
     let mut source = format!(
-        "const value=globalThis.__njs_load_cjs_entry({});export default value;\n",
+        "const value=import.meta.load({});export default value;\n",
         js_string(name)
     );
     for (i, key) in names.into_iter().enumerate() {
@@ -188,7 +203,7 @@ pub(super) fn cjs_facade<'a>(name: &str, names: impl IntoIterator<Item = &'a str
     source
 }
 
-fn declare_file_module<'js>(
+pub(super) fn declare_file_module<'js>(
     ctx: &Ctx<'js>,
     name: &str,
     source: String,

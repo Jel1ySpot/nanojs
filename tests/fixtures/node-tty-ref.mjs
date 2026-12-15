@@ -60,14 +60,10 @@ if (mode === "replace") {
     assert(firstId !== 0, "first read must have started");
     assert(secondId !== 0, "second read must have started");
     assert(firstId !== secondId, "replacement must use a new generation");
-    assertEqual(
-        globalThis.njs.tty._setReadRef(0, firstId, true),
-        false,
-        "stale generation must not touch the replacement read",
-    );
-    // Same guard through the public method. With only the second stream's
-    // unref task left, the process must exit without waiting for input.
-    first.ref();
+    // A stale generation must not ref the replacement. With only the second
+    // stream's unref task left the process must exit without waiting for input.
+    assertEqual(first.ref(), first, "ref on a replaced read returns the stream");
+    assertEqual(second._njsReadId, secondId, "replacement generation is unchanged");
     process.stdout.write("REF-REPLACE-READY\n");
 } else {
     const stream = new ReadStream(0);

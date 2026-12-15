@@ -1,3 +1,6 @@
+import runtime from "njs:native/runtime";
+import { defineGlobal, lazyGlobal } from "./globals.js";
+import native from "njs:native/codec";
 import codec from "./codec.js";
 // Shared constructors captured during Node and WinterTC bootstrap.
 // ---------------------------------------------------------------------------
@@ -10,14 +13,14 @@ class TextEncoder {
     }
 
     encode(input = "") {
-        return __njs_utf8_encode(String(input));
+        return native.encode(String(input));
     }
 
     encodeInto(source, destination) {
         source = String(source);
         const view = codec.asUint8Array(destination);
         if (!view) throw new TypeError("encodeInto expects a Uint8Array destination");
-        const encoded = __njs_utf8_encode(source);
+        const encoded = native.encode(source);
         if (encoded.length <= view.length) {
             view.set(encoded);
             return { read: source.length, written: encoded.length };
@@ -25,7 +28,7 @@ class TextEncoder {
         let read = 0;
         let written = 0;
         for (const character of source) {
-            const bytes = __njs_utf8_encode(character);
+            const bytes = native.encode(character);
             if (written + bytes.length > view.length) break;
             view.set(bytes, written);
             written += bytes.length;
@@ -116,7 +119,7 @@ class TextDecoder {
             return "";
         }
         const ignoreBOM = this._ignoreBOM || this._started;
-        const text = __njs_utf8_decode(complete, this._fatal, ignoreBOM);
+        const text = native.decode(complete, this._fatal, ignoreBOM);
         if (stream) this._started = true;
         else this._started = false;
         return text;
@@ -450,3 +453,13 @@ export default Object.freeze({
     TextEncoder,
     TextDecoder,
 });
+
+export const cryptoKeyStates = new WeakMap();
+export function isCryptoKey(value) {
+    return cryptoKeyStates.has(value);
+}
+
+defineGlobal("DOMException", DOMException);
+for (const name of ["Crypto", "CryptoKey", "SubtleCrypto", "crypto"]) {
+    lazyGlobal(name, () => runtime.load("webcrypto.js")[name]);
+}

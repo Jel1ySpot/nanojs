@@ -2,29 +2,26 @@
 //!
 //! Responses resolve as soon as the response headers are parsed. The body is
 //! owned by a per-context handle table and pulled in bounded chunks by
-//! `__njs_fetch_read`, so callers see data as it arrives instead of waiting
+//! `fetch.read`, so callers see data as it arrives instead of waiting
 //! for a fully buffered response. HTTP framing (content-length, chunked) is
 //! handled by `async-h1`; TLS and certificate verification use rustls with
 //! the Mozilla root store from `webpki-roots`.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use super::handle::{CancelToken, HandleTable};
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use async_channel::{Receiver, Sender};
 use futures_lite::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use futures_util::future::{select, Either};
 use http_types::headers::HeaderName;
 use http_types::{Body, Response};
-use rquickjs::{Array, Ctx, Exception, Function, Object, Result, TypedArray, Value};
+use rquickjs::{Array, Ctx, Exception, Object, Promise, Result, TypedArray, Value};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use url::Url;
 
 use crate::engine::event_loop::TaskDelivery;
-use crate::engine::Shared;
 
 const MAX_REDIRECTS: usize = 10;
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -41,13 +38,11 @@ struct FetchBodyState {
 
 struct FetchBody {
     state: RefCell<FetchBodyState>,
-    cancel_sender: Sender<()>,
-    cancel_receiver: Receiver<()>,
+    cancel: CancelToken,
 }
 
 impl FetchBody {
     fn new(body: Body) -> Self {
-        let (cancel_sender, cancel_receiver) = async_channel::bounded(1);
         Self {
             state: RefCell::new(FetchBodyState {
                 body: Some(body),
@@ -57,8 +52,7 @@ impl FetchBody {
                 failed: false,
                 eof: false,
             }),
-            cancel_sender,
-            cancel_receiver,
+            cancel: CancelToken::new(),
         }
     }
 
@@ -70,24 +64,18 @@ impl FetchBody {
         state.cancelled = true;
         state.body = None;
         drop(state);
-        let _ = self.cancel_sender.try_send(());
+        self.cancel.close();
     }
 }
 
 #[derive(Default)]
 struct FetchHandles {
-    next_id: Cell<u64>,
-    tokens: RefCell<HashMap<u64, Arc<AbortToken>>>,
-    bodies: RefCell<HashMap<u64, Rc<FetchBody>>>,
+    config: RefCell<Option<Arc<rustls::ClientConfig>>>,
+    tokens: RefCell<HandleTable<CancelToken>>,
+    bodies: RefCell<HandleTable<Rc<FetchBody>>>,
 }
 
 impl FetchHandles {
-    fn next_id(&self) -> u64 {
-        let id = self.next_id.get().max(1);
-        self.next_id.set(id.wrapping_add(1).max(1));
-        id
-    }
-
     fn insert_body(&self, id: u64, body: Body) {
         self.bodies
             .borrow_mut()
@@ -113,42 +101,28 @@ impl FetchHandles {
     }
 }
 
-struct FetchData {
-    handles: Rc<FetchHandles>,
-    config: Rc<RefCell<Option<Arc<rustls::ClientConfig>>>>,
-}
+#[cfg(not(feature = "node"))]
+#[derive(Default)]
+struct ExtraRoots(RefCell<Vec<CertificateDer<'static>>>);
 
-// FetchData contains no JavaScript values and is safe to keep as static
-// userdata for the lifetime of the context.
-unsafe impl<'js> rquickjs::JsLifetime<'js> for FetchData {
-    type Changed<'to> = FetchData;
-}
-
-fn fetch_data(
-    ctx: &Ctx,
-) -> Result<(
-    Rc<FetchHandles>,
-    Rc<RefCell<Option<Arc<rustls::ClientConfig>>>>,
-)> {
-    let data = ctx
-        .userdata::<FetchData>()
-        .ok_or_else(|| Exception::throw_internal(ctx, "fetch state is missing"))?;
-    Ok((data.handles.clone(), data.config.clone()))
-}
-
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, _shared: &Rc<Shared>) -> Result<()> {
+#[cfg(not(feature = "node"))]
+pub(crate) fn initialize(ctx: &Ctx) {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    ctx.store_userdata(FetchData {
-        handles: Rc::new(FetchHandles::default()),
-        config: Rc::new(RefCell::new(None::<Arc<rustls::ClientConfig>>)),
-    })
-    .map_err(|_| Exception::throw_internal(ctx, "fetch state already installed"))?;
-    let globals = ctx.globals();
-    globals.set("__njs_fetch", js_fetch_start)?;
-    globals.set("__njs_abort_fetch", js_fetch_abort)?;
-    globals.set("__njs_fetch_read", js_fetch_read)?;
-    globals.set("__njs_fetch_cancel", js_fetch_cancel)?;
-    Ok(())
+    if let Some(bytes) =
+        std::env::var_os("NODE_EXTRA_CA_CERTS").and_then(|path| std::fs::read(path).ok())
+    {
+        *super::state::<ExtraRoots>(ctx).0.borrow_mut() =
+            CertificateDer::pem_slice_iter(&bytes).flatten().collect();
+    }
+}
+
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+    let fetch = Object::new(ctx.clone())?;
+    fetch.set("start", js_fetch_start)?;
+    fetch.set("abort", js_fetch_abort)?;
+    fetch.set("read", js_fetch_read)?;
+    fetch.set("cancel", js_fetch_cancel)?;
+    Ok(fetch)
 }
 
 #[rquickjs::function]
@@ -157,9 +131,7 @@ pub fn fetch_start<'js>(
     method: String,
     url: String,
     options: Object<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<u64> {
+) -> Result<Promise<'js>> {
     let url = Url::parse(&url)
         .map_err(|error| Exception::throw_type(&ctx, &format!("Invalid URL: {error}")))?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -191,18 +163,18 @@ pub fn fetch_start<'js>(
         _ => return Err(Exception::throw_type(&ctx, "invalid redirect mode")),
     };
 
-    let (handles, config) = fetch_data(&ctx)?;
+    let handles = super::state::<FetchHandles>(&ctx);
     let client = if ca.is_some() || cert.is_some() || key.is_some() {
-        build_client_config(ca.as_deref(), cert.as_deref(), key.as_deref())
+        build_client_config(&ctx, ca.as_deref(), cert.as_deref(), key.as_deref())
             .map_err(|error| Exception::throw_type(&ctx, &error))?
     } else {
-        get_client_config(&config).map_err(|error| Exception::throw_type(&ctx, &error))?
+        get_client_config(&ctx, &handles.config)
+            .map_err(|error| Exception::throw_type(&ctx, &error))?
     };
-    let (abort, receiver) = AbortToken::new();
-    let id = handles.next_id();
-    handles.tokens.borrow_mut().insert(id, abort);
+    let abort = CancelToken::new();
+    let receiver = abort.rx.clone();
+    let id = handles.tokens.borrow_mut().add(abort);
 
-    let shared = super::shared(&ctx)?;
     let completion_handles = handles.clone();
     let future = async move {
         let request = fetch_impl(url, method, headers, body, redirect, client, receiver).await;
@@ -229,11 +201,11 @@ pub fn fetch_start<'js>(
             }),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(id)
+    let promise = super::promise::spawn_promise(&ctx, true, future).inspect_err(|_| {
+        handles.tokens.borrow_mut().remove(&id);
+    })?;
+    promise.set("id", id as f64)?;
+    Ok(promise)
 }
 
 #[rquickjs::function]
@@ -241,11 +213,12 @@ pub fn fetch_abort(ctx: Ctx<'_>, id: f64) {
     if !id.is_finite() || id <= 0.0 {
         return;
     }
-    if let Ok((handles, _)) = fetch_data(&ctx) {
+    {
+        let handles = super::state::<FetchHandles>(&ctx);
         let id = id as u64;
         let token = handles.tokens.borrow().get(&id).cloned();
         if let Some(token) = token {
-            token.abort();
+            token.close();
         }
         handles.cancel_body(id);
     }
@@ -256,30 +229,25 @@ pub fn fetch_cancel(ctx: Ctx<'_>, id: f64) {
     if !id.is_finite() || id <= 0.0 {
         return;
     }
-    if let Ok((handles, _)) = fetch_data(&ctx) {
+    {
+        let handles = super::state::<FetchHandles>(&ctx);
         handles.cancel_body(id as u64);
     }
 }
 
 #[rquickjs::function]
-pub fn fetch_read<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn fetch_read<'js>(ctx: Ctx<'js>, id: f64) -> Result<Promise<'js>> {
     if !id.is_finite() || id <= 0.0 {
         return Err(Exception::throw_type(&ctx, "invalid fetch body handle"));
     }
     let id = id as u64;
-    let (handles, _) = fetch_data(&ctx)?;
+    let handles = super::state::<FetchHandles>(&ctx);
     let body = handles
         .bodies
         .borrow()
         .get(&id)
         .cloned()
         .ok_or_else(|| Exception::throw_type(&ctx, "fetch body is no longer readable"))?;
-    let shared = super::shared(&ctx)?;
     let completion_handles = handles.clone();
     let future = async move {
         match read_body_chunk(body).await {
@@ -297,11 +265,7 @@ pub fn fetch_read<'js>(
             }),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 async fn read_body_chunk(body: Rc<FetchBody>) -> std::result::Result<Option<Vec<u8>>, FetchError> {
@@ -331,7 +295,7 @@ async fn read_body_chunk(body: Rc<FetchBody>) -> std::result::Result<Option<Vec<
 
     let mut buffer = vec![0u8; READ_CHUNK_BYTES];
     let read = std::pin::pin!(io_body.read(&mut buffer));
-    let cancel_receiver = body.cancel_receiver.clone();
+    let cancel_receiver = body.cancel.rx.clone();
     let cancelled = std::pin::pin!(cancel_receiver.recv());
     let result = match select(read, cancelled).await {
         Either::Left((result, _)) => result,
@@ -404,56 +368,40 @@ fn copy_headers(ctx: &Ctx, headers: &Array) -> Result<Vec<(String, String)>> {
 
 #[cfg(feature = "node")]
 pub(crate) fn clear_client_config(ctx: &Ctx) {
-    if let Some(data) = ctx.userdata::<FetchData>() {
-        data.config.borrow_mut().take();
-    }
+    super::state::<FetchHandles>(ctx).config.borrow_mut().take();
 }
 
 fn get_client_config(
-    cache: &Rc<RefCell<Option<Arc<rustls::ClientConfig>>>>,
+    ctx: &Ctx,
+    cache: &RefCell<Option<Arc<rustls::ClientConfig>>>,
 ) -> std::result::Result<Arc<rustls::ClientConfig>, String> {
     if let Some(config) = cache.borrow().as_ref() {
         return Ok(config.clone());
     }
-    let config = build_client_config(None, None, None)?;
+    let config = build_client_config(ctx, None, None, None)?;
     *cache.borrow_mut() = Some(config.clone());
     Ok(config)
 }
 
 fn build_client_config(
+    ctx: &Ctx,
     ca: Option<&str>,
     cert: Option<&str>,
     key: Option<&str>,
 ) -> std::result::Result<Arc<rustls::ClientConfig>, String> {
-    let mut roots = rustls::RootCertStore::empty();
-    if let Some(ca) = ca {
-        for item in CertificateDer::pem_slice_iter(ca.as_bytes()) {
-            let item = item.map_err(|error| format!("invalid CA certificate: {error}"))?;
-            roots
-                .add(item)
-                .map_err(|error| format!("unusable CA certificate: {error}"))?;
-        }
+    let roots = if let Some(ca) = ca {
+        super::tls_config::parse_roots(ca)?
     } else {
         #[cfg(feature = "node")]
         {
-            roots = super::node_tls::ca::default_roots();
+            super::node_tls::ca::default_roots(ctx)
         }
         #[cfg(not(feature = "node"))]
         {
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            if let Ok(path) = std::env::var("NODE_EXTRA_CA_CERTS") {
-                if let Ok(contents) = std::fs::read(&path) {
-                    for item in CertificateDer::pem_slice_iter(&contents) {
-                        if let Ok(item) = item {
-                            let _ = roots.add(item);
-                        }
-                    }
-                }
-            }
+            super::tls_config::roots(super::state::<ExtraRoots>(ctx).0.borrow().iter().cloned())
         }
-    }
-    let builder = rustls::ClientConfig::builder().with_root_certificates(roots);
-    let config = match (cert, key) {
+    };
+    let credentials = match (cert, key) {
         (Some(cert), Some(key)) => {
             let certs = CertificateDer::pem_slice_iter(cert.as_bytes())
                 .collect::<std::result::Result<Vec<_>, _>>()
@@ -463,14 +411,14 @@ fn build_client_config(
             }
             let key = PrivateKeyDer::from_pem_slice(key.as_bytes())
                 .map_err(|error| format!("invalid client private key: {error}"))?;
-            builder
-                .with_client_auth_cert(certs, key)
-                .map_err(|error| format!("invalid client credentials: {error}"))?
+            Some((certs, key))
         }
         (Some(_), None) => return Err("fetch client certificate requires a private key".into()),
         (None, Some(_)) => return Err("fetch client private key requires a certificate".into()),
-        (None, None) => builder.with_no_client_auth(),
+        (None, None) => None,
     };
+    let config = super::tls_config::client(roots, rustls::DEFAULT_VERSIONS, credentials)
+        .map_err(|error| format!("invalid client credentials: {error}"))?;
     Ok(Arc::new(config))
 }
 
@@ -548,31 +496,6 @@ impl FetchError {
         let object = exception.as_object();
         object.set("name", name)?;
         Ok(object.clone().into_value())
-    }
-}
-
-#[derive(Clone)]
-struct AbortToken {
-    aborted: Arc<AtomicBool>,
-    sender: Sender<()>,
-}
-
-impl AbortToken {
-    fn new() -> (Arc<Self>, async_channel::Receiver<()>) {
-        let (sender, receiver) = async_channel::bounded(1);
-        (
-            Arc::new(Self {
-                aborted: Arc::new(AtomicBool::new(false)),
-                sender,
-            }),
-            receiver,
-        )
-    }
-
-    fn abort(&self) {
-        if !self.aborted.swap(true, Ordering::SeqCst) {
-            let _ = self.sender.try_send(());
-        }
     }
 }
 
@@ -856,18 +779,10 @@ impl BodyReader {
         }
         self.pending.clear();
         self.pending_pos = 0;
-        loop {
-            let mut chunk = vec![0u8; READ_CHUNK_BYTES];
-            match self.poll_framed(cx, &mut chunk) {
-                std::task::Poll::Pending => return std::task::Poll::Pending,
-                std::task::Poll::Ready(Err(error)) => return std::task::Poll::Ready(Err(error)),
-                std::task::Poll::Ready(Ok(0)) => return std::task::Poll::Ready(Ok(())),
-                std::task::Poll::Ready(Ok(count)) => {
-                    self.pending.extend_from_slice(&chunk[..count]);
-                    return std::task::Poll::Ready(Ok(()));
-                }
-            }
-        }
+        let mut chunk = vec![0u8; READ_CHUNK_BYTES];
+        let count = std::task::ready!(self.poll_framed(cx, &mut chunk))?;
+        self.pending.extend_from_slice(&chunk[..count]);
+        std::task::Poll::Ready(Ok(()))
     }
 
     fn poll_framed(

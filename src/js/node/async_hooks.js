@@ -1,3 +1,6 @@
+import native from "njs:native/async_hooks";
+import runtime from "njs:native/runtime";
+import nativeTimers from "njs:native/timers";
 import EventEmitter from "./events.js";
 
 // Node-compatible `node:async_hooks` subset.
@@ -17,12 +20,6 @@ import EventEmitter from "./events.js";
 // The supported subset is deliberately narrower than Node's implementation,
 // but INIT/RESOLVE and ALS propagation through real async/await, timers and
 // promise jobs are functional.
-const njs = globalThis.njs;
-if (!njs || !njs.asyncHooks || typeof njs.asyncHooks.setPromiseTracking !== "function") {
-    throw new Error("nanojs:node:async_hooks requires the native async-hooks bridge");
-}
-
-const native = njs.asyncHooks;
 
 // Capture the primitives before any wrapper replaces them.  Error reporting
 // from hooks must not recurse through the async-hooks wrappers.
@@ -33,9 +30,9 @@ const originalProcessNextTick =
         ? process.nextTick
         : null;
 const originalTimerStart =
-    typeof globalThis.__njs_timer_start === "function" ? globalThis.__njs_timer_start : null;
+    typeof nativeTimers?.timer_start === "function" ? nativeTimers.timer_start : null;
 const originalTimerClear =
-    typeof globalThis.__njs_timer_clear === "function" ? globalThis.__njs_timer_clear : null;
+    typeof nativeTimers?.timer_clear === "function" ? nativeTimers.timer_clear : null;
 
 let trackingEnabled = false;
 let wrappersInstalled = false;
@@ -223,7 +220,7 @@ function installPromiseThenPatch() {
 
 function installTimerWrappers() {
     if (!originalTimerStart) return;
-    const originalRefresh = globalThis.__njs_timer_refresh;
+    const originalRefresh = nativeTimers.timer_refresh;
     function schedule(kind, delay, callback, existingId, refed) {
         if (typeof callback !== "function") {
             return originalTimerStart(kind, delay, callback);
@@ -266,14 +263,14 @@ function installTimerWrappers() {
         timerIds.set(rawId, id);
         return rawId;
     }
-    globalThis.__njs_timer_start = schedule;
-    globalThis.__njs_timer_refresh = function refresh(rawId, kind, delay, callback, refed, active) {
+    nativeTimers.timer_start = schedule;
+    nativeTimers.timer_refresh = function refresh(rawId, kind, delay, callback, refed, active) {
         if (active) return originalRefresh(rawId, kind, delay, callback, refed);
         schedule(kind, delay, callback, rawId, refed);
         return true;
     };
     if (originalTimerClear) {
-        globalThis.__njs_timer_clear = function asyncHookTimerClear(rawId) {
+        nativeTimers.timer_clear = function asyncHookTimerClear(rawId) {
             const id = timerIds.get(rawId);
             if (id !== undefined) {
                 timerIds.delete(rawId);
@@ -438,7 +435,7 @@ function asyncPromiseEvent(kind, promise, parentPromise) {
     }
 }
 
-globalThis.__njs_async_promise_event = asyncPromiseEvent;
+runtime.setHook("asyncPromise", asyncPromiseEvent);
 
 function createHook(callbacks) {
     if (callbacks === null || typeof callbacks !== "object") {

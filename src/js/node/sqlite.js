@@ -4,7 +4,8 @@ import { getBuiltin } from "../registry.js";
 
 const { URL } = urlClasses;
 
-const sqlite = globalThis.njs && globalThis.njs.sqlite;
+import sqlite from "njs:native/sqlite";
+
 if (
     !sqlite ||
     typeof sqlite.DatabaseSync !== "function" ||

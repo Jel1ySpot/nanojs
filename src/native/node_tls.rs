@@ -13,20 +13,18 @@
 pub(crate) mod ca;
 use ca::default_roots;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_channel::{Receiver, Sender};
 use async_dup::{Arc as SharedStream, Mutex as SharedStreamLock};
 use async_net::{TcpListener, TcpStream};
 use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use futures_rustls::{TlsAcceptor, TlsConnector};
 use futures_util::future::{select, Either};
-use rquickjs::{Array, Ctx, Exception, Function, IntoJs, Object, Result, TypedArray};
+use rquickjs::{Array, Ctx, Exception, IntoJs, Object, Promise, Result, TypedArray};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::RootCertStore;
@@ -37,22 +35,7 @@ const DEFAULT_HANDSHAKE_TIMEOUT_MS: f64 = 120_000.0;
 const DEFAULT_READ_LIMIT: usize = 64 * 1024;
 const MAX_READ_LIMIT: usize = 1024 * 1024;
 
-#[derive(Clone)]
-struct Cancel {
-    tx: Sender<()>,
-    rx: Receiver<()>,
-}
-
-impl Cancel {
-    fn new() -> Self {
-        let (tx, rx) = async_channel::bounded(1);
-        Self { tx, rx }
-    }
-
-    fn close(&self) {
-        self.tx.close();
-    }
-}
+use super::handle::{CancelToken as Cancel, HandleTable, HandleTasks};
 
 #[derive(Clone, Default)]
 struct SocketInfo {
@@ -74,7 +57,7 @@ struct SocketEntry {
     info: SocketInfo,
     cancel: Cancel,
     refed: bool,
-    tasks: Vec<u64>,
+    tasks: HandleTasks,
 }
 
 struct RawEntry {
@@ -86,68 +69,26 @@ struct ServerEntry {
     listener: Option<TcpListener>,
     config: Option<Arc<rustls::ServerConfig>>,
     handshake_timeout: Duration,
-    raw: HashMap<u64, RawEntry>,
+    raw: HandleTable<RawEntry>,
     cancel: Cancel,
     refed: bool,
-    tasks: Vec<u64>,
+    tasks: HandleTasks,
 }
 
+#[derive(Default)]
 struct State {
     ca: ca::Authorities,
-    next_socket_id: u64,
-    sockets: HashMap<u64, SocketEntry>,
-    next_server_id: u64,
-    servers: HashMap<u64, ServerEntry>,
-    next_context_id: u64,
-    contexts: HashMap<u64, ContextEntry>,
+    sockets: HandleTable<SocketEntry>,
+    servers: HandleTable<ServerEntry>,
+    contexts: HandleTable<ContextEntry>,
 }
 
-impl State {
-    fn new() -> Self {
-        Self {
-            ca: ca::Authorities::default(),
-            next_socket_id: 1,
-            sockets: HashMap::new(),
-            next_server_id: 1,
-            servers: HashMap::new(),
-            next_context_id: 1,
-            contexts: HashMap::new(),
-        }
-    }
-
-    fn allocate_socket_id(&mut self) -> u64 {
-        let id = self.next_socket_id;
-        self.next_socket_id = self.next_socket_id.wrapping_add(1).max(1);
-        id
-    }
-
-    fn allocate_server_id(&mut self) -> u64 {
-        let id = self.next_server_id.max(self.next_socket_id);
-        self.next_server_id = id.wrapping_add(1).max(1);
-        self.next_socket_id = self.next_server_id;
-        id
-    }
-
-    fn allocate_context_id(&mut self) -> u64 {
-        let id = self.next_context_id;
-        self.next_context_id = self.next_context_id.wrapping_add(1).max(1);
-        id
-    }
-}
-
-thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State::new());
-}
-
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
+pub(crate) fn initialize(ctx: &Ctx) {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    STATE.with(|state| {
-        *state.borrow_mut() = State {
-            ca: ca::Authorities::new(),
-            ..State::new()
-        }
-    });
+    super::state::<RefCell<State>>(ctx).borrow_mut().ca = ca::Authorities::new();
+}
 
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let tls = Object::new(ctx.clone())?;
     ca::install(&tls)?;
     tls.set("_cipherSuites", js_cipher_suites)?;
@@ -170,8 +111,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
     tls.set("_handshake", js_handshake)?;
     tls.set("_dropRaw", js_drop_raw)?;
     tls.set("_closeServer", js_close_server)?;
-    njs.set("tls", tls)?;
-    Ok(())
+    Ok(tls)
 }
 
 #[rquickjs::function]
@@ -181,6 +121,7 @@ pub fn create_context(
     key: Option<String>,
     ca: Option<String>,
 ) -> Result<f64> {
+    let state = super::state::<RefCell<State>>(&ctx);
     let certificates = match cert.as_deref() {
         Some(pem) => Some(parse_certificates(&ctx, pem, "cert")?),
         None => None,
@@ -193,9 +134,9 @@ pub fn create_context(
         Some(pem) => Some(Arc::new(parse_roots(&ctx, pem)?)),
         None => None,
     };
-    let id = STATE.with(|state| {
+    let id = {
         let mut state = state.borrow_mut();
-        let id = state.allocate_context_id();
+        let id = state.contexts.allocate();
         state.contexts.insert(
             id,
             ContextEntry {
@@ -205,15 +146,16 @@ pub fn create_context(
             },
         );
         id
-    });
+    };
     Ok(id as f64)
 }
 
 #[rquickjs::function]
-pub fn create_socket() -> f64 {
-    STATE.with(|state| {
+pub fn create_socket(ctx: Ctx<'_>) -> f64 {
+    let state = super::state::<RefCell<State>>(&ctx);
+    {
         let mut state = state.borrow_mut();
-        let id = state.allocate_socket_id();
+        let id = state.sockets.allocate();
         state.sockets.insert(
             id,
             SocketEntry {
@@ -221,21 +163,16 @@ pub fn create_socket() -> f64 {
                 info: SocketInfo::default(),
                 cancel: Cancel::new(),
                 refed: true,
-                tasks: Vec::new(),
+                tasks: HandleTasks::default(),
             },
         );
         id as f64
-    })
+    }
 }
 
 #[rquickjs::function]
-pub fn connect<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    options: Object<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn connect<'js>(ctx: Ctx<'js>, id: f64, options: Object<'js>) -> Result<Promise<'js>> {
+    let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_socket_id(&ctx, id)?;
     let host: String = options.get("host")?;
     let port = port_number(&ctx, options.get("port")?)?;
@@ -278,7 +215,7 @@ pub fn connect<'js>(
     )?;
     let timeout = normalize_handshake_timeout(handshake_timeout);
 
-    let (cancel, refed) = STATE.with(|state| -> Result<(Cancel, bool)> {
+    let (cancel, refed) = {
         let state = state.borrow();
         let entry = state
             .sockets
@@ -287,8 +224,8 @@ pub fn connect<'js>(
         if entry.stream.is_some() {
             return Err(Exception::throw_type(&ctx, "socket is already connected"));
         }
-        Ok((entry.cancel.clone(), entry.refed))
-    })?;
+        (entry.cancel.clone(), entry.refed)
+    };
 
     let host_for_error = host.clone();
     let future = async move {
@@ -296,7 +233,7 @@ pub fn connect<'js>(
         let addresses = match resolved {
             None => return closed_delivery("connect", "Socket has been destroyed", None),
             Some(Err(error)) => {
-                remove_socket(id);
+                remove_socket(&state, id);
                 return io_error_delivery(error, "getaddrinfo", Some(host), Some(port));
             }
             Some(Ok(addresses)) => addresses,
@@ -310,7 +247,7 @@ pub fn connect<'js>(
             })
             .collect();
         if addresses.is_empty() {
-            remove_socket(id);
+            remove_socket(&state, id);
             return error_delivery(
                 "EAI_ADDRFAMILY",
                 format!("no address of family {family} for {host_for_error}"),
@@ -325,7 +262,7 @@ pub fn connect<'js>(
         for address in addresses {
             match cancellable(&cancel, TcpStream::connect(address)).await {
                 None => {
-                    remove_socket(id);
+                    remove_socket(&state, id);
                     return closed_delivery("connect", "Socket has been destroyed", None);
                 }
                 Some(Ok(tcp)) => {
@@ -353,11 +290,11 @@ pub fn connect<'js>(
                     };
                     return match outcome {
                         None => {
-                            remove_socket(id);
+                            remove_socket(&state, id);
                             closed_delivery("connect", "Socket has been destroyed", info.remote)
                         }
                         Some(Either::Left(_)) => {
-                            remove_socket(id);
+                            remove_socket(&state, id);
                             error_delivery(
                                 "ETIMEDOUT",
                                 "TLS handshake timed out".to_string(),
@@ -371,7 +308,7 @@ pub fn connect<'js>(
                             let details = client_details(stream.get_ref().1);
                             let stream: futures_rustls::TlsStream<TcpStream> = stream.into();
                             let stream = SharedStream::new(SharedStreamLock::new(stream));
-                            let stored = STATE.with(|state| {
+                            let stored = {
                                 let mut state = state.borrow_mut();
                                 match state.sockets.get_mut(&id) {
                                     Some(entry) => {
@@ -381,7 +318,7 @@ pub fn connect<'js>(
                                     }
                                     None => false,
                                 }
-                            });
+                            };
                             if stored {
                                 socket_info_delivery(info, details)
                             } else {
@@ -389,7 +326,7 @@ pub fn connect<'js>(
                             }
                         }
                         Some(Either::Right(Err(error))) => {
-                            remove_socket(id);
+                            remove_socket(&state, id);
                             tls_io_error_delivery(error, "connect", info)
                         }
                     };
@@ -397,7 +334,7 @@ pub fn connect<'js>(
                 Some(Err(error)) => last_error = Some(error),
             }
         }
-        remove_socket(id);
+        remove_socket(&state, id);
         io_error_delivery(
             last_error.unwrap_or_else(|| io::Error::other("connection failed")),
             "connect",
@@ -405,17 +342,11 @@ pub fn connect<'js>(
             Some(port),
         )
     };
-    schedule_socket(&ctx, id, refed, resolve, reject, future)
+    schedule_socket(&ctx, id, refed, future)
 }
 
 #[rquickjs::function]
-pub fn read<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    max_bytes: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn read<'js>(ctx: Ctx<'js>, id: f64, max_bytes: f64) -> Result<Promise<'js>> {
     let id = parse_socket_id(&ctx, id)?;
     let limit = read_limit(max_bytes);
     let (stream, info, cancel, refed) = socket_parts(&ctx, id)?;
@@ -432,17 +363,11 @@ pub fn read<'js>(
             }
         }
     };
-    schedule_socket(&ctx, id, refed, resolve, reject, future)
+    schedule_socket(&ctx, id, refed, future)
 }
 
 #[rquickjs::function]
-pub fn write<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    data: TypedArray<'js, u8>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn write<'js>(ctx: Ctx<'js>, id: f64, data: TypedArray<'js, u8>) -> Result<Promise<'js>> {
     let id = parse_socket_id(&ctx, id)?;
     let bytes = super::copy_typed_bytes(&data);
     let (stream, info, cancel, refed) = socket_parts(&ctx, id)?;
@@ -458,16 +383,11 @@ pub fn write<'js>(
             Some(Ok(())) => unit_delivery(),
         }
     };
-    schedule_socket(&ctx, id, refed, resolve, reject, future)
+    schedule_socket(&ctx, id, refed, future)
 }
 
 #[rquickjs::function]
-pub fn shutdown<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn shutdown<'js>(ctx: Ctx<'js>, id: f64) -> Result<Promise<'js>> {
     let id = parse_socket_id(&ctx, id)?;
     let (stream, info, cancel, refed) = socket_parts(&ctx, id)?;
     let future = async move {
@@ -479,15 +399,16 @@ pub fn shutdown<'js>(
             Some(Ok(())) => unit_delivery(),
         }
     };
-    schedule_socket(&ctx, id, refed, resolve, reject, future)
+    schedule_socket(&ctx, id, refed, future)
 }
 
 #[rquickjs::function]
-pub fn destroy(id: f64) {
+pub fn destroy(ctx: Ctx<'_>, id: f64) {
+    let state = super::state::<RefCell<State>>(&ctx);
     let Some(id) = numeric_id(id) else {
         return;
     };
-    remove_socket(id);
+    remove_socket(&state, id);
 }
 
 #[rquickjs::function]
@@ -495,35 +416,26 @@ pub fn set_ref(ctx: Ctx<'_>, id: f64, refed: bool) -> Result<()> {
     let Some(id) = numeric_id(id) else {
         return Ok(());
     };
-    let tasks = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        if let Some(entry) = state.sockets.get_mut(&id) {
-            entry.refed = refed;
-            return entry.tasks.clone();
-        }
-        if let Some(entry) = state.servers.get_mut(&id) {
-            entry.refed = refed;
-            return entry.tasks.clone();
-        }
-        Vec::new()
-    });
-    if tasks.is_empty() {
-        return Ok(());
+    let state = super::state::<RefCell<State>>(&ctx);
+    let mut state = state.borrow_mut();
+    if let Some(entry) = state.sockets.get_mut(&id) {
+        entry.refed = refed;
+        return entry.tasks.set_ref(&ctx, refed);
     }
-    let shared = super::shared(&ctx)?;
-    let mut event_loop = shared.event_loop.borrow_mut();
-    for task in tasks {
-        event_loop.set_task_ref(task, refed);
+    if let Some(entry) = state.servers.get_mut(&id) {
+        entry.refed = refed;
+        return entry.tasks.set_ref(&ctx, refed);
     }
     Ok(())
 }
 
 #[rquickjs::function]
-pub fn has_ref(id: f64) -> bool {
+pub fn has_ref(ctx: Ctx<'_>, id: f64) -> bool {
+    let state = super::state::<RefCell<State>>(&ctx);
     let Some(id) = numeric_id(id) else {
         return false;
     };
-    STATE.with(|state| {
+    {
         let state = state.borrow();
         if let Some(entry) = state.sockets.get(&id) {
             return entry.refed;
@@ -532,7 +444,7 @@ pub fn has_ref(id: f64) -> bool {
             return entry.refed;
         }
         false
-    })
+    }
 }
 
 #[rquickjs::function]
@@ -573,34 +485,30 @@ pub fn set_keep_alive<'js>(
 }
 
 #[rquickjs::function]
-pub fn create_server() -> f64 {
-    STATE.with(|state| {
+pub fn create_server(ctx: Ctx<'_>) -> f64 {
+    let state = super::state::<RefCell<State>>(&ctx);
+    {
         let mut state = state.borrow_mut();
-        let id = state.allocate_server_id();
+        let id = state.sockets.allocate();
         state.servers.insert(
             id,
             ServerEntry {
                 listener: None,
                 config: None,
                 handshake_timeout: Duration::from_millis(DEFAULT_HANDSHAKE_TIMEOUT_MS as u64),
-                raw: HashMap::new(),
+                raw: HandleTable::default(),
                 cancel: Cancel::new(),
                 refed: true,
-                tasks: Vec::new(),
+                tasks: HandleTasks::default(),
             },
         );
         id as f64
-    })
+    }
 }
 
 #[rquickjs::function]
-pub fn bind<'js>(
-    ctx: Ctx<'js>,
-    server_id: f64,
-    options: Object<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn bind<'js>(ctx: Ctx<'js>, server_id: f64, options: Object<'js>) -> Result<Promise<'js>> {
+    let state = super::state::<RefCell<State>>(&ctx);
     let server_id = parse_server_id(&ctx, server_id)?;
     let host: String = options.get("host")?;
     let port = port_number(&ctx, options.get("port")?)?;
@@ -627,7 +535,7 @@ pub fn bind<'js>(
     )?;
     let timeout = normalize_handshake_timeout(handshake_timeout);
 
-    let (cancel, refed) = STATE.with(|state| -> Result<(Cancel, bool)> {
+    let (cancel, refed) = {
         let state = state.borrow();
         let entry = state
             .servers
@@ -636,15 +544,15 @@ pub fn bind<'js>(
         if entry.listener.is_some() {
             return Err(Exception::throw_type(&ctx, "server is already listening"));
         }
-        Ok((entry.cancel.clone(), entry.refed))
-    })?;
+        (entry.cancel.clone(), entry.refed)
+    };
 
     let address = host.clone();
     let future = async move {
         match cancellable(&cancel, TcpListener::bind((host, port))).await {
             None => server_closed_delivery("listen", None, None),
             Some(Err(error)) => {
-                remove_server(server_id);
+                remove_server(&state, server_id);
                 io_error_delivery(error, "listen", Some(address), Some(port))
             }
             Some(Ok(listener)) => {
@@ -654,7 +562,7 @@ pub fn bind<'js>(
                         return io_error_delivery(error, "listen", Some(address), Some(port));
                     }
                 };
-                let stored = STATE.with(|state| {
+                let stored = {
                     let mut state = state.borrow_mut();
                     match state.servers.get_mut(&server_id) {
                         Some(entry) => {
@@ -665,7 +573,7 @@ pub fn bind<'js>(
                         }
                         None => false,
                     }
-                });
+                };
                 if stored {
                     bound_delivery(local)
                 } else {
@@ -674,18 +582,14 @@ pub fn bind<'js>(
             }
         }
     };
-    schedule_server(&ctx, server_id, refed, resolve, reject, future)
+    schedule_server(&ctx, server_id, refed, future)
 }
 
 #[rquickjs::function]
-pub fn accept<'js>(
-    ctx: Ctx<'js>,
-    server_id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Promise<'js>> {
+    let state = super::state::<RefCell<State>>(&ctx);
     let server_id = parse_server_id(&ctx, server_id)?;
-    let (listener, cancel, refed) = STATE.with(|state| -> Result<_> {
+    let (listener, cancel, refed) = {
         let state = state.borrow();
         let entry = state
             .servers
@@ -695,8 +599,8 @@ pub fn accept<'js>(
             .listener
             .clone()
             .ok_or_else(|| Exception::throw_type(&ctx, "server is not listening"))?;
-        Ok((listener, entry.cancel.clone(), entry.refed))
-    })?;
+        (listener, entry.cancel.clone(), entry.refed)
+    };
 
     let future = async move {
         let listener_address = listener.local_addr().ok();
@@ -727,24 +631,19 @@ pub fn accept<'js>(
             local: Some(local),
             remote: Some(remote),
         };
-        raw_accepted_delivery(server_id, tcp, info)
+        raw_accepted_delivery(&state, server_id, tcp, info)
     };
-    schedule_server(&ctx, server_id, refed, resolve, reject, future)
+    schedule_server(&ctx, server_id, refed, future)
 }
 
 #[rquickjs::function]
-pub fn handshake<'js>(
-    ctx: Ctx<'js>,
-    server_id: f64,
-    raw_id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn handshake<'js>(ctx: Ctx<'js>, server_id: f64, raw_id: f64) -> Result<Promise<'js>> {
+    let state = super::state::<RefCell<State>>(&ctx);
     let server_id = parse_server_id(&ctx, server_id)?;
     let raw_id = numeric_id(raw_id)
         .ok_or_else(|| Exception::throw_type(&ctx, "invalid raw TLS socket handle"))?;
     let (raw, config, timeout, cancel, refed) =
-        STATE.with(|state| -> Result<_> {
+        {
             let mut state = state.borrow_mut();
             let entry = state
                 .servers
@@ -756,14 +655,14 @@ pub fn handshake<'js>(
             let raw = entry.raw.remove(&raw_id).ok_or_else(|| {
                 Exception::throw_type(&ctx, "raw TLS socket is no longer available")
             })?;
-            Ok((
+            (
                 raw,
                 config,
                 entry.handshake_timeout,
                 entry.cancel.clone(),
                 entry.refed,
-            ))
-        })?;
+            )
+        };
 
     let info = raw.info.clone();
     let future = async move {
@@ -800,43 +699,50 @@ pub fn handshake<'js>(
                 let details = server_details(stream.get_ref().1);
                 let stream: futures_rustls::TlsStream<TcpStream> = stream.into();
                 let stream = SharedStream::new(SharedStreamLock::new(stream));
-                match store_accepted(server_id, stream, info.clone()) {
+                match store_accepted(&state, server_id, stream, info.clone()) {
                     Some(socket_id) => accepted_delivery(socket_id, info, details),
                     None => server_closed_delivery("handshake", info.local, None),
                 }
             }
         }
     };
-    schedule_server(&ctx, server_id, refed, resolve, reject, future)
+    schedule_server(&ctx, server_id, refed, future)
 }
 
 #[rquickjs::function]
-pub fn drop_raw(server_id: f64, raw_id: f64) {
+pub fn drop_raw(ctx: Ctx<'_>, server_id: f64, raw_id: f64) {
+    let state = super::state::<RefCell<State>>(&ctx);
     let (Some(server_id), Some(raw_id)) = (numeric_id(server_id), numeric_id(raw_id)) else {
         return;
     };
-    STATE.with(|state| {
+    {
         if let Some(entry) = state.borrow_mut().servers.get_mut(&server_id) {
             entry.raw.remove(&raw_id);
         }
-    });
+    };
 }
 
 #[rquickjs::function]
-pub fn close_server(server_id: f64) {
+pub fn close_server(ctx: Ctx<'_>, server_id: f64) {
+    let state = super::state::<RefCell<State>>(&ctx);
     let Some(server_id) = numeric_id(server_id) else {
         return;
     };
-    remove_server(server_id);
+    remove_server(&state, server_id);
 }
 
-fn store_accepted(server_id: u64, stream: SharedTls, info: SocketInfo) -> Option<u64> {
-    STATE.with(|state| {
+fn store_accepted(
+    state: &RefCell<State>,
+    server_id: u64,
+    stream: SharedTls,
+    info: SocketInfo,
+) -> Option<u64> {
+    {
         let mut state = state.borrow_mut();
         if !state.servers.contains_key(&server_id) {
             return None;
         }
-        let socket_id = state.allocate_socket_id();
+        let socket_id = state.sockets.allocate();
         state.sockets.insert(
             socket_id,
             SocketEntry {
@@ -844,15 +750,16 @@ fn store_accepted(server_id: u64, stream: SharedTls, info: SocketInfo) -> Option
                 info,
                 cancel: Cancel::new(),
                 refed: true,
-                tasks: Vec::new(),
+                tasks: HandleTasks::default(),
             },
         );
         Some(socket_id)
-    })
+    }
 }
 
 fn socket_parts(ctx: &Ctx<'_>, id: u64) -> Result<(SharedTls, SocketInfo, Cancel, bool)> {
-    STATE.with(|state| -> Result<_> {
+    let state = super::state::<RefCell<State>>(ctx);
+    {
         let state = state.borrow();
         let entry = state
             .sockets
@@ -868,70 +775,49 @@ fn socket_parts(ctx: &Ctx<'_>, id: u64) -> Result<(SharedTls, SocketInfo, Cancel
             entry.cancel.clone(),
             entry.refed,
         ))
-    })
+    }
 }
 
 fn socket_stream(ctx: &Ctx<'_>, id: u64) -> Result<SharedTls> {
-    STATE.with(|state| -> Result<_> {
+    let state = super::state::<RefCell<State>>(ctx);
+    {
         let state = state.borrow();
         state
             .sockets
             .get(&id)
             .and_then(|entry| entry.stream.clone())
             .ok_or_else(|| Exception::throw_type(ctx, "socket is not connected"))
-    })
+    }
 }
 
-fn schedule_socket<'js, F>(
-    ctx: &Ctx<'js>,
-    id: u64,
-    refed: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-    future: F,
-) -> Result<()>
+fn schedule_socket<'js, F>(ctx: &Ctx<'js>, id: u64, refed: bool, future: F) -> Result<Promise<'js>>
 where
     F: Future<Output = TaskDelivery> + 'static,
 {
-    let shared = super::shared(ctx)?;
-    let task = shared
-        .event_loop
+    let (promise, task) = super::promise::spawn_tracked(ctx, refed, future)?;
+    if let Some(entry) = super::state::<RefCell<State>>(ctx)
         .borrow_mut()
-        .spawn_task_with_ref(ctx, resolve, reject, future, refed)?;
-    STATE.with(|state| {
-        if let Some(entry) = state.borrow_mut().sockets.get_mut(&id) {
-            let event_loop = shared.event_loop.borrow();
-            entry.tasks.retain(|task| event_loop.has_task(*task));
-            entry.tasks.push(task);
-        }
-    });
-    Ok(())
+        .sockets
+        .get_mut(&id)
+    {
+        entry.tasks.track(ctx, task)?;
+    }
+    Ok(promise)
 }
 
-fn schedule_server<'js, F>(
-    ctx: &Ctx<'js>,
-    id: u64,
-    refed: bool,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-    future: F,
-) -> Result<()>
+fn schedule_server<'js, F>(ctx: &Ctx<'js>, id: u64, refed: bool, future: F) -> Result<Promise<'js>>
 where
     F: Future<Output = TaskDelivery> + 'static,
 {
-    let shared = super::shared(ctx)?;
-    let task = shared
-        .event_loop
+    let (promise, task) = super::promise::spawn_tracked(ctx, refed, future)?;
+    if let Some(entry) = super::state::<RefCell<State>>(ctx)
         .borrow_mut()
-        .spawn_task_with_ref(ctx, resolve, reject, future, refed)?;
-    STATE.with(|state| {
-        if let Some(entry) = state.borrow_mut().servers.get_mut(&id) {
-            let event_loop = shared.event_loop.borrow();
-            entry.tasks.retain(|task| event_loop.has_task(*task));
-            entry.tasks.push(task);
-        }
-    });
-    Ok(())
+        .servers
+        .get_mut(&id)
+    {
+        entry.tasks.track(ctx, task)?;
+    }
+    Ok(promise)
 }
 
 fn parse_certificates(
@@ -960,27 +846,7 @@ fn parse_private_key(ctx: &Ctx<'_>, pem: &str) -> Result<PrivateKeyDer<'static>>
 }
 
 pub(super) fn parse_roots(ctx: &Ctx<'_>, pem: &str) -> Result<RootCertStore> {
-    let mut roots = RootCertStore::empty();
-    let mut certificates = Vec::new();
-    for item in CertificateDer::pem_slice_iter(pem.as_bytes()) {
-        certificates.push(item.map_err(|error| {
-            Exception::throw_type(ctx, &format!("invalid CA certificate PEM: {error}"))
-        })?);
-    }
-    if certificates.is_empty() {
-        return Err(Exception::throw_type(
-            ctx,
-            "ca must contain at least one PEM certificate",
-        ));
-    }
-    let (added, ignored) = roots.add_parsable_certificates(certificates);
-    if added == 0 || ignored > 0 {
-        return Err(Exception::throw_type(
-            ctx,
-            "ca contains an invalid certificate",
-        ));
-    }
-    Ok(roots)
+    super::tls_config::parse_roots(pem).map_err(|error| Exception::throw_type(ctx, &error))
 }
 
 #[rquickjs::function]
@@ -1063,25 +929,23 @@ fn build_client_config(
     max_version: Option<&str>,
     enable_sni: bool,
 ) -> Result<Arc<rustls::ClientConfig>> {
+    let state = super::state::<RefCell<State>>(ctx);
     let context_roots = match context_id {
-        Some(id) => STATE.with(|state| {
-            state
-                .borrow()
-                .contexts
-                .get(&id)
-                .and_then(|entry| entry.roots.clone())
-        }),
+        Some(id) => state
+            .borrow()
+            .contexts
+            .get(&id)
+            .and_then(|entry| entry.roots.clone()),
         None => None,
     };
     let roots = match (context_roots, ca) {
         (Some(roots), _) => (*roots).clone(),
         (None, Some(pem)) => parse_roots(ctx, pem)?,
-        (None, None) => default_roots(),
+        (None, None) => default_roots(ctx),
     };
     let versions = protocol_versions(ctx, min_version, max_version)?;
-    let mut config = rustls::ClientConfig::builder_with_protocol_versions(&versions)
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut config = super::tls_config::client(roots, &versions, None)
+        .map_err(|e| Exception::throw_type(ctx, &e.to_string()))?;
     config.enable_sni = enable_sni;
     config.alpn_protocols = alpn.to_vec();
     Ok(Arc::new(config))
@@ -1094,7 +958,8 @@ fn build_server_config(
     min_version: Option<&str>,
     max_version: Option<&str>,
 ) -> Result<Arc<rustls::ServerConfig>> {
-    let (certificates, key) = STATE.with(|state| {
+    let state = super::state::<RefCell<State>>(ctx);
+    let (certificates, key) = {
         state
             .borrow()
             .contexts
@@ -1106,19 +971,16 @@ fn build_server_config(
                 )
             })
             .unwrap_or((None, None))
-    });
+    };
     let certificates = certificates.ok_or_else(|| {
         Exception::throw_type(ctx, "TLS server requires a `cert` PEM certificate chain")
     })?;
     let key = key
         .ok_or_else(|| Exception::throw_type(ctx, "TLS server requires a `key` PEM private key"))?;
     let versions = protocol_versions(ctx, min_version, max_version)?;
-    let mut config = rustls::ServerConfig::builder_with_protocol_versions(&versions)
-        .with_no_client_auth()
-        .with_single_cert(certificates, key)
-        .map_err(|error| {
-            Exception::throw_type(ctx, &format!("invalid TLS certificate or key: {error}"))
-        })?;
+    let mut config = super::tls_config::server(certificates, key, &versions).map_err(|error| {
+        Exception::throw_type(ctx, &format!("invalid TLS certificate or key: {error}"))
+    })?;
     config.alpn_protocols = alpn.to_vec();
     Ok(Arc::new(config))
 }
@@ -1233,7 +1095,10 @@ fn normalize_handshake_timeout(value: f64) -> Duration {
 fn parse_context_id(ctx: &Ctx<'_>, value: f64) -> Result<u64> {
     let id = numeric_id(value)
         .ok_or_else(|| Exception::throw_type(ctx, "invalid secure context handle"))?;
-    let exists = STATE.with(|state| state.borrow().contexts.contains_key(&id));
+    let exists = super::state::<RefCell<State>>(ctx)
+        .borrow()
+        .contexts
+        .contains_key(&id);
     if !exists {
         return Err(Exception::throw_type(
             ctx,
@@ -1248,27 +1113,27 @@ where
     F: Future<Output = T>,
 {
     let future = Box::pin(future);
-    let closed = Box::pin(cancel.rx.recv());
+    let closed = Box::pin(cancel.cancelled());
     match select(future, closed).await {
         Either::Left((value, _)) => Some(value),
         Either::Right((_, _)) => None,
     }
 }
 
-fn remove_socket(id: u64) {
-    STATE.with(|state| {
+fn remove_socket(state: &RefCell<State>, id: u64) {
+    {
         if let Some(entry) = state.borrow_mut().sockets.remove(&id) {
             entry.cancel.close();
         }
-    });
+    };
 }
 
-fn remove_server(id: u64) {
-    STATE.with(|state| {
+fn remove_server(state: &RefCell<State>, id: u64) {
+    {
         if let Some(entry) = state.borrow_mut().servers.remove(&id) {
             entry.cancel.close();
         }
-    });
+    };
 }
 
 fn parse_socket_id(ctx: &Ctx<'_>, value: f64) -> Result<u64> {
@@ -1355,27 +1220,21 @@ fn socket_info_delivery(info: SocketInfo, details: TlsDetails) -> TaskDelivery {
     })
 }
 
-fn raw_accepted_delivery(server_id: u64, tcp: TcpStream, info: SocketInfo) -> TaskDelivery {
-    let stored = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        if !state.servers.contains_key(&server_id) {
-            return None;
-        }
-        let raw_id = state.allocate_socket_id();
-        let entry = state.servers.get_mut(&server_id)?;
-        entry.raw.insert(
-            raw_id,
-            RawEntry {
-                tcp,
-                info: info.clone(),
-            },
-        );
-        Some(raw_id)
+fn raw_accepted_delivery(
+    state: &RefCell<State>,
+    server_id: u64,
+    tcp: TcpStream,
+    info: SocketInfo,
+) -> TaskDelivery {
+    let mut state = state.borrow_mut();
+    let Some(entry) = state.servers.get_mut(&server_id) else {
+        return server_closed_delivery("accept", info.local, None);
+    };
+    let raw_id = entry.raw.add(RawEntry {
+        tcp,
+        info: info.clone(),
     });
-    match stored {
-        Some(raw_id) => raw_delivery(raw_id, info),
-        None => server_closed_delivery("accept", info.local, None),
-    }
+    raw_delivery(raw_id, info)
 }
 
 fn raw_delivery(raw_id: u64, info: SocketInfo) -> TaskDelivery {

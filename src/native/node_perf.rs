@@ -8,7 +8,7 @@
 
 use rquickjs::{Array, Ctx, Function, Object, Result};
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let perf = Object::new(ctx.clone())?;
     perf.set("loopStats", Function::new(ctx.clone(), js_loop_stats)?)?;
     perf.set(
@@ -23,8 +23,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
         "takeEventLoopDelaySamples",
         Function::new(ctx.clone(), js_take_eld)?,
     )?;
-    njs.set("_perf", perf)?;
-    Ok(())
+    Ok(perf)
 }
 
 #[rquickjs::function]

@@ -1,5 +1,7 @@
 import cryptoModule from "./crypto.js";
-import { nativeConstants as native, fs as fsModule, os as osModule } from "../node.js";
+import native from "njs:native/constants";
+import { fs as fsModule } from "./fs/index.js";
+import { os as osModule } from "./os.js";
 
 // Node's legacy `constants` module is a frozen flat object assembled from the
 // filesystem, OS, and crypto constant tables.  It is not an implementation of

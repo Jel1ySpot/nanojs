@@ -1,8 +1,7 @@
+import native from "njs:native/child_process";
 (function bootstrapProcessIpc() {
     "use strict";
 
-    const njs = globalThis.njs;
-    const native = njs && njs.childProcess;
     if (!native || typeof native.ipcChildAvailable !== "function") return;
     if (!native.ipcChildAvailable()) return;
 
@@ -108,8 +107,7 @@
             pumpSend();
         };
         try {
-            native.ipcChildWrite(
-                item.text,
+            native.ipcChildWrite(item.text).then(
                 () => complete(null),
                 (raw) => complete(toError(raw, "IPC write failed"))
             );
@@ -208,7 +206,7 @@
 
     function pump() {
         if (closed) return;
-        native.ipcChildRead(
+        native.ipcChildRead().then(
             (text) => {
                 if (closed) return;
                 if (text === null) {

@@ -9,7 +9,7 @@
 //!
 //! `iterate()` and the tag store are provided by the JavaScript facade; the
 //! tag store materializes `all()` rather than holding a streaming cursor. See
-//! `docs/node-sqlite.md`.
+//! `docs/content/en/docs/node-sqlite.mdx`.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -28,34 +28,25 @@ use rusqlite::functions::{Context as SqlContext, FunctionFlags};
 use rusqlite::types::{ToSql, ToSqlOutput, Value as SqlValue, ValueRef};
 use rusqlite::{ffi, Connection, OpenFlags, Row, Statement};
 
-thread_local! {
-    /// A JavaScript exception raised from a SQLite callback. SQLite requires
-    /// callbacks to report C error codes, so the original JavaScript value is
-    /// parked here and rethrown once the statement call unwinds.
-    static PENDING_EXCEPTION: RefCell<Option<Persistent<Value<'static>>>> =
-        const { RefCell::new(None) };
-    /// Live database handles, used to release rooted JavaScript callbacks
-    /// before the QuickJS runtime is freed.
-    static DATABASES: RefCell<Vec<Weak<DbInner>>> = const { RefCell::new(Vec::new()) };
+#[derive(Default)]
+struct SqliteState {
+    // Park a callback exception until the enclosing SQLite operation unwinds.
+    pending: RefCell<Option<Persistent<Value<'static>>>>,
+    databases: RefCell<Vec<Weak<DbInner>>>,
 }
 
-/// Release every rooted JavaScript callback held by SQLite.
-///
-/// Modules imported through ESM keep their namespace alive until the runtime
-/// is destroyed, so dropping the class instances alone would leave
-/// `Persistent` roots behind. Closing each connection drops the registered
-/// function closures and authorizer callback while the runtime is still valid.
-pub(crate) fn shutdown() {
-    DATABASES.with(|databases| {
-        for database in databases.borrow_mut().drain(..) {
-            if let Some(database) = database.upgrade() {
-                database.force_close();
-            }
+impl Drop for SqliteState {
+    fn drop(&mut self) {
+        // Close connections to release rooted JS callbacks while QuickJS is live.
+        for database in self
+            .databases
+            .get_mut()
+            .drain(..)
+            .filter_map(|db| db.upgrade())
+        {
+            database.force_close();
         }
-    });
-    PENDING_EXCEPTION.with(|slot| {
-        slot.borrow_mut().take();
-    });
+    }
 }
 
 /// A single SQLite value ready for binding.
@@ -319,9 +310,7 @@ fn store_pending_exception<'js>(ctx: &Ctx<'js>) {
     }
     let value = ctx.catch();
     let persistent = Persistent::save(ctx, value);
-    PENDING_EXCEPTION.with(|slot| {
-        *slot.borrow_mut() = Some(persistent);
-    });
+    *super::state::<SqliteState>(ctx).pending.borrow_mut() = Some(persistent);
 }
 
 fn store_pending_error<'js>(ctx: &Ctx<'js>, code: &str, message: &str) {
@@ -333,23 +322,18 @@ fn store_pending_error<'js>(ctx: &Ctx<'js>, code: &str, message: &str) {
         Err(_) => return,
     };
     let persistent = Persistent::save(ctx, value);
-    PENDING_EXCEPTION.with(|slot| {
-        *slot.borrow_mut() = Some(persistent);
-    });
+    *super::state::<SqliteState>(ctx).pending.borrow_mut() = Some(persistent);
 }
 
-fn has_pending_exception() -> bool {
-    PENDING_EXCEPTION.with(|slot| slot.borrow().is_some())
+fn has_pending_exception(ctx: &Ctx) -> bool {
+    super::state::<SqliteState>(ctx).pending.borrow().is_some()
 }
 
 fn take_pending_exception<'js>(ctx: &Ctx<'js>) -> Option<rquickjs::Error> {
-    PENDING_EXCEPTION.with(|slot| {
-        slot.borrow_mut()
-            .take()
-            .map(|persistent| match persistent.restore(ctx) {
-                Ok(value) => ctx.throw(value),
-                Err(error) => error,
-            })
+    let pending = super::state::<SqliteState>(ctx).pending.take();
+    pending.map(|persistent| match persistent.restore(ctx) {
+        Ok(value) => ctx.throw(value),
+        Err(error) => error,
     })
 }
 
@@ -394,16 +378,16 @@ impl JsCallable {
     }
 
     fn report_error(&self, error: rquickjs::Error) -> rusqlite::Error {
-        if !has_pending_exception() {
-            let _ = self.invoke(|ctx, _| {
+        let _ = self.invoke(|ctx, _| {
+            if !has_pending_exception(ctx) {
                 if error.is_exception() {
                     store_pending_exception(ctx);
                 } else {
                     store_pending_error(ctx, "ERR_SQLITE_ERROR", &error.to_string());
                 }
-                Ok(())
-            });
-        }
+            }
+            Ok(())
+        });
         rusqlite::Error::UserFunctionError("JavaScript callback failed".into())
     }
 }
@@ -460,9 +444,10 @@ impl DatabaseSync {
             *inner.connection.borrow_mut() = Some(connection);
             inner.extension_enabled.set(parsed.allow_extension);
         }
-        DATABASES.with(|databases| {
-            databases.borrow_mut().push(Rc::downgrade(&inner));
-        });
+        super::state::<SqliteState>(&ctx)
+            .databases
+            .borrow_mut()
+            .push(Rc::downgrade(&inner));
         Class::instance(ctx, Self { inner })
     }
 
@@ -780,7 +765,7 @@ impl DatabaseSync {
                 &mut callbacks as *mut ApplyCallbacks as *mut c_void,
             )
         };
-        if has_pending_exception() {
+        if has_pending_exception(&ctx) {
             return finish_operation(
                 &ctx,
                 Err(raw_sqlite_error(
@@ -2116,8 +2101,8 @@ fn backup_to_path<'js>(
     Ok(total_pages as f64)
 }
 
-/// Install the private `njs.sqlite` namespace used by the JavaScript facade.
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
+/// Create the private sqlite bindings used by the JavaScript facade.
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let sqlite = Object::new(ctx.clone())?;
     Class::<DatabaseSync>::define(&sqlite)?;
     Class::<StatementSync>::define(&sqlite)?;
@@ -2243,6 +2228,5 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
 
     sqlite.set("constants", constants)?;
     sqlite.set("backupSync", Function::new(ctx.clone(), backup_to_path)?)?;
-    njs.set("sqlite", sqlite)?;
-    Ok(())
+    Ok(sqlite)
 }

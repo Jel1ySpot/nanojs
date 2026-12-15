@@ -1,16 +1,15 @@
 //! Build a standalone NJSAP2 executable from an entry and its reachable archives.
 use crate::archive;
-use crate::archive::{align, put};
 use crate::bundle;
+use crate::compiler::Metafile;
 use crate::files;
 use crate::files::{digest, files};
 use crate::manifest::load;
 use crate::toolchain::tool;
 use crate::util::{hex, output};
-use crate::{graph::Graph, Map};
+use crate::{graph::Graph, model::Target};
 use anyhow::{Context, Result};
-use serde_json::{json, Value as V};
-use sha2::{Digest, Sha256};
+use nanojs_format::{app, index::Package};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -26,7 +25,7 @@ pub fn build(
     patterns: &[glob::Pattern],
 ) -> Result<()> {
     let cwd = cwd.canonicalize()?;
-    let mut include = files::patterns(&g.root, "include")?;
+    let mut include = files::patterns(&g.root.assets.include)?;
     include.extend_from_slice(patterns);
     let temp = tempfile::tempdir()?;
     let meta = temp.path().join("meta.json");
@@ -45,7 +44,7 @@ pub fn build(
             .arg(format!("--outfile={}", outfile.display()))
             .arg(format!("--metafile={}", meta.display())),
     )?;
-    let graph: V = serde_json::from_slice(&fs::read(meta)?)?;
+    let graph = Metafile::read(&meta)?;
     let mut root = files::Files::new();
     let entry = if bundle {
         root.insert(
@@ -54,11 +53,7 @@ pub fn build(
         );
         "main.mjs".to_owned()
     } else {
-        for k in graph["inputs"]
-            .as_object()
-            .context("missing esbuild inputs")?
-            .keys()
-        {
+        for k in graph.inputs.keys() {
             let file = cwd.join(k).canonicalize()?;
             root.insert(
                 file.strip_prefix(&cwd)?
@@ -75,13 +70,13 @@ pub fn build(
             .into()
     };
     let mut m = g.root.clone();
-    if m.get("nano").is_none() && cwd.join("package.json").exists() && !bundle {
+    if !m.nano && cwd.join("package.json").exists() && !bundle {
         root.insert("package.json".into(), fs::read(cwd.join("package.json"))?);
     } else {
-        m["nano"] = json!(true);
+        m.nano = true;
     }
-    m["exports"] = json!({".":format!("./{entry}")});
-    let embed = files::patterns(&m, "embed")?;
+    m.exports = Target::Path(format!("./{entry}"));
+    let embed = files::patterns(&m.assets.embed)?;
     let mut assets = BTreeMap::new();
     if !include.is_empty() || !embed.is_empty() {
         for (k, v) in files(&cwd)? {
@@ -98,14 +93,13 @@ pub fn build(
         disk.insert(format!("{}/{k}", &root_hash[..16]), v);
     }
     let mut index = g.index.clone();
-    index.as_object_mut().unwrap().remove("src_cache_hint");
-    let mut deps: Map = serde_json::from_value(index["root_deps"].clone())?;
-    let imports: Vec<_> = graph["inputs"]
-        .as_object()
-        .unwrap()
+    index.src_cache_hint = None;
+    let mut deps = std::mem::take(&mut index.root_deps);
+    let imports: Vec<_> = graph
+        .inputs
         .values()
-        .flat_map(|i| i["imports"].as_array().into_iter().flatten())
-        .filter_map(|i| i["path"].as_str())
+        .flat_map(|input| &input.imports)
+        .map(|i| i.path.as_str())
         .collect();
     deps.retain(|name, _| {
         !bundle
@@ -120,31 +114,31 @@ pub fn build(
             pending.extend(g.routes[&file].values().cloned());
         }
     }
-    index["packages"]
-        .as_object_mut()
-        .unwrap()
-        .retain(|k, _| reachable.contains(k));
+    index.packages.retain(|k, _| reachable.contains(k));
     let mut root_blob = g.compiler.assemble("root", &cwd, &m, &root, &deps)?;
     archive::attach(&mut root_blob)?;
     let mut blobs = vec![("root.njc".to_owned(), root_blob)];
-    index["root_deps"] = json!({"njx-root":"root.njc"});
-    index["packages"]["root.njc"] = json!({"src_hash":root_hash});
+    index.root_deps.insert("njx-root".into(), "root.njc".into());
+    index.packages.insert(
+        "root.njc".into(),
+        Package {
+            src_hash: root_hash,
+            instance_hash: None,
+            sha256: None,
+        },
+    );
     for name in reachable {
-        let meta = &index["packages"][&name];
-        let hash = meta["instance_hash"]
-            .as_str()
-            .or_else(|| meta["src_hash"].as_str())
-            .unwrap();
+        let hash = index.packages[&name].instance();
         let dir = g.source(&name)?;
         let manifest = load(&dir)?;
-        let inc = files::patterns(&manifest, "include")?;
-        let emb = files::patterns(&manifest, "embed")?;
+        let inc = files::patterns(&manifest.assets.include)?;
+        let emb = files::patterns(&manifest.assets.embed)?;
         for (k, v) in files(&dir)? {
             if emb.iter().any(|p| p.matches(&k)) {
                 continue;
             }
             if inc.iter().any(|p| p.matches(&k))
-                || manifest.get("nano").is_none()
+                || !manifest.nano
                     && !files::js(&k)
                     && !k.ends_with(".map")
                     && !k.ends_with(".d.ts")
@@ -160,10 +154,7 @@ pub fn build(
     }
     let mut assets = vec![];
     for (k, b) in disk {
-        put(&mut assets, k.len())?;
-        assets.extend(k.as_bytes());
-        assets.extend((b.len() as u64).to_le_bytes());
-        assets.extend(b)
+        app::append_asset(&mut assets, &k, &b).map_err(anyhow::Error::msg)?;
     }
     if assets.len() > 10 * 1024 * 1024 {
         eprintln!(
@@ -174,30 +165,11 @@ pub fn build(
     if !assets.is_empty() {
         assets = zstd::encode_all(&assets[..], 9)?
     }
-    index["directory"] = json!(blobs.iter().map(|(k, b)| (k, b.len())).collect::<Vec<_>>());
     let entry_idx = root
         .keys()
         .position(|p| p == &entry)
         .context("missing entry")?;
-    let mut b = vec![2, 0, 0, 0];
-    put(&mut b, entry_idx)?;
-    put(&mut b, blobs.len())?;
-    b.extend((assets.len() as u64).to_le_bytes());
-    b.resize(60, 0);
-    let j = serde_json::to_vec(&index)?;
-    put(&mut b, j.len())?;
-    b.extend(j);
-    for (_, blob) in blobs {
-        align(&mut b);
-        b.extend(blob)
-    }
-    b.extend(assets);
-    let digest = Sha256::digest(&b);
-    b[28..60].copy_from_slice(&digest);
-    b.extend((b.len() as u64).to_le_bytes());
-    put(&mut b, 2)?;
-    put(&mut b, 0)?;
-    b.extend(b"NJSAP2\0\0");
+    let b = app::encode(index, entry_idx, blobs, &assets).map_err(anyhow::Error::msg)?;
     let parent = output_path.parent().context("invalid output")?;
     fs::create_dir_all(parent)?;
     let mut f = tempfile::NamedTempFile::new_in(parent)?;

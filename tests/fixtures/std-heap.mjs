@@ -50,4 +50,4 @@ if (capture.readNodes(metadata.nodeCount, 1).length !== 0) throw new Error("offs
 capture.close();
 capture.close();
 if (!capture.isClosed()) throw new Error("close state");
-njs.process.stdoutWrite("std-heap ok\n");
+njs.process.stdout.write("std-heap ok\n");

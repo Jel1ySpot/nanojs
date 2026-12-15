@@ -1,4 +1,6 @@
-import { Buffer as BufferCtor } from "../node.js";
+import native from "njs:native/http2";
+import { codedError } from "./errors.js";
+import { Buffer as BufferCtor } from "./buffer.js";
 import { Readable, Duplex } from "./stream.js";
 import EventEmitter from "./events.js";
 import urlClasses from "../url.js";
@@ -6,11 +8,6 @@ import urlClasses from "../url.js";
 // Real HTTP/2 (h2c prior knowledge) through libnghttp2. The native object
 // owns sessions and sockets; this file owns the Node-facing EventEmitter,
 // Duplex, header, and option surface.
-const njs = globalThis.njs;
-if (!njs || !njs.http2) {
-    throw new Error("nanojs:http2 requires the node and async-io features");
-}
-const native = njs.http2;
 
 const URLClass = urlClasses.URL;
 const nextTick = (function () {
@@ -342,12 +339,6 @@ const ERROR_NAMES = {
     12: "INADEQUATE_SECURITY",
     13: "HTTP_1_1_REQUIRED",
 };
-
-function codedError(code, message, Base) {
-    const error = new (Base || Error)(message);
-    error.code = code;
-    return error;
-}
 
 function unsupported(what) {
     return codedError("ERR_NANOJS_UNSUPPORTED", "nanojs node:http2 does not implement " + what);
@@ -1146,18 +1137,19 @@ class Http2Session extends EventEmitter {
     _open(hostname, port, tls) {
         this[kConnecting] = true;
         this._pump();
-        new Promise((resolve, reject) => {
-            native._connect(
-                this[kId],
-                hostname,
-                port,
-                Boolean(tls),
-                tls && tls.servername,
-                tls && tls.ca,
-                resolve,
-                reject
-            );
-        }).then(
+        const connection = native._connect(
+            this[kId],
+            hostname,
+            port,
+            Boolean(tls),
+            tls && tls.servername,
+            tls && tls.ca
+        );
+        if (!connection) {
+            this._finalizeClose();
+            return;
+        }
+        connection.then(
             (info) => {
                 if (this[kClosing] || this[kDestroyed] || this[kClosed]) {
                     try {
@@ -1175,11 +1167,12 @@ class Http2Session extends EventEmitter {
                     if (info.localPort !== undefined) this.localPort = info.localPort;
                 }
                 try {
-                    native._startSession(
-                        this[kId],
-                        () => {},
-                        () => {}
-                    );
+                    const driver = native._startSession(this[kId]);
+                    if (!driver) {
+                        this._finalizeClose();
+                        return;
+                    }
+                    driver.catch((error) => this._fail(error));
                 } catch (error) {
                     this._fail(error);
                     return;
@@ -1200,11 +1193,12 @@ class Http2Session extends EventEmitter {
 
     _startDriverAndPump() {
         try {
-            native._startSession(
-                this[kId],
-                () => {},
-                () => {}
-            );
+            const driver = native._startSession(this[kId]);
+            if (!driver) {
+                this._finalizeClose();
+                return;
+            }
+            driver.catch((error) => this._fail(error));
         } catch (error) {
             this._fail(error);
             return;
@@ -1218,9 +1212,7 @@ class Http2Session extends EventEmitter {
         while (!this[kClosed] && !this[kDisposed]) {
             let events;
             try {
-                events = await new Promise((resolve, reject) => {
-                    native._readEvents(this[kId], resolve, reject);
-                });
+                events = await native._readEvents(this[kId]);
             } catch (error) {
                 this[kPumping] = false;
                 if (!this[kClosed] && !this[kDestroyed]) this._fail(error);
@@ -1581,9 +1573,7 @@ class Http2Server extends EventEmitter {
             nextTick(() => this.emit("error", error));
             return this;
         }
-        new Promise((resolve, reject) => {
-            native._listen(this[kId], Number(listenPort) || 0, String(listenHost), resolve, reject);
-        }).then(
+        native._listen(this[kId], Number(listenPort) || 0, String(listenHost)).then(
             (info) => {
                 if (this[kClosed]) return;
                 if (info && info.port !== undefined) {
@@ -1616,9 +1606,7 @@ class Http2Server extends EventEmitter {
         while (!this[kClosed]) {
             let connection;
             try {
-                connection = await new Promise((resolve, reject) => {
-                    native._accept(this[kId], resolve, reject);
-                });
+                connection = await native._accept(this[kId]);
             } catch (error) {
                 if (!this[kClosed]) this.emit("error", wrapError(error));
                 break;

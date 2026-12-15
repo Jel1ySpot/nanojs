@@ -1,56 +1,100 @@
 //! Project and package manifests, inline metadata and runtime requirements.
 use crate::compiler::Compiler;
+use crate::model::{Dependency, Manifest, Runtime};
 use crate::spec;
 use crate::util::atomic;
+use crate::util::hash;
 use crate::version;
 use anyhow::{bail, ensure, Context, Result};
-use serde_json::{json, Value as V};
 use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-pub fn load(dir: &Path) -> Result<V> {
+pub fn load(dir: &Path) -> Result<Manifest> {
     let path = dir.join("nano.toml");
-    if !path.exists() {
-        return Ok(serde_json::from_slice(
-            &fs::read(dir.join("package.json")).context("expected nano.toml or package.json")?,
-        )?);
+    if path.exists() {
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        return nano(&text, true).with_context(|| format!("invalid {}", path.display()));
     }
-    let mut m: V = toml::from_str(&fs::read_to_string(path)?)?;
-    ensure!(m["schema"] == 1, "unsupported nano.toml schema");
-    m["nano"] = json!(true);
+    let path = dir.join("package.json");
+    let bytes =
+        fs::read(&path).with_context(|| format!("expected nano.toml or {}", path.display()))?;
+    npm(&bytes).with_context(|| format!("invalid {}", path.display()))
+}
+
+// Hash the full canonical input, including unknown fields, for existing locks.
+fn npm(bytes: &[u8]) -> Result<Manifest> {
+    let mut raw: serde_json::Map<_, _> = serde_json::from_slice(bytes)?;
+    let fingerprint = hash(serde_json::to_vec(&raw)?);
+    // npm allows arbitrary metadata under keys used by nano.toml.
+    raw.retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "name"
+                | "version"
+                | "main"
+                | "bin"
+                | "imports"
+                | "exports"
+                | "os"
+                | "cpu"
+                | "gypfile"
+                | "dependencies"
+                | "devDependencies"
+                | "optionalDependencies"
+                | "peerDependencies"
+                | "peerDependenciesMeta"
+        )
+    });
+    let mut m: Manifest = serde_json::from_value(raw.clone().into()).or_else(|err| {
+        for (key, value) in raw {
+            serde_json::from_value::<Manifest>(serde_json::json!({&key:value}))
+                .with_context(|| format!("field {key}"))?;
+        }
+        Err(anyhow::Error::from(err))
+    })?;
+    m.fingerprint = fingerprint;
     Ok(m)
 }
 
-pub fn validate(m: &V) -> Result<()> {
-    let r = &m["runtime"];
+fn nano(text: &str, from_file: bool) -> Result<Manifest> {
+    let mut m: Manifest = toml::from_str(text)?;
+    ensure!(m.schema == Some(1), "unsupported nano.toml schema");
+    let mut raw: toml::Table = toml::from_str(text)?;
+    if from_file {
+        raw.insert("nano".into(), true.into());
+    }
+    m.nano = from_file;
+    m.fingerprint = hash(serde_json::to_vec(&raw)?);
+    Ok(m)
+}
 
-    for key in r["features"].as_array().into_iter().flatten() {
+pub fn validate(r: &Runtime) -> Result<()> {
+    for key in &r.features {
         ensure!(
             matches!(
                 key.as_str(),
-                Some("node" | "async-io" | "std-api" | "winter-tc" | "wasm" | "wasm-simd")
+                "node" | "async-io" | "std-api" | "winter-tc" | "wasm" | "wasm-simd"
             ),
-            "invalid feature {key}"
+            "invalid runtime.features entry {key}"
         )
     }
-    for (key, value) in [
-        ("os", env::consts::OS),
-        ("arch", env::consts::ARCH),
-        ("targets", env!("NJX_TARGET")),
+    for (key, a, value) in [
+        ("os", &r.os, env::consts::OS),
+        ("arch", &r.arch, env::consts::ARCH),
+        ("targets", &r.targets, env!("NJX_TARGET")),
     ] {
-        if let Some(a) = r[key].as_array() {
-            ensure!(
-                a.is_empty() || a.iter().any(|v| v == value),
-                "unsupported {key}: {value}"
-            )
-        }
+        ensure!(
+            a.is_empty() || a.iter().any(|v| v == value),
+            "unsupported {key}: {value}"
+        )
     }
     Ok(())
 }
 
-pub fn inline(path: &Path) -> Result<Option<(V, String)>> {
+pub fn inline(path: &Path) -> Result<Option<(Manifest, String, String)>> {
     let source = fs::read_to_string(path)?;
     let text = source
         .strip_prefix("#!")
@@ -67,17 +111,27 @@ pub fn inline(path: &Path) -> Result<Option<(V, String)>> {
         code.is_empty() || code.starts_with('\n'),
         "invalid inline terminator"
     );
-    let raw: V = toml::from_str(toml)?;
-    let mut m = json!({"schema":1});
-    for (k, v) in raw.as_object().context("invalid inline manifest")? {
+    let raw: toml::Table =
+        toml::from_str(toml).with_context(|| format!("inline manifest in {}", path.display()))?;
+    let mut data = toml::Table::new();
+    data.insert("schema".into(), 1.into());
+    let mut runtime = toml::Table::new();
+    for (k, v) in raw {
         match k.as_str() {
-            "dependencies" | "security" => m[k] = v.clone(),
-            "nanojs" | "features" | "os" | "arch" | "targets" => m["runtime"][k] = v.clone(),
-            _ => bail!("unknown inline key {k}"),
-        }
+            "dependencies" | "security" => data.insert(k, v),
+            "nanojs" | "features" | "os" | "arch" | "targets" => runtime.insert(k, v),
+            _ => bail!("unknown inline key {k} in {}", path.display()),
+        };
     }
+    if !runtime.is_empty() {
+        data.insert("runtime".into(), runtime.into());
+    }
+    let manifest_text = toml::to_string_pretty(&data)?;
+    let m = nano(&manifest_text, false)
+        .with_context(|| format!("inline manifest in {}", path.display()))?;
     Ok(Some((
         m,
+        manifest_text,
         format!(
             "{}{}",
             &source[..source.len() - text.len()],
@@ -110,7 +164,7 @@ pub fn add(dev: bool, alias: Option<&str>, sources: &[String]) -> Result<()> {
         } else {
             version.into()
         };
-        spec::parse(key, &json!(value))?;
+        spec::parse(key, &Dependency::Range(value.clone()))?;
         m.entry(if dev {
             "dev-dependencies"
         } else {
@@ -127,15 +181,15 @@ pub fn add(dev: bool, alias: Option<&str>, sources: &[String]) -> Result<()> {
 }
 
 impl Compiler {
-    pub fn compatible(&self, m: &V) -> Result<()> {
+    pub fn compatible(&self, m: &Runtime) -> Result<()> {
         validate(m)?;
-        if let Some(version) = m["runtime"]["nanojs"].as_str() {
+        if let Some(version) = m.nanojs.as_deref() {
             ensure!(
                 version::matches(version, &semver::Version::parse(&self.version)?)?,
                 "incompatible nanojs version"
             )
         }
-        for feature in m["runtime"]["features"].as_array().into_iter().flatten() {
+        for feature in &m.features {
             ensure!(
                 self.features.iter().any(|s| feature == s),
                 "runtime lacks {feature}"
@@ -143,5 +197,40 @@ impl Compiler {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_fingerprint_preserves_schema_one_locks() {
+        let m = nano("schema = 1\n[dependencies]\nz = {path = './z'}\n", true).unwrap();
+        assert_eq!(
+            m.fingerprint,
+            hash(r#"{"dependencies":{"z":{"path":"./z"}},"nano":true,"schema":1}"#)
+        );
+    }
+
+    #[test]
+    fn reports_manifest_and_invalid_field() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, document, field) in [
+            (
+                "package.json",
+                r#"{"dependencies":{"invalid":42}}"#,
+                "dependencies",
+            ),
+            ("nano.toml", "schema=1\n[runtime]\nfeatures=42", "features"),
+        ] {
+            fs::write(dir.path().join(file), document).unwrap();
+            let err = load(dir.path()).err().unwrap();
+            let message = format!("{err:#}");
+            assert!(
+                message.contains(file) && message.contains(field),
+                "{message}"
+            );
+        }
     }
 }

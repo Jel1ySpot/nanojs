@@ -1,3 +1,4 @@
+import native from "njs:native/worker_threads";
 import { modules as wasmModules } from "../wasm_modules.js";
 import urlClasses from "../url.js";
 import { getBuiltin } from "../registry.js";
@@ -21,12 +22,6 @@ import { getBuiltin } from "../registry.js";
 // transfer, and worker heap/CPU profiling. See README's worker_threads section.
 const { URL } = urlClasses;
 
-const njs = globalThis.njs;
-if (!njs || !njs.workerThreads) {
-    throw new Error("nanojs:node:worker_threads requires the async-io native bridge");
-}
-
-const native = njs.workerThreads;
 const EventEmitter = getBuiltin("node:events");
 if (typeof EventEmitter !== "function") {
     throw new Error("nanojs:node:worker_threads requires node:events");
@@ -355,9 +350,9 @@ class MessagePort extends EventEmitter {
         if (this._onmessage) this.on("message", this._onmessage);
     }
 
-    _next(refed, resolve, reject) {
-        if (this._kind === "parent") native.nextParentEvent(refed, resolve, reject);
-        else native.nextPortEvent(this._nativeId, refed, resolve, reject);
+    _next(refed) {
+        if (this._kind === "parent") return native.nextParentEvent(refed);
+        return native.nextPortEvent(this._nativeId, refed);
     }
 
     _pump() {
@@ -367,9 +362,7 @@ class MessagePort extends EventEmitter {
             while (!this._closed && !this._detached) {
                 let event;
                 try {
-                    event = await new Promise((resolve, reject) => {
-                        this._next(this._refed, resolve, reject);
-                    });
+                    event = await this._next(this._refed);
                 } catch (error) {
                     this._pumping = false;
                     if (!this._closed && !this._detached) {
@@ -418,23 +411,19 @@ class MessageChannel {
 // Worker
 // ---------------------------------------------------------------------------
 
-const isMainThread = globalThis.__njs_worker_mode !== true;
-const threadId = isMainThread ? 0 : Number(globalThis.__njs_worker_thread_id) || 0;
+const isMainThread = native.worker_mode !== true;
+const threadId = isMainThread ? 0 : Number(native.worker_thread_id) || 0;
 const threadName = isMainThread
     ? ""
-    : typeof globalThis.__njs_worker_name === "string"
-      ? globalThis.__njs_worker_name
+    : typeof native.worker_name === "string"
+      ? native.worker_name
       : "";
 
 // Node exposes null in the main thread but undefined in a worker whose
 // constructor received no workerData option.
 let workerData = isMainThread ? null : undefined;
-if (
-    !isMainThread &&
-    globalThis.__njs_worker_data !== null &&
-    globalThis.__njs_worker_data !== undefined
-) {
-    workerData = decodeMessage(globalThis.__njs_worker_data);
+if (!isMainThread && native.worker_data !== null && native.worker_data !== undefined) {
+    workerData = decodeMessage(native.worker_data);
 }
 
 const parentPort = isMainThread ? null : new MessagePort(PORT_TOKEN, 0, "parent");
@@ -612,9 +601,7 @@ class Worker extends EventEmitter {
         for (;;) {
             let event;
             try {
-                event = await new Promise((resolve, reject) => {
-                    native.nextWorkerEvent(this._id, this._refed, resolve, reject);
-                });
+                event = await native.nextWorkerEvent(this._id, this._refed);
             } catch (error) {
                 if (this._exitCode === null) {
                     this._exitCode = 1;
@@ -768,9 +755,7 @@ class BroadcastChannel {
         while (!this._closed) {
             let raw;
             try {
-                raw = await new Promise((resolve, reject) => {
-                    native.nextBroadcastEvent(this._id, this._refed, resolve, reject);
-                });
+                raw = await native.nextBroadcastEvent(this._id, this._refed);
             } catch (_) {
                 break;
             }
@@ -875,9 +860,7 @@ async function pumpThreadMessages() {
     for (;;) {
         let event;
         try {
-            event = await new Promise((resolve, reject) => {
-                native.nextThreadMessage(false, resolve, reject);
-            });
+            event = await native.nextThreadMessage(false);
         } catch (_) {
             return;
         }
@@ -954,9 +937,7 @@ function postMessageToThread(threadId, value, transferList, timeout) {
         }
     }
     const json = serializeValue(value, null);
-    return new Promise((resolve, reject) => {
-        native.postThreadMessage(threadId, json, resolve, reject, wait === undefined ? 0 : wait);
-    });
+    return native.postThreadMessage(threadId, json, wait ?? 0);
 }
 
 // ---------------------------------------------------------------------------

@@ -3,25 +3,23 @@
 //! `vm` contexts are real QuickJS contexts on the same runtime as the main
 //! context, not eval tricks inside the main global.  A raw context is created
 //! with `JS_NewContext` and wrapped in [`Ctx`] only for the duration of one
-//! call; the owning raw pointer is kept in a thread-local registry and released
+//! call; the owning raw pointer is kept in the engine registry and released
 //! either by `destroyContext` (used by the JavaScript `FinalizationRegistry`)
-//! or by the runtime userdata guard installed here.  The guard is dropped by
-//! rquickjs immediately before `JS_FreeRuntime`, while atoms and the runtime
-//! are still alive, which keeps native context teardown safe.
+//! or when the engine drops its registry while QuickJS is still alive.
 //!
 //! The JavaScript facade owns argument validation, option merging, sandbox
 //! synchronization and the public error objects.  This module only exposes the
 //! operations that need a second realm.
 
+use super::handle::HandleTable;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::{CStr, CString};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rquickjs::{
-    qjs, Ctx, Error as JsError, Exception, Filter, JsLifetime, Object, Persistent, Result, Value,
-};
+use rquickjs::{qjs, Ctx, Error as JsError, Exception, Filter, Object, Persistent, Result, Value};
 
 /// A context created by `vm.createContext`.
 struct VmRealm {
@@ -46,21 +44,22 @@ struct VmModule {
     linked: bool,
 }
 
-struct ModuleTable {
-    next_id: u64,
-    modules: HashMap<u64, VmModule>,
+impl Drop for VmRealm {
+    fn drop(&mut self) {
+        // JS_NewContext gave the table an owning reference.
+        unsafe { qjs::JS_FreeContext(self.raw.as_ptr()) };
+    }
 }
-
-struct RealmTable {
-    next_id: u64,
-    realms: HashMap<u64, VmRealm>,
-}
-
-thread_local! {
-    static REALMS: RefCell<HashMap<usize, RealmTable>> = RefCell::new(HashMap::new());
-    static MODULES: RefCell<HashMap<usize, ModuleTable>> = RefCell::new(HashMap::new());
-    static TIMEOUT: Cell<Option<Instant>> = const { Cell::new(None) };
-    static INTERRUPT_INSTALLED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+#[derive(Default)]
+struct VmState {
+    realms: RefCell<HandleTable<VmRealm>>,
+    modules: RefCell<HandleTable<VmModule>>,
+    // QuickJS jobs borrow their JSContext. A sandbox finalizer can run while
+    // cross-realm promise reactions are still queued on the same runtime.
+    retired: RefCell<Vec<VmRealm>>,
+    timeout: Cell<Option<Instant>>,
+    #[cfg(feature = "async-io")]
+    terminate: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 // Additive helpers compiled into the vendored QuickJS.  The public module API
@@ -85,80 +84,8 @@ extern "C" {
     fn njs_vm_module_has_exception(module: *mut qjs::JSModuleDef) -> qjs::c_int;
 }
 
-/// Runtime userdata guard.  rquickjs clears runtime userdata before it calls
-/// `JS_FreeRuntime`, so this is the one deterministic point where lingering
-/// sandbox contexts can be freed with atoms still valid.
-struct VmRuntimeGuard {
-    runtime: usize,
-    active: bool,
-}
-
-impl Drop for VmRuntimeGuard {
-    fn drop(&mut self) {
-        if !self.active {
-            return;
-        }
-        INTERRUPT_INSTALLED.with(|cell| {
-            cell.borrow_mut().remove(&self.runtime);
-        });
-        let table = REALMS
-            .try_with(|cell| cell.borrow_mut().remove(&self.runtime))
-            .ok()
-            .flatten();
-        if let Some(table) = table {
-            for (_, realm) in table.realms {
-                // SAFETY: every pointer in the registry came from JS_NewContext
-                // on this runtime and is not used after its table entry is
-                // removed.  Values from a context may hold extra context
-                // references; QuickJS keeps the context alive until those are
-                // released.
-                unsafe { qjs::JS_FreeContext(realm.raw.as_ptr()) };
-            }
-        }
-        // The modules themselves are owned by their contexts and are freed
-        // with them; only the pointer bookkeeping needs to go.
-        MODULES
-            .try_with(|cell| cell.borrow_mut().remove(&self.runtime))
-            .ok();
-    }
-}
-
-// The guard contains only a runtime address and a flag.
-unsafe impl<'js> JsLifetime<'js> for VmRuntimeGuard {
-    type Changed<'to> = VmRuntimeGuard;
-}
-
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
-    let runtime = runtime_key(ctx);
-    let guard = VmRuntimeGuard {
-        runtime,
-        active: true,
-    };
-    match ctx.store_userdata(guard) {
-        Ok(Some(mut previous)) => {
-            // Another installation owns the lifecycle guard already.
-            previous.active = false;
-        }
-        Ok(None) => {}
-        Err(rquickjs::runtime::UserDataError(mut guard)) => {
-            // Userdata is being read right now; do not free live realms from
-            // this duplicate guard.  Installation is retried on the next
-            // engine construction, not during a JS call.
-            guard.active = false;
-        }
-    }
-
-    if INTERRUPT_INSTALLED.with(|cell| cell.borrow_mut().insert(runtime)) {
-        // SAFETY: handler is installed once per runtime.
-        unsafe {
-            qjs::JS_SetInterruptHandler(
-                runtime as *mut qjs::JSRuntime,
-                Some(vm_interrupt),
-                std::ptr::null_mut(),
-            );
-        }
-    }
-
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+    install_interrupt(ctx);
     let vm = Object::new(ctx.clone())?;
     vm.set("createContext", js_create_context)?;
     vm.set("contextGlobal", js_context_global)?;
@@ -180,48 +107,93 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
     vm.set("moduleStatus", js_module_status)?;
     vm.set("moduleHasException", js_module_has_exception)?;
     vm.set("freeModule", js_free_module)?;
-    njs.set("vm", vm)?;
-    Ok(())
+    Ok(vm)
 }
 
 fn runtime_key<'js>(ctx: &Ctx<'js>) -> usize {
     unsafe { qjs::JS_GetRuntime(ctx.as_raw().as_ptr()) as usize }
 }
 
-unsafe extern "C" fn vm_interrupt(
-    _runtime: *mut qjs::JSRuntime,
-    _opaque: *mut std::ffi::c_void,
-) -> std::os::raw::c_int {
-    i32::from(timed_out())
+fn install_interrupt(ctx: &Ctx) {
+    let state = super::state::<VmState>(ctx);
+    // The registry holds the allocation at a stable address throughout evaluation.
+    unsafe {
+        qjs::JS_SetInterruptHandler(
+            qjs::JS_GetRuntime(ctx.as_raw().as_ptr()),
+            Some(vm_interrupt),
+            Rc::as_ptr(&state).cast_mut().cast(),
+        )
+    };
+}
+#[cfg(feature = "async-io")]
+pub(crate) fn set_worker_interrupt(
+    ctx: &Ctx,
+    terminate: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    super::state::<VmState>(ctx)
+        .terminate
+        .replace(Some(terminate));
+    install_interrupt(ctx);
 }
 
-pub(crate) fn timed_out() -> bool {
-    matches!(TIMEOUT.try_with(|cell|cell.get()),Ok(Some(deadline)) if Instant::now()>=deadline)
+unsafe extern "C" fn vm_interrupt(
+    _runtime: *mut qjs::JSRuntime,
+    opaque: *mut std::ffi::c_void,
+) -> std::os::raw::c_int {
+    let state = unsafe { &*opaque.cast::<VmState>() };
+    #[cfg(feature = "async-io")]
+    if state
+        .terminate
+        .borrow()
+        .as_ref()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+    {
+        return 1;
+    }
+    i32::from(
+        state
+            .timeout
+            .get()
+            .is_some_and(|deadline| Instant::now() >= deadline),
+    )
+}
+#[cfg(feature = "wasm")]
+pub(crate) fn timed_out(ctx: &Ctx) -> bool {
+    super::state::<VmState>(ctx)
+        .timeout
+        .get()
+        .is_some_and(|deadline| Instant::now() >= deadline)
 }
 
 /// Restores the previous deadline even when evaluation unwinds.
 struct TimeoutGuard {
+    state: Rc<VmState>,
     previous: Option<Instant>,
     deadline: Option<Instant>,
 }
 
 impl TimeoutGuard {
-    fn install(timeout_ms: f64) -> Self {
-        let previous = TIMEOUT.with(|cell| cell.get());
+    fn install(ctx: &Ctx, timeout_ms: f64) -> Self {
+        let state = super::state::<VmState>(ctx);
+        let previous = state.timeout.get();
         let deadline = if timeout_ms.is_finite() && timeout_ms > 0.0 {
             let millis = timeout_ms.min(u32::MAX as f64) as u64;
             Instant::now().checked_add(Duration::from_millis(millis))
         } else {
             None
         };
-        TIMEOUT.with(|cell| cell.set(deadline));
-        Self { previous, deadline }
+        state.timeout.set(deadline);
+        Self {
+            state,
+            previous,
+            deadline,
+        }
     }
 }
 
 impl Drop for TimeoutGuard {
     fn drop(&mut self) {
-        TIMEOUT.with(|cell| cell.set(self.previous));
+        self.state.timeout.set(self.previous);
     }
 }
 
@@ -266,24 +238,14 @@ fn create_context<'js>(ctx: Ctx<'js>) -> Result<f64> {
         }
     };
 
-    let id = REALMS.with(|cell| {
-        let mut map = cell.borrow_mut();
-        let table = map.entry(runtime).or_insert_with(|| RealmTable {
-            next_id: 1,
-            realms: HashMap::new(),
+    let id = super::state::<VmState>(&ctx)
+        .realms
+        .borrow_mut()
+        .add(VmRealm {
+            raw,
+            baseline,
+            synced: HashSet::new(),
         });
-        let id = table.next_id;
-        table.next_id = table.next_id.wrapping_add(1).max(1);
-        table.realms.insert(
-            id,
-            VmRealm {
-                raw,
-                baseline,
-                synced: HashSet::new(),
-            },
-        );
-        id
-    });
     Ok(id as f64)
 }
 
@@ -305,38 +267,36 @@ fn destroy_context<'js>(ctx: Ctx<'js>, handle: f64) -> Result<()> {
     if !handle.is_finite() || handle < 1.0 {
         return Ok(());
     }
-    let runtime = runtime_key(&ctx);
-    let realm = REALMS.with(|cell| {
-        cell.borrow_mut()
-            .get_mut(&runtime)
-            .and_then(|table| table.realms.remove(&(handle as u64)))
-    });
+    let realm = super::state::<VmState>(&ctx)
+        .realms
+        .borrow_mut()
+        .remove(&(handle as u64));
     if let Some(realm) = realm {
-        MODULES.with(|cell| {
-            if let Some(table) = cell.borrow_mut().get_mut(&runtime) {
-                table
-                    .modules
-                    .retain(|_, module| module.context_handle != Some(handle as u64));
-            }
-        });
-        // SAFETY: registry removed the last owning table entry.  Surviving JS
-        // values from this realm hold their own context references.
-        unsafe { qjs::JS_FreeContext(realm.raw.as_ptr()) };
+        let state = super::state::<VmState>(&ctx);
+        state.retired.borrow_mut().push(realm);
+        state
+            .modules
+            .borrow_mut()
+            .retain(|_, module| module.context_handle != Some(handle as u64));
     }
     Ok(())
+}
+
+pub(crate) fn release_retired(ctx: &Ctx) {
+    if let Some(state) = super::state::existing::<VmState>(ctx) {
+        state.retired.borrow_mut().clear();
+    }
 }
 
 fn realm_raw<'js>(ctx: &Ctx<'js>, handle: f64) -> Result<NonNull<qjs::JSContext>> {
     if !handle.is_finite() || handle < 1.0 {
         return Err(Exception::throw_type(ctx, "invalid vm context handle"));
     }
-    let runtime = runtime_key(ctx);
-    let raw = REALMS.with(|cell| {
-        cell.borrow()
-            .get(&runtime)
-            .and_then(|table| table.realms.get(&(handle as u64)))
-            .map(|realm| realm.raw)
-    });
+    let raw = super::state::<VmState>(ctx)
+        .realms
+        .borrow()
+        .get(&(handle as u64))
+        .map(|realm| realm.raw);
     raw.ok_or_else(|| Exception::throw_type(ctx, "the vm context is no longer available"))
 }
 
@@ -347,28 +307,22 @@ fn realm_state<'js>(
     if !handle.is_finite() || handle < 1.0 {
         return Err(Exception::throw_type(ctx, "invalid vm context handle"));
     }
-    let runtime = runtime_key(ctx);
-    REALMS
-        .with(|cell| {
-            cell.borrow()
-                .get(&runtime)
-                .and_then(|table| table.realms.get(&(handle as u64)))
-                .map(|realm| (realm.raw, realm.baseline.clone(), realm.synced.clone()))
-        })
+    super::state::<VmState>(ctx)
+        .realms
+        .borrow()
+        .get(&(handle as u64))
+        .map(|realm| (realm.raw, realm.baseline.clone(), realm.synced.clone()))
         .ok_or_else(|| Exception::throw_type(ctx, "the vm context is no longer available"))
 }
 
 fn update_synced<'js>(ctx: &Ctx<'js>, handle: f64, synced: HashSet<String>) {
-    let runtime = runtime_key(ctx);
-    REALMS.with(|cell| {
-        if let Some(realm) = cell
-            .borrow_mut()
-            .get_mut(&runtime)
-            .and_then(|table| table.realms.get_mut(&(handle as u64)))
-        {
-            realm.synced = synced;
-        }
-    });
+    if let Some(realm) = super::state::<VmState>(ctx)
+        .realms
+        .borrow_mut()
+        .get_mut(&(handle as u64))
+    {
+        realm.synced = synced;
+    }
 }
 
 #[rquickjs::function]
@@ -576,20 +530,17 @@ fn module_key(ctx: &Ctx<'_>, id: f64) -> Result<u64> {
 
 fn module_snapshot(ctx: &Ctx<'_>, id: f64) -> Result<ModuleSnapshot> {
     let id = module_key(ctx, id)?;
-    let runtime = runtime_key(ctx);
-    MODULES
-        .with(|cell| {
-            cell.borrow()
-                .get(&runtime)
-                .and_then(|table| table.modules.get(&id))
-                .map(|module| ModuleSnapshot {
-                    raw: module.raw,
-                    context_raw: module.context_raw,
-                    context_handle: module.context_handle,
-                    dependencies: module.dependencies.clone(),
-                    dependencies_set: module.dependencies_set,
-                    linked: module.linked,
-                })
+    super::state::<VmState>(ctx)
+        .modules
+        .borrow()
+        .get(&id)
+        .map(|module| ModuleSnapshot {
+            raw: module.raw,
+            context_raw: module.context_raw,
+            context_handle: module.context_handle,
+            dependencies: module.dependencies.clone(),
+            dependencies_set: module.dependencies_set,
+            linked: module.linked,
         })
         .ok_or_else(|| Exception::throw_type(ctx, "the vm module is no longer available"))
 }
@@ -706,28 +657,17 @@ fn compile_module<'js>(
     };
     let dependencies = module_dependency_names(&ctx, context_raw, raw)?;
 
-    let runtime = runtime_key(&ctx);
-    let id = MODULES.with(|cell| {
-        let mut map = cell.borrow_mut();
-        let table = map.entry(runtime).or_insert_with(|| ModuleTable {
-            next_id: 1,
-            modules: HashMap::new(),
+    let id = super::state::<VmState>(&ctx)
+        .modules
+        .borrow_mut()
+        .add(VmModule {
+            raw,
+            context_raw,
+            context_handle,
+            dependencies,
+            dependencies_set: false,
+            linked: false,
         });
-        let id = table.next_id;
-        table.next_id = table.next_id.wrapping_add(1).max(1);
-        table.modules.insert(
-            id,
-            VmModule {
-                raw,
-                context_raw,
-                context_handle,
-                dependencies,
-                dependencies_set: false,
-                linked: false,
-            },
-        );
-        id
-    });
     Ok(id as f64)
 }
 
@@ -777,17 +717,14 @@ fn set_module_dependencies<'js>(ctx: Ctx<'js>, id: f64, dependencies: Vec<f64>) 
             ));
         }
     }
-    let runtime = runtime_key(&ctx);
     let module_id = module_key(&ctx, id)?;
-    MODULES.with(|cell| {
-        if let Some(module) = cell
-            .borrow_mut()
-            .get_mut(&runtime)
-            .and_then(|table| table.modules.get_mut(&module_id))
-        {
-            module.dependencies_set = true;
-        }
-    });
+    if let Some(module) = super::state::<VmState>(&ctx)
+        .modules
+        .borrow_mut()
+        .get_mut(&module_id)
+    {
+        module.dependencies_set = true;
+    }
     Ok(())
 }
 
@@ -827,16 +764,15 @@ fn finish_link<'js>(ctx: Ctx<'js>, root: f64, ids: Vec<f64>) -> Result<()> {
             "the linked module graph does not contain its root",
         ));
     }
-    let runtime = runtime_key(&ctx);
-    MODULES.with(|cell| {
-        if let Some(table) = cell.borrow_mut().get_mut(&runtime) {
-            for id in &linked_ids {
-                if let Some(module) = table.modules.get_mut(id) {
-                    module.linked = true;
-                }
+    {
+        let state = super::state::<VmState>(&ctx);
+        let mut modules = state.modules.borrow_mut();
+        for id in &linked_ids {
+            if let Some(module) = modules.get_mut(id) {
+                module.linked = true;
             }
         }
-    });
+    }
     for id in &linked_ids {
         let module = module_snapshot(&ctx, *id as f64)?;
         unsafe { njs_vm_module_mark_resolved(module.raw.as_ptr()) };
@@ -859,7 +795,7 @@ fn evaluate_module<'js>(ctx: Ctx<'js>, id: f64, timeout_ms: f64) -> Result<Value
         return Err(Exception::throw_type(&ctx, "the vm module is not linked"));
     }
     let module_ctx = unsafe { Ctx::from_raw(module.context_raw) };
-    let guard = TimeoutGuard::install(timeout_ms);
+    let guard = TimeoutGuard::install(&ctx, timeout_ms);
     let value = unsafe {
         // The compiled module reference is owned by the context; JS_EvalFunction
         // consumes one reference, so hand it a duplicate.
@@ -928,12 +864,10 @@ fn free_module<'js>(ctx: Ctx<'js>, id: f64) -> Result<()> {
     let Ok(id) = module_key(&ctx, id) else {
         return Ok(());
     };
-    let runtime = runtime_key(&ctx);
-    MODULES.with(|cell| {
-        if let Some(table) = cell.borrow_mut().get_mut(&runtime) {
-            table.modules.remove(&id);
-        }
-    });
+    super::state::<VmState>(&ctx)
+        .modules
+        .borrow_mut()
+        .remove(&id);
     Ok(())
 }
 
@@ -1007,7 +941,7 @@ fn eval_script<'js>(
     timeout_ms: f64,
     compile_only: bool,
 ) -> std::result::Result<Value<'js>, VmEvalFailure> {
-    let guard = TimeoutGuard::install(timeout_ms);
+    let guard = TimeoutGuard::install(&ctx, timeout_ms);
     let result = raw_eval(
         ctx,
         source,
@@ -1096,12 +1030,7 @@ fn install_wasm_realm(ctx: &Ctx, sandbox: &Ctx) -> Result<()> {
     use crate::engine::internal::import;
     let resources: Object = import(ctx, "wasm.js")?.get("resources")?;
     let shared = Persistent::save(ctx, resources).restore(sandbox)?;
-    let bindings = nanojs_wasm::bindings(
-        sandbox,
-        crate::engine::wasm_interrupted,
-        crate::engine::wasm::schedule,
-    )?;
     import(sandbox, "wasm.js")?
         .get::<_, rquickjs::Function>("install")?
-        .call((bindings, shared))
+        .call((shared,))
 }

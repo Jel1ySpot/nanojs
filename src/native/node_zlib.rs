@@ -30,7 +30,7 @@ use zstd::zstd_safe::zstd_sys::{ZSTD_EndDirective, ZSTD_strategy};
 use zstd::zstd_safe::{self, CParameter, DParameter, InBuffer, OutBuffer};
 
 #[cfg(feature = "async-io")]
-use rquickjs::{Function, Value};
+use rquickjs::Value;
 
 #[cfg(feature = "async-io")]
 use crate::engine::event_loop::TaskDelivery;
@@ -1973,12 +1973,9 @@ fn compress_async<'js>(
     max_output: f64,
     params: Array<'js>,
     pledged_src_size: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<rquickjs::Promise<'js>> {
     let parsed = parse_codec(&ctx, &codec)?;
     validate_level(&ctx, parsed, level)?;
-    let shared = super::shared(&ctx)?;
     let bytes = super::copy_typed_bytes(&data);
     let params = param_pairs(params)?;
     let pledged = if pledged_src_size.is_finite() && pledged_src_size >= 0.0 {
@@ -1999,11 +1996,7 @@ fn compress_async<'js>(
             Err(failure) => TaskDelivery::reject(move |ctx| zlib_error_value(ctx, failure)),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[cfg(feature = "async-io")]
@@ -2014,11 +2007,8 @@ fn decompress_async<'js>(
     data: TypedArray<'js, u8>,
     max_output: f64,
     params: Array<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<rquickjs::Promise<'js>> {
     let parsed = parse_codec(&ctx, &codec)?;
-    let shared = super::shared(&ctx)?;
     let bytes = super::copy_typed_bytes(&data);
     let params = param_pairs(params)?;
     let limit = output_limit(max_output, DEFAULT_MAX_OUTPUT);
@@ -2030,15 +2020,11 @@ fn decompress_async<'js>(
             Err(failure) => TaskDelivery::reject(move |ctx| zlib_error_value(ctx, failure)),
         }
     };
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(&ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
-/// Install the private `njs.zlib` namespace used by the JavaScript facade.
-pub fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
+/// Create the private zlib bindings used by the JavaScript facade.
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let zlib = Object::new(ctx.clone())?;
     zlib.set("compressSync", js_compress_sync)?;
     zlib.set("decompressSync", js_decompress_sync)?;
@@ -2050,6 +2036,5 @@ pub fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
         zlib.set("compressAsync", js_compress_async)?;
         zlib.set("decompressAsync", js_decompress_async)?;
     }
-    njs.set("zlib", zlib)?;
-    Ok(())
+    Ok(zlib)
 }

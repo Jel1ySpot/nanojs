@@ -1,9 +1,13 @@
+import { outOfRange, validateInteger, codedError } from "./errors.js";
+import nativePerf from "njs:native/perf";
+import web from "njs:native/web";
+import std from "njs:native/std";
 import webPlatform from "../web_platform.js";
 // Node-compatible `node:perf_hooks` subset.
 //
 // `performance.now()` is a real monotonic clock: it reuses the engine's
-// `__njs_perf_now()` primitive when winter-tc installed it, otherwise the Rust
-// `Instant` baseline behind `process.hrtime()` (`njs.process._hrtime`).  The
+// `web.perf_now()` primitive when winter-tc installed it, otherwise the Rust
+// `Instant` baseline behind `process.hrtime()` (`std.process._hrtime`).  The
 // wall-clock `timeOrigin` is paired with that same monotonic clock at module
 // load.  No timer or Date-based fake metrics are used.
 //
@@ -29,21 +33,13 @@ import webPlatform from "../web_platform.js";
 // QuickJS and winter-tc; this module exposes its own Node-shaped singleton
 // rather than replacing that object.  When winter-tc is enabled both clocks
 // read the same underlying primitives.
-const njs = globalThis.njs;
-if (!njs || !njs.process) {
-    throw new Error("nanojs:node:perf_hooks requires the native std-api process bridge");
-}
-const nativePerf = njs._perf && typeof njs._perf === "object" ? njs._perf : null;
 
 // ---------------------------------------------------------------------------
 // Clock
 // ---------------------------------------------------------------------------
 
-const webNow = typeof globalThis.__njs_perf_now === "function" ? globalThis.__njs_perf_now : null;
-const webOrigin =
-    typeof globalThis.__njs_perf_time_origin === "function"
-        ? globalThis.__njs_perf_time_origin
-        : null;
+const webNow = web?.perf_now;
+const webOrigin = web?.perf_time_origin;
 
 let clockNow;
 let timeOrigin;
@@ -57,7 +53,7 @@ if (webNow) {
         timeOrigin = Date.now() - clockNow();
     }
 } else {
-    const nativeHrtime = njs.process._hrtime;
+    const nativeHrtime = std.process._hrtime;
     if (typeof nativeHrtime !== "function") {
         throw new Error("nanojs:node:perf_hooks requires process.hrtime");
     }
@@ -73,62 +69,43 @@ if (!Number.isFinite(timeOrigin)) timeOrigin = Date.now();
 // Errors
 // ---------------------------------------------------------------------------
 
-function createError(Ctor, code, message) {
-    const error = new Ctor(message);
-    error.code = code;
-    return error;
-}
-
 function illegalConstructor() {
-    return createError(TypeError, "ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor");
+    return codedError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor", TypeError);
 }
 
 function invalidThis(name) {
-    return createError(TypeError, "ERR_INVALID_THIS", 'Value of "this" must be of type ' + name);
+    return codedError("ERR_INVALID_THIS", 'Value of "this" must be of type ' + name, TypeError);
 }
 
 function missingArgument(name) {
-    return createError(
-        TypeError,
+    return codedError(
         "ERR_MISSING_ARGS",
-        'The "' + name + '" argument must be specified'
+        'The "' + name + '" argument must be specified',
+        TypeError
     );
 }
 
 function invalidArgumentType(name, expected, received) {
-    return createError(
-        TypeError,
+    return codedError(
         "ERR_INVALID_ARG_TYPE",
-        'The "' + name + '" argument must be ' + expected + ". Received " + received
+        'The "' + name + '" argument must be ' + expected + ". Received " + received,
+        TypeError
     );
 }
 
 function invalidArgumentValue(name, value) {
-    return createError(
-        TypeError,
+    return codedError(
         "ERR_INVALID_ARG_VALUE",
-        "The argument '" + name + "' " + value + " is invalid"
-    );
-}
-
-function outOfRange(name, range, value) {
-    return createError(
-        RangeError,
-        "ERR_OUT_OF_RANGE",
-        'The value of "' +
-            name +
-            '" is out of range. It must be ' +
-            range +
-            ". Received " +
-            String(value)
+        "The argument '" + name + "' " + value + " is invalid",
+        TypeError
     );
 }
 
 function invalidTimestamp(value) {
-    return createError(
-        TypeError,
+    return codedError(
         "ERR_PERFORMANCE_INVALID_TIMESTAMP",
-        String(value) + " is not a valid timestamp"
+        String(value) + " is not a valid timestamp",
+        TypeError
     );
 }
 
@@ -139,7 +116,7 @@ function missingMark(name) {
 }
 
 function invalidMeasureOptions(message) {
-    return createError(TypeError, "ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS", message);
+    return codedError("ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS", message, TypeError);
 }
 
 function validateObject(value, name) {
@@ -157,18 +134,6 @@ function validateBoolean(value, name) {
 function validateNumber(value, name) {
     if (typeof value !== "number") {
         throw invalidArgumentType(name, "of type number", typeof value);
-    }
-}
-
-function validateInteger(value, name, min = 1, max = Number.MAX_SAFE_INTEGER) {
-    if (typeof value !== "number") {
-        throw invalidArgumentType(name, "of type number", typeof value);
-    }
-    if (!Number.isFinite(value) || !Number.isInteger(value)) {
-        throw outOfRange(name, "an integer", value);
-    }
-    if (value < min || value > max) {
-        throw outOfRange(name, ">= " + min + " && <= " + max, value);
     }
 }
 
@@ -2107,10 +2072,10 @@ class PerformanceObserver {
 
     observe(options) {
         if (options === undefined) {
-            throw createError(
-                TypeError,
+            throw codedError(
                 "ERR_MISSING_ARGS",
-                'The "options.entryTypes" and "options.type" arguments must be specified'
+                'The "options.entryTypes" and "options.type" arguments must be specified',
+                TypeError
             );
         }
         if (options === null || typeof options !== "object") {
@@ -2119,17 +2084,17 @@ class PerformanceObserver {
         const hasEntryTypes = options.entryTypes !== undefined;
         const hasType = options.type !== undefined;
         if (hasEntryTypes && hasType) {
-            throw createError(
-                TypeError,
+            throw codedError(
                 "ERR_INVALID_ARG_VALUE",
-                "The property 'options.entryTypes' can not be set together with 'options.type'"
+                "The property 'options.entryTypes' can not be set together with 'options.type'",
+                TypeError
             );
         }
         if (!hasEntryTypes && !hasType) {
-            throw createError(
-                TypeError,
+            throw codedError(
                 "ERR_MISSING_ARGS",
-                'The "options.entryTypes" and "options.type" arguments must be specified'
+                'The "options.entryTypes" and "options.type" arguments must be specified',
+                TypeError
             );
         }
 

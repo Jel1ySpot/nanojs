@@ -87,9 +87,4 @@ pub(crate) mod facade {
         }
         Ok(())
     }
-
-    #[rquickjs::function]
-    pub fn load_builtin<'js>(ctx: Ctx<'js>, path: String) -> Result<Object<'js>> {
-        internal::import(&ctx, &path)
-    }
 }

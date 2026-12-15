@@ -2,12 +2,12 @@
 use crate::{
     cache::cache_dir,
     manifest::{inline, load},
+    model::{Dependency, Manifest},
     spec,
-    util::hash,
     workspace::Workspace,
 };
 use anyhow::{Context, Result};
-use serde_json::{json, Value as V};
+
 use std::{
     env, fs,
     io::Write,
@@ -15,18 +15,19 @@ use std::{
 };
 
 pub struct Project {
-    pub root: V,
+    pub root: Manifest,
     pub workspace: Workspace,
     pub entry: PathBuf,
     pub cache: PathBuf,
     pub dir: PathBuf,
     pub lock: Option<PathBuf>,
     pub frozen: bool,
+    pub read_only: bool,
     pub isolated: Option<tempfile::TempDir>,
 }
 
 impl Project {
-    fn new(workspace: Workspace, root: V) -> Result<Self> {
+    fn new(workspace: Workspace, root: Manifest) -> Result<Self> {
         Ok(Self {
             root,
             dir: workspace.root.join("deps/locked"),
@@ -35,6 +36,7 @@ impl Project {
             cache: cache_dir()?,
             workspace,
             frozen: false,
+            read_only: false,
             isolated: None,
         })
     }
@@ -43,7 +45,7 @@ impl Project {
         let root = load(&workspace.root)?;
         Self::new(workspace, root)
     }
-    fn standalone(root: V) -> Result<Self> {
+    fn standalone(root: Manifest) -> Result<Self> {
         Self::new(
             Workspace {
                 root: env::current_dir()?,
@@ -52,8 +54,8 @@ impl Project {
             root,
         )
     }
-    fn script(path: &Path, root: V, write_lock: bool) -> Result<Self> {
-        let key = hash(root.to_string());
+    fn script(path: &Path, root: Manifest, write_lock: bool) -> Result<Self> {
+        let key = root.fingerprint.clone();
         let mut project = Self::standalone(root)?;
         let lock = PathBuf::from(format!("{}.lock", path.display()));
         project.dir = project
@@ -69,13 +71,13 @@ impl Project {
         let entry = path
             .canonicalize()
             .with_context(|| format!("locating {}", path.display()))?;
-        let mut project = if let Some((root, _)) = inline(path)? {
+        let mut project = if let Some((root, _, _)) = inline(path)? {
             Self::script(path, root, false)?
         } else {
             let workspace = Workspace::discover()?;
             let loose = workspace.members.is_empty() && !has_manifest();
             let root = if loose {
-                json!({})
+                Manifest::default()
             } else {
                 load(&workspace.root)?
             };
@@ -88,17 +90,35 @@ impl Project {
         project.entry = entry;
         Ok(project)
     }
+    // Transformed runs can read a project's pins even on a read-only filesystem.
+    // Keep their selected dependency index separate from explicit sync/build.
+    pub fn run(path: &Path, transformed: bool) -> Result<Self> {
+        let mut project = Self::entry(path)?;
+        if transformed {
+            project.read_only = true;
+            let key = crate::util::hash(serde_json::to_vec(&(
+                &project.entry,
+                &project.root.fingerprint,
+            ))?);
+            project.dir = project
+                .cache
+                .join("scripts")
+                .join(&key[..16])
+                .join("deps/locked");
+        }
+        Ok(project)
+    }
     pub fn lock(script: Option<&Path>) -> Result<Self> {
         if let Some(path) = script {
-            if let Some((root, _)) = inline(path)? {
+            if let Some((root, _, _)) = inline(path)? {
                 return Self::script(path, root, true);
             }
         }
         Self::current()
     }
     pub fn eject(script: &Path) -> Result<Self> {
-        let (root, code) = inline(script)?.context("missing inline metadata")?;
-        fs::File::create_new("nano.toml")?.write_all(toml::to_string_pretty(&root)?.as_bytes())?;
+        let (root, text, code) = inline(script)?.context("missing inline metadata")?;
+        fs::File::create_new("nano.toml")?.write_all(text.as_bytes())?;
         fs::write(script, code)?;
         Self::standalone(root)
     }
@@ -108,27 +128,39 @@ impl Project {
         }
         if has_manifest() {
             let m = load(Path::new("."))?;
-            if ["dependencies", "dev-dependencies", "devDependencies"]
+            if [&m.dependencies, &m.dev, &m.npm_dev]
                 .iter()
-                .any(|&k| m[k].get(package).is_some())
+                .any(|deps| deps.contains_key(package))
             {
                 return Ok((Self::current()?, package));
             }
         }
         let (name, version) = spec::split(package);
         let spec = if Path::new(package).is_dir() {
-            json!({"path":Path::new(package).canonicalize()?})
+            Dependency::Path {
+                path: Path::new(package)
+                    .canonicalize()?
+                    .to_str()
+                    .context("invalid package path")?
+                    .into(),
+            }
         } else if name.contains(':') {
-            json!(package)
+            Dependency::Range(package.into())
         } else {
-            json!(format!("npm:{name}@{version}"))
+            Dependency::Range(format!("npm:{name}@{version}"))
         };
         let temp = tempfile::tempdir()?;
         let ws = Workspace {
             root: temp.path().to_owned(),
             ..Default::default()
         };
-        let mut project = Self::new(ws, json!({"dependencies":{"selected":spec}}))?;
+        let mut project = Self::new(
+            ws,
+            Manifest {
+                dependencies: [("selected".into(), spec)].into(),
+                ..Default::default()
+            },
+        )?;
         project.entry = temp.path().to_owned();
         project.isolated = Some(temp);
         project.lock = None;

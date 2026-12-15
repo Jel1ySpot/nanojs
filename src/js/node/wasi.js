@@ -1,5 +1,5 @@
 import { createWasi, isMemory } from "../wasm.js";
-import { invalidType, outOfRange } from "./compat_helpers.js";
+import { invalidType, outOfRange } from "./errors.js";
 
 function object(value, name) {
     if (!value || typeof value !== "object" || Array.isArray(value))

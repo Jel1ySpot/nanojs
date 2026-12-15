@@ -25,6 +25,7 @@ printf 'console.log(process.versions.nanojs)\n' > /tmp/nanojs-version.mjs
 
 | 职责 | 模块 |
 | --- | --- |
+| 数据模型 | `model` 定义各模块共用的清单与依赖类型。 |
 | 项目输入 | `project` 选择入口、工作区和锁文件路径。`manifest` 读写清单。`workspace` 发现成员并解析成员引用。 |
 | 同步 | `sync` 协调各阶段。`lockfile` 读取和记录工具链版本与依赖路由。 |
 | 依赖选择 | `spec` 解析包标识。`version` 匹配版本范围、选择锁定版本并合并兼容版本。`resolve` 绑定 peer，返回包实例及其依赖关系。 |
@@ -60,6 +61,8 @@ set +a
 第三方代码（`vendor/`、`src/js/web_streams.js`）、测试夹具与 `docs/` 保持原样。
 
 ## 运行测试
+
+CLI 集成测试按主题放在 `tests/cli/` 中，入口为 `main.rs`，共用辅助函数位于 `common.rs`。构建工作区后，运行 `bash tests/njx_readonly.sh` 验证只读项目中的 TypeScript 入口。
 
 修改代码后可先跑对应的单个测试（如 `cargo test --test cli node_fixture_http2`），再运行完整检查：
 
@@ -202,8 +205,9 @@ nix flake check path:./nix --all-systems
 
 1. `nanojs-quickjs` 打包带补丁的 QuickJS 源码，供字节码编译器和运行时共用。请将 `rquickjs-sys` 锁定到对应的上游版本。
 2. `nanojs-wasm` 提供 WebAssembly 和 WASI 绑定。
-3. `nanojs` 提供运行时、NJC 签名解析器和 CommonJS 导出扫描器。
-4. `njx` 通过关闭默认特性的 `nanojs` 库使用解析器和扫描器。
+3. `nanojs-format` 定义 NJC 字节码、签名记录、包归档、索引和独立应用的二进制格式。
+4. `nanojs` 提供运行时和 CommonJS 导出扫描器。
+5. `njx` 使用 `nanojs-format` 和关闭默认特性的 `nanojs` 库中的扫描器。
 
 ### GitHub Releases
 
@@ -231,6 +235,6 @@ npm run dev
 在浏览器中打开带 `/nanojs/` 前缀的本地地址即可预览。
 
 - 英文页面位于 `docs/content/en/`（`/nanojs/`），中文页面位于 `docs/content/zh/`（`/nanojs/zh/`）。
-- 路由与双语标题在 `docs/src/nav.ts` 中注册；带 `source` 字段的页面在英文侧直接复用 `docs/` 根目录的 Markdown 文档。
+- 在 `docs/src/nav.ts` 注册路由与双语标题。两个语言目录中的 MDX 文件相对路径必须一致，缺少页面会导致构建失败。
 - 站内链接统一使用相对路径，确保跳转停留在当前语言下。
 - 运行 `npm run build` 生成静态产物到 `docs/dist/`。推送到 `main` 且涉及 `docs/`、`Cargo.toml` 或 `.github/workflows/docs.yml` 时会自动部署到 GitHub Pages。

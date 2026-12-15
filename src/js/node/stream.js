@@ -1,6 +1,7 @@
+import { codedError as streamError, invalidArgOfType as invalidArgType } from "./errors.js";
 import { types } from "./util.js";
 import EventEmitter from "./events.js";
-import { Buffer as BufferCtor } from "../node.js";
+import { Buffer as BufferCtor } from "./buffer.js";
 import codec from "../codec.js";
 import webStreams from "../web_streams.js";
 import webPlatform from "../web_platform.js";
@@ -226,28 +227,6 @@ function createDecoder(encoding) {
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
-
-function streamError(code, message, Type) {
-    const Constructor = Type || Error;
-    const error = new Constructor(message);
-    error.code = code;
-    return error;
-}
-
-function invalidArgType(name, expected, actual) {
-    const expectedText = Array.isArray(expected) ? expected.join(" or ") : expected;
-    let actualText;
-    try {
-        actualText = actual === null ? "null" : typeof actual;
-    } catch (_) {
-        actualText = "value";
-    }
-    return streamError(
-        "ERR_INVALID_ARG_TYPE",
-        'The "' + name + '" argument must be of type ' + expectedText + ". Received " + actualText,
-        TypeError
-    );
-}
 
 function destroyedError() {
     return streamError("ERR_STREAM_DESTROYED", "Cannot call write after a stream was destroyed");

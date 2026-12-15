@@ -1,7 +1,9 @@
+import { defineGlobal } from "./globals.js";
 // The native store owns Wasm values. JS owns wrappers and callbacks so cycles
 // through imports, instances and exported functions remain visible to the GC.
 import { modules } from "./wasm_modules.js";
-let native;
+import native from "njs:native/wasm";
+
 const instances = new WeakMap();
 export let resources = new WeakMap();
 export function isMemory(value) {
@@ -434,9 +436,9 @@ async function instantiateStreaming(source, imports) {
     return { module, instance: new Instance(module, imports) };
 }
 
-export function install(bindings, shared) {
+export function install(shared) {
     if (shared) resources = shared;
-    native = bindings;
+
     const api = {
         Module,
         Instance,
@@ -461,11 +463,7 @@ export function install(bindings, shared) {
             configurable: true,
         });
     Object.defineProperty(api, Symbol.toStringTag, { value: "WebAssembly", configurable: true });
-    Object.defineProperty(globalThis, "WebAssembly", {
-        value: api,
-        writable: true,
-        configurable: true,
-    });
+    defineGlobal("WebAssembly", api);
 }
 
 export function createWasi(options) {

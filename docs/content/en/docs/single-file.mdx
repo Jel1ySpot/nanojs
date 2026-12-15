@@ -49,7 +49,7 @@ chmod +x check.ts
 ./check.ts
 ```
 
-`njx` compiles the script's dependencies into an isolated cache directory under `$NJX_CACHE_DIR/scripts/<manifest-hash>/deps/locked`, transpiles TypeScript when needed, and runs `nanojs` with that dependency directory.
+The dependency index lives in `$NJX_CACHE_DIR/scripts/<key>/deps/locked`. For transformed entries, the key depends on the canonical entry path and manifest fingerprint. Plain JavaScript scripts use the manifest fingerprint. Transformed code reaches `nanojs` over stdin, so the script directory can be read-only.
 
 ## Locking dependencies (`njx lock`)
 

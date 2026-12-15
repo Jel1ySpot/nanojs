@@ -27,7 +27,6 @@ export interface NavItem {
   path: string;
   en: string;
   zh: string;
-  source?: string;
   children?: NavItem[];
 }
 
@@ -41,7 +40,6 @@ export interface PageEntry {
   path: string;
   en: string;
   zh: string;
-  source?: string;
   section: SectionId | '';
   group?: { en: string; zh: string };
   parent?: { path: string; en: string; zh: string };
@@ -64,7 +62,9 @@ export const sidebar: Record<SectionId, NavGroup[]> = {
         { path: 'docs/workflow', en: 'Project Workflow', zh: '项目工作流' },
         { path: 'docs/github-release', en: 'GitHub Release Workflow', zh: 'GitHub 发布工作流' },
         { path: 'docs/single-file', en: 'Single-File Projects', zh: '单文件项目' },
-        { path: 'docs/njx', en: 'njx Reference', zh: 'njx 工具链参考', source: 'njx.md' },
+        { path: 'docs/http2', en: 'HTTP/2 Client and Server', zh: 'HTTP/2 客户端与服务器' },
+        { path: 'docs/node-sqlite', en: 'Using SQLite', zh: '使用 SQLite' },
+        { path: 'docs/njx', en: 'njx Reference', zh: 'njx 工具链参考' },
       ],
     },
     {
@@ -85,9 +85,10 @@ export const sidebar: Record<SectionId, NavGroup[]> = {
       en: 'Testing & Development',
       zh: '测试与开发',
       items: [
+        { path: 'docs/test', en: 'Testing with node:test', zh: '使用 node:test 测试' },
         { path: 'docs/node-suite', en: 'Node.js Test Results', zh: 'Node.js 测试结果' },
         { path: 'docs/verification', en: 'Verification', zh: '测试与验证' },
-        { path: 'docs/development', en: 'Development Guide', zh: '开发指南', source: 'development.md' },
+        { path: 'docs/development', en: 'Development Guide', zh: '开发指南' },
       ],
     },
   ],
@@ -209,7 +210,6 @@ function flattenItems(
       path: item.path,
       en: item.en,
       zh: item.zh,
-      source: item.source,
       section,
       group,
       parent,

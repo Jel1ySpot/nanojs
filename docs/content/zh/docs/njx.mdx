@@ -51,6 +51,8 @@ build = "njx build src/main.ts -o app"
 example = "./src/main.ts"
 ```
 
+`njx run` 用 `esbuild` 转译 `.ts`、`.tsx`、`.mts` 和 `.jsx` 入口，再通过标准输入将 JavaScript 传给 `nanojs --deps-dir DIR --entry-path PATH -`。相对导入、错误信息与 `process.argv[1]` 沿用原始路径。依赖索引写入 `$NJX_CACHE_DIR/scripts/`，项目目录可只读。已有锁文件仅供读取。要更新项目的 `nano.lock` 和 `deps/locked/`，请运行 `njx sync`。
+
 - `njx task dev [args...]`：运行 `[tasks]` 中定义的命令，并透传位置参数。
 - `njx bin example [args...]`：优先运行当前项目 `[bin]` 声明的命令，其次查找唯一匹配的直接依赖命令。
 - `njx install .`：将当前项目的命令编译为独立可执行文件安装到 `$NJX_ROOT/bin`；`njx install <alias>` 安装已声明依赖的命令，`njx install npm:pkg@version` 直接解析并安装外部包的命令。
@@ -212,7 +214,7 @@ console.log(encodeBase64("nanojs"));
 - 输入标记 `0`（ESM）与 `1`（CommonJS）接受最大 256 MiB 的 UTF-8 源码。
 - 输出标记 `0` 返回 NJC v1 二进制数据；标记 `1` 返回 UTF-8 错误信息，同时保持子进程存活以继续处理后续请求。
 
-设置 `NJX_SIGNATURE_DIR` 可为 NJC v2 归档附加不透明的 `NJSSIG\0\0` v1 签名记录（文件名为 `<未签名 NJC 的 SHA-256>.sig`）。每条记录包含小端算法 ID（`u16`）、标志位（`u16`）、长度（`u32`）、32 字节密钥 ID 与签名字节。NJC v2 的校验和覆盖到负载末尾，运行时按结构边界校验签名块。
+设置 `NJX_SIGNATURE_DIR` 可为 NJC v2 归档附加不透明的 `NJSSIG\0\0` v1 签名记录（文件名为 `<未签名 NJC 的 SHA-256>.sig`）。每条记录包含小端算法 ID（`u16`）、标志位（`u16`）、长度（`u32`）、32 字节密钥 ID 与签名字节。NJC v2 的校验和覆盖到负载末尾，运行时仅检查签名块结构。加载归档前请先验证来源。
 
 <span id="verification" />
 
@@ -223,6 +225,7 @@ console.log(encodeBase64("nanojs"));
 ```sh
 bash tests/njx_acceptance.sh    # 离线同步、执行、静态资源、单文件脚本与 NJSAP2
 bash tests/njx_commands.sh      # tasks、bin、install、--bundle、stdio、伪版本与签名块
+bash tests/njx_readonly.sh      # 只读项目中的转译入口
 bash tests/njx_registry.sh      # 本地回环镜像、可复现打包、cooldown、retract 与摘要校验
 bash tests/njx_workspace.sh     # 工作区依赖隔离与 Linux mmap 检查
 bash tests/njx_toolchains.sh    # 固定版本工具下载、离线复用与损坏检测

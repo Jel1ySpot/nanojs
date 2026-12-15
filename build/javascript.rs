@@ -1,52 +1,37 @@
 //! Compile on the host with the same patched QuickJS as the target. Module
 //! names are virtual paths, so no checkout paths leak into JS stack traces.
 use rquickjs::{
-    loader::{BuiltinResolver, ImportAttributes, Loader},
+    loader::{ImportAttributes, Loader, Resolver},
     CatchResultExt, Context, Ctx, Module, Runtime, WriteOptions,
 };
-use std::{collections::BTreeSet, env, fs, path::PathBuf};
+use std::{cell::RefCell, collections::BTreeSet, env, fs, path::PathBuf, rc::Rc};
 
 #[path = "../src/builtins/catalog.rs"]
 mod catalog;
+#[path = "../src/engine/specifier.rs"]
+mod specifier;
 
-fn files() -> BTreeSet<&'static str> {
-    let node = cfg!(feature = "node");
-    let web = cfg!(feature = "winter-tc");
-    let io = cfg!(feature = "async-io");
+// Roots entered from Rust. QuickJS follows all static imports, including
+// multiline imports and re-exports, without evaluating any application code.
+fn entries() -> BTreeSet<&'static str> {
     let mut files = BTreeSet::from(["core.js"]);
-    if cfg!(feature = "wasm") || (node && io) {
-        files.insert("wasm_modules.js");
-    }
     if cfg!(feature = "wasm") {
         files.insert("wasm.js");
-    }
-    if cfg!(feature = "std-api") || web {
-        files.insert("codec.js");
     }
     if cfg!(feature = "std-api") {
         files.insert("std_api.js");
     }
-    if web {
-        files.extend(["wintertc.js", "web_form_data.js"]);
+    if cfg!(feature = "winter-tc") {
+        files.insert("wintertc.js");
     }
-    if web || node {
-        files.extend([
-            "web_platform.js",
-            "webcrypto.js",
-            "url.js",
-            "blob.js",
-            "web_streams.js",
-            "intl/index.js",
-            "intl/core.js",
-            "intl/number.js",
-            "intl/date.js",
-            "intl/text.js",
-            "intl/names.js",
-            "intl/duration.js",
-            "intl/locale_hooks.js",
-        ]);
+    if cfg!(any(feature = "winter-tc", feature = "node")) {
+        files.extend(["web_platform.js", "webcrypto.js", "intl/index.js"]);
     }
-    if node {
+    if cfg!(feature = "node") {
+        files.insert("node/bootstrap.js");
+        if cfg!(feature = "async-io") {
+            files.insert("node/bootstrap_io.js");
+        }
         let mut names = BTreeSet::new();
         for spec in catalog::BUILTINS {
             assert!(names.insert(spec.id), "duplicate builtin {}", spec.name);
@@ -54,31 +39,29 @@ fn files() -> BTreeSet<&'static str> {
                 files.insert(spec.entry);
             }
         }
-        files.extend([
-            "registry.js",
-            "node/compat_buffer.js",
-            "node/compat_module.js",
-            "node/compat_helpers.js",
-            "node/platform_extra.js",
-            "node/fs_copy.js",
-            "node/key_object.js",
-            "node/crypto_dh_groups.js",
-            "node/cipher_list.js",
-        ]);
-        if io {
-            files.insert("node/process_ipc.js");
-            files.insert("node/tls_helpers.js");
-            if env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux" {
-                files.insert("node/fs_watch.js");
-            }
-        }
     }
     files
 }
 
+struct Relative;
+impl Resolver for Relative {
+    fn resolve<'js>(
+        &mut self,
+        _: &Ctx<'js>,
+        base: &str,
+        name: &str,
+        _: Option<ImportAttributes<'js>>,
+    ) -> rquickjs::Result<String> {
+        specifier::resolve(base, name).ok_or_else(|| rquickjs::Error::new_resolving(base, name))
+    }
+}
+
 // One synthetic root lets QuickJS resolve the graph and compile each
 // module once. Nothing is evaluated on the build host.
-struct Compiler(PathBuf);
+struct Compiler {
+    out: Option<PathBuf>,
+    files: Rc<RefCell<BTreeSet<String>>>,
+}
 
 impl Loader for Compiler {
     fn load<'js>(
@@ -87,15 +70,22 @@ impl Loader for Compiler {
         name: &str,
         _: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js>> {
-        // BuiltinResolver only admits paths from the active file set.
+        if name.starts_with("njs:native/") {
+            // Native modules have a single default export supplied at runtime.
+            return Module::declare(ctx.clone(), name, "export default undefined;");
+        }
         let path = name
             .strip_prefix("njs:internal/")
             .ok_or_else(|| rquickjs::Error::new_loading(name))?;
-        let target = self.0.join(format!("{path}.qbc"));
+        self.files.borrow_mut().insert(path.to_owned());
         let loading =
             |err: std::io::Error| rquickjs::Error::new_loading_message(name, err.to_string());
         let source = fs::read(format!("src/js/{path}")).map_err(loading)?;
         let module = Module::declare(ctx.clone(), name, source)?;
+        let Some(out) = &self.out else {
+            return Ok(module);
+        };
+        let target = out.join(format!("{path}.qbc"));
         let bytes = module.write(WriteOptions {
             strip_source: true,
             ..Default::default()
@@ -108,6 +98,7 @@ impl Loader for Compiler {
 
 pub fn build() {
     println!("cargo:rerun-if-changed=build/javascript.rs");
+    println!("cargo:rerun-if-changed=src/engine/specifier.rs");
     println!("cargo:rerun-if-changed=src/builtins/catalog.rs");
     println!("cargo:rerun-if-env-changed=NANOJS_BYTECODE");
     println!("cargo:rustc-check-cfg=cfg(nanojs_bytecode)");
@@ -118,18 +109,25 @@ pub fn build() {
         _ => panic!("NANOJS_BYTECODE must be 0 or 1"),
     };
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let files = files();
+    let files = Rc::new(RefCell::new(BTreeSet::new()));
+    println!("cargo:rerun-if-changed=src/js");
     if compile {
-        println!("cargo:rerun-if-changed=src/js");
         println!("cargo:rustc-cfg=nanojs_bytecode");
+    }
+    {
         let rt = Runtime::new().unwrap();
-        let mut resolver = BuiltinResolver::default();
+
         let mut root = String::new();
-        for path in &files {
-            resolver.add_module(format!("njs:internal/{path}"));
+        for path in entries() {
             root.push_str(&format!("import './{path}';\n"));
         }
-        rt.set_loader(resolver, Compiler(out.clone()));
+        rt.set_loader(
+            Relative,
+            Compiler {
+                out: compile.then(|| out.clone()),
+                files: files.clone(),
+            },
+        );
         let context = Context::full(&rt).unwrap();
         context.with(|ctx| {
             Module::declare(ctx.clone(), "njs:internal/index", root)
@@ -138,7 +136,7 @@ pub fn build() {
         });
     }
     let mut index = String::from("match name {\n");
-    for file in files {
+    for file in files.borrow().iter() {
         let data = if compile {
             format!(r#"include_bytes!(concat!(env!("OUT_DIR"), "/{file}.qbc"))"#)
         } else {

@@ -1,3 +1,4 @@
+import { codedError } from "./errors.js";
 import util, { internal } from "./util.js";
 
 const inspectImpl = internal.inspect;
@@ -309,9 +310,11 @@ function validateExpected(error, expected, message) {
 
 function throws(fn, expected, message) {
     if (typeof fn !== "function") {
-        const error = new TypeError('The "fn" argument must be of type function');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "fn" argument must be of type function',
+            TypeError
+        );
     }
     if (typeof expected === "string" && message === undefined) {
         message = expected;
@@ -333,9 +336,11 @@ function throws(fn, expected, message) {
 
 function doesNotThrow(fn, expected, message) {
     if (typeof fn !== "function") {
-        const error = new TypeError('The "fn" argument must be of type function');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "fn" argument must be of type function',
+            TypeError
+        );
     }
     if (typeof expected === "string" && message === undefined) {
         message = expected;
@@ -381,9 +386,11 @@ async function rejects(promiseFn, expected, message) {
         }
     }
     if (!promise || typeof promise.then !== "function") {
-        const error = new TypeError('The "promiseFn" argument must return a Promise');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "promiseFn" argument must return a Promise',
+            TypeError
+        );
     }
     try {
         await promise;
@@ -420,9 +427,11 @@ async function doesNotReject(promiseFn, expected, message) {
         }
     }
     if (!promise || typeof promise.then !== "function") {
-        const error = new TypeError('The "promiseFn" argument must return a Promise');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "promiseFn" argument must return a Promise',
+            TypeError
+        );
     }
     try {
         await promise;
@@ -457,9 +466,11 @@ function ifError(value) {
 
 function match(string, regexp, message) {
     if (!(regexp instanceof RegExp)) {
-        const error = new TypeError('The "regexp" argument must be a RegExp');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "regexp" argument must be a RegExp',
+            TypeError
+        );
     }
     if (!regexp.test(String(string))) {
         throw assertionError(
@@ -473,9 +484,11 @@ function match(string, regexp, message) {
 
 function doesNotMatch(string, regexp, message) {
     if (!(regexp instanceof RegExp)) {
-        const error = new TypeError('The "regexp" argument must be a RegExp');
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_TYPE",
+            'The "regexp" argument must be a RegExp',
+            TypeError
+        );
     }
     if (regexp.test(String(string))) {
         throw assertionError(
@@ -491,19 +504,21 @@ const kAssertOptions = Symbol("options");
 
 function Assert(options) {
     if (!new.target) {
-        const error = new TypeError("Class constructor Assert cannot be invoked without 'new'");
-        error.code = "ERR_CONSTRUCT_CALL_REQUIRED";
-        throw error;
+        throw codedError(
+            "ERR_CONSTRUCT_CALL_REQUIRED",
+            "Class constructor Assert cannot be invoked without 'new'",
+            TypeError
+        );
     }
     options = Object.assign({ __proto__: null, strict: true, skipPrototype: false }, options);
     if (options.diff !== undefined && options.diff !== "simple" && options.diff !== "full") {
-        const error = new TypeError(
+        throw codedError(
+            "ERR_INVALID_ARG_VALUE",
             "The argument 'options.diff' must be one of: 'simple', 'full'. Received '" +
                 String(options.diff) +
-                "'"
+                "'",
+            TypeError
         );
-        error.code = "ERR_INVALID_ARG_VALUE";
-        throw error;
     }
     this.AssertionError = AssertionError;
     Object.defineProperty(this, kAssertOptions, {
@@ -555,9 +570,11 @@ const callTrackerState = new WeakMap();
 function getTrackedContext(tracker, tracked) {
     const state = callTrackerState.get(tracker);
     if (!state || !state.tracked.has(tracked)) {
-        const error = new TypeError("The argument 'tracked' is not a tracked function");
-        error.code = "ERR_INVALID_ARG_VALUE";
-        throw error;
+        throw codedError(
+            "ERR_INVALID_ARG_VALUE",
+            "The argument 'tracked' is not a tracked function",
+            TypeError
+        );
     }
     return state.tracked.get(tracked);
 }
@@ -585,9 +602,11 @@ class CallTracker {
 
     calls(fn, expected = 1) {
         if (typeof globalThis.process === "object" && globalThis.process._exiting) {
-            const error = new Error("CallTracker is not available during process exit");
-            error.code = "ERR_UNAVAILABLE_DURING_EXIT";
-            throw error;
+            throw codedError(
+                "ERR_UNAVAILABLE_DURING_EXIT",
+                "CallTracker is not available during process exit",
+                Error
+            );
         }
         if (typeof fn === "number") {
             expected = fn;
@@ -596,12 +615,12 @@ class CallTracker {
             fn = function () {};
         }
         if (!Number.isInteger(expected) || expected < 1 || expected > 0xffffffff) {
-            const error = new RangeError(
+            throw codedError(
+                "ERR_OUT_OF_RANGE",
                 'The value of "expected" is out of range. It must be >= 1 && <= 4294967295. Received ' +
-                    String(expected)
+                    String(expected),
+                RangeError
             );
-            error.code = "ERR_OUT_OF_RANGE";
-            throw error;
         }
         const context = {
             expected,

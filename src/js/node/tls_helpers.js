@@ -1,6 +1,7 @@
-import { Buffer } from "../node.js";
+import { Buffer } from "./buffer.js";
 
-const native = globalThis.njs.tls;
+import native from "njs:native/tls";
+
 const lists = new Map();
 
 function invalid(message, code = "ERR_INVALID_ARG_TYPE") {

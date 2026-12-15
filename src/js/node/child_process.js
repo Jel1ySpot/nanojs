@@ -1,11 +1,9 @@
-import { Buffer, path } from "../node.js";
+import native from "njs:native/child_process";
+import std from "njs:native/std";
+import { Buffer } from "./buffer.js";
+import { path } from "../core.js";
 import { Readable, Writable } from "./stream.js";
 import EventEmitter from "./events.js";
-
-const njs = globalThis.njs;
-if (!njs || !njs.childProcess) throw new Error("missing child process bridge");
-
-const native = njs.childProcess;
 
 // Keep in sync with MAX_IPC_FRAME in src/native/node_child_process.rs.
 const MAX_IPC_MESSAGE = 4 * 1024 * 1024;
@@ -177,9 +175,7 @@ function normalizeAbortSignal(signal) {
 }
 
 function callNative(name, ...args) {
-    return new Promise((resolve, reject) => {
-        native[name](...args, resolve, reject);
-    });
+    return native[name](...args);
 }
 
 function checkNul(value, what) {
@@ -300,8 +296,8 @@ function quoteShellArg(argument) {
 
 function shellInvocation(shell) {
     const platform =
-        njs.process && typeof njs.process.platform === "function"
-            ? njs.process.platform()
+        std.process && typeof std.process.platform === "function"
+            ? std.process.platform()
             : "linux";
     const windows = platform === "windows" || platform === "win32";
     if (typeof shell === "string" && shell.length > 0) {
@@ -453,9 +449,7 @@ class ChildProcess extends EventEmitter {
             child._pumpSend();
         };
         try {
-            native.ipcWrite(
-                this._njsId,
-                item.text,
+            native.ipcWrite(this._njsId, item.text).then(
                 () => complete(null),
                 (raw) => complete(nativeError(raw, "child process IPC write failed"))
             );

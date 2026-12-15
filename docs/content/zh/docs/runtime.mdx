@@ -7,14 +7,24 @@
 ## CLI 与模块格式
 
 ```sh
-nanojs [run] [--deps-dir <dir>] [--format esm|cjs|auto] <entry> [args...]
-nanojs -e '<source>'                    # 内联求值（默认 CJS，需启用 node 特性）
-nanojs --test <file>                    # 运行单个 node:test 测试文件（需启用 node 特性）
-nanojs --test-update-snapshots <file>   # 更新 node:test 快照文件
-nanojs --compiler-info                  # 输出版本、已启用特性与引擎指纹的 JSON
+nanojs [run] [--deps-dir DIR] [--format esm|cjs|auto] [ENTRY [args...]]
+nanojs -e 'console.log(42)'
+nanojs -p '6 * 7'
+printf 'console.log(import.meta.url)\n' | nanojs --entry-path src/main.ts -
+nanojs --test
+nanojs --test --test-update-snapshots monitor.test.mjs tests/
+nanojs --compiler-info
 ```
 
-`nanojs run app.mjs` 与 `nanojs app.mjs` 等价。入口文件之后的参数会原样传递给 `process.argv.slice(2)`。
+`nanojs run app.mjs` 与 `nanojs app.mjs` 等价。运行时选项应放在入口之前。入口后的参数（包括 `--help`）原样传给 `process.argv.slice(2)`。使用 `-v`、`-V` 或 `--version` 查看版本，`--compiler-info` 输出包含版本、特性和引擎指纹的 JSON。
+
+- **交互模式**　在终端直接运行 `nanojs`，每行输入一个表达式。每次求值都使用新上下文，变量只在当前行有效。输入 `.help` 查看帮助，输入 `.exit` 或按 Ctrl-D 退出。
+- **标准输入**　省略入口时，若标准输入来自管道或重定向，运行时会读到 EOF。显式指定 `-` 也会读取标准输入，自动检测 CommonJS 语法，其他源码按 ES 模块运行。`--entry-path PATH` 仅与 `-` 配合使用，为转译后的 JS 保留原始文件路径，用于相对导入、错误信息和 `process.argv[1]`。
+- **内联执行**　`-e` / `--eval` 执行源码，`-p` / `--print` 输出单个表达式的字符串值。后续参数传给脚本。内联与交互模式默认使用 CommonJS。需要顶层 `await` 时可运行 `nanojs --format esm -p 'await Promise.resolve(42)'`。
+- **测试**　启用 `node` 时，`--test` 递归查找测试，默认从当前目录开始，也可指定多个文件和目录。详见 [测试发现规则](../test/)。
+- **依赖**　标准输入、内联与交互模式可用 `--deps-dir DIR` 加载依赖索引。自动向上查找索引仅适用于文件入口。
+
+`--format auto` 使用各入口的默认规则。`esm` 和 `cjs` 也可写作 `module` 和 `commonjs`。其他扩展名的源码文件需显式指定格式。`.njc` 始终使用文件头中的格式。
 
 | 扩展名 | 默认格式 |
 | --- | --- |
@@ -34,7 +44,7 @@ nanojs run app.njc --port 8080
 
 - 默认输出路径为同名 `.njc` 文件，且不会覆盖已有文件，需通过 `-o` / `--output` 指定新路径。
 - `nanojs compile` 仅编译单个入口文件；如需将整个依赖图打包为独立二进制，请使用 [`njx build`](../workflow/#5-构建独立可执行文件njx-build)。
-- 加载 `.njc` 时，运行时会校验容器版本、引擎指纹与载荷 SHA-256 摘要。
+- 加载 `.njc` 时，运行时会校验容器版本、引擎指纹与载荷 SHA-256 摘要。只运行可信的入口和依赖归档。运行时仅检查签名记录的结构，签名真实性由调用方验证。
 
 ### 批量编译协议（`compile --stdio`）
 

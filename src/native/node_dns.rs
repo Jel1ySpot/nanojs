@@ -26,7 +26,7 @@ use futures_lite::future::race;
 use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
-use rquickjs::{Array, ArrayBuffer, Ctx, Exception, Function, IntoJs, Object, Result};
+use rquickjs::{Array, ArrayBuffer, Ctx, Exception, IntoJs, Object, Promise, Result};
 
 use crate::engine::event_loop::TaskDelivery;
 
@@ -110,15 +110,14 @@ impl Server {
     }
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<()> {
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let dns = Object::new(ctx.clone())?;
     dns.set("_systemServers", js_system_servers)?;
     dns.set("_normalizeServers", js_normalize_servers)?;
     dns.set("_lookup", js_lookup)?;
     dns.set("_lookupService", js_lookup_service)?;
     dns.set("_query", js_query)?;
-    njs.set("dns", dns)?;
-    Ok(())
+    Ok(dns)
 }
 
 #[rquickjs::function]
@@ -148,9 +147,7 @@ pub fn lookup<'js>(
     family: i32,
     all: bool,
     order: String,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<Promise<'js>> {
     let family = match family {
         0 | 4 | 6 => family,
         _ => return Err(Exception::throw_type(&ctx, "family must be 0, 4, or 6")),
@@ -182,17 +179,11 @@ pub fn lookup<'js>(
             Err(error) => error.with_hostname(target).delivery(),
         }
     };
-    schedule(&ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
-pub fn lookup_service<'js>(
-    ctx: Ctx<'js>,
-    address: String,
-    port: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn lookup_service<'js>(ctx: Ctx<'js>, address: String, port: f64) -> Result<Promise<'js>> {
     let port = validate_port(&ctx, port)?;
     if IpAddr::from_str(&address).is_err() {
         return Err(throw_code(
@@ -217,7 +208,7 @@ pub fn lookup_service<'js>(
             Err(error) => error.with_hostname(target).delivery(),
         }
     };
-    schedule(&ctx, resolve, reject, future)
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 #[rquickjs::function]
@@ -228,9 +219,7 @@ pub fn query<'js>(
     rtype: String,
     timeout_ms: f64,
     tries: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+) -> Result<Promise<'js>> {
     let record_type = record_type_from_name(&rtype).ok_or_else(|| {
         throw_code(
             &ctx,
@@ -286,24 +275,7 @@ pub fn query<'js>(
             Err(error) => error.with_hostname(target).with_syscall(syscall).delivery(),
         }
     };
-    schedule(&ctx, resolve, reject, future)
-}
-
-fn schedule<'js, F>(
-    ctx: &Ctx<'js>,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-    future: F,
-) -> Result<()>
-where
-    F: Future<Output = TaskDelivery> + 'static,
-{
-    let shared = super::shared(ctx)?;
-    shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task(ctx, resolve, reject, future)?;
-    Ok(())
+    super::promise::spawn_promise(&ctx, true, future)
 }
 
 fn throw_code(ctx: &Ctx<'_>, error: DnsError) -> rquickjs::Error {

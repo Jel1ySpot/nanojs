@@ -1,17 +1,15 @@
+import native from "njs:native/http";
+import { codedError } from "./errors.js";
 import { callableConstructor, listenPort } from "./compat_helpers.js";
-import { Buffer } from "../node.js";
+import { Buffer } from "./buffer.js";
 import { Readable } from "./stream.js";
 import EventEmitter from "./events.js";
 import { getBuiltin } from "../registry.js";
 
 // node:http is only mounted when both the `node` and `async-io` features are
 // enabled; the native object exposes HTTP/1.1 framing driven by async-io.
-const njs = globalThis.njs;
-if (!njs || !njs.http) {
-    throw new Error("nanojs:http requires the node and async-io features");
-}
-const native = njs.http;
 let agentId = 0;
+const settings = {};
 
 // node:http and node:https share one implementation. The factory keeps the
 // module-local classes and parameter normalization separate while differing
@@ -128,12 +126,6 @@ function createHttpModule(config) {
         "UNLOCK",
         "UNSUBSCRIBE",
     ];
-
-    function codedError(code, message, Base) {
-        const error = new (Base || Error)(message);
-        error.code = code;
-        return error;
-    }
 
     function validateHeaderName(name) {
         if (typeof name !== "string") {
@@ -1201,14 +1193,17 @@ function createHttpModule(config) {
                 }
                 let id;
                 try {
-                    id = sendRequest(
+                    const request = sendRequest(
                         this.method,
                         this._url,
                         headers,
                         body,
                         this._tls,
                         this._agentId,
-                        this._keepAlive,
+                        this._keepAlive
+                    );
+                    id = request.id;
+                    request.then(
                         (response) => {
                             this._nativeId = 0;
                             this._releaseSlot();
@@ -1543,7 +1538,9 @@ function createHttpModule(config) {
                     this.statusCode,
                     message,
                     headerPairs(this._headers),
-                    body,
+                    body
+                );
+                scheduled?.then(
                     () => {
                         this._flushWriteCallbacks(null);
                         this.emit("finish");
@@ -1690,11 +1687,7 @@ function createHttpModule(config) {
             this._id = nextServerId++;
 
             try {
-                listenServer(
-                    this._id,
-                    port,
-                    String(host),
-                    this._tls,
+                listenServer(this._id, port, String(host), this._tls).then(
                     (address) => {
                         if (this._closed) {
                             this._finishClose();
@@ -1788,9 +1781,8 @@ function createHttpModule(config) {
             const timeout = Number.isFinite(configured) && configured > 0 ? configured : 0;
             let scheduled;
             try {
-                scheduled = native.serverAccept(
-                    this._id,
-                    timeout,
+                scheduled = native.serverAccept(this._id, timeout);
+                scheduled?.then(
                     (info) => {
                         this._accepting = false;
                         if (info && info.closed) {
@@ -2092,12 +2084,12 @@ function createHttpModule(config) {
                 RangeError
             );
         }
-        globalThis.__njs_http_max_idle_parsers = number;
+        settings.maxIdleParsers = number;
     }
 
     function setGlobalProxyFromEnv() {
         const env = globalThis.process && globalThis.process.env ? globalThis.process.env : {};
-        globalThis.__njs_http_proxy = {
+        settings.proxy = {
             http: env.HTTP_PROXY || env.http_proxy || null,
             https: env.HTTPS_PROXY || env.https_proxy || null,
             noProxy: env.NO_PROXY || env.no_proxy || null,
@@ -2242,20 +2234,11 @@ const httpModule = createHttpModule({
     protocol: "http:",
     defaultPort: 80,
     secure: false,
-    clientRequest(method, url, headers, body, tls, agentId, keepAlive, resolve, reject) {
-        return native.clientRequest(
-            method,
-            url,
-            headers,
-            body,
-            agentId,
-            keepAlive,
-            resolve,
-            reject
-        );
+    clientRequest(method, url, headers, body, tls, agentId, keepAlive) {
+        return native.clientRequest(method, url, headers, body, agentId, keepAlive);
     },
-    serverListen(id, port, host, tls, resolve, reject) {
-        return native.serverListen(id, port, host, resolve, reject);
+    serverListen(id, port, host, tls) {
+        return native.serverListen(id, port, host);
     },
 });
 

@@ -1,0 +1,40 @@
+import runtime from "njs:native/runtime";
+import { watch, watchPromise } from "../fs_watch.js";
+import * as sync from "./sync.js";
+import { asyncApis } from "./async.js";
+import { constants, Dirent, Stats } from "./common.js";
+import { FileHandle } from "./handle.js";
+import { Dir, opendir, opendirSync } from "./directory.js";
+import { glob, globSync } from "./glob.js";
+import { Utf8Stream, fileStreams } from "./streams.js";
+import { watchFile, unwatchFile } from "./watch_file.js";
+import { cpSync } from "./copy.js";
+
+const fs = {
+    ...sync,
+    constants,
+    Dirent,
+    Stats,
+    FileHandle,
+    Dir,
+    opendir,
+    opendirSync,
+    glob,
+    globSync,
+    Utf8Stream,
+    cpSync,
+};
+for (const key of ["F_OK", "R_OK", "W_OK", "X_OK"]) {
+    Object.defineProperty(fs, key, { get: () => constants[key] });
+}
+if (runtime.io) {
+    const asyncFs = asyncApis();
+    Object.assign(fs, asyncFs, fileStreams(asyncFs.promises), { watchFile, unwatchFile });
+    if (watch) {
+        fs.watch = watch;
+        fs.promises.watch = watchPromise;
+    }
+}
+const { promises } = fs;
+export { fs, promises };
+export default fs;

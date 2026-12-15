@@ -93,11 +93,13 @@ Read the [benchmark methodology](https://jel1yspot.github.io/nanojs/benchmarks/)
 
 `.js` and `.mjs` files run as ES modules by default, `.cjs` runs as CommonJS, and `--format cjs` overrides the default for `.js` entries. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent.
 
-With the `node` feature enabled, you can also evaluate CommonJS inline (`nanojs -e 'process.stdout.write(require("path").sep)'`) or run tests with `nanojs --test case.mjs` (see the [`node:test` guide](docs/test.md)).
+Run `nanojs` in a terminal for an interactive prompt. Each line runs in a fresh context. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. See the [CLI guide](docs/content/en/docs/runtime.mdx).
+
+With the `node` feature, run `nanojs --test` to discover tests or pass files and directories explicitly. See the [`node:test` guide](docs/content/en/docs/test.mdx).
 
 ### Bundling dependencies
 
-The workspace also builds [njx (nanojs box)](docs/njx.md), a package manager, toolchain manager, and application builder with workspace support and offline [Sigstore provenance verification](docs/njx.md#slsa-provenance). Run `njx sync` to compile locked dependencies into `deps/locked`, then execute `nanojs app.mjs` or package a standalone binary with `njx build app.mjs -o app`.
+The workspace also builds [njx (nanojs box)](docs/content/en/docs/njx.mdx), a package manager, toolchain manager, and application builder with workspace support and offline [Sigstore provenance verification](docs/content/en/docs/njx.mdx#slsa-provenance). For TypeScript and JSX, `njx run app.ts` streams transformed code to nanojs and keeps generated files in the cache. Run `njx sync` to compile locked dependencies into `deps/locked`, then execute `nanojs app.mjs` or package a standalone binary with `njx build app.mjs -o app`.
 
 For a single JavaScript bundle, run esbuild on your build machine:
 
@@ -106,7 +108,7 @@ esbuild src/main.js --bundle --platform=node --target=es2022 --format=esm --outf
 nanojs service.mjs
 ```
 
-Bundled Hono, NestJS (Express adapter), Express, and Fastify services are verified against Node.js 24 in the [HTTP framework tests](docs/development.md#http-framework-tests) (`tests/frameworks/`). Check the [API reference](https://jel1yspot.github.io/nanojs/reference/) and [Web Globals](https://jel1yspot.github.io/nanojs/reference/web/) for supported APIs.
+Bundled Hono, NestJS (Express adapter), Express, and Fastify services are verified against Node.js 24 in the [HTTP framework tests](docs/content/en/docs/development.mdx#http-framework-tests) (`tests/frameworks/`). Check the [API reference](https://jel1yspot.github.io/nanojs/reference/) and [Web Globals](https://jel1yspot.github.io/nanojs/reference/web/) for supported APIs.
 
 ### Bytecode & standalone executables
 
@@ -119,7 +121,7 @@ njx build service.mjs -o service
 ./service
 ```
 
-`.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable. Binaries built with the default features need compatible ICU4C shared libraries on the target host. Builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
+Run only trusted entries and dependency archives. nanojs checks the NJC version, engine fingerprint, payload checksum and signature record structure. The runtime does not authenticate signatures. When deploying binaries to another host, ship any external asset files alongside the executable. Binaries built with the default features need compatible ICU4C shared libraries on the target host. Builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
 
 <!-- node-suite:start -->
 ## Node.js test results
@@ -192,7 +194,7 @@ Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 
 Issues, examples, documentation edits, and pull requests are welcome. When reporting a compatibility bug, [open an issue](https://github.com/Jel1ySpot/nanojs/issues/new) with a minimal reproduction, your OS, the nanojs version, and expected vs. actual output.
 
-See the [development guide](docs/development.md) to get started. Run `./scripts/format.sh --check` and `cargo test` for runtime changes, or `npm ci && npm run dev` inside `docs/` for website edits.
+See the [development guide](docs/content/en/docs/development.mdx) to get started. Run `./scripts/format.sh --check` and `cargo test` for runtime changes, or `npm ci && npm run dev` inside `docs/` for website edits.
 
 ## License
 

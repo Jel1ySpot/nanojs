@@ -7,14 +7,24 @@ For internal engine architecture, binary layouts, and event-loop details, see [n
 ## CLI & module formats
 
 ```sh
-nanojs [run] [--deps-dir <dir>] [--format esm|cjs|auto] <entry> [args...]
-nanojs -e '<source>'                    # inline evaluation (CJS by default, requires node)
-nanojs --test <file>                    # run a single node:test file (requires node)
-nanojs --test-update-snapshots <file>   # update node:test snapshots
-nanojs --compiler-info                  # print JSON version, features, and engine fingerprint
+nanojs [run] [--deps-dir DIR] [--format esm|cjs|auto] [ENTRY [args...]]
+nanojs -e 'console.log(42)'
+nanojs -p '6 * 7'
+printf 'console.log(import.meta.url)\n' | nanojs --entry-path src/main.ts -
+nanojs --test
+nanojs --test --test-update-snapshots monitor.test.mjs tests/
+nanojs --compiler-info
 ```
 
-`nanojs run app.mjs` and `nanojs app.mjs` are equivalent. Arguments after the entry file are forwarded unchanged to `process.argv.slice(2)`.
+`nanojs run app.mjs` and `nanojs app.mjs` are equivalent. Put runtime flags before the entry. Arguments after it, including `--help`, reach `process.argv.slice(2)` unchanged. Use `-v`, `-V` or `--version` for the version, or `--compiler-info` for JSON containing the version, features and engine fingerprint.
+
+- **Interactive prompt** — Run `nanojs` in a terminal and enter one expression per line. Each line runs in a fresh context, so variables last for one line. Type `.help` for help or use `.exit` or Ctrl-D to quit.
+- **Standard input** — With no entry and redirected or piped input, nanojs reads until EOF. Pass `-` to request stdin explicitly. It detects CommonJS syntax and otherwise uses ESM. With `-` only, `--entry-path PATH` gives transformed JavaScript its original filename for relative imports, diagnostics and `process.argv[1]`.
+- **Inline code** — `-e` / `--eval` executes source. `-p` / `--print` prints the string value of one expression. Remaining arguments go to the script. Inline code and the prompt default to CommonJS. For top-level `await`, try `nanojs --format esm -p 'await Promise.resolve(42)'`.
+- **Tests** — With the `node` feature, `--test` discovers tests recursively from the current directory or accepts multiple files and directories. See [test discovery](../test/#cli-test-discovery).
+- **Dependencies** — For stdin, inline code and the prompt, pass `--deps-dir DIR` to load a dependency index. Automatic ancestor discovery applies only to file entries.
+
+`--format auto` uses the defaults for each input. The aliases `module` and `commonjs` select `esm` and `cjs`. Supply a format for source files with other extensions. An `.njc` file always uses its header format.
 
 | Extension | Default format |
 | --- | --- |
@@ -34,7 +44,7 @@ nanojs run app.njc --port 8080
 
 - Output defaults to the entry stem with a `.njc` extension and never overwrites an existing file unless a new path is given via `-o` / `--output`.
 - `nanojs compile` compiles only the single entry file; to package an entire dependency graph into one executable, use [`njx build`](../workflow/#5-build-a-standalone-executable-njx-build).
-- At load time, `.njc` files validate container version, engine fingerprint, and payload SHA-256 checksum.
+- At load time, `.njc` files validate container version, engine fingerprint, and payload SHA-256 checksum. Run only trusted entries and dependency archives. The runtime checks signature framing but leaves authentication to the caller.
 
 ### Batch compiler mode (`compile --stdio`)
 

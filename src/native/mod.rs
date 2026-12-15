@@ -12,6 +12,8 @@ pub mod process;
 
 #[cfg(all(feature = "async-io", feature = "std-api"))]
 mod async_fs;
+#[cfg(any(feature = "node", feature = "winter-tc"))]
+mod crypto;
 #[cfg(feature = "winter-tc")]
 mod fetch;
 #[cfg(feature = "node")]
@@ -20,7 +22,7 @@ mod node_async_hooks;
 mod node_child_process;
 #[cfg(feature = "node")]
 mod node_constants;
-#[cfg(any(feature = "node", feature = "winter-tc"))]
+#[cfg(feature = "node")]
 mod node_crypto;
 #[cfg(feature = "node")]
 mod node_crypto_extra;
@@ -39,7 +41,7 @@ mod node_net;
 #[cfg(feature = "node")]
 mod node_perf;
 #[cfg(feature = "node")]
-pub(crate) mod node_sqlite;
+mod node_sqlite;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod node_tls;
 #[cfg(all(feature = "node", feature = "async-io"))]
@@ -68,15 +70,140 @@ use std::io::{self, Write};
 use std::rc::Rc;
 
 #[cfg(feature = "node")]
-use rquickjs::Array;
-#[cfg(any(feature = "node", feature = "winter-tc"))]
+mod registry;
+#[cfg(feature = "winter-tc")]
 use rquickjs::Function;
-#[cfg(feature = "std-api")]
 use rquickjs::Object;
 use rquickjs::{Ctx, Exception, Result, TypedArray};
 
 use crate::engine::Shared;
 
+#[cfg(any(feature = "node", feature = "winter-tc"))]
+mod handle;
+#[cfg(all(
+    feature = "async-io",
+    any(feature = "std-api", feature = "winter-tc", feature = "wasm")
+))]
+pub(crate) mod promise;
+#[cfg(all(feature = "async-io", any(feature = "node", feature = "winter-tc")))]
+pub mod tls_config;
+
+// Native ES modules are evaluated by QuickJS on the first private import.
+// Optional bridges used in both sync and async implementations export undefined
+// when their feature is disabled.
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<'js>>> {
+    let object = match name {
+        "runtime" => {
+            let obj = Object::new(ctx.clone())?;
+            obj.set("load", js_load_internal)?;
+            obj.set("setHook", state::js_set_hook)?;
+            let shared = shared(ctx)?;
+            obj.set("argv", shared.argv.clone())?;
+            obj.set("entry", shared.entry_display.clone())?;
+            obj.set("version", env!("CARGO_PKG_VERSION"))?;
+            obj.set("web", cfg!(feature = "winter-tc"))?;
+            obj.set("io", cfg!(feature = "async-io"))?;
+            obj.set("node", cfg!(feature = "node"))?;
+            obj
+        }
+        "codec" => {
+            let obj = Object::new(ctx.clone())?;
+            obj.set("encode", js_utf8_encode)?;
+            obj.set("decode", js_utf8_decode)?;
+            obj
+        }
+        "commonjs" => crate::engine::commonjs::bindings(ctx)?,
+        #[cfg(feature = "std-api")]
+        "std" => {
+            let obj = Object::new(ctx.clone())?;
+            let native_fs = fs::install(ctx, &obj)?;
+            #[cfg(feature = "async-io")]
+            async_fs::install(&native_fs)?;
+            obj.set("nativeFs", native_fs)?;
+            heap::install(ctx, &obj)?;
+            process::install(ctx, &obj, &shared(ctx)?)?;
+            obj
+        }
+        #[cfg(feature = "wasm")]
+        "wasm" => {
+            let obj = nanojs_wasm::bindings(
+                ctx,
+                crate::engine::wasm_interrupted,
+                crate::engine::wasm::schedule,
+            )?;
+            #[cfg(feature = "node")]
+            nanojs_wasm::wasi::install(ctx, &obj, fs::handles::duplicate_for_wasi)?;
+            obj
+        }
+        #[cfg(feature = "winter-tc")]
+        "web" => {
+            let obj = web::bindings(ctx)?;
+            obj.set("defer", js_defer)?;
+            obj.set("stdout_write", js_stdout_write)?;
+            obj.set("stderr_write", js_stderr_write)?;
+            obj
+        }
+        #[cfg(feature = "winter-tc")]
+        "fetch" => fetch::bindings(ctx)?,
+        #[cfg(feature = "async-io")]
+        "timers" => timers::bindings(ctx)?,
+        #[cfg(any(feature = "winter-tc", feature = "node"))]
+        "url" => url::bindings(ctx)?,
+        #[cfg(any(feature = "winter-tc", feature = "node"))]
+        "webcrypto" => node_webcrypto::bindings(ctx)?,
+        #[cfg(any(feature = "winter-tc", feature = "node"))]
+        "intl" => crate::engine::intl::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "registry" => registry::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "constants" => node_constants::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "perf" => node_perf::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "crypto" => node_crypto::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "async_hooks" => node_async_hooks::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "sqlite" => node_sqlite::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "v8" => node_v8::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "vm" => node_vm::bindings(ctx)?,
+        #[cfg(feature = "node")]
+        "zlib" => node_zlib::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "net" => node_net::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "dgram" => node_dgram::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "tls" => node_tls::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "http" => node_http::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "http2" => node_http2::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "dns" => node_dns::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "tty" => node_tty::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "child_process" => node_child_process::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        "worker_threads" => node_worker_threads::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io", unix))]
+        "signals" => signals::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+        "fs_watch" => node_fs_watch::bindings(ctx)?,
+        #[allow(unreachable_patterns)]
+        "std" | "signals" | "timers" | "fs_watch" | "web" | "child_process" => return Ok(None),
+        _ => return Err(rquickjs::Error::new_loading(name)),
+    };
+    Ok(Some(object))
+}
+
+mod state;
+pub(crate) use state::hook;
+#[cfg(any(feature = "node", feature = "winter-tc"))]
+pub(crate) use state::state;
 pub(crate) struct SharedData(pub Rc<Shared>);
 
 // SAFETY: SharedData contains only Rust-owned values and rquickjs Persistent
@@ -94,90 +221,16 @@ pub(crate) fn shared(ctx: &Ctx) -> Result<Rc<Shared>> {
 }
 
 pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
+    ctx.store_userdata(state::States::default())
+        .map_err(|_| Exception::throw_internal(ctx, "cannot install engine states"))?;
     ctx.store_userdata(SharedData(shared.clone()))
         .map_err(|_| Exception::throw_internal(ctx, "native shared state already installed"))?;
 
-    let globals = ctx.globals();
-    globals.set("__njs_utf8_encode", js_utf8_encode)?;
-    globals.set("__njs_utf8_decode", js_utf8_decode)?;
-
-    #[cfg(feature = "node")]
-    {
-        globals.set("__njs_is_proxy", Function::new(ctx.clone(), js_is_proxy)?)?;
-        let bridge = Object::new(ctx.clone())?;
-        bridge.set("fileUrlToPath", js_file_url_to_path)?;
-        let catalog = Array::new(ctx.clone())?;
-        for (index, spec) in crate::builtins::BUILTINS.iter().enumerate() {
-            let entry = Object::new(ctx.clone())?;
-            entry.set("id", spec.id)?;
-            entry.set("name", spec.name)?;
-            entry.set("entry", spec.entry)?;
-            entry.set("binding", spec.binding)?;
-            entry.set("enabled", spec.enabled())?;
-            catalog.set(index, entry)?;
-        }
-        bridge.set("catalog", catalog)?;
-        bridge.set("load", crate::builtins::facade::js_load_builtin)?;
-        bridge.set("sync", crate::builtins::facade::js_sync_builtin)?;
-        globals.set("__njs_node_bridge", bridge)?;
-    }
-
-    #[cfg(any(feature = "node", feature = "winter-tc"))]
-    url::install(ctx)?;
-
-    #[cfg(any(feature = "node", feature = "winter-tc"))]
-    node_webcrypto::install(ctx)?;
-
-    #[cfg(feature = "async-io")]
-    timers::install(ctx)?;
-    #[cfg(all(feature = "node", feature = "async-io", unix))]
-    signals::install(ctx)?;
-    #[cfg(feature = "winter-tc")]
-    {
-        globals.set("__njs_defer", js_defer)?;
-        globals.set("__njs_stdout_write", js_stdout_write)?;
-        globals.set("__njs_stderr_write", js_stderr_write)?;
-        web::install(ctx, shared)?;
-        fetch::install(ctx, shared)?;
-    }
-
-    #[cfg(feature = "std-api")]
-    {
-        let njs = Object::new(ctx.clone())?;
-        let native_fs = fs::install(ctx, &njs)?;
-        globals.set("__njs_fs", native_fs.clone())?;
-        heap::install(ctx, &njs)?;
-        process::install(ctx, &njs, shared)?;
-        #[cfg(feature = "async-io")]
-        async_fs::install(&native_fs)?;
-        #[cfg(feature = "node")]
-        {
-            node_constants::install(ctx)?;
-            node_perf::install(ctx, &njs)?;
-            node_crypto::install(ctx, &njs)?;
-            node_async_hooks::install(ctx, &njs)?;
-            node_sqlite::install(ctx, &njs)?;
-            node_v8::install(ctx, &njs)?;
-            node_vm::install(ctx, &njs)?;
-            node_zlib::install(ctx, &njs)?;
-        }
-        #[cfg(all(feature = "node", feature = "async-io"))]
-        {
-            node_net::install(ctx, &njs)?;
-            node_dgram::install(ctx, &njs)?;
-            node_tls::install(ctx, &njs)?;
-            node_http::install(ctx, &njs)?;
-            node_http2::install(ctx, &njs)?;
-            node_dns::install(ctx, &njs)?;
-            node_tty::install(ctx, &njs)?;
-            node_child_process::install(ctx, &njs, shared)?;
-            node_worker_threads::install(ctx, &njs, shared)?;
-            #[cfg(target_os = "linux")]
-            node_fs_watch::install(ctx)?;
-        }
-        globals.set("njs", njs)?;
-    }
-
+    // Snapshot the trust policy before application code can change the environment.
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    node_tls::initialize(ctx);
+    #[cfg(all(feature = "winter-tc", not(feature = "node")))]
+    fetch::initialize(ctx);
     Ok(())
 }
 
@@ -264,4 +317,9 @@ pub fn utf8_decode<'js>(
         )),
         Err(error) => Ok(String::from_utf8_lossy(error.as_bytes()).into_owned()),
     }
+}
+
+#[rquickjs::function]
+fn load_internal<'js>(ctx: Ctx<'js>, path: String) -> Result<Object<'js>> {
+    crate::engine::internal::import(&ctx, &path)
 }

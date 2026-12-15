@@ -9,7 +9,7 @@ use crate::{
     Map,
 };
 use anyhow::{ensure, Result};
-use serde_json::{json, Value as V};
+use nanojs_format::index::Package;
 use std::{fs, path::Path};
 
 pub fn compile(
@@ -18,7 +18,7 @@ pub fn compile(
     dir: &Path,
     package: &ResolvedPackage,
     deps: &Map,
-) -> Result<(String, V)> {
+) -> Result<(String, Package)> {
     let id = &package.id;
     let src = package.source.src.as_str();
     let child = &package.source.manifest;
@@ -49,14 +49,14 @@ pub fn compile(
             "corrupt instance cache for {id}"
         );
     }
-    let key = hash(serde_json::to_vec(&json!([
+    let key = hash(serde_json::to_vec(&(
         id,
         src,
         deps,
         compiler.fp,
         toolchain::ESBUILD,
-        6
-    ]))?);
+        6,
+    ))?);
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);
     if !cache.exists() {
@@ -78,9 +78,10 @@ pub fn compile(
         "stale project archive {file}"
     );
 
-    let mut record = json!({"src_hash":src,"sha256":sha});
-    if let Some(instance) = instance {
-        record["instance_hash"] = json!(instance);
-    }
+    let record = Package {
+        src_hash: src.into(),
+        sha256: Some(sha),
+        instance_hash: instance.cloned(),
+    };
     Ok((file, record))
 }

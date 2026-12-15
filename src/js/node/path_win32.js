@@ -1,3 +1,5 @@
+import njs from "njs:native/std";
+import { invalidArgType, validateString } from "./errors.js";
 import { path as posix } from "../core.js";
 import { matchesGlobPath } from "../core.js";
 
@@ -50,25 +52,6 @@ const WINDOWS_RESERVED_NAMES = [
     "LPT\u00b2",
     "LPT\u00b3",
 ];
-
-function invalidArgType(name, expected, actual) {
-    const error = new TypeError(
-        'The "' +
-            name +
-            '" argument must be ' +
-            expected +
-            ". Received type " +
-            (actual === null ? "null" : typeof actual)
-    );
-    error.code = "ERR_INVALID_ARG_TYPE";
-    return error;
-}
-
-function validateString(value, name) {
-    if (typeof value !== "string") {
-        throw invalidArgType(name, "of type string", value);
-    }
-}
 
 function isPathSeparator(code) {
     return code === CHAR_FORWARD_SLASH || code === CHAR_BACKWARD_SLASH;
@@ -825,7 +808,6 @@ function parse(path) {
 }
 
 function currentDirectory() {
-    const njs = globalThis.njs;
     if (njs && njs.process && typeof njs.process.cwd === "function") {
         try {
             return njs.process.cwd();

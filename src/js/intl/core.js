@@ -1,5 +1,7 @@
-const nativeCall = globalThis.__njs_intl_call;
-delete globalThis.__njs_intl_call;
+import { defineGlobal } from "../globals.js";
+import native from "njs:native/intl";
+const nativeCall = native.intl_call;
+
 if (typeof nativeCall !== "function") {
     throw new Error("nanojs:Intl bootstrap requires the native call bridge");
 }
@@ -1265,9 +1267,4 @@ const C = {
     },
 };
 export default C;
-Object.defineProperty(globalThis, "Intl", {
-    value: Intl,
-    writable: true,
-    enumerable: false,
-    configurable: true,
-});
+defineGlobal("Intl", Intl);

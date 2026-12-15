@@ -43,7 +43,7 @@ NANOJS_BYTECODE=0 cargo build --release  # 在 Release 构建中嵌入源码
 
 引擎指纹对构建目标、字节序、指针宽度、堆遍历器开关、内置 QuickJS 构建脚本与引擎源码取哈希。加载时，入口模块名与函数文件名会在解析相对导入前重新绑定为部署后的规范路径。
 
-载荷末尾可附加可选签名块（最大 64 KiB）。每条签名记录包含算法 ID（`u16`）、标志位（`u16`）、签名长度（`u32`）、32 字节密钥 ID 与签名字节，以 16 字节尾部结束（`NJSSIG\0\0`、版本 `1` `u16`、记录数 `u16`、不含尾部的块长度 `u32`）。加载器会对签名记录帧进行结构校验。
+载荷末尾可附加可选签名块（最大 64 KiB）。每条签名记录包含算法 ID（`u16`）、标志位（`u16`）、签名长度（`u32`）、32 字节密钥 ID 与签名字节，以 16 字节尾部结束（`NJSSIG\0\0`、版本 `1` `u16`、记录数 `u16`、不含尾部的块长度 `u32`）。加载器仅检查记录结构。加载字节码前请先验证来源。
 
 ### NJC v2 与 `NJSAP2` 可执行文件（`njx build`）
 
@@ -61,7 +61,7 @@ NANOJS_BYTECODE=0 cargo build --release  # 在 Release 构建中嵌入源码
 - `src/builtins/catalog.rs` 是内置模块名称、别名、实现路径、导出绑定与特性门控的唯一目录。
 - `src/js/registry.js` 按 Realm 缓存公开模块值，保证 `require()`、`process.getBuiltinModule()` 与 ESM `default` 导入共享同一对象引用。较重的模块（如 SQLite、crypto、HTTP/2）在首次访问时惰性初始化。
 - `src/builtins.rs` 借助 QuickJS `ModuleDef`（`vendor/rquickjs-sys/quickjs/quickjs.c` 中的 `njs_import_sync` / `njs_sync_builtin`）声明原生 ESM 外观并推断具名导出。`syncBuiltinESMExports()` 仅刷新已求值模块上既有的具名绑定。
-- 目录查询（`module.builtinModules`、`module.isBuiltin()`、`require.resolve()`）直接读取元数据，不会触发模块初始化。调用方传入以 `njs:internal/` 或 `njs:builtin:` 开头的 VM 或 CJS 文件名时，会自动加上 `vm:` / `cjs:` 前缀以隔离内部命名空间。
+- 目录查询（`module.builtinModules`、`module.isBuiltin()`、`require.resolve()`）直接读取元数据，不会触发模块初始化。调用方传入以 `njs:internal/`、`njs:native/` 或 `njs:builtin:` 开头的 VM 或 CJS 文件名时，会自动加上 `vm:` / `cjs:` 前缀以隔离内部命名空间。
 
 ## 事件循环阶段
 
@@ -80,7 +80,7 @@ ESM 入口在首轮 `process.nextTick` 之前先排空初始微任务；CommonJS
 
 ## 添加 Node 内置模块
 
-1. 在 `src/js/node/` 下的内部 ES 模块中导出公开对象或可调用函数。
+1. 参考 `node/fs/index.js` 和 `node/os.js`，在 `src/js/node/` 下的内部 ES 模块中导出公开对象或可调用函数。
 2. 在 `src/builtins/catalog.rs` 注册条目（默认使用 `default` 导出；共享实现用 `.binding(...)`，依赖 `async-io` 用 `.io()`，仅限 `node:` 前缀用 `prefixed`）。
-3. 在 `build/javascript.rs` 的 `files()` 中按特性门控登记新增的私有辅助模块，并使用相对路径导入。
+3. 使用相对路径静态导入或重新导出私有 JS 模块。构建时 QuickJS 从已启用的目录条目和 `build/javascript.rs` 的 `entries()` 递归解析依赖。只有 Rust 直接加载的额外入口才需要按特性登记。私有原生模块只提供默认导出，例如 `import native from "njs:native/std"`。这些绑定仅供内部模块使用，保持在模块作用域内。
 4. 保持内部模块可同步求值，确保同步 `require()` 不会排空应用微任务。将启动期副作用（全局安装、钩子注册）集中在 `src/engine/mod.rs` 的 `bootstrap()` 中。

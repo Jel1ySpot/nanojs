@@ -1,6 +1,7 @@
-//! Trust stores are local to the engine thread. Read NODE_EXTRA_CA_CERTS
+//! Trust stores are local to the engine context. Read NODE_EXTRA_CA_CERTS
 //! once, before application code can change the process environment.
-use super::STATE;
+use super::super::{state, tls_config};
+use super::{RefCell, State};
 use base64ct::{Base64, Encoding};
 use rquickjs::{Ctx, Object, Result};
 use rustls::pki_types::{pem::PemObject, CertificateDer};
@@ -63,7 +64,7 @@ fn pem(cert: &Cert) -> String {
 }
 
 #[rquickjs::function]
-pub fn ca_certificates(kind: String) -> Vec<String> {
+pub fn ca_certificates(ctx: Ctx<'_>, kind: String) -> Vec<String> {
     if kind == "system" {
         return rustls_native_certs::load_native_certs()
             .certs
@@ -72,7 +73,8 @@ pub fn ca_certificates(kind: String) -> Vec<String> {
             .collect();
     }
     let bundled = webpki_root_certs::TLS_SERVER_ROOT_CERTS;
-    STATE.with(|state| {
+    let state = state::<RefCell<State>>(&ctx);
+    {
         let state = state.borrow();
         let ca = &state.ca;
         match kind.as_str() {
@@ -83,41 +85,40 @@ pub fn ca_certificates(kind: String) -> Vec<String> {
                 None => bundled.iter().chain(&ca.extra).map(pem).collect(),
             },
         }
-    })
+    }
 }
 
 #[rquickjs::function]
-pub fn replace_certificates(_ctx: Ctx<'_>, list: Vec<String>) -> bool {
+pub fn replace_certificates(ctx: Ctx<'_>, list: Vec<String>) -> bool {
     let (roots, certs) = parse(list.join("\n").as_bytes());
     if !list.is_empty() && certs.is_empty() {
         return false;
     }
-    STATE.with(|state| {
+    let state = state::<RefCell<State>>(&ctx);
+    {
         let mut state = state.borrow_mut();
         state.ca.replacement = Some((roots, certs));
         state.ca.generation += 1;
-    });
+    }
     #[cfg(feature = "winter-tc")]
-    super::super::fetch::clear_client_config(&_ctx);
+    super::super::fetch::clear_client_config(&ctx);
     true
 }
 
-pub(crate) fn generation() -> u64 {
-    STATE.with(|state| state.borrow().ca.generation)
+pub(crate) fn generation(ctx: &Ctx) -> u64 {
+    state::<RefCell<State>>(ctx).borrow().ca.generation
 }
 
-pub(crate) fn default_roots() -> RootCertStore {
-    STATE.with(|state| {
+pub(crate) fn default_roots(ctx: &Ctx) -> RootCertStore {
+    let state = state::<RefCell<State>>(&ctx);
+    {
         let state = state.borrow();
         let ca = &state.ca;
         if let Some((roots, _)) = &ca.replacement {
             return roots.clone();
         }
-        let mut roots = RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        roots.add_parsable_certificates(ca.extra.iter().cloned());
-        roots
-    })
+        tls_config::roots(ca.extra.iter().cloned())
+    }
 }
 
 pub(super) fn install(tls: &Object<'_>) -> Result<()> {

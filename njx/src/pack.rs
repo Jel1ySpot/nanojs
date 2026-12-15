@@ -5,10 +5,14 @@ use crate::manifest::{load, validate};
 use crate::toolchain::tool;
 use crate::util::hash;
 use crate::util::{atomic, output, safe};
+use crate::{
+    compiler::Metafile,
+    model::{Bin, Target},
+};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use semver::Version;
-use serde_json::{json, Value as V};
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -17,9 +21,10 @@ use std::process::Command;
 
 pub fn pack() -> Result<()> {
     let mut m = load(Path::new("."))?;
-    validate(&m)?;
+    validate(&m.runtime)?;
+    let mut packed: toml::Table = toml::from_str(&fs::read_to_string("nano.toml")?)?;
     let mut files = files(Path::new("."))?;
-    if let Some(exports) = m["exports"].as_object_mut() {
+    if let Target::Map(exports) = &mut m.exports {
         let patterns: Vec<_> = exports
             .keys()
             .filter(|k| k.contains('*'))
@@ -27,9 +32,11 @@ pub fn pack() -> Result<()> {
             .collect();
         for key in patterns {
             let value = exports.remove(&key).unwrap();
+            let Target::Path(value) = value else {
+                anyhow::bail!("expected wildcard export path")
+            };
             let (prefix, suffix) = value
-                .as_str()
-                .and_then(|v| v.strip_prefix("./"))
+                .strip_prefix("./")
                 .and_then(|v| v.split_once('*'))
                 .context("wildcard export requires ./path/*")?;
             ensure!(
@@ -47,27 +54,22 @@ pub fn pack() -> Result<()> {
                     }
                     let public = key.replace('*', part);
                     ensure!(safe(&public[2..]), "invalid wildcard export");
-                    exports.entry(public).or_insert(json!(format!("./{path}")));
+                    exports
+                        .entry(public)
+                        .or_insert(Target::Path(format!("./{path}")));
                     found = true;
                 }
             }
             ensure!(found, "unmatched export {key}");
         }
-        let mut packed = m.clone();
-        packed.as_object_mut().unwrap().remove("nano");
+        packed.insert("exports".into(), toml::Value::try_from(&m.exports)?);
         files.insert(
             "nano.toml".into(),
             toml::to_string_pretty(&packed)?.into_bytes(),
         );
     }
-    let name = m["package"]["name"]
-        .as_str()
-        .context("missing package name")?;
-    let version = Version::parse(
-        m["package"]["version"]
-            .as_str()
-            .context("missing version")?,
-    )?;
+    let name = m.package.name.as_deref().context("missing package name")?;
+    let version = Version::parse(m.package.version.as_deref().context("missing version")?)?;
     let short = name
         .rsplit('/')
         .next()
@@ -88,14 +90,25 @@ pub fn pack() -> Result<()> {
     .arg(format!("--outdir={}", temp.path().join("out").display()))
     .arg(format!("--metafile={}", meta.display()));
     let mut entries = BTreeSet::new();
-    for key in ["exports", "bin"] {
-        for item in m[key].as_object().into_iter().flat_map(|v| v.values()) {
-            let path = item
-                .as_str()
-                .and_then(|v| v.strip_prefix("./"))
-                .context("package entries must start with ./")?;
-            ensure!(safe(path) && !path.contains('*'), "invalid entry path");
-            entries.insert(format!("./{path}"));
+    let mut add_entry = |item: &str| -> Result<()> {
+        let path = item
+            .strip_prefix("./")
+            .context("package entries must start with ./")?;
+        ensure!(safe(path) && !path.contains('*'), "invalid entry path");
+        entries.insert(format!("./{path}"));
+        Ok(())
+    };
+    if let Target::Map(exports) = &m.exports {
+        for item in exports.values() {
+            let Target::Path(path) = item else {
+                anyhow::bail!("package entries must start with ./")
+            };
+            add_entry(path)?;
+        }
+    }
+    if let Some(Bin::Commands(commands)) = &m.bin {
+        for path in commands.values() {
+            add_entry(path)?;
         }
     }
     ensure!(!entries.is_empty(), "package requires exports or bin");
@@ -120,14 +133,13 @@ pub fn pack() -> Result<()> {
         )
         .context("generating declarations with tsgo")?;
     }
-    let graph: V = serde_json::from_slice(&fs::read(meta)?)?;
-    let inputs = graph["inputs"].as_object().context("missing inputs")?;
+    let inputs = Metafile::read(&meta)?.inputs;
     ensure!(
         inputs.keys().all(|name| safe(name)),
         "source outside package"
     );
-    let mut patterns = files::patterns(&m, "include")?;
-    patterns.extend(files::patterns(&m, "embed")?);
+    let mut patterns = files::patterns(&m.assets.include)?;
+    patterns.extend(files::patterns(&m.assets.embed)?);
     files.retain(|k, _| {
         k == "nano.toml" || patterns.iter().any(|p| p.matches(k)) || inputs.contains_key(k)
     });
@@ -158,7 +170,7 @@ pub fn pack() -> Result<()> {
     }
     let bytes = tar.into_inner()?.finish()?;
     let file = format!("{short}-{version}.njp");
-    let mut meta = json!({"schema":1,"name":name,"version":version.to_string(),"tag":format!("v{version}"),"dependencies":m["dependencies"],"runtime":m["runtime"],"retract":m["retract"],"archive":{"file":file,"sha256":hash(&bytes),"size":bytes.len(),"dirhash":format!("h1:{}",STANDARD.encode(digest(&files)))}});
+    let mut meta = json!({"schema":1,"name":name,"version":version.to_string(),"tag":format!("v{version}"),"dependencies":packed.get("dependencies"),"runtime":packed.get("runtime"),"retract":packed.get("retract"),"archive":{"file":file,"sha256":hash(&bytes),"size":bytes.len(),"dirhash":format!("h1:{}",STANDARD.encode(digest(&files)))}});
     if let Some(commit) = env::var("GITHUB_SHA").ok().or_else(|| {
         String::from_utf8(output(Command::new("git").args(["rev-parse", "HEAD"])).ok()?)
             .ok()

@@ -21,33 +21,16 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use async_channel::{Receiver, Sender};
+use super::handle::CancelToken;
 use async_io::Async;
 use futures_util::future::{select, Either};
-use rquickjs::{Array, Ctx, Function, Object, Result, TypedArray, Value};
+use rquickjs::{Array, Ctx, Object, Result, TypedArray, Value};
 
 use crate::engine::event_loop::TaskDelivery;
 
 use super::fs::SysError;
 
 const EVENT_BUFFER: usize = 64 * 1024;
-
-#[derive(Clone)]
-struct Cancel {
-    tx: Sender<()>,
-    rx: Receiver<()>,
-}
-
-impl Cancel {
-    fn new() -> Self {
-        let (tx, rx) = async_channel::bounded(1);
-        Self { tx, rx }
-    }
-
-    fn close(&self) {
-        self.tx.close();
-    }
-}
 
 struct WatchState {
     target: PathBuf,
@@ -61,33 +44,18 @@ struct WatchState {
 struct WatcherEntry {
     state: Rc<RefCell<WatchState>>,
     io: Rc<Async<File>>,
-    cancel: Cancel,
+    cancel: CancelToken,
     refed: bool,
-    tasks: Vec<u64>,
+    tasks: super::handle::HandleTasks,
 }
 
-#[derive(Default)]
-struct Registry {
-    watchers: HashMap<u64, WatcherEntry>,
-    next_id: u64,
-}
+type Registry = RefCell<super::handle::HandleTable<WatcherEntry>>;
 
-impl Registry {
-    fn allocate_id(&mut self) -> u64 {
-        if self.next_id == 0 {
-            self.next_id = 1;
-        }
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1).max(1);
-        id
+impl Drop for WatcherEntry {
+    fn drop(&mut self) {
+        self.state.borrow_mut().closed = true;
+        self.cancel.close();
     }
-}
-
-thread_local! {
-    static STATE: RefCell<Registry> = RefCell::new(Registry {
-        watchers: HashMap::new(),
-        next_id: 1,
-    });
 }
 
 #[derive(Clone)]
@@ -96,45 +64,41 @@ struct RawEvent {
     filename: Vec<u8>,
 }
 
-pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let globals = ctx.globals();
-    globals.set("__njs_fs_watch_start", js_watch_start)?;
-    globals.set("__njs_fs_watch_next", js_watch_next)?;
-    globals.set("__njs_fs_watch_close", js_watch_close)?;
-    globals.set("__njs_fs_watch_set_ref", js_watch_set_ref)?;
-    globals.set("__njs_fs_watch_has_ref", js_watch_has_ref)?;
-    Ok(())
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
+    let bridge = rquickjs::Object::new(ctx.clone())?;
+    bridge.set("fs_watch_start", js_watch_start)?;
+    bridge.set("fs_watch_next", js_watch_next)?;
+    bridge.set("fs_watch_close", js_watch_close)?;
+    bridge.set("fs_watch_set_ref", js_watch_set_ref)?;
+    bridge.set("fs_watch_has_ref", js_watch_has_ref)?;
+    Ok(bridge)
 }
 
 #[rquickjs::function]
 pub fn watch_start(ctx: Ctx<'_>, path: String, recursive: bool, refed: bool) -> Result<f64> {
-    match start_watcher(&path, recursive, refed) {
+    match start_watcher(&ctx, &path, recursive, refed) {
         Ok(id) => Ok(id as f64),
         Err(error) => Err(super::fs::throw(&ctx, error)),
     }
 }
 
 #[rquickjs::function]
-pub fn watch_next<'js>(
-    ctx: Ctx<'js>,
-    id: f64,
-    resolve: Function<'js>,
-    reject: Function<'js>,
-) -> Result<()> {
+pub fn watch_next<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
     let id = parse_id(&ctx, id)?;
-    let (state, io, cancel, refed) = STATE.with(|state| -> Result<_> {
+    let (state, io, cancel, refed) = {
+        let state = super::state::<Registry>(&ctx);
         let state = state.borrow();
-        let entry = state.watchers.get(&id).ok_or_else(|| {
+        let entry = state.get(&id).ok_or_else(|| {
             rquickjs::Exception::throw_type(&ctx, "watch handle is not registered")
         })?;
-        Ok((
+        (
             entry.state.clone(),
             entry.io.clone(),
             entry.cancel.clone(),
             entry.refed,
-        ))
-    })?;
-    let shared = super::shared(&ctx)?;
+        )
+    };
+
     let future = async move {
         match cancellable(&cancel, read_batch(&state, &io)).await {
             None => TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))),
@@ -146,27 +110,21 @@ pub fn watch_next<'js>(
             }
         }
     };
-    let task = shared
-        .event_loop
-        .borrow_mut()
-        .spawn_task_with_ref(&ctx, resolve, reject, future, refed)?;
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        if let Some(entry) = state.watchers.get_mut(&id) {
-            let event_loop = shared.event_loop.borrow();
-            entry.tasks.retain(|task| event_loop.has_task(*task));
-            entry.tasks.push(task);
-        }
-    });
-    Ok(())
+    let (promise, task) = super::promise::spawn_tracked(&ctx, refed, future)?;
+    if let Some(entry) = super::state::<Registry>(&ctx).borrow_mut().get_mut(&id) {
+        entry.tasks.track(&ctx, task)?;
+    }
+    Ok(promise)
 }
 
 #[rquickjs::function]
-pub fn watch_close(_ctx: Ctx<'_>, id: f64) {
+pub fn watch_close(ctx: Ctx<'_>, id: f64) {
     if !id.is_finite() || id <= 0.0 {
         return;
     }
-    close_watcher(id as u64);
+    super::state::<Registry>(&ctx)
+        .borrow_mut()
+        .remove(&(id as u64));
 }
 
 #[rquickjs::function]
@@ -174,41 +132,27 @@ pub fn watch_set_ref(ctx: Ctx<'_>, id: f64, refed: bool) -> bool {
     if !id.is_finite() || id <= 0.0 {
         return false;
     }
-    let Ok(shared) = super::shared(&ctx) else {
+    let state = super::state::<Registry>(&ctx);
+    let mut watchers = state.borrow_mut();
+    let Some(entry) = watchers.get_mut(&(id as u64)) else {
         return false;
     };
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let Some(entry) = state.watchers.get_mut(&(id as u64)) else {
-            return false;
-        };
-        entry.refed = refed;
-        let mut tasks = Vec::new();
-        {
-            let event_loop = shared.event_loop.borrow();
-            entry.tasks.retain(|task| event_loop.has_task(*task));
-            tasks.extend_from_slice(&entry.tasks);
-        }
-        for task in tasks {
-            shared.event_loop.borrow_mut().set_task_ref(task, refed);
-        }
-        true
-    })
+    entry.refed = refed;
+    entry.tasks.set_ref(&ctx, refed).is_ok()
 }
 
 #[rquickjs::function]
-pub fn watch_has_ref(_ctx: Ctx<'_>, id: f64) -> bool {
+pub fn watch_has_ref(ctx: Ctx<'_>, id: f64) -> bool {
     if !id.is_finite() || id <= 0.0 {
         return false;
     }
-    STATE.with(|state| {
-        state
+    {
+        super::state::<Registry>(&ctx)
             .borrow()
-            .watchers
             .get(&(id as u64))
             .map(|entry| entry.refed && !entry.state.borrow().closed)
             .unwrap_or(false)
-    })
+    }
 }
 
 fn parse_id(ctx: &Ctx<'_>, id: f64) -> Result<u64> {
@@ -218,7 +162,12 @@ fn parse_id(ctx: &Ctx<'_>, id: f64) -> Result<u64> {
     Ok(id as u64)
 }
 
-fn start_watcher(path: &str, recursive: bool, refed: bool) -> std::result::Result<u64, SysError> {
+fn start_watcher(
+    ctx: &Ctx,
+    path: &str,
+    recursive: bool,
+    refed: bool,
+) -> std::result::Result<u64, SysError> {
     if path.is_empty() {
         return Err(SysError::io(
             "watch",
@@ -270,38 +219,24 @@ fn start_watcher(path: &str, recursive: bool, refed: bool) -> std::result::Resul
     }
 
     let state = Rc::new(RefCell::new(watch_state));
-    let id = STATE.with(|registry| {
-        let mut registry = registry.borrow_mut();
-        let id = registry.allocate_id();
-        registry.watchers.insert(
-            id,
-            WatcherEntry {
-                state,
-                io: Rc::new(io),
-                cancel: Cancel::new(),
-                refed,
-                tasks: Vec::new(),
-            },
-        );
-        id
-    });
+    let id = super::state::<Registry>(ctx)
+        .borrow_mut()
+        .add(WatcherEntry {
+            state,
+            io: Rc::new(io),
+            cancel: CancelToken::new(),
+            refed,
+            tasks: Default::default(),
+        });
     Ok(id)
 }
 
-fn close_watcher(id: u64) {
-    let entry = STATE.with(|state| state.borrow_mut().watchers.remove(&id));
-    if let Some(entry) = entry {
-        entry.state.borrow_mut().closed = true;
-        entry.cancel.close();
-    }
-}
-
-async fn cancellable<T, F>(cancel: &Cancel, future: F) -> Option<T>
+async fn cancellable<T, F>(cancel: &CancelToken, future: F) -> Option<T>
 where
     F: Future<Output = T>,
 {
     let future = Box::pin(future);
-    let closed = Box::pin(cancel.rx.recv());
+    let closed = Box::pin(cancel.cancelled());
     match select(future, closed).await {
         Either::Left((value, _)) => Some(value),
         Either::Right((_, _)) => None,

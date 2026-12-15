@@ -5,34 +5,33 @@ use crate::files::files;
 use crate::manifest::load;
 use crate::toolchain::tool;
 use crate::util::{atomic, output, safe};
-use crate::{graph::Graph, Map};
-use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value as V};
+use crate::{compiler::Metafile, graph::Graph, model::Target};
+use anyhow::{ensure, Result};
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Result<Vec<u8>> {
+pub fn bundle(
+    g: &Graph,
+    cwd: &Path,
+    path: &Path,
+    graph: &Metafile,
+    temp: &Path,
+) -> Result<Vec<u8>> {
     let root = temp.join("project");
-    for name in graph["inputs"]
-        .as_object()
-        .context("missing inputs")?
-        .keys()
-    {
+    for name in graph.inputs.keys() {
         let source = cwd.join(name).canonicalize()?;
         let dest = root.join(source.strip_prefix(cwd)?);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::copy(source, dest)?;
     }
     let entry = root.join(path.canonicalize()?.strip_prefix(cwd)?);
-    let mut pending = vec![(
-        root.clone(),
-        serde_json::from_value::<Map>(g.index["root_deps"].clone())?,
-    )];
+    let mut pending = vec![(root.clone(), g.index.root_deps.clone())];
     let mut visited = BTreeSet::new();
     while let Some((dir, deps)) = pending.pop() {
-        let mut paths = json!({});
+        let mut paths = std::collections::BTreeMap::new();
         for (key, file) in deps {
             let source = g.source(&file)?;
             let dest = temp.join(&file);
@@ -44,10 +43,11 @@ pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Res
                     }
                     atomic(&dest.join(name), &bytes)?;
                 }
-                if m["nano"] == true {
+                if m.nano {
+                    let exports = (!matches!(m.exports, Target::Missing)).then_some(&m.exports);
                     atomic(
                         &dest.join("package.json"),
-                        &serde_json::to_vec(&json!({"type":"module","exports":m["exports"]}))?,
+                        &serde_json::to_vec(&json!({"type":"module","exports":exports}))?,
                     )?;
                 }
                 pending.push((dest.clone(), g.routes[&file].clone()));
@@ -67,7 +67,7 @@ pub fn bundle(g: &Graph, cwd: &Path, path: &Path, graph: &V, temp: &Path) -> Res
                     .collect();
                 for (sub, i) in crate::exports::exports(&m, &ids, "import")? {
                     if let Some(suffix) = sub.strip_prefix('.') {
-                        paths[format!("{key}{suffix}")] = json!([dest.join(&names[i])]);
+                        paths.insert(format!("{key}{suffix}"), [dest.join(&names[i])]);
                     }
                 }
             } else {

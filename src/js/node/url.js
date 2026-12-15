@@ -1,3 +1,6 @@
+import nativeUrl from "njs:native/url";
+import utf8 from "njs:native/codec";
+import { invalidArgType, invalidArgValue } from "./errors.js";
 import urlClasses from "../url.js";
 import { getBuiltin } from "../registry.js";
 
@@ -11,26 +14,6 @@ const { URL, URLSearchParams } = shared;
 function typeError(code, message) {
     const error = new TypeError(message);
     error.code = code;
-    return error;
-}
-
-function invalidArgType(name, expected, actual) {
-    return typeError(
-        "ERR_INVALID_ARG_TYPE",
-        'The "' +
-            name +
-            '" argument must be ' +
-            expected +
-            ". Received type " +
-            (actual === null ? "null" : typeof actual)
-    );
-}
-
-function invalidArgValue(name, value, reason) {
-    const error = new TypeError(
-        "The argument '" + name + "' " + reason + ". Received " + JSON.stringify(value)
-    );
-    error.code = "ERR_INVALID_ARG_VALUE";
     return error;
 }
 
@@ -156,11 +139,11 @@ function fileURLToPath(value, options) {
 }
 
 function domainToASCII(domain) {
-    return __njs_url_domain_to_ascii(String(domain));
+    return nativeUrl.url_domain_to_ascii(String(domain));
 }
 
 function domainToUnicode(domain) {
-    return __njs_url_domain_to_unicode(String(domain));
+    return nativeUrl.url_domain_to_unicode(String(domain));
 }
 
 function urlToHttpOptions(value) {
@@ -487,12 +470,7 @@ function resolveObject(from, to) {
 
 function fileURLToPathBuffer(value, options) {
     const filename = fileURLToPath(value, options);
-    const BufferCtor = globalThis.Buffer;
-    if (typeof BufferCtor === "function" && typeof BufferCtor.from === "function") {
-        return BufferCtor.from(filename, "utf8");
-    }
-    if (typeof __njs_utf8_encode === "function") return __njs_utf8_encode(filename);
-    throw typeError("ERR_NANOJS_UNAVAILABLE", "fileURLToPathBuffer requires Buffer support");
+    return getBuiltin("node:buffer").Buffer.from(filename, "utf8");
 }
 
 // ---------------------------------------------------------------------------

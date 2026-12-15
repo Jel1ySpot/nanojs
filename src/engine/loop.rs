@@ -362,19 +362,6 @@ impl EventLoop {
         true
     }
 
-    pub fn spawn_task<'js, F>(
-        &mut self,
-        ctx: &Ctx<'js>,
-        resolve: Function<'js>,
-        reject: Function<'js>,
-        future: F,
-    ) -> rquickjs::Result<u64>
-    where
-        F: Future<Output = TaskDelivery> + 'static,
-    {
-        self.spawn_task_with_ref(ctx, resolve, reject, future, true)
-    }
-
     /// Spawn a task with explicit event-loop liveness. A `false` task is
     /// polled whenever the loop is alive, but does not by itself keep the
     /// process running. `set_task_ref` can flip a pending task later.
@@ -788,11 +775,19 @@ fn deliver(
     resolve: JsCallback,
     reject: JsCallback,
 ) -> Result<(), EngineError> {
-    let (builder, function, label) = match delivery {
-        TaskDelivery::Resolve(build) => (build, resolve, "resolve"),
-        TaskDelivery::Reject(build) => (build, reject, "reject"),
+    let (builder, success) = match delivery {
+        TaskDelivery::Resolve(build) => (build, true),
+        TaskDelivery::Reject(build) => (build, false),
     };
-    let value = builder(ctx).map_err(js_error)?;
+    // A builder can throw while converting a native result to a JS value.
+    // Deliver that exception to the same promise as a native failure.
+    let (value, function, label) = match builder(ctx) {
+        Ok(value) if success => (value, resolve, "resolve"),
+        Ok(value) => (value, reject, "reject"),
+        Err(_) if shared.exiting.get() => return Ok(()),
+        Err(rquickjs::Error::Exception) => (ctx.catch(), reject, "reject"),
+        Err(error) => return Err(caught(ctx, error)),
+    };
     let function = function.restore(ctx).map_err(js_error)?;
     if let Err(error) = function.call::<_, ()>((value,)) {
         // `process.exit()` unwinds the current JavaScript frame with a

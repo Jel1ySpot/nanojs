@@ -2,34 +2,26 @@
 use rquickjs::{Ctx, Error, Module, Object, Result, Value};
 use std::ffi::CString;
 
-const PREFIX: &str = "njs:internal/";
+use super::specifier::{self, INTERNAL, NATIVE};
 
 fn data(name: &str) -> Option<&'static [u8]> {
     include!(concat!(env!("OUT_DIR"), "/internal.rs"))
 }
 
 pub(super) fn resolve(base: &str, name: &str) -> Result<Option<String>> {
-    let Some(path) = base.strip_prefix(PREFIX) else {
-        return Ok(None);
-    };
-    if !name.starts_with("./") && !name.starts_with("../") {
-        return Err(Error::new_resolving(base, name));
+    if !base.starts_with(INTERNAL) {
+        return if name.starts_with(NATIVE)
+            || name.starts_with(INTERNAL)
+            || name.starts_with("njs:builtin:")
+        {
+            Err(Error::new_resolving(base, name))
+        } else {
+            Ok(None)
+        };
     }
-    let mut parts: Vec<_> = path.split('/').collect();
-    parts.pop();
-    for part in name.split('/') {
-        match part {
-            "." | "" => (),
-            ".." => {
-                parts
-                    .pop()
-                    .ok_or_else(|| Error::new_resolving(base, name))?;
-            }
-            other => parts.push(other),
-        }
-    }
-    let id = format!("{PREFIX}{}", parts.join("/"));
-    data(&id).ok_or_else(|| Error::new_resolving(base, name))?;
+    let id = specifier::resolve(base, name)
+        .filter(|id| id.starts_with(NATIVE) || data(id).is_some())
+        .ok_or_else(|| Error::new_resolving(base, name))?;
     Ok(Some(id))
 }
 
@@ -64,5 +56,21 @@ pub(crate) fn import<'js>(ctx: &Ctx<'js>, path: &str) -> Result<Object<'js>> {
         Value::from_raw(ctx.clone(), raw)
             .into_object()
             .ok_or(Error::Unknown)
+    }
+}
+
+pub(super) struct Native;
+impl rquickjs::module::ModuleDef for Native {
+    fn declare<'js>(decl: &rquickjs::module::Declarations<'js>) -> Result<()> {
+        decl.declare("default")?;
+        Ok(())
+    }
+    fn evaluate<'js>(ctx: &Ctx<'js>, exports: &rquickjs::module::Exports<'js>) -> Result<()> {
+        let name: String = exports.module().name()?;
+        let subsystem = name
+            .strip_prefix("njs:native/")
+            .ok_or_else(|| Error::new_loading(&name))?;
+        exports.export("default", crate::native::bindings(ctx, subsystem)?)?;
+        Ok(())
     }
 }

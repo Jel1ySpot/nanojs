@@ -21,6 +21,7 @@ Under `njx/src/`, `main.rs` calls `njx::run()`. The library keeps its modules pr
 
 | Responsibility | Modules |
 | --- | --- |
+| Data model | `model` defines shared manifest and dependency types. |
 | Project inputs | `project` selects the entry, workspace and lock path. `manifest` reads and edits manifests. `workspace` discovers members and resolves member references. |
 | Synchronization | `sync` coordinates the stages. `lockfile` reads and records toolchain pins and package routes. |
 | Dependency selection | `spec` parses package references. `version` matches ranges, selects pins and merges compatible versions. `resolve` binds peers and returns package instances and their dependency edges. |
@@ -56,6 +57,8 @@ Run `./scripts/format.sh` to format runtime code, or `./scripts/format.sh --chec
 Vendored code (`vendor/`, `src/js/web_streams.js`), test fixtures, and `docs/` are left untouched.
 
 ## Running tests
+
+CLI integration tests live in topic modules under `tests/cli/`. The entry point is `main.rs` and shared helpers live in `common.rs`. After building the workspace, run `bash tests/njx_readonly.sh` to check TypeScript entries in a read-only project.
 
 Run a focused fixture first (for example `cargo test --test cli node_fixture_http2`), then the full suite:
 
@@ -190,8 +193,9 @@ Run `cargo publish --workspace --locked --dry-run` from a clean checkout to veri
 
 1. `nanojs-quickjs` packages the patched QuickJS source for both the bytecode compiler and the runtime. Keep the version of `rquickjs-sys` pinned to the matching upstream release.
 2. `nanojs-wasm` provides the WebAssembly and WASI bindings.
-3. `nanojs` provides the runtime, the NJC signature parser, and the CommonJS export scanner.
-4. `njx` uses the parser and scanner through the `nanojs` library with default features disabled.
+3. `nanojs-format` defines binary formats for NJC bytecode, signature records, package archives, indexes and standalone applications.
+4. `nanojs` provides the runtime and CommonJS export scanner.
+5. `njx` uses `nanojs-format` and the scanner from `nanojs` with default features disabled.
 
 ### GitHub Releases
 
@@ -219,6 +223,6 @@ npm run dev
 Open the local URL with the `/nanojs/` prefix.
 
 - English pages live in `docs/content/en/` (`/nanojs/`) and Chinese pages in `docs/content/zh/` (`/nanojs/zh/`).
-- Register routes and localized titles in `docs/src/nav.ts`. Pages with a `source` field reuse top-level Markdown guides in `docs/` as their English source when no `content/en/` override exists.
+- Register routes and localized titles in `docs/src/nav.ts`. Use matching MDX paths in both languages. Missing pages fail the build.
 - Keep internal links relative so navigation stays within the active locale.
 - Run `npm run build` to build static output into `docs/dist/`. Pushes to `main` touching `docs/`, `Cargo.toml`, or `.github/workflows/docs.yml` deploy automatically to GitHub Pages.

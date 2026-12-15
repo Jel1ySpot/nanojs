@@ -14,6 +14,7 @@ projects:
 
 import Hero from '../../src/Hero.astro';
 import Demo from '../../src/Demo.astro';
+import BuildChart from '../../src/BuildChart.astro';
 import Projects from '../../src/Projects.astro';
 
 <Hero lang={props.lang} headline="Tiny runtime." accent="Always on." primary="Get started" secondary="Examples" alt="nanojs terminal mascot">
@@ -23,5 +24,7 @@ A compact JavaScript runtime built with Rust and QuickJS—made for agents, bots
 </Hero>
 
 <Demo lang={props.lang} />
+
+<BuildChart lang={props.lang} more />
 
 <Projects lang={props.lang} title={frontmatter.title} projects={frontmatter.projects} />

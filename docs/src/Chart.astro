@@ -1,5 +1,6 @@
 ---
 import { runs, system } from '../bench/results.json';
+import Bars from './Bars.astro';
 import { url } from './nav';
 const { lang, more = false } = Astro.props;
 const tests = ['monitor', 'timer'] as const;
@@ -12,10 +13,7 @@ const max = Math.max(...runs.flatMap(row => tests.map(test => row[test])));
   </div>
   <p>{lang === 'zh' ? 'RSS 中位数' : 'Median RSS'} · {system} · {lang === 'zh' ? '5 次独立运行' : '5 runs'}</p>
   {tests.map((test,i) => <div id={test} hidden={i!==0}>
-    {runs.map(row => <div class="row">
-      <b>{row.name}</b><div class="track"><div style={{width: row[test]/max*100+'%'}}></div></div>
-      <span>{row[test].toFixed(1)} MiB</span>
-    </div>)}
+    <Bars rows={runs.map(row => ({ name: row.name, value: row[test] }))} unit="MiB" max={max}/>
   </div>)}
   {!more && <small>{runs.map(row => row.name + ' ' + row.version).join(' · ')}</small>}
   {more && <a class="more" href={url(lang,'benchmarks')}>{lang === 'zh' ? '测试方法' : 'Methodology'} <span>→</span></a>}

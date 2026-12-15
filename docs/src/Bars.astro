@@ -1,0 +1,15 @@
+---
+interface Props {
+  rows: { name: string; value: number }[];
+  unit: string;
+  max?: number;
+}
+const { rows, unit, max = Math.max(...rows.map(row => row.value)) } = Astro.props;
+---
+<div>
+  {rows.map(({ name, value }) => <div class="row">
+    <b>{name}</b>
+    <div class="track"><div style={{width: value / max * 100 + '%'}}></div></div>
+    <span>{value.toFixed(1)} {unit}</span>
+  </div>)}
+</div>

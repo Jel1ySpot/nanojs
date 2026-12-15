@@ -1,0 +1,33 @@
+import BuildChart from '../../../src/BuildChart.astro';
+
+# Hono 应用构建基准测试
+
+三套工具使用同一份 [Hono Web 服务](../../examples/hono/) 的 TypeScript 源码，直接依赖均为 Hono 5.0.2、`@hono/node-server` 2.1.11 和 Zod 3.23.8。每个可执行文件都包含运行时和应用。
+
+<BuildChart lang={props.lang} />
+
+## 测量方法
+
+- **可执行文件大小**取最终文件的字节数，按 1 MiB = 1,048,576 字节换算。系统共享库不计入文件大小。nanojs 使用默认功能的 Release 构建，依赖系统的 ICU4C 共享库。
+- **构建耗时**取 5 次构建的用时中位数，测试处理器为 AMD Ryzen 7 8840HS。脚本先为每个工具预热一次，再按下面的顺序执行 5 轮，每次构建前都删除上次的产物。
+
+```sh
+njx build src/server.ts -o hono-api
+bun build --compile src/server.ts --outfile hono-api
+deno compile --allow-net=127.0.0.1:8080 -o hono-api src/server.ts
+```
+
+从构建命令启动计时，到命令退出为止。各工具保留默认缓存，Deno 保留默认的类型检查。
+
+计时前，脚本先用 `npm install` 为 Bun 和 Deno 准备好 `node_modules`，再通过 `nano.toml` 的 `[replace]` 让应用和适配器共用同一份 Hono 5.0.2，确保适配器能导入 `hono/ws`。随后，`njx sync` 将依赖预编译为字节码。
+
+## 本地复现
+
+在 Linux 上安装 Python 3.11 及以上版本、npm、Bun、Deno 和 esbuild，然后在仓库根目录运行以下命令。
+
+```sh
+cargo build --release --locked
+python3 docs/bench/build.py
+```
+
+[测试脚本](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/build.py) 从示例页读取代码并创建临时项目。[原始记录](https://github.com/Jel1ySpot/nanojs/blob/main/docs/bench/build.json) 包含每次构建的毫秒数和最终文件的字节数。

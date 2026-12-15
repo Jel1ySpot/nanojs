@@ -12,6 +12,8 @@ pub(crate) mod intl;
 mod jobs;
 pub mod loader;
 mod packages;
+#[cfg(feature = "wasm")]
+pub(crate) mod wasm;
 pub use packages::ArchiveBytes;
 
 use std::cell::{Cell, RefCell};
@@ -90,6 +92,8 @@ pub(crate) struct UnhandledRejection {
 
 /// State shared by the engine, native bridges, and the event loop.
 pub(crate) struct Shared {
+    #[cfg(all(feature = "wasm", not(feature = "async-io")))]
+    compilations: RefCell<VecDeque<wasm::Pending>>,
     #[cfg(feature = "std-api")]
     pub files: crate::native::fs::handles::FileOwner,
     pub entry_display: String,
@@ -115,6 +119,8 @@ impl Shared {
         Self {
             #[cfg(feature = "std-api")]
             files: Default::default(),
+            #[cfg(all(feature = "wasm", not(feature = "async-io")))]
+            compilations: Default::default(),
             entry_display,
             argv,
             exit_code: Cell::new(0),
@@ -257,6 +263,8 @@ impl Engine {
 
         let result = context.with(|ctx| self.run_in_context(&ctx, &shared, bytes));
 
+        #[cfg(all(feature = "wasm", not(feature = "async-io")))]
+        shared.compilations.borrow_mut().clear();
         shared.next_ticks.borrow_mut().clear();
         shared.unhandled.borrow_mut().clear();
         #[cfg(feature = "async-io")]
@@ -297,6 +305,9 @@ impl Engine {
         #[cfg(any(feature = "std-api", feature = "winter-tc"))]
         crate::native::install(ctx, shared).map_err(|error| caught(ctx, error))?;
 
+        #[cfg(feature = "wasm")]
+        ctx.store_userdata(wasm::Compiler(Rc::downgrade(shared)))
+            .map_err(|_| EngineError::new("cannot install WebAssembly compiler"))?;
         bootstrap(ctx).map_err(|error| caught(ctx, error))?;
 
         if let Some(bytes) = bytes {
@@ -442,7 +453,7 @@ fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
     hooks.set("compile", Function::new(ctx.clone(), commonjs::compile)?)?;
     #[cfg(feature = "wasm")]
     {
-        let bindings = nanojs_wasm::bindings(ctx, wasm_interrupted)?;
+        let bindings = nanojs_wasm::bindings(ctx, wasm_interrupted, wasm::schedule)?;
         #[cfg(feature = "node")]
         nanojs_wasm::wasi::install(
             ctx,
@@ -511,15 +522,24 @@ fn run_without_event_loop(
     shared: &Rc<Shared>,
     promise: &Promise,
 ) -> Result<i32, EngineError> {
-    match jobs::checkpoint(ctx, shared, promise)? {
-        jobs::EntryCheckpoint::Exited => Ok(shared.exit_code.get()),
-        jobs::EntryCheckpoint::Pending => Err(EngineError::new(
-            "top-level await is still pending and this build has no async event loop",
-        )),
-        jobs::EntryCheckpoint::Resolved => {
-            jobs::emit_natural_exit(ctx, shared, promise)?;
-            Ok(shared.exit_code.get())
+    loop {
+        let state = jobs::checkpoint(ctx, shared, promise)?;
+        #[cfg(feature = "wasm")]
+        if !shared.exiting.get() && wasm::deliver(ctx, shared).map_err(|e| caught(ctx, e))? {
+            continue;
         }
+        return match state {
+            jobs::EntryCheckpoint::Exited => Ok(shared.exit_code.get()),
+            jobs::EntryCheckpoint::Pending => Err(EngineError::new(
+                "top-level await is still pending and this build has no async event loop",
+            )),
+            jobs::EntryCheckpoint::Resolved => {
+                if jobs::emit_natural_exit(ctx, shared, promise)?.is_none() {
+                    continue;
+                }
+                Ok(shared.exit_code.get())
+            }
+        };
     }
 }
 

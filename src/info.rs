@@ -38,6 +38,9 @@ pub mod runtime_info {
         if cfg!(feature = "wasm") {
             features.push("wasm".to_string());
         }
+        if cfg!(feature = "wasm-simd") {
+            features.push("wasm-simd".into());
+        }
         features
     }
 

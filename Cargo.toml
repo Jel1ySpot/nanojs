@@ -19,6 +19,7 @@ path = "src/lib.rs"
 default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
 
 wasm = ["dep:nanojs-wasm"]
+wasm-simd = ["wasm", "nanojs-wasm/simd"]
 async-io = [
     "dep:async-io",
     "dep:async-net",

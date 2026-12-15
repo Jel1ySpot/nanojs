@@ -46,7 +46,9 @@ console.log(await response.text());
 
 ## WebAssembly
 
-独立的 `wasm` 特性安装 `globalThis.WebAssembly`。可运行 `cargo build --release --no-default-features --features wasm` 单独构建。将 ArrayBuffer 或其视图传给 `validate`、`compile`、`instantiate` 或同步的 `Module` 构造函数。流式接口会先读取完整的 `application/wasm` 成功响应，再编译。
+独立的 `wasm` 特性安装 `globalThis.WebAssembly`。可运行 `cargo build --release --no-default-features --features wasm` 单独构建。将 ArrayBuffer 或其视图传给 `validate`、`compile`、`instantiate` 或同步的 `Module` 构造函数。`compile(bytes)` 和 `instantiate(bytes, imports)` 获取输入数据快照后，在后台线程编译。链接和启动函数在 JavaScript 线程执行。`validate` 和 `new WebAssembly.Module(bytes)` 同步执行。
+
+`compileStreaming` 和 `instantiateStreaming` 接收成功的 `application/wasm` Response 或返回该响应的 Promise。响应体分块到达时，接口会按编译器的处理进度将数据交给 wasmi。编译失败时会取消读取。模块保留原始字节，供向 Worker 序列化时使用。
 
 ```js
 const bytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0,
@@ -59,4 +61,14 @@ const another = new WebAssembly.Instance(module);
 
 使用 `Module.imports`、`Module.exports` 和 `Module.customSections` 查看模块信息。JS 调用支持 i32、i64（BigInt）、f32、f64、多返回值和通过 `Suspending`、`promising` 接入的 Promise 导入函数。二进制无效、导入不匹配和执行陷阱分别抛出 `CompileError`、`LinkError` 和 `RuntimeError`。
 
-解释器支持 wasm32，非共享 `Memory` 上限为 256 MiB，`Global` 支持数值，`anyfunc` 表最多容纳一百万项。暂不支持 SIMD、线程和 memory64。已分别绑定至不同存储区的资源无法合并。访问 `memory.buffer` 后，JS 与 Wasm 在调用边界复制内存。模块启动段同步执行，燃料预算为一亿单位。导出函数调用没有累计燃料限制。
+`wasm` 特性包含 wasm32 和 memory64。内存或表使用 `address: "i64"` 时，大小和索引用 BigInt 表示。地址宽度不改变分配上限。
+
+```js
+const memory = new WebAssembly.Memory({ address: "i64", initial: 1n, maximum: 4n });
+const old = memory.buffer;
+if (memory.grow(1n) !== 1n || old.byteLength !== 0) throw Error("growth failed");
+```
+
+链接后，`memory.buffer` 直接引用解释器的线性内存。JS 调用、回调和 WASI 访问同一块数据。如果在链接前已访问独立内存的缓冲区，首次链接时会将内容复制到存储区一次，并更新已有的类型化数组。内存增长后，请重新获取 `memory.buffer` 并创建新视图。Wasm 缓冲区无法转移所有权。
+
+添加 `--features wasm-simd` 可在 Wasm 模块内部使用 SIMD 指令。JS 调用边界接受标量数值，传递 `v128` 会抛出 `TypeError`。解释器支持非共享内存，每块上限为 256 MiB，`Global` 支持数值，`anyfunc` 表最多容纳一百万项。暂不支持 Wasm 线程。已分别绑定至不同存储区的资源无法合并。模块启动段的燃料预算为一亿单位。导出函数调用没有累计燃料限制。

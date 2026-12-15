@@ -1096,7 +1096,11 @@ fn install_wasm_realm(ctx: &Ctx, sandbox: &Ctx) -> Result<()> {
     use crate::engine::internal::import;
     let resources: Object = import(ctx, "wasm.js")?.get("resources")?;
     let shared = Persistent::save(ctx, resources).restore(sandbox)?;
-    let bindings = nanojs_wasm::bindings(sandbox, crate::engine::wasm_interrupted)?;
+    let bindings = nanojs_wasm::bindings(
+        sandbox,
+        crate::engine::wasm_interrupted,
+        crate::engine::wasm::schedule,
+    )?;
     import(sandbox, "wasm.js")?
         .get::<_, rquickjs::Function>("install")?
         .call((bindings, shared))

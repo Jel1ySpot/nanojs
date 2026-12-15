@@ -78,7 +78,7 @@ fn validate(m: &V) -> Result<()> {
         ensure!(
             matches!(
                 key.as_str(),
-                Some("node" | "async-io" | "std-api" | "winter-tc" | "wasm")
+                Some("node" | "async-io" | "std-api" | "winter-tc" | "wasm" | "wasm-simd")
             ),
             "invalid feature {key}"
         )

@@ -28,7 +28,7 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 - **Scripts, bundles, or standalone binaries.** Run ESM and CommonJS directly, bundle npm packages ahead of time with esbuild, compile to QuickJS bytecode (`.njc`), or package everything into a single executable.
 - **Practical built-in APIs.** Ship HTTP/1.1, HTTP/2, TLS, `fetch`, Web Streams, `Intl`, `node:test`, and bundled [`node:sqlite`](https://jel1yspot.github.io/nanojs/api/sqlite/) out of the box.
-- **[WebAssembly](https://jel1yspot.github.io/nanojs/api/web/#webassembly).** Run wasm32 modules from JavaScript with wasmi. Enable `wasm` and `node` together for `node:wasi`. Both features ship by default.
+- **[WebAssembly](https://jel1yspot.github.io/nanojs/api/web/#webassembly).** Run wasm32 and memory64 modules with wasmi. The default build includes background compilation, streaming compilation, and `node:wasi`. Add `--features wasm-simd` to enable SIMD.
 - **Modular Cargo features.** Strip the binary down to only the subsystems you use (`async-io`, `std-api`, `winter-tc`, `node`, `wasm`), with no Tokio or libuv.
 
 ## Quick start

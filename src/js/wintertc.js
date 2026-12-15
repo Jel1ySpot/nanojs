@@ -1045,7 +1045,7 @@ class Response {
                         controller.error(new TypeError(BODY_CONSUMED));
                         return;
                     }
-                    controller.enqueue(response._bytes);
+                    if (response._bytes.byteLength) controller.enqueue(response._bytes);
                     controller.close();
                 },
             },

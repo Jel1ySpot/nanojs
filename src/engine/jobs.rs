@@ -66,6 +66,10 @@ pub(super) fn emit_natural_exit(
     if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
         return Ok(Some(shared.exit_code.get()));
     }
+    #[cfg(all(feature = "wasm", not(feature = "async-io")))]
+    if !shared.compilations.borrow().is_empty() {
+        return Ok(None);
+    }
     #[cfg(feature = "async-io")]
     if shared.event_loop.borrow_mut().has_work() {
         return Ok(None);

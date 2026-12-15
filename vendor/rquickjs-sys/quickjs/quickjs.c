@@ -943,6 +943,7 @@ typedef struct JSArrayBuffer {
     int max_byte_length; /* -1 if not resizable; >= byte_length otherwise */
     uint8_t detached;
     uint8_t immutable;
+    uint8_t wasm; /* managed by WebAssembly.Memory, cannot be transferred */
     uint8_t shared; /* if shared, the array buffer cannot be detached */
     uint8_t *data; /* NULL if detached */
     struct list_head array_list;
@@ -1326,6 +1327,7 @@ static void js_for_in_iterator_mark(JSRuntime *rt, JSValueConst val,
                                 JS_MarkFunc *mark_func);
 static void js_regexp_finalizer(JSRuntime *rt, JSValueConst val);
 static void js_array_buffer_finalizer(JSRuntime *rt, JSValueConst val);
+static void js_array_buffer_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func);
 static void js_typed_array_finalizer(JSRuntime *rt, JSValueConst val);
 static void js_typed_array_mark(JSRuntime *rt, JSValueConst val,
                                 JS_MarkFunc *mark_func);
@@ -2237,7 +2239,7 @@ static JSClassShortDef const js_std_class_def[] = {
     { JS_ATOM_GeneratorFunction, js_bytecode_function_finalizer, js_bytecode_function_mark },  /* JS_CLASS_GENERATOR_FUNCTION */
     { JS_ATOM_ForInIterator, js_for_in_iterator_finalizer, js_for_in_iterator_mark },      /* JS_CLASS_FOR_IN_ITERATOR */
     { JS_ATOM_RegExp, js_regexp_finalizer, NULL },                              /* JS_CLASS_REGEXP */
-    { JS_ATOM_ArrayBuffer, js_array_buffer_finalizer, NULL },                   /* JS_CLASS_ARRAY_BUFFER */
+    { JS_ATOM_ArrayBuffer, js_array_buffer_finalizer, js_array_buffer_mark },   /* JS_CLASS_ARRAY_BUFFER */
     { JS_ATOM_SharedArrayBuffer, js_array_buffer_finalizer, NULL },             /* JS_CLASS_SHARED_ARRAY_BUFFER */
     { JS_ATOM_Uint8ClampedArray, js_typed_array_finalizer, js_typed_array_mark }, /* JS_CLASS_UINT8C_ARRAY */
     { JS_ATOM_Int8Array, js_typed_array_finalizer, js_typed_array_mark },       /* JS_CLASS_INT8_ARRAY */
@@ -59731,6 +59733,7 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
         }
     }
     init_list_head(&abuf->array_list);
+    abuf->wasm = false;
     abuf->detached = false;
     abuf->immutable = false;
     abuf->shared = (class_id == JS_CLASS_SHARED_ARRAY_BUFFER);
@@ -59854,6 +59857,25 @@ static JSValue js_shared_array_buffer_constructor(JSContext *ctx,
                                         JS_CLASS_SHARED_ARRAY_BUFFER);
 }
 
+/* The view can outlive the instance. Keep the native store reachable, and
+   expose the back edge to the cycle collector. Wasm buffers use opaque
+   for the owner instead of an allocator context. */
+static void js_array_buffer_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    JSArrayBuffer *abuf = JS_VALUE_GET_OBJ(val)->u.array_buffer;
+    if (abuf && abuf->wasm && abuf->opaque)
+        JS_MarkValue(rt, JS_MKPTR(JS_TAG_OBJECT, abuf->opaque), mark_func);
+}
+
+static void js_array_buffer_release_owner(JSRuntime *rt, JSArrayBuffer *abuf)
+{
+    if (abuf->wasm && abuf->opaque) {
+        JSObject *owner = abuf->opaque;
+        abuf->opaque = NULL;
+        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, owner));
+    }
+}
+
 /* also used for SharedArrayBuffer */
 static void js_array_buffer_finalizer(JSRuntime *rt, JSValueConst val)
 {
@@ -59885,6 +59907,7 @@ static void js_array_buffer_finalizer(JSRuntime *rt, JSValueConst val)
             if (abuf->realloc_func)
                 abuf->realloc_func(rt, abuf->opaque, abuf->data, 0);
         }
+        js_array_buffer_release_owner(rt, abuf);
         js_free_rt(rt, abuf);
     }
 }
@@ -59991,6 +60014,7 @@ void JS_DetachArrayBuffer(JSContext *ctx, JSValueConst obj)
         abuf->realloc_func = NULL;
         abuf->opaque = NULL;
     }
+    js_array_buffer_release_owner(ctx->rt, abuf);
     abuf->data = NULL;
     abuf->byte_length = 0;
     abuf->detached = true;
@@ -60102,6 +60126,40 @@ static void js_array_buffer_update_typed_arrays(JSArrayBuffer *abuf)
     }
 }
 
+/* A standalone memory can have live typed arrays before its first link.
+   Move its contents once and redirect all existing views to the store.
+   Newly exported memories wrap the store pointer directly. */
+JSValue njs_wasm_buffer(JSContext *ctx, JSValueConst owner, JSValueConst previous,
+                        uint8_t *data, size_t len)
+{
+    JSArrayBuffer *abuf;
+    JSValue buf;
+    if (JS_IsUndefined(previous)) {
+        if (data)
+            buf = JS_NewArrayBuffer(ctx, data, len, 0, NULL, NULL, false);
+        else
+            buf = js_array_buffer_constructor2(ctx, JS_UNDEFINED, len, NULL, JS_CLASS_ARRAY_BUFFER);
+        if (JS_IsException(buf))
+            return buf;
+        abuf = JS_GetOpaque(buf, JS_CLASS_ARRAY_BUFFER);
+        abuf->wasm = true;
+    } else {
+        abuf = JS_GetOpaque(previous, JS_CLASS_ARRAY_BUFFER);
+        if (!abuf || !abuf->wasm || abuf->opaque || abuf->detached ||
+            !data || len != (size_t)abuf->byte_length)
+            return JS_ThrowTypeError(ctx, "invalid WebAssembly memory");
+        memcpy(data, abuf->data, len);
+        abuf->realloc_func(ctx->rt, abuf->opaque, abuf->data, 0);
+        abuf->realloc_func = NULL;
+        abuf->data = data;
+        js_array_buffer_update_typed_arrays(abuf);
+        buf = JS_DupValue(ctx, previous);
+    }
+    if (data)
+        abuf->opaque = JS_VALUE_GET_OBJ(JS_DupValue(ctx, owner));
+    return buf;
+}
+
 enum {
     JS_ARRAY_BUFFER_TRANSFER,
     JS_ARRAY_BUFFER_TRANSFER_TO_IMMUTABLE,
@@ -60135,6 +60193,8 @@ static JSValue js_array_buffer_transfer(JSContext *ctx, JSValueConst this_val,
         return JS_ThrowTypeErrorImmutableArrayBuffer(ctx);
     if (abuf->detached)
         return JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
+    if (abuf->wasm)
+        return JS_ThrowTypeError(ctx, "cannot transfer WebAssembly memory");
     pmax_len = NULL;
     if (magic == JS_ARRAY_BUFFER_TRANSFER) {
         if (array_buffer_is_resizable(abuf)) { // carry over maxByteLength

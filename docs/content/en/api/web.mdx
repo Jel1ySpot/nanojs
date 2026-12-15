@@ -46,7 +46,9 @@ console.log(await response.text());
 
 ## WebAssembly
 
-The independent `wasm` feature installs `globalThis.WebAssembly`. Build it alone with `cargo build --release --no-default-features --features wasm`. Pass an ArrayBuffer or a view to `validate`, `compile`, `instantiate`, or the synchronous `Module` constructor. The streaming helpers buffer successful `application/wasm` responses before compilation.
+The independent `wasm` feature installs `globalThis.WebAssembly`. Build it alone with `cargo build --release --no-default-features --features wasm`. Pass an ArrayBuffer or a view to `validate`, `compile`, `instantiate`, or the synchronous `Module` constructor. `compile(bytes)` and `instantiate(bytes, imports)` take a snapshot of the input and compile on a background thread. Linking and start functions run on the JavaScript thread. `validate` and `new WebAssembly.Module(bytes)` are synchronous.
+
+`compileStreaming` and `instantiateStreaming` accept a successful `application/wasm` Response or a promise for one. They feed chunks to wasmi as the body arrives, with backpressure from the compiler. A compilation failure cancels the reader. The module retains the original bytes for serialization to workers.
 
 ```js
 const bytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0,
@@ -59,4 +61,14 @@ const another = new WebAssembly.Instance(module);
 
 Use `Module.imports`, `Module.exports` and `Module.customSections` for reflection. JS calls support i32, i64 (BigInt), f32, f64, multiple results, and Promise imports via `Suspending` and `promising`. Invalid binaries, import mismatches and execution traps raise `CompileError`, `LinkError` and `RuntimeError` respectively.
 
-The interpreter supports wasm32 with unshared `Memory` up to 256 MiB, numeric `Global` values and `anyfunc` tables up to one million entries. SIMD, threads and memory64 are outside this subset. Resources already linked to separate stores cannot be combined. Accessing `memory.buffer` enables copying at JS/Wasm call boundaries. Start sections run synchronously with a 100 million fuel budget. Exported calls have no cumulative fuel limit.
+The `wasm` feature includes wasm32 and memory64. Use BigInt for sizes and indices with `address: "i64"` on a memory or table. The address width leaves the allocation limits unchanged.
+
+```js
+const memory = new WebAssembly.Memory({ address: "i64", initial: 1n, maximum: 4n });
+const old = memory.buffer;
+if (memory.grow(1n) !== 1n || old.byteLength !== 0) throw Error("growth failed");
+```
+
+Once linked, `memory.buffer` views the interpreter's linear memory directly. JS calls, callbacks and WASI use the same bytes. If a standalone buffer was accessed before linking, its contents move into the store once and existing typed arrays follow it. After growth, reacquire `memory.buffer` and create new views. Wasm buffers cannot be transferred.
+
+Add `--features wasm-simd` for SIMD instructions inside Wasm modules. The JS call boundary accepts scalar numeric values and rejects `v128` with `TypeError`. The interpreter supports unshared memory up to 256 MiB per memory, numeric globals and `anyfunc` tables up to one million entries. Wasm threads and combining resources already linked to separate stores are unsupported. Start sections have a 100 million fuel budget. Exported calls have no cumulative fuel limit.

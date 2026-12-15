@@ -66,17 +66,28 @@ function uint(value) {
         throw new TypeError("Invalid WebAssembly index");
     return n;
 }
-function limits(desc, max) {
-    const initial = uint(desc.initial ?? desc.minimum);
-    const maximum = desc.maximum === undefined ? undefined : uint(desc.maximum);
+function addressIndex(value, is64, max = 0xffffffff) {
+    if (!is64) return uint(value);
+    if (typeof value === "number") throw new TypeError("Expected a BigInt index");
+    value = BigInt(value);
+    if (value < 0n || value > BigInt(max)) throw new RangeError("Invalid WebAssembly index");
+    return Number(value);
+}
+function limits(desc, max, max64 = max) {
+    const address = desc.address;
+    if (address !== undefined && address !== "i32" && address !== "i64")
+        throw new TypeError("Invalid WebAssembly address type");
+    const is64 = address === "i64";
+    if (is64) max = max64;
+    if (desc.shared) throw new TypeError("Shared memories are unsupported");
+    const initial = addressIndex(desc.initial ?? desc.minimum, is64, max);
+    const maximum = desc.maximum === undefined ? undefined : addressIndex(desc.maximum, is64, max);
     if (initial > max || maximum > max || maximum < initial)
         throw new RangeError("Invalid WebAssembly limits");
-    if (desc.address === "i64" || desc.shared)
-        throw new TypeError("Shared and 64-bit memories are unsupported");
-    return { initial, maximum };
+    return { initial, maximum, is64 };
 }
 function group() {
-    return { machine: native.create(), callbacks: [], memories: [], functions: new Map() };
+    return { machine: native.create(), callbacks: [], functions: new Map() };
 }
 // Materialize standalone resources when first linked. This lets independent
 // Memory, Global and Table constructors participate in a single store.
@@ -89,51 +100,43 @@ function bind(state, g) {
     const id = g.machine.resource(state);
     state.id = id;
     state.g = g;
-    if (state.kind === "memory") g.memories.push(state);
+    if (state.kind === "memory" && state.buffer) native.buffer(g.machine, id, state.buffer);
     return id;
-}
-function flush(g) {
-    for (const m of g.memories) if (m.buffer) g.machine.write(m.id, m.buffer);
-}
-function refresh(g) {
-    for (const m of g.memories) if (m.buffer) m.buffer = g.machine.buffer(m.id, m.buffer);
 }
 class Memory {
     constructor(desc) {
-        const { initial, maximum } = limits(desc, 65536);
-        if (initial > 4096) throw new RangeError("WebAssembly.Memory exceeds 256 MiB");
-        resources.set(this, {
-            kind: "memory",
-            initial,
-            maximum,
-            buffer: new ArrayBuffer(initial * 65536),
-        });
+        const info = limits(desc, 65536, 2 ** 48);
+        if (info.initial > 4096) throw new RangeError("WebAssembly.Memory exceeds 256 MiB");
+        resources.set(this, { kind: "memory", ...info, buffer: undefined });
     }
     get buffer() {
         const m = requireEntry(resources, this);
-        return (m.buffer ??= m.g.machine.buffer(m.id, undefined));
+        if (!m.buffer || m.buffer.detached)
+            m.buffer = m.g
+                ? native.buffer(m.g.machine, m.id, undefined)
+                : native.standalone(m.initial * 65536);
+        return m.buffer;
     }
     grow(delta) {
-        const n = uint(delta);
         const m = requireEntry(resources, this);
+        const n = addressIndex(delta, m.is64);
+        let old;
         if (!m.g) {
-            const old = m.initial;
+            old = m.initial;
             if (old + n > 4096 || old + n > m.maximum)
                 throw new RangeError("WebAssembly.Memory growth exceeds limit");
-            const next = new ArrayBuffer((old + n) * 65536);
-            new Uint8Array(next).set(new Uint8Array(m.buffer));
-            native.detach(m.buffer);
-            m.buffer = next;
+            if (m.buffer) {
+                const next = native.standalone((old + n) * 65536);
+                new Uint8Array(next).set(new Uint8Array(m.buffer));
+                native.detach(m.buffer);
+                m.buffer = next;
+            }
             m.initial += n;
-            return old;
-        }
-        if (m.buffer) m.g.machine.write(m.id, m.buffer);
-        const old = m.g.machine.grow(m.id, n);
-        if (m.buffer) {
-            native.detach(m.buffer);
+        } else {
+            old = m.g.machine.grow(m.id, n);
             m.buffer = undefined;
         }
-        return old;
+        return m.is64 ? BigInt(old) : old;
     }
 }
 function convert(type, v) {
@@ -157,18 +160,18 @@ class Global {
             kind: "global",
             value: type,
             mutable: !!desc.mutable,
-            initial: [convert(type, value)],
+            initial: convert(type, value),
         });
     }
     get value() {
         const s = requireEntry(resources, this);
-        return s.g ? s.g.machine.get(s.id, 0) : s.initial[0];
+        return s.g ? s.g.machine.get(s.id, 0) : s.initial;
     }
     set value(value) {
         const s = requireEntry(resources, this);
         if (!s.mutable) throw new TypeError("Immutable WebAssembly.Global");
         if (s.g) s.g.machine.set(s.id, 0, [value]);
-        else s.initial[0] = convert(s.value, value);
+        else s.initial = convert(s.value, value);
     }
     valueOf() {
         return this.value;
@@ -177,20 +180,21 @@ class Global {
 class Table {
     constructor(desc, value = null) {
         if (desc.element !== "anyfunc") throw new TypeError("Only anyfunc tables are supported");
-        const { initial, maximum } = limits(desc, 0xffffffff);
+        const { initial, maximum, is64 } = limits(desc, 0xffffffff);
         if (initial > 1000000) throw new RangeError("WebAssembly.Table too large");
-        resources.set(this, { kind: "table", initial, maximum });
+        resources.set(this, { kind: "table", initial, maximum, is64 });
         if (value !== null) {
-            for (let i = 0; i < initial; i++) this.set(i, value);
+            for (let i = 0; i < initial; i++) this.set(is64 ? BigInt(i) : i, value);
         }
     }
     get length() {
         const s = requireEntry(resources, this);
-        return s.g ? s.g.machine.size(s.id) : s.initial;
+        const size = s.g ? s.g.machine.size(s.id) : s.initial;
+        return s.is64 ? BigInt(size) : size;
     }
     get(index) {
         const s = requireEntry(resources, this);
-        const i = uint(index);
+        const i = addressIndex(index, s.is64);
         if (i >= this.length) throw new RangeError("Table index out of bounds");
         if (!s.g) return null;
         const id = s.g.machine.get(s.id, i);
@@ -198,7 +202,7 @@ class Table {
     }
     set(index, value = null) {
         const s = requireEntry(resources, this);
-        const i = uint(index);
+        const i = addressIndex(index, s.is64);
         if (i >= this.length) throw new RangeError("Table index out of bounds");
         const fn = value === null ? null : requireEntry(functions, value);
         if (fn) bind(s, fn.g);
@@ -206,8 +210,9 @@ class Table {
     }
     grow(delta, value = null) {
         const s = requireEntry(resources, this);
-        const n = uint(delta);
-        const old = this.length;
+        const n = addressIndex(delta, s.is64);
+        const old = Number(this.length);
+        const { is64 } = s;
         if (value !== null) bind(s, requireEntry(functions, value).g);
         if (s.g) s.g.machine.grow(s.id, n);
         else {
@@ -215,8 +220,9 @@ class Table {
                 throw new RangeError("Table growth exceeds limit");
             s.initial += n;
         }
-        if (value !== null) for (let i = old; i < old + n; i++) this.set(i, value);
-        return old;
+        if (value !== null)
+            for (let i = old; i < old + n; i++) this.set(is64 ? BigInt(i) : i, value);
+        return is64 ? BigInt(old) : old;
     }
 }
 
@@ -233,33 +239,47 @@ function results(count, value) {
     if (list.length !== count) throw new TypeError("Incorrect WebAssembly result count");
     return list;
 }
-function execute(g, id, args, async, pause) {
+// The common path passes positional arguments and returns a scalar. Only a
+// suspended call returns a native continuation, and only multi-values use arrays.
+function execute(g, id, async, many, a, b, c, pause) {
     for (;;) {
-        flush(g);
         let step;
         try {
-            step = g.machine.run(id, args, pause);
+            step = many ? g.machine.run(id, pause, ...many) : g.machine.run(id, pause, a, b, c);
         } catch (e) {
             if (e instanceof TypeError) throw e;
             throw new RuntimeError(e.message);
-        } finally {
-            refresh(g);
         }
-        pause = step.pause;
-        if (!pause) return step.values.length > 1 ? step.values : step.values[0];
-        const { fn, suspend, count } = g.callbacks[step.callback];
-        const value = fn(...step.values);
+        if (typeof step !== "object" || Array.isArray(step)) return step;
+        pause = step;
+        const { fn, suspend, count, params } = g.callbacks[step.callback];
+        const value = params === 0 ? fn() : params === 1 ? fn(step.args) : fn(...step.args);
         if (suspend && value instanceof Promise) {
             if (!async) throw new SuspendError("Wasm execution cannot suspend here");
-            return value.then((v) => execute(g, id, results(count, v), true, pause));
+            return value.then((v) =>
+                execute(
+                    g,
+                    id,
+                    true,
+                    count > 1 ? results(count, v) : undefined,
+                    v,
+                    undefined,
+                    undefined,
+                    pause
+                )
+            );
         }
-        args = results(count, value);
+        a = value;
+        many = count > 1 ? results(count, value) : undefined;
     }
 }
 function wrapFunction(g, id, index) {
     if (g.functions.has(id)) return g.functions.get(id);
     const { length } = g.machine.describe(id);
-    const fn = (...args) => execute(g, id, args, false);
+    const fn =
+        length <= 3
+            ? (a, b, c) => execute(g, id, false, undefined, a, b, c)
+            : (...args) => execute(g, id, false, args);
     Object.defineProperties(fn, { length: { value: length }, name: { value: String(index) } });
     functions.set(fn, { g, id });
     g.functions.set(id, fn);
@@ -267,7 +287,7 @@ function wrapFunction(g, id, index) {
 }
 function promising(fn) {
     const { g, id } = requireEntry(functions, fn);
-    return async (...args) => execute(g, id, args, true);
+    return async (...args) => execute(g, id, true, args);
 }
 
 class Instance {
@@ -290,7 +310,7 @@ class Instance {
                 const fn = suspend ? suspending.get(value) : value;
                 if (typeof fn !== "function") throw new LinkError("Expected function " + item.name);
                 byKind.function.push(undefined);
-                return { fn, suspend, count: item.results };
+                return { fn, suspend, params: item.params, count: item.results };
             }
             if (item.kind === "global" && !item.mutable && !resources.has(value)) {
                 if (typeof value !== (item.value === "i64" ? "bigint" : "number"))
@@ -308,13 +328,14 @@ class Instance {
         const exports = Object.create(null);
         let handles,
             callbackFailed = false;
-        flush(g);
         try {
             handles = g.machine.link(
                 info.module,
                 ids,
                 info.exports.map((e) => e.name),
-                (id, args) => {
+                (id, args, buffers) => {
+                    for (let i = 0; i < buffers.length; i++)
+                        resources.get(byKind.memory[i]).buffer = buffers[i];
                     const { fn, count } = g.callbacks[id];
                     try {
                         return results(count, fn(...args));
@@ -328,8 +349,6 @@ class Instance {
             if (callbackFailed) throw e;
             if (e.name === "RuntimeError") throw new RuntimeError(e.message);
             throw new LinkError(e.message);
-        } finally {
-            refresh(g);
         }
         for (const [i, { name, kind, index }] of info.exports.entries()) {
             const id = handles[i];
@@ -341,7 +360,6 @@ class Instance {
                         { memory: Memory, global: Global, table: Table }[kind].prototype
                     );
                     const state = { kind, g, id, buffer: undefined, ...g.machine.describe(id) };
-                    if (kind === "memory") g.memories.push(state);
                     resources.set(value, state);
                 }
                 byKind[kind][index] = value;
@@ -355,38 +373,65 @@ class Instance {
     }
 }
 
+function compiled(info) {
+    const module = Object.create(Module.prototype);
+    modules.set(module, info);
+    return module;
+}
 async function compile(source) {
-    return new Module(source);
+    const data = bytes(source);
+    try {
+        return compiled(await native.compileAsync(data));
+    } catch (e) {
+        throw new CompileError(e.message);
+    }
 }
 async function instantiate(source, imports) {
     if (modules.has(source)) return new Instance(source, imports);
-    const module = new Module(source);
+    const module = await compile(source);
     return { module, instance: new Instance(module, imports) };
 }
 function validate(source) {
-    const data = bytes(source);
-    try {
-        native.compile(data);
-        return true;
-    } catch (e) {
-        if (e instanceof TypeError) throw e;
-        return false;
-    }
+    return native.validate(bytes(source));
 }
-async function stream(source) {
+async function compileStreaming(source) {
     const response = await source;
     if (
         !response?.ok ||
         response.headers?.get("content-type")?.toLowerCase() !== "application/wasm"
     )
         throw new TypeError("Expected a successful application/wasm response");
-    return response.arrayBuffer();
-}
-async function compileStreaming(source) {
-    return compile(await stream(source));
+    if (response.bodyUsed) throw new TypeError("Response already consumed");
+    const body = response.body;
+    if (!body) return compile(new Uint8Array());
+    const reader = body.getReader();
+    let stream;
+    try {
+        for (;;) {
+            const { value, done } = await reader.read();
+            if (!done && !(value instanceof Uint8Array))
+                throw new TypeError("Expected Uint8Array chunk");
+            if (!done && !value.byteLength) continue;
+            try {
+                stream ??= native.stream();
+                const info = await native.feed(stream, done ? undefined : value);
+                if (done) return compiled(info);
+            } catch (e) {
+                throw new CompileError(e.message);
+            }
+        }
+    } catch (e) {
+        // Cancellation errors must not mask the original read/compile error.
+        reader.cancel(e).catch(() => {});
+        throw e;
+    } finally {
+        if (stream) native.close(stream);
+        reader.releaseLock();
+    }
 }
 async function instantiateStreaming(source, imports) {
-    return instantiate(await stream(source), imports);
+    const module = await compileStreaming(source);
+    return { module, instance: new Instance(module, imports) };
 }
 
 export function install(bindings, shared) {
@@ -430,12 +475,7 @@ export function createWasi(options) {
         calls[name] = (memory, args) => {
             const m = requireEntry(resources, memory);
             bind(m, m.g ?? group());
-            flush(m.g);
-            try {
-                return native.syscall(wasi, m.g.machine, m.id, name, args);
-            } finally {
-                refresh(m.g);
-            }
+            return native.syscall(wasi, m.g.machine, m.id, name, args);
         };
     }
     return calls;

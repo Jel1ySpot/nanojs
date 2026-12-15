@@ -68,12 +68,9 @@ code { font-family: var(--mono) }
 .more { font-size: 14px; font-weight: 550; display: inline-block; margin-top: 9px }
 .more span { margin-left: 4px }
 .projects { padding: 72px 0 }
-.projects h2, #roadmap h2 { font-size: 32px; letter-spacing: -.045em; margin-bottom: 22px }
-.projects div, #roadmap ul { display: grid; grid-template-columns: repeat(3,1fr); gap: 24px }
-#roadmap { padding-bottom: 72px }
-#roadmap ul { list-style: none; margin: 0; padding: 0; color: var(--muted) }
-#roadmap strong { color: var(--ink) }
-.projects a, #roadmap li { border-top: 1px solid var(--line); padding: 20px 0 }
+.projects h2 { font-size: 32px; letter-spacing: -.045em; margin-bottom: 22px }
+.projects div { display: grid; grid-template-columns: repeat(3,1fr); gap: 24px }
+.projects a { border-top: 1px solid var(--line); padding: 20px 0 }
 .projects strong { font-size: 19px }
 .projects span { color: var(--orange); float: right }
 .projects p { color: var(--muted); margin-top: 6px }
@@ -91,6 +88,18 @@ article h1 { font-size: clamp(34px,4vw,48px); margin: 12px 0 24px }
 article h2 { margin: 42px 0 15px; font-size: 26px }
 article p, article ul, article .snippet, article table, article .chart { margin: 18px 0 }
 article p, article li { color: #484841 }
+.contains-task-list { list-style: none; padding: 0 }
+.task-list-item { position: relative; padding: 18px 0 18px 32px; border-top: 1px solid var(--line); color: var(--muted) }
+.task-list-item strong { color: var(--ink) }
+.task-list-item input[type=checkbox] {
+  appearance: none; position: absolute; left: 0; top: 23px; margin: 0;
+  width: 18px; height: 18px; border: 1.5px solid var(--muted); border-radius: 4px;
+}
+.task-list-item input:checked { background: var(--orange); border-color: var(--orange) }
+.task-list-item input:checked::after {
+  content: ''; display: block; width: 4px; height: 9px; margin: 1px auto;
+  border: solid white; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
 article a { color: #bd3b09; text-decoration: underline; text-underline-offset: 3px }
 article :not(pre)>code { background: #efede5; padding: 2px 5px; border-radius: 4px; font-size: .88em }
 article table { display: block; overflow: auto; border-collapse: collapse; font-size: 14px }
@@ -98,8 +107,8 @@ th, td { text-align: left; border: 1px solid var(--line); padding: 8px 12px }
 th { background: #f3f1e9 }
 .article-end { padding-top: 20px; margin-top: 50px; border-top: 1px solid var(--line); font-size: 14px }
 @media(max-width: 1000px) {
-  .top { gap: 18px }
-  nav { gap: 16px }
+  .top { gap: 12px }
+  nav { gap: 14px }
   .github { padding-left: 16px }
   .reader { grid-template-columns: 180px minmax(0,1fr) }
   .toc { display: none }
@@ -110,9 +119,9 @@ th { background: #f3f1e9 }
 }
 @media(max-width: 780px) {
   .top { gap: 0; flex-wrap: wrap; height: auto; justify-content: space-between; padding: 15px 0 12px }
-  nav { order: 3; width: 100%; gap: 6px; justify-content: space-between; font-size: 14px; padding-top: 14px }
+  nav { order: 3; width: 100%; gap: 6px; justify-content: space-between; font-size: min(14px,3.8vw); padding-top: 14px }
   .github { border: none; padding: 0 }
-  .demo, .projects div, #roadmap ul, .reader { grid-template-columns: minmax(0,1fr) }
+  .demo, .projects div, .reader { grid-template-columns: minmax(0,1fr) }
   .hero { display: flex; flex-direction: column; text-align: center; padding: 38px 0 22px }
   .version { margin: auto }
   .hero h1 { font-size: clamp(40px,12vw,68px); margin: 18px 0 }
@@ -120,8 +129,7 @@ th { background: #f3f1e9 }
   .actions a { padding: 0 14px; font-size: 14px; gap: 7px; height: 46px }
   .art { width: min(86%,360px) }
   .projects { padding: 40px 0 }
-  #roadmap { padding-bottom: 40px }
-  .projects div, #roadmap ul { gap: 0 }
+  .projects div { gap: 0 }
   .reader { gap: 18px; padding: 25px 0 }
   aside { display: flex; position: static; gap: 18px; white-space: nowrap; border-bottom: 1px solid var(--line) }
   aside div { display: contents }

@@ -16,7 +16,7 @@
   <a href="https://jel1yspot.github.io/nanojs/api/">API reference</a> ·
   <a href="https://jel1yspot.github.io/nanojs/examples/">Examples</a> ·
   <a href="https://jel1yspot.github.io/nanojs/benchmarks/">Benchmarks</a> ·
-  <a href="#roadmap">Roadmap</a> ·
+  <a href="https://jel1yspot.github.io/nanojs/roadmap/">Roadmap</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
 
@@ -109,14 +109,6 @@ njx build service.mjs -o service
 ```
 
 `.njc` files are verified against the container version, engine fingerprint, and SHA-256 payload checksum at load time. When deploying binaries to another host, ship any external asset files alongside the executable. The executable includes [ICU4X internationalization data](https://jel1yspot.github.io/nanojs/api/intl/). See the [bundling & deployment guide](https://jel1yspot.github.io/nanojs/docs/bundling/#keep-it-running) for a systemd service unit.
-
-## Roadmap
-
-- **Node.js compatibility** — Broaden built-in API coverage and match Node.js behavior across more npm packages.
-- **Package manager** — Install and update dependencies directly from the npm registry.
-- **package.json compatibility** — Resolve package entry points, infer module formats, and run scripts from `package.json`.
-- **npm CLI tools** — Run CLI packages from npm directly without a separate bundling step.
-- **node-gyp support** — Build and load native addons compiled with `node-gyp`.
 
 <!-- node-suite:start -->
 ## Node.js test results

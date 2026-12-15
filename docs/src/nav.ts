@@ -18,6 +18,7 @@ export const sections = {
   api: { en: 'API', zh: 'API' },
   examples: { en: 'Examples', zh: '示例' },
   benchmarks: { en: 'Benchmarks', zh: '基准测试' },
+  roadmap: { en: 'Roadmap', zh: '路线图' },
 };
 
 export const pages = [
@@ -40,4 +41,5 @@ export const pages = [
   { path: 'api/test', en: 'node:test', zh: 'node:test', source: 'test.md' },
   { path: 'examples', ...sections.examples },
   { path: 'benchmarks', en: 'Memory benchmarks', zh: '内存基准测试' },
+  { path: 'roadmap', ...sections.roadmap },
 ].map(page => ({ ...page, section: page.path.split('/')[0] as keyof typeof sections | '' }));

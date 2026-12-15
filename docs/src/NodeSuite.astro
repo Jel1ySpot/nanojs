@@ -106,7 +106,7 @@ const outcomes = [
   }
   .bar[aria-expanded="true"] ~ .tip { display: block }
   .bar.below ~ .tip { top: 100%; bottom: auto }
-  .tip div { display: grid; grid-template-columns: 1fr 4ch 7ch; gap: 8px; text-align: right }
+  .tip div { display: grid; grid-template-columns: 1fr max-content 7ch; gap: 8px; text-align: right; white-space: nowrap }
   .tip span:first-child { text-align: left }
   @media (max-width: 780px) {
     .legend { font-size: 12px; column-gap: 10px }

@@ -134,3 +134,27 @@ fn node_fixture_http2_tls() {
     );
     assert_eq!(stdout(&output).trim(), "node-http2-tls-ok");
 }
+
+#[test]
+fn tls_server_write_only_connection_observes_peer_close() {
+    let dir = TempDir::new("tls-write-only");
+    let entry = dir.write("entry.mjs", r#"
+import tls from 'node:tls';
+import {readFileSync} from 'node:fs';
+import {once} from 'node:events';
+const read = file => readFileSync(process.argv[2] + '/' + file, 'utf8');
+const server = tls.createServer({cert: read('localhost.pem'), key: read('localhost.key')}, s => s.end('ready'));
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+const socket = tls.connect({host: '127.0.0.1', port: server.address().port, servername: 'localhost', ca: read('ca.pem')});
+socket.on('data', chunk => process.stdout.write(chunk));
+await once(socket, 'end');
+await new Promise(resolve => server.close(resolve));
+"#);
+    let output = run_with(
+        &entry,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls")],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "ready");
+}

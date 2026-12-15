@@ -20,6 +20,8 @@ mod fetch;
 mod node_async_hooks;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod node_child_process;
+#[cfg(all(feature = "node", feature = "async-io"))]
+mod node_cluster;
 #[cfg(feature = "node")]
 mod node_constants;
 #[cfg(feature = "node")]
@@ -192,6 +194,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
         #[cfg(all(feature = "node", feature = "async-io"))]
         "child_process" => node_child_process::bindings(ctx)?,
         #[cfg(all(feature = "node", feature = "async-io"))]
+        "cluster" => node_cluster::bindings(ctx)?,
+        #[cfg(all(feature = "node", feature = "async-io"))]
         "worker_threads" => node_worker_threads::bindings(ctx)?,
         #[cfg(all(feature = "node", feature = "async-io", unix))]
         "signals" => signals::bindings(ctx)?,
@@ -238,13 +242,13 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "node")]
+#[cfg(any(feature = "node", feature = "winter-tc"))]
 #[rquickjs::function]
 pub fn is_proxy(value: rquickjs::Value<'_>) -> bool {
     unsafe { rquickjs::qjs::JS_IsProxy(value.as_raw()) }
 }
 
-#[cfg(any(feature = "node", feature = "winter-tc"))]
+#[cfg(feature = "node")]
 #[rquickjs::function]
 pub fn file_url_to_path<'js>(ctx: Ctx<'js>, href: String) -> Result<Object<'js>> {
     let output = Object::new(ctx)?;

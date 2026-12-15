@@ -6,6 +6,8 @@ TCP and Unix-domain sockets, rustls TLS, UDP datagrams, and OS/direct DNS resolu
 
 Import via `node:net` or `net`.
 
+On Unix, `server.listen({ host, port, backlog, ipv6Only, reusePort })` applies listener options at bind time. TCP and UDP support `reusePort` on systems with `SO_REUSEPORT`. Use `new net.Socket({ fd })` to open an extra duplex pipe inherited from a nanojs parent.
+
 ### Functions
 
 - `createServer(options?, connectionListener?): Server`
@@ -96,6 +98,7 @@ type SocketType = "udp4" | "udp6";
 interface SocketOptions {
   type: SocketType;
   reuseAddr?: boolean;
+  reusePort?: boolean;
   ipv6Only?: boolean;
   recvBufferSize?: number;
   sendBufferSize?: number;

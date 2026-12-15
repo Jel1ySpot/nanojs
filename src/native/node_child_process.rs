@@ -52,12 +52,11 @@ const IPC_CHILD_FD: RawFd = 3;
 /// before user code runs. It never carries a descriptor below stdio.
 #[cfg(unix)]
 const IPC_ENV: &str = "NANOJS_IPC_FD";
-/// Hard bound for one JSON frame in either direction. JSON strings above this
-/// are rejected before writing instead of being buffered without limit.
+/// Bound the encoded size of JSON, advanced and internal control frames.
 #[cfg(unix)]
 const MAX_IPC_FRAME: usize = 4 * 1024 * 1024;
 
-/// One end of the framed JSON channel. Reads and writes take the stream out of
+/// One end of the framed IPC channel. Reads and writes take the stream out of
 /// the slot for the duration of their future; `shutdown` wakes a pending read
 /// without closing a borrowed descriptor.
 #[cfg(unix)]
@@ -65,13 +64,13 @@ struct IpcChannel {
     read_stream: RefCell<Option<Async<UnixStream>>>,
     write_stream: RefCell<Option<Async<UnixStream>>>,
     read_fd: RawFd,
-    write_fd: RawFd,
     busy_read: Cell<bool>,
     busy_write: Cell<bool>,
     closed: Cell<bool>,
     eof: Cell<bool>,
     refed: Cell<bool>,
     pending_read_task: Cell<u64>,
+    received: Cell<Option<OwnedFd>>,
 }
 
 #[cfg(unix)]
@@ -82,34 +81,31 @@ impl IpcChannel {
         // borrowing the read half. Both descriptors share the socket.
         let write_stream = Async::new(stream.get_ref().try_clone()?)?;
         let read_fd = stream.get_ref().as_raw_fd();
-        let write_fd = write_stream.get_ref().as_raw_fd();
         Ok(Self {
             read_stream: RefCell::new(Some(stream)),
             write_stream: RefCell::new(Some(write_stream)),
             read_fd,
-            write_fd,
             busy_read: Cell::new(false),
             busy_write: Cell::new(false),
             closed: Cell::new(false),
             eof: Cell::new(false),
             refed: Cell::new(true),
             pending_read_task: Cell::new(0),
+            received: Cell::new(None),
         })
     }
 
     fn shutdown(&self) {
-        self.closed.set(true);
-        self.eof.set(true);
-        // Safe: both descriptors belong to this channel and shutdown only
-        // affects socket reads/writes, not unrelated inherited handles.
-        unsafe {
-            if self.read_fd >= 0 {
-                libc::shutdown(self.read_fd, libc::SHUT_RDWR);
-            }
-            if self.write_fd >= 0 && self.write_fd != self.read_fd {
-                libc::shutdown(self.write_fd, libc::SHUT_RDWR);
-            }
+        if self.closed.replace(true) {
+            return;
         }
+        self.eof.set(true);
+        // The read side is retained until shutdown, even on EOF. Both halves
+        // refer to this socket. A failed write may already have dropped its fd.
+        unsafe {
+            libc::shutdown(self.read_fd, libc::SHUT_RDWR);
+        }
+        self.received.take();
         self.read_stream.borrow_mut().take();
         self.write_stream.borrow_mut().take();
     }
@@ -179,18 +175,28 @@ impl FrameError {
 #[cfg(unix)]
 async fn read_frame(
     stream: &mut Async<UnixStream>,
+    channel: &IpcChannel,
 ) -> std::result::Result<Option<Vec<u8>>, FrameError> {
     let mut header = [0_u8; 4];
     let mut filled = 0;
     while filled < header.len() {
         match stream.read(&mut header[filled..]).await {
             Ok(0) if filled == 0 => return Ok(None),
+            // Unix stream peers closing with unread data may reset instead
+            // of sending EOF. A partial frame is still an IPC failure.
+            Err(error) if filled == 0 && error.kind() == io::ErrorKind::ConnectionReset => {
+                return Ok(None)
+            }
             Ok(0) => return Err(FrameError::TruncatedHeader),
             Ok(count) => filled += count,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(FrameError::Io(error)),
         }
     }
+    // A set high bit marks a descriptor following the payload. Keep the
+    // ancillary data on a separate byte, never split across partial reads.
+    let has_fd = header[0] & 0x80 != 0;
+    header[0] &= 0x7f;
     let length = u32::from_be_bytes(header) as usize;
     if length > MAX_IPC_FRAME {
         return Err(FrameError::TooLarge(length));
@@ -200,14 +206,80 @@ async fn read_frame(
         .read_exact(&mut payload)
         .await
         .map_err(FrameError::Io)?;
+    if has_fd {
+        let fd = stream.read_with(receive_fd).await.map_err(FrameError::Io)?;
+        channel.received.set(Some(fd));
+    }
     Ok(Some(payload))
 }
 
 #[cfg(unix)]
-async fn write_frame(stream: &mut Async<UnixStream>, payload: &[u8]) -> io::Result<()> {
-    let header = (payload.len() as u32).to_be_bytes();
+fn receive_fd(stream: &UnixStream) -> io::Result<OwnedFd> {
+    use rustix::net::{recvmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+    let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+    #[cfg(target_os = "linux")]
+    let flags = RecvFlags::CMSG_CLOEXEC;
+    #[cfg(not(target_os = "linux"))]
+    let flags = RecvFlags::empty();
+    recvmsg(
+        stream,
+        &mut [io::IoSliceMut::new(&mut [0])],
+        &mut ancillary,
+        flags,
+    )?;
+    for message in ancillary.drain() {
+        if let RecvAncillaryMessage::ScmRights(mut fds) = message {
+            if let Some(fd) = fds.next() {
+                #[cfg(not(target_os = "linux"))]
+                rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
+                return Ok(fd);
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "missing IPC descriptor",
+    ))
+}
+
+#[cfg(unix)]
+fn send_fd(stream: &UnixStream, fd: &OwnedFd) -> io::Result<()> {
+    use rustix::net::{sendmsg, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+    use std::os::fd::AsFd;
+    let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut ancillary = SendAncillaryBuffer::new(&mut space);
+    let fds = [fd.as_fd()];
+    if !ancillary.push(SendAncillaryMessage::ScmRights(&fds)) {
+        return Err(io::Error::other("IPC descriptor does not fit"));
+    }
+    if sendmsg(
+        stream,
+        &[io::IoSlice::new(&[0])],
+        &mut ancillary,
+        SendFlags::empty(),
+    )? != 1
+    {
+        return Err(io::ErrorKind::WriteZero.into());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn write_frame(
+    stream: &mut Async<UnixStream>,
+    payload: &[u8],
+    fd: Option<OwnedFd>,
+) -> io::Result<()> {
+    let mut header = (payload.len() as u32).to_be_bytes();
+    if fd.is_some() {
+        header[0] |= 0x80;
+    }
     stream.write_all(&header).await?;
     stream.write_all(payload).await?;
+    if let Some(fd) = fd {
+        stream.write_with(|stream| send_fd(stream, &fd)).await?;
+    }
     stream.flush().await
 }
 
@@ -267,6 +339,8 @@ struct ChildData {
     handles: RefCell<HandleTable<Rc<ChildHandle>>>,
     #[cfg(unix)]
     child_ipc: RefCell<Option<Rc<IpcChannel>>>,
+    #[cfg(unix)]
+    pipes: RefCell<std::collections::HashMap<RawFd, OwnedFd>>,
 }
 
 fn lookup(ctx: &Ctx, id: f64) -> Result<Rc<ChildHandle>> {
@@ -283,6 +357,19 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
     super::state::<ChildData>(ctx)
         .child_ipc
         .replace(take_child_ipc());
+    #[cfg(unix)]
+    if let Ok(count) = std::env::var("NANOJS_IPC_PIPES") {
+        std::env::remove_var("NANOJS_IPC_PIPES");
+        if child_ipc(ctx).is_some() {
+            let state = super::state::<ChildData>(ctx);
+            for fd in 4..4 + count.parse::<u16>().unwrap_or(0) as i32 {
+                let Some(pipe) = take_inherited_socket(fd) else {
+                    break;
+                };
+                state.pipes.borrow_mut().insert(fd, pipe);
+            }
+        }
+    }
     let child_process = Object::new(ctx.clone())?;
     child_process.set("spawn", js_spawn)?;
     child_process.set("spawnSync", js_spawn_sync)?;
@@ -314,26 +401,32 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
 fn take_child_ipc() -> Option<Rc<IpcChannel>> {
     let raw = std::env::var_os(IPC_ENV)?;
     let fd: RawFd = raw.to_str()?.parse().ok()?;
-    // Never trust the marker for a stdio descriptor; user environments can
-    // contain arbitrary stale values and must not replace stdin/stdout.
-    if fd < 3 {
+    if fd != IPC_CHILD_FD {
         return None;
     }
-    let stream = unsafe { UnixStream::from_raw_fd(fd) };
-    // A valid channel must be a connected AF_UNIX SOCK_STREAM pair. A regular
-    // file or an inherited listener fails these checks and is closed only
-    // when the marker actually names the descriptor we now own.
-    if unsafe { socket_is_ipc_stream(fd) } {
-        std::env::remove_var(IPC_ENV);
-        Async::new(stream)
-            .ok()
-            .and_then(|stream| IpcChannel::new(stream).ok())
-            .map(Rc::new)
-    } else {
-        // Keep the borrowed descriptor open: it is not ours to close when the
-        // marker did not come from fork().
-        std::mem::forget(stream);
-        None
+    let stream = UnixStream::from(take_inherited_socket(fd)?);
+    std::env::remove_var(IPC_ENV);
+    std::env::remove_var("NANOJS_IPC_SERIALIZATION");
+    Async::new(stream)
+        .ok()
+        .and_then(|stream| IpcChannel::new(stream).ok())
+        .map(Rc::new)
+}
+
+#[cfg(unix)]
+fn take_inherited_socket(fd: RawFd) -> Option<OwnedFd> {
+    // The parent's dup2 targets survive exec. Descriptors opened by the
+    // runtime (including the IPC write clone) already have CLOEXEC set.
+    // A stale environment marker must never give us a second owner.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFD);
+        if flags < 0 || flags & libc::FD_CLOEXEC != 0 || !socket_is_ipc_stream(fd) {
+            return None;
+        }
+        if libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) < 0 {
+            return None;
+        }
+        Some(OwnedFd::from_raw_fd(fd))
     }
 }
 
@@ -362,13 +455,7 @@ unsafe fn socket_is_ipc_stream(fd: RawFd) -> bool {
     {
         return false;
     }
-    if address.ss_family != libc::AF_UNIX as libc::sa_family_t {
-        return false;
-    }
-    if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-        return false;
-    }
-    true
+    address.ss_family == libc::AF_UNIX as libc::sa_family_t
 }
 
 #[cfg(unix)]
@@ -478,6 +565,8 @@ fn error_code(error: &io::Error) -> &'static str {
             libc::EMFILE => "EMFILE",
             libc::ENOSPC => "ENOSPC",
             libc::EPIPE => "EPIPE",
+            libc::ECONNRESET => "ECONNRESET",
+            libc::ENOTCONN => "ENOTCONN",
             libc::ENAMETOOLONG => "ENAMETOOLONG",
             libc::ELOOP => "ELOOP",
             _ => "EIO",
@@ -815,7 +904,19 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let mut command = StdCommand::new(&file);
     command.args(&argv);
     #[cfg(unix)]
-    command.process_group(0);
+    if options.get::<_, bool>("detached")? {
+        // setsid requires that the child is not already a group leader.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    } else {
+        command.process_group(0);
+    }
 
     let cwd: Value<'js> = options.get("cwd")?;
     if !cwd.is_null() && !cwd.is_undefined() {
@@ -830,6 +931,8 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
 
     let ipc_value: Value<'js> = options.get("ipc")?;
     let ipc = ipc_value.as_bool().unwrap_or(false);
+    #[cfg(unix)]
+    let mut pipes = Vec::new();
     #[cfg(unix)]
     let mut ipc_setup: Option<(Rc<IpcChannel>, OwnedFd)> = None;
     #[cfg(unix)]
@@ -856,6 +959,14 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
             )
         })?);
         command.env(IPC_ENV, IPC_CHILD_FD.to_string());
+        command.env(
+            "NANOJS_IPC_SERIALIZATION",
+            if options.get::<_, bool>("advanced")? {
+                "advanced"
+            } else {
+                "json"
+            },
+        );
         let child_fd = child_end.as_raw_fd();
         // Runs after stdio duplication and before exec. The child end starts
         // close-on-exec; dup2 clears that on the stable fd 3 (or the fd is
@@ -875,6 +986,28 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
                 Ok(())
             });
         }
+        let count: u16 = options.get("extraPipes")?;
+        command.env_remove("NANOJS_IPC_PIPES");
+        if count != 0 {
+            command.env("NANOJS_IPC_PIPES", count.to_string());
+            for index in 0..i32::from(count) {
+                let (parent, child) = create_ipc_pair()
+                    .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
+                // Keep every source outside the entire dup2 destination range.
+                let source = rustix::io::fcntl_dupfd_cloexec(child, 4 + i32::from(count))
+                    .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
+                let raw = source.as_raw_fd();
+                unsafe {
+                    command.pre_exec(move || {
+                        if libc::dup2(raw, 4 + index) < 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+                pipes.push((parent, source));
+            }
+        }
         ipc_setup = Some((channel, child_end));
     }
     #[cfg(not(unix))]
@@ -890,7 +1023,7 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let stdout_mode = read_mode(&ctx, &options, "stdout")?;
     let stderr_mode = read_mode(&ctx, &options, "stderr")?;
     let mut command = Command::from(command);
-    command.kill_on_drop(true);
+    command.kill_on_drop(!options.get::<_, bool>("detached")?);
     command.stdin(stdio_from_mode(stdin_mode).expect("validated stdin mode"));
     command.stdout(stdio_from_mode(stdout_mode).expect("validated stdout mode"));
     command.stderr(stdio_from_mode(stderr_mode).expect("validated stderr mode"));
@@ -950,6 +1083,14 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     output.set("stdout", stdout_mode == STDIO_PIPE)?;
     output.set("stderr", stderr_mode == STDIO_PIPE)?;
     output.set("ipc", ipc)?;
+    #[cfg(unix)]
+    if !pipes.is_empty() {
+        let ids = Array::new(ctx.clone())?;
+        for (index, (pipe, _)) in pipes.into_iter().enumerate() {
+            ids.set(index, super::node_net::adopt_pipe(&ctx, pipe)?)?;
+        }
+        output.set("pipes", ids)?;
+    }
     Ok(output)
 }
 
@@ -1295,14 +1436,8 @@ fn spawn_ipc_read<'js>(ctx: &Ctx<'js>, channel: Rc<IpcChannel>) -> Result<rquick
     let future = async move {
         let outcome = match completion.take_read_stream() {
             Some(mut stream) => {
-                let result = read_frame(&mut stream).await;
-                let finished = match &result {
-                    Err(_) | Ok(None) => true,
-                    Ok(Some(_)) => completion.closed.get() || completion.eof.get(),
-                };
-                if !finished {
-                    completion.put_read_stream(stream);
-                }
+                let result = read_frame(&mut stream, &completion).await;
+                completion.put_read_stream(stream);
                 result
             }
             None => Ok(None),
@@ -1335,6 +1470,7 @@ fn spawn_ipc_write<'js>(
     ctx: &Ctx<'js>,
     channel: Rc<IpcChannel>,
     payload: Vec<u8>,
+    fd: Option<OwnedFd>,
 ) -> Result<rquickjs::Promise<'js>> {
     if payload.len() > MAX_IPC_FRAME {
         return Err(throw_with_code(
@@ -1346,7 +1482,7 @@ fn spawn_ipc_write<'js>(
             ),
         ));
     }
-    if channel.closed.get() || channel.write_stream.borrow().is_none() {
+    if channel.closed.get() {
         return Err(ipc_closed(ctx));
     }
     if channel.busy_write.replace(true) {
@@ -1359,7 +1495,7 @@ fn spawn_ipc_write<'js>(
     let future = async move {
         let outcome = match completion.take_write_stream() {
             Some(mut stream) => {
-                let result = write_frame(&mut stream, &payload).await;
+                let result = write_frame(&mut stream, &payload, fd).await;
                 if result.is_ok() && !completion.closed.get() {
                     completion.put_write_stream(stream);
                 }
@@ -1374,22 +1510,29 @@ fn spawn_ipc_write<'js>(
         match outcome {
             Ok(()) => TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone()))),
             Err(error) => {
-                let child_error = if error.kind() == io::ErrorKind::BrokenPipe {
-                    ChildError {
-                        code: "ERR_IPC_CHANNEL_CLOSED",
-                        message: "IPC channel is closed".to_string(),
-                        errno: None,
-                        syscall: "write",
-                        path: None,
-                    }
-                } else {
-                    ChildError::from_io("write", None, error)
-                };
+                let child_error = ChildError::from_io("write", None, error);
                 TaskDelivery::reject(move |ctx| child_error.to_js_value(ctx))
             }
         }
     };
-    super::promise::spawn_promise(ctx, true, future)
+    // Attempt the nonblocking write before returning to JS. In particular,
+    // the worker's online frame must reach its parent even if the entry
+    // immediately starts CPU-bound work. Settle a completed write on this
+    // turn so its promise reaction runs before a reply from the peer.
+    use futures_util::FutureExt;
+    let mut write = Box::pin(future);
+    match write.as_mut().now_or_never() {
+        Some(delivery) => {
+            let (promise, resolve, reject) = ctx.promise()?;
+            let (build, settle) = match delivery {
+                TaskDelivery::Resolve(build) => (build, resolve),
+                TaskDelivery::Reject(build) => (build, reject),
+            };
+            settle.call::<_, ()>((build(ctx)?,))?;
+            Ok(promise)
+        }
+        None => super::promise::spawn_promise(ctx, true, write),
+    }
 }
 
 #[cfg(unix)]
@@ -1404,12 +1547,26 @@ pub fn ipc_read<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
 
 #[cfg(unix)]
 #[rquickjs::function]
-pub fn ipc_write<'js>(ctx: Ctx<'js>, id: f64, data: String) -> Result<rquickjs::Promise<'js>> {
+pub fn ipc_write<'js>(
+    ctx: Ctx<'js>,
+    id: f64,
+    data: String,
+    socket: Option<u64>,
+    kind: Option<String>,
+) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
     let Some(channel) = handle.ipc.clone() else {
         return Err(ipc_closed(&ctx));
     };
-    spawn_ipc_write(&ctx, channel, data.into_bytes())
+    let fd = socket
+        .map(|id| match kind.as_deref() {
+            Some("listener") => super::node_net::duplicate_socket(&ctx, id, true),
+            Some("stream") => super::node_net::duplicate_socket(&ctx, id, false),
+            Some("udp") => super::node_dgram::duplicate_udp(&ctx, id),
+            _ => Err(Exception::throw_type(&ctx, "invalid IPC handle kind")),
+        })
+        .transpose()?;
+    spawn_ipc_write(&ctx, channel, data.into_bytes(), fd)
 }
 
 #[cfg(unix)]
@@ -1438,6 +1595,11 @@ pub fn ipc_set_ref(ctx: Ctx<'_>, id: f64, refed: bool) -> Result<()> {
 }
 
 #[cfg(unix)]
+pub(super) fn take_received_fd(ctx: &Ctx) -> Option<OwnedFd> {
+    child_ipc(ctx)?.received.take()
+}
+
+#[cfg(unix)]
 fn child_ipc(ctx: &Ctx<'_>) -> Option<Rc<IpcChannel>> {
     super::state::<ChildData>(ctx).child_ipc.borrow().clone()
 }
@@ -1459,11 +1621,18 @@ pub fn ipc_child_read<'js>(ctx: Ctx<'js>) -> Result<rquickjs::Promise<'js>> {
 
 #[cfg(unix)]
 #[rquickjs::function]
-pub fn ipc_child_write<'js>(ctx: Ctx<'js>, data: String) -> Result<rquickjs::Promise<'js>> {
+pub fn ipc_child_write<'js>(
+    ctx: Ctx<'js>,
+    data: String,
+    socket: Option<u64>,
+) -> Result<rquickjs::Promise<'js>> {
     let Some(channel) = child_ipc(&ctx) else {
         return Err(ipc_closed(&ctx));
     };
-    spawn_ipc_write(&ctx, channel, data.into_bytes())
+    let fd = socket
+        .map(|id| super::node_net::duplicate_socket(&ctx, id, false))
+        .transpose()?;
+    spawn_ipc_write(&ctx, channel, data.into_bytes(), fd)
 }
 
 #[cfg(unix)]
@@ -1692,4 +1861,24 @@ fn throw_with_code<'js>(ctx: &Ctx<'js>, code: &str, message: &str) -> rquickjs::
         }
         Err(error) => error,
     }
+}
+
+#[cfg(unix)]
+pub(super) fn take_pipe(ctx: &Ctx, fd: RawFd) -> Option<OwnedFd> {
+    super::state::<ChildData>(ctx)
+        .pipes
+        .borrow_mut()
+        .remove(&fd)
+}
+
+#[cfg(unix)]
+pub(super) fn received_socket(ctx: &Ctx, id: Option<f64>) -> Result<OwnedFd> {
+    let fd = match id {
+        Some(id) => lookup(ctx, id)?
+            .ipc
+            .as_ref()
+            .and_then(|channel| channel.received.take()),
+        None => take_received_fd(ctx),
+    };
+    fd.ok_or_else(|| Exception::throw_type(ctx, "missing IPC descriptor"))
 }

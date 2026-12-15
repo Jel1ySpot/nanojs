@@ -1,3 +1,4 @@
+import { clusterIO } from "./ipc.js";
 import native from "njs:native/tls";
 import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
 import { getBuiltin } from "../registry.js";
@@ -865,6 +866,8 @@ class Server extends NetServer {
                     host: options.host,
                     port: options.port,
                     backlog: options.backlog,
+                    clusterRequest:
+                        clusterIO.listen?.(this, options.host, options.port, options) ?? 0,
                     contextId: this._tlsContextId,
                     alpn: alpn,
                     minVersion: minVersion,
@@ -965,6 +968,8 @@ class Server extends NetServer {
             this._maybeFinishClose();
         });
         this.emit("secureConnection", socket);
+        // Like net.Server, observe peer EOF even for a write-only handler.
+        socket.read(0);
     }
 
     _njsWakeHandshakeWaiters() {

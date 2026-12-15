@@ -1,3 +1,4 @@
+import { clusterIO } from "./ipc.js";
 import native from "njs:native/http";
 import { codedError, validateInteger, validateFunction } from "./errors.js";
 import { callableConstructor, listenPort } from "./compat_helpers.js";
@@ -1608,7 +1609,8 @@ function createHttpModule(config) {
                         this._tls,
                         socket._httpPoolId || 0,
                         this._keepAlive,
-                        this._trailers
+                        this._trailers,
+                        this._target.socketPath
                     );
                 } catch (error) {
                     this._onFailure(error);
@@ -2143,6 +2145,9 @@ function createHttpModule(config) {
             this._tls = normalizeServerTls(options);
             this._connections = new Set();
             this._httpSockets = new Map();
+            this.on("connection", (socket) => {
+                socket.server = this;
+            });
             this.timeout = 0;
             this._refed = true;
             this._IncomingMessage = options?.IncomingMessage ?? IncomingMessage;
@@ -2225,7 +2230,20 @@ function createHttpModule(config) {
                 callback = port;
                 port = 0;
             }
-            port = listenPort(port);
+            const pipe =
+                args[0]?.path ??
+                (typeof port === "string" && !/^\d+$/.test(port) ? port : undefined);
+            if (pipe !== undefined) {
+                if (secure || process.platform === "win32")
+                    throw codedError(
+                        "ERR_NANOJS_UNSUPPORTED",
+                        "HTTP pipes require plain HTTP on Unix"
+                    );
+                if (typeof pipe !== "string" || !pipe || pipe.includes("\0"))
+                    throw codedError("ERR_INVALID_ARG_VALUE", "Invalid socket path");
+                port = 0;
+                host = pipe;
+            } else port = listenPort(port);
             if (this._listening || this._id !== 0) {
                 throw codedError(
                     "ERR_SERVER_ALREADY_LISTEN",
@@ -2238,7 +2256,20 @@ function createHttpModule(config) {
             this._id = nextServerId++;
 
             try {
-                listenServer(this._id, port, String(host), this._tls).then(
+                listenServer(
+                    this._id,
+                    port,
+                    String(host),
+                    this._tls,
+                    clusterIO.listen?.(
+                        this,
+                        String(host),
+                        pipe === undefined ? port : -1,
+                        args[0]
+                    ) ?? 0,
+                    pipe,
+                    args[0]
+                ).then(
                     (address) => {
                         if (this._closed) {
                             this._finishClose();
@@ -2270,6 +2301,7 @@ function createHttpModule(config) {
 
         address() {
             if (!this._listening || !this._address) return null;
+            if (typeof this._address === "string") return this._address;
             return {
                 address: this._address.address,
                 family: this._address.family,
@@ -2586,6 +2618,7 @@ function createHttpModule(config) {
             target: {
                 protocol: requestProtocol,
                 hostname: String(hostname),
+                socketPath: options.socketPath,
                 port: port,
                 path: path,
                 method: method,
@@ -2773,11 +2806,30 @@ const httpModule = createHttpModule({
     protocol: "http:",
     defaultPort: 80,
     secure: false,
-    clientRequest(method, url, path, headers, body, tls, agentId, keepAlive, trailers) {
-        return native.clientRequest(method, url, path, headers, body, agentId, keepAlive, trailers);
+    clientRequest(method, url, path, headers, body, tls, agentId, keepAlive, trailers, socketPath) {
+        return native.clientRequest(
+            method,
+            url,
+            path,
+            headers,
+            body,
+            agentId,
+            keepAlive,
+            trailers,
+            socketPath
+        );
     },
-    serverListen(id, port, host, tls) {
-        return native.serverListen(id, port, host);
+    serverListen(id, port, host, tls, request, pipe, options) {
+        return native.serverListen(
+            id,
+            port,
+            host,
+            request,
+            pipe,
+            Number(options?.backlog) || 511,
+            Boolean(options?.ipv6Only),
+            Boolean(options?.reusePort)
+        );
     },
 });
 

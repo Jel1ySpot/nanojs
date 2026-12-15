@@ -19,8 +19,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::node_cluster::ServerListener;
 use async_dup::{Arc as SharedStream, Mutex as SharedStreamLock};
-use async_net::{TcpListener, TcpStream};
+use async_net::TcpStream;
 use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use futures_rustls::{TlsAcceptor, TlsConnector};
 use futures_util::future::{select, Either};
@@ -66,7 +67,7 @@ struct RawEntry {
 }
 
 struct ServerEntry {
-    listener: Option<TcpListener>,
+    listener: Option<ServerListener>,
     config: Option<Arc<rustls::ServerConfig>>,
     handshake_timeout: Duration,
     raw: HandleTable<RawEntry>,
@@ -513,6 +514,7 @@ pub fn bind<'js>(ctx: Ctx<'js>, server_id: f64, options: Object<'js>) -> Result<
     let host: String = options.get("host")?;
     let port = port_number(&ctx, options.get("port")?)?;
     let backlog: f64 = options.get("backlog")?;
+    let request = options.get("clusterRequest")?;
     let context_id: f64 = options.get("contextId")?;
     let alpn: Array<'js> = options.get("alpn")?;
     let min_version: Option<String> = options.get("minVersion")?;
@@ -548,8 +550,9 @@ pub fn bind<'js>(ctx: Ctx<'js>, server_id: f64, options: Object<'js>) -> Result<
     };
 
     let address = host.clone();
+    let binding = super::node_cluster::bind(&ctx, host, port, request);
     let future = async move {
-        match cancellable(&cancel, TcpListener::bind((host, port))).await {
+        match cancellable(&cancel, binding).await {
             None => server_closed_delivery("listen", None, None),
             Some(Err(error)) => {
                 remove_server(&state, server_id);

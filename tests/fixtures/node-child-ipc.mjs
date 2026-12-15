@@ -344,11 +344,11 @@ async function parentValidation() {
     phase("serialization");
     error = null;
     try {
-        fork(self, [], { serialization: "advanced" });
+        fork(self, [], { serialization: "invalid" });
     } catch (thrown) {
         error = thrown;
     }
-    assert(error !== null && error.code === "ERR_NANOJS_UNSUPPORTED", "advanced serialization is rejected");
+    assert(error !== null && error.code === "ERR_INVALID_ARG_VALUE", "invalid serialization is rejected");
 
     phase("stdio");
     error = null;
@@ -359,14 +359,19 @@ async function parentValidation() {
     }
     assert(error !== null && error.code === "ERR_INVALID_ARG_VALUE", "non-ipc fourth stdio is rejected");
 
-    phase("detached");
-    error = null;
-    try {
-        fork(self, [], { detached: true });
-    } catch (thrown) {
-        error = thrown;
-    }
-    assert(error !== null && error.code === "ERR_NANOJS_UNSUPPORTED", "detached is rejected");
+    phase("advanced-detached");
+    const advanced = fork(self, ["child", "basic"], { serialization: "advanced", detached: true });
+    const closed = once(advanced, "close");
+    await once(advanced, "message");
+    const value = { big: 5n, bytes: new Uint8Array([7, 8]) };
+    value.self = value;
+    advanced.send({ type: "echo", nested: value });
+    const [echo] = await once(advanced, "message");
+    assert(echo.nested === echo.nested.self, "cycle survives advanced IPC");
+    assertEqual(echo.nested.big, 5n, "bigint survives advanced IPC");
+    assertEqual(echo.nested.bytes[1], 8, "typed array survives advanced IPC");
+    advanced.send({ type: "finish" });
+    assertEqual((await closed)[0], 0, "detached child exited");
 
     phase("explicit-ipc-stdio");
     const child = fork(self, ["child", "basic"], {

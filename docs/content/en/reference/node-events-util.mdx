@@ -1,4 +1,4 @@
-# `events`, `util`, `assert`, `console`, `constants`
+# `events`, `domain`, `util`, `assert`, `console`, `constants`
 
 Event emitters, utility helpers, assertions, formatted console output, and POSIX/OpenSSL constants. All modules on this page require the `node` feature.
 
@@ -29,6 +29,12 @@ Import via `node:events` or `events`. Default export is callable (`EventEmitter`
 - `captureRejectionSymbol: symbol`
 - `captureRejections: boolean`
 - `usingDomains: boolean`
+
+## `node:domain`
+
+Import `node:domain` or `domain`. Create a synchronous scope with `create()`, `createDomain()` or `new Domain()`. Use `enter()`, `exit()`, `run(fn, ...args)`, `bind(fn)` and `intercept(fn)` to manage the scope and callbacks. Both `domain.active` and `process.domain` identify the current scope.
+
+An `EventEmitter` created in the scope forwards unhandled `error` events to its domain. Use `add(emitter)` and `remove(emitter)` for explicit members. Uncaught synchronous exceptions in the CommonJS entry go to the active domain or the process `uncaughtException` handler. Use `AsyncLocalStorage` to propagate context across async tasks.
 
 ## `node:util` & `node:util/types`
 

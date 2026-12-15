@@ -115,7 +115,7 @@ export const sidebar: Record<SectionId, NavGroup[]> = {
       zh: 'Node.js 核心',
       items: [
         { path: 'reference/node-core', en: 'process, os, path, url, querystring', zh: 'process / os / path / url / querystring' },
-        { path: 'reference/node-events-util', en: 'events, util, assert, console, constants', zh: 'events / util / assert / console / constants' },
+        { path: 'reference/node-events-util', en: 'events, domain, util, assert, console, constants', zh: 'events / domain / util / assert / console / constants' },
       ],
     },
     {
@@ -146,7 +146,7 @@ export const sidebar: Record<SectionId, NavGroup[]> = {
       en: 'Concurrency & Diagnostics',
       zh: '并发、诊断与测试',
       items: [
-        { path: 'reference/node-runtime', en: 'timers, child_process, worker_threads, readline, tty', zh: 'timers / child_process / worker_threads / readline / tty' },
+        { path: 'reference/node-runtime', en: 'timers, child_process, cluster, worker_threads, readline, tty', zh: 'timers / child_process / cluster / worker_threads / readline / tty' },
         { path: 'reference/node-internals', en: 'module, vm, v8, async_hooks, perf_hooks, diagnostics_channel', zh: 'module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel' },
         { path: 'reference/node-test', en: 'node:test', zh: 'node:test' },
       ],

@@ -860,7 +860,12 @@ function cjsExecuteEntry(source, filename) {
     const module = cjsCache[filename] || cjsModuleRecord(filename, null, {}, false);
     cjsCache[filename] = module;
     cjsMain = module;
-    return cjsEvaluate(module, source, null);
+    try {
+        return cjsEvaluate(module, source, null);
+    } catch (error) {
+        const process = globalThis.process;
+        if (process?._exiting || !process?._fatalException?.(error)) throw error;
+    }
 }
 
 function cjsLoadEntry(filename) {

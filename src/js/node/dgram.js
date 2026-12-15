@@ -1,3 +1,4 @@
+import { clusterIO } from "./ipc.js";
 import { callableConstructor } from "./compat_helpers.js";
 import { codedError as dgramError, invalidArgOfType as invalidArgType } from "./errors.js";
 import native from "njs:native/dgram";
@@ -274,6 +275,8 @@ function parseSendArgs(args) {
     };
 }
 
+const clusterOptions = new WeakMap();
+
 class Socket extends EventEmitter {
     constructor(options, callback) {
         super();
@@ -310,13 +313,16 @@ class Socket extends EventEmitter {
 
         const recvBufferSize = normalizeBufferSize(options.recvBufferSize, "recvBufferSize");
         const sendBufferSize = normalizeBufferSize(options.sendBufferSize, "sendBufferSize");
-        const handle = native._create(
+        const bindOptions = [
             type,
             Boolean(options.reuseAddr),
+            Boolean(options.reusePort),
             Boolean(options.ipv6Only),
             recvBufferSize,
-            sendBufferSize
-        );
+            sendBufferSize,
+        ];
+        const handle = native._create(...bindOptions);
+        if (clusterIO.listen && !options.reusePort) clusterOptions.set(this, bindOptions);
 
         this.type = type;
         this.__handleId = handle;
@@ -359,7 +365,7 @@ class Socket extends EventEmitter {
         );
     }
 
-    _bindInternal(address, port, callback, emitError) {
+    _bindInternal(address, port, callback, emitError, options) {
         const id = this.__handleId;
         if (id === null || this._closed) {
             return Promise.reject(notRunning());
@@ -415,7 +421,10 @@ class Socket extends EventEmitter {
         };
 
         try {
-            nativeCall(native._bind, [id, address, port], done, failed);
+            const udp = clusterOptions.get(this);
+            const request =
+                udp && emitError ? clusterIO.listen(this, address, port, options, udp) : 0;
+            nativeCall(native._bind, [id, address, port, request], done, failed);
         } catch (error) {
             failed(error);
         }
@@ -468,7 +477,7 @@ class Socket extends EventEmitter {
         } else {
             address = String(address);
         }
-        internalBindInternal.call(this, address, port, parsed.callback, true);
+        internalBindInternal.call(this, address, port, parsed.callback, true, arguments[0]);
         return this;
     }
 
@@ -1135,6 +1144,7 @@ function _createSocketHandle(address, port, addressType, fd, flags) {
     const id = native._create(
         addressType,
         Boolean(handleFlags & 4),
+        Boolean(handleFlags & 64),
         Boolean(handleFlags & 1),
         0,
         0

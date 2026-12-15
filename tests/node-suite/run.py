@@ -142,7 +142,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         bundle = ROOT / "vendor/node/test.tar.xz"
         if hashlib.sha256(bundle.read_bytes()).hexdigest() != (
-            "dba35f9d7369b44b5cdb3698445ed2bda93ad560badf91b827184600f11a4748"
+            "6a6db8a4073b42b58a672c3d468a48160a6421388d10c8a2c1e2c538021109cf"
         ):
             raise ValueError("Unexpected Node.js test archive")
         with tarfile.open(bundle) as archive:

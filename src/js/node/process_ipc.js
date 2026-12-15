@@ -1,3 +1,4 @@
+import { registerChannel, deliverMessage, encodeMessage, decodeMessage } from "./ipc.js";
 import native from "njs:native/child_process";
 (function bootstrapProcessIpc() {
     "use strict";
@@ -10,8 +11,12 @@ import native from "njs:native/child_process";
         throw new Error("nanojs:process IPC requires globalThis.process");
     }
 
-    // Keep in sync with MAX_IPC_FRAME in src/native/node_child_process.rs.
-    const MAX_IPC_MESSAGE = 4 * 1024 * 1024;
+    // The environment snapshot predates native consumption of the descriptor.
+    delete process.env.NANOJS_IPC_FD;
+
+    const advanced = process.env.NANOJS_IPC_SERIALIZATION === "advanced";
+    delete process.env.NANOJS_IPC_SERIALIZATION;
+    delete process.env.NANOJS_IPC_PIPES;
 
     function ipcError(code, message, cause) {
         const error = new Error(message);
@@ -35,38 +40,8 @@ import native from "njs:native/child_process";
         return error;
     }
 
-    function serializeMessage(message) {
-        let text;
-        try {
-            text = JSON.stringify(message);
-        } catch (error) {
-            throw ipcError(
-                "ERR_CHILD_IPC_MESSAGE_NOT_SERIALIZABLE",
-                "IPC messages must be JSON-serializable: " + error.message,
-                error
-            );
-        }
-        if (typeof text !== "string") {
-            throw ipcError(
-                "ERR_CHILD_IPC_MESSAGE_NOT_SERIALIZABLE",
-                "IPC messages must not be undefined, functions, or symbols"
-            );
-        }
-        const size = Buffer.byteLength(text, "utf8");
-        if (size > MAX_IPC_MESSAGE) {
-            throw ipcError(
-                "ERR_CHILD_IPC_MESSAGE_TOO_LARGE",
-                "IPC message of " +
-                    size +
-                    " bytes exceeds the " +
-                    MAX_IPC_MESSAGE +
-                    " byte nanojs limit"
-            );
-        }
-        return text;
-    }
-
     let closed = false;
+    let disconnecting = false;
     const sendQueue = [];
     let sending = false;
 
@@ -90,8 +65,15 @@ import native from "njs:native/child_process";
     }
 
     function pumpSend() {
-        if (sending || sendQueue.length === 0) return;
-        if (closed || !process.connected) {
+        if (sending) return;
+        if (sendQueue.length === 0) {
+            if (disconnecting && !closed) {
+                native.ipcChildClose();
+                markDisconnected(null);
+            }
+            return;
+        }
+        if (closed) {
             failQueuedSends(ipcError("ERR_IPC_CHANNEL_CLOSED", "IPC channel is closed"));
             return;
         }
@@ -107,7 +89,7 @@ import native from "njs:native/child_process";
             pumpSend();
         };
         try {
-            native.ipcChildWrite(item.text).then(
+            native.ipcChildWrite(item.text, item.handle?.id).then(
                 () => complete(null),
                 (raw) => complete(toError(raw, "IPC write failed"))
             );
@@ -125,6 +107,14 @@ import native from "njs:native/child_process";
         process.emit("disconnect");
     }
 
+    registerChannel(
+        process,
+        (item) => {
+            sendQueue.push(item);
+            pumpSend();
+        },
+        advanced
+    );
     process.connected = true;
 
     const channel = {
@@ -142,6 +132,21 @@ import native from "njs:native/child_process";
     };
     process.channel = channel;
 
+    // An idle fork child can exit once its last IPC listener is removed.
+    // Cluster workers install their own message and disconnect listeners.
+    channel.unref();
+    process.on("newListener", (name) => {
+        if (name === "message" || name === "disconnect") channel.ref();
+    });
+    process.on("removeListener", (name) => {
+        if (
+            (name === "message" || name === "disconnect") &&
+            !process.listenerCount("message") &&
+            !process.listenerCount("disconnect")
+        )
+            channel.unref();
+    });
+
     process.send = function send(message, sendHandle, options, callback) {
         if (typeof sendHandle === "function") {
             callback = sendHandle;
@@ -150,17 +155,6 @@ import native from "njs:native/child_process";
         } else if (typeof options === "function") {
             callback = options;
             options = undefined;
-        }
-        if (sendHandle !== undefined && sendHandle !== null && sendHandle !== false) {
-            const error = ipcError(
-                "ERR_NANOJS_UNSUPPORTED",
-                "nanojs IPC supports JSON messages but not handle passing"
-            );
-            if (typeof callback === "function") {
-                report(error, callback);
-                return false;
-            }
-            throw error;
         }
         if (options !== undefined && options !== null && typeof options !== "object") {
             throw ipcError("ERR_INVALID_ARG_TYPE", 'The "options" argument must be an object');
@@ -173,9 +167,16 @@ import native from "njs:native/child_process";
             }
             return false;
         }
-        let text;
         try {
-            text = serializeMessage(message);
+            sendQueue.push(
+                encodeMessage(
+                    process,
+                    message,
+                    sendHandle,
+                    options,
+                    typeof callback === "function" ? callback : null
+                )
+            );
         } catch (error) {
             if (typeof callback === "function") {
                 report(error, callback);
@@ -183,25 +184,16 @@ import native from "njs:native/child_process";
             }
             throw error;
         }
-        sendQueue.push({
-            text,
-            callback: typeof callback === "function" ? callback : null,
-        });
         pumpSend();
         return true;
     };
 
     process.disconnect = function disconnect() {
-        if (closed) return;
-        closed = true;
+        if (closed || disconnecting) return;
+        // Reject new sends immediately, but preserve all queued frames.
         process.connected = false;
-        failQueuedSends(ipcError("ERR_IPC_CHANNEL_CLOSED", "IPC channel is closed"));
-        try {
-            native.ipcChildClose();
-        } catch (_) {
-            // The channel may already be gone after a peer disconnect.
-        }
-        process.emit("disconnect");
+        disconnecting = true;
+        pumpSend();
     };
 
     function pump() {
@@ -215,18 +207,18 @@ import native from "njs:native/child_process";
                 }
                 let message;
                 try {
-                    message = JSON.parse(text);
+                    message = decodeMessage(process, text);
                 } catch (error) {
                     markDisconnected(
                         ipcError(
                             "ERR_CHILD_IPC_INVALID_MESSAGE",
-                            "IPC peer sent invalid JSON",
+                            "IPC peer sent an invalid message",
                             error
                         )
                     );
                     return;
                 }
-                process.emit("message", message);
+                deliverMessage(process, message);
                 pump();
             },
             (raw) => {

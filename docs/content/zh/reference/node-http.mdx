@@ -8,6 +8,8 @@ HTTP/1.1、HTTPS（`rustls`）与 HTTP/2（`nghttp2` + `rustls`）客户端与�
 
 可通过 `node:http` 或 `http` 导入。
 
+在 Unix 上，明文 HTTP/1.1 服务可通过 `server.listen(path, callback)` 监听 Unix 域套接字，`server.address()` 返回路径字符串。客户端可调用 `http.get({ socketPath: path, path: "/" }, callback)`。Unix 套接字的本地和远端 IP 地址均为 `undefined`。
+
 ### 函数
 
 - `createServer(options?, requestListener?): Server`

@@ -1,3 +1,4 @@
+import { clusterIO } from "./ipc.js";
 import native from "njs:native/net";
 import { callableConstructor, normalizePort, listenPort } from "./compat_helpers.js";
 import EventEmitter from "./events.js";
@@ -241,7 +242,14 @@ class Socket extends Duplex {
             });
         }
 
-        if (options.handle !== undefined) {
+        if (options.fd !== undefined) {
+            if (!native._openPipe)
+                throw invalidArgument("Inherited pipes require Unix", "ERR_NANOJS_UNSUPPORTED");
+            this._handle = native._openPipe(options.fd);
+            this._njsUnix = true;
+            this.readyState = "open";
+            this.read(0);
+        } else if (options.handle !== undefined) {
             this.readyState = "open";
             this._njsAttachAddresses(options);
         }
@@ -688,14 +696,27 @@ class Server extends EventEmitter {
         if (options.path !== undefined) {
             nativeCall(
                 native._bindPath,
-                [id, options.path, options.backlog || 0],
+                [
+                    id,
+                    options.path,
+                    options.backlog || 0,
+                    clusterIO.listen?.(this, options.path, -1, options) ?? 0,
+                ],
                 bound,
                 bindFailed
             );
         } else {
             nativeCall(
                 native._bind,
-                [id, options.host, options.port, options.backlog],
+                [
+                    id,
+                    options.host,
+                    options.port,
+                    options.backlog,
+                    clusterIO.listen?.(this, options.host, options.port, options) ?? 0,
+                    Boolean(options.ipv6Only),
+                    Boolean(options.reusePort),
+                ],
                 bound,
                 bindFailed
             );
@@ -725,6 +746,11 @@ class Server extends EventEmitter {
                     // Server closed between accept and dispatch.
                 }
                 break;
+            }
+            const dispatch = clusterIO.dispatch.get(this);
+            if (dispatch) {
+                await dispatch(info.id);
+                continue;
             }
             const socket = new Socket({
                 handle: info.id,

@@ -97,6 +97,8 @@ Run `nanojs` in a terminal for an interactive prompt. Each line runs in a fresh 
 
 With the `node` feature, run `nanojs --test` to discover tests or pass files and directories explicitly. See the [`node:test` guide](docs/content/en/docs/test.mdx).
 
+On Unix, [`node:cluster`](docs/content/en/reference/node-runtime.mdx#nodecluster) starts nanojs worker processes that share TCP and UDP ports or Unix socket paths. Workers can exchange connected sockets and cyclic data over IPC. It requires the `node` and `async-io` features.
+
 ### Bundling dependencies
 
 The workspace also builds [njx (nanojs box)](docs/content/en/docs/njx.mdx), a package manager, toolchain manager, and application builder with workspace support and offline [Sigstore provenance verification](docs/content/en/docs/njx.mdx#slsa-provenance). For TypeScript and JSX, `njx run app.ts` streams transformed code to nanojs and keeps generated files in the cache. Run `njx sync` to compile locked dependencies into `deps/locked`, then execute `nanojs app.mjs` or package a standalone binary with `njx build app.mjs -o app`.
@@ -126,63 +128,63 @@ Run only trusted entries and dependency archives. nanojs checks the NJC version,
 <!-- node-suite:start -->
 ## Node.js test results
 
-Linux x64 · nanojs release with default features · 4,776 files from
-[Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)
+Linux x64 · nanojs release with default features · 4,910 files from
+[Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test)
 in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is
 passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 676 | 2137 | 663 | 1300 | 24.0% |
-| `assert` | 4 | 11 | 3 | 1 | 26.7% |
-| `async_hooks` | 11 | 30 | 13 | 2 | 26.8% |
-| `buffer` | 12 | 35 | 23 | 0 | 25.5% |
-| `child_process` | 12 | 90 | 16 | 2 | 11.8% |
-| `cluster` | 0 | 85 | 2 | 1 | 0.0% |
+| **Total** | 1127 | 2550 | 703 | 530 | 30.6% |
+| `assert` | 5 | 11 | 3 | 0 | 31.2% |
+| `async_hooks` | 13 | 30 | 13 | 0 | 30.2% |
+| `buffer` | 16 | 32 | 23 | 0 | 33.3% |
+| `child_process` | 37 | 65 | 17 | 2 | 36.3% |
+| `cluster` | 85 | 0 | 2 | 1 | 100.0% |
 | `console` | 7 | 13 | 2 | 0 | 35.0% |
 | `constants` | 0 | 0 | 1 | 0 | — |
-| `crypto` | 0 | 0 | 38 | 180 | — |
-| `dgram` | 23 | 47 | 14 | 0 | 32.9% |
-| `diagnostics_channel` | 19 | 16 | 5 | 20 | 54.3% |
+| `crypto` | 13 | 187 | 46 | 9 | 6.5% |
+| `dgram` | 40 | 28 | 15 | 1 | 58.8% |
+| `diagnostics_channel` | 20 | 35 | 5 | 1 | 36.4% |
 | `dns` | 5 | 15 | 12 | 0 | 25.0% |
-| `domain` | 0 | 46 | 3 | 1 | 0.0% |
+| `domain` | 9 | 38 | 3 | 0 | 19.1% |
 | `events` | 15 | 24 | 8 | 0 | 38.5% |
-| `fs` | 120 | 216 | 49 | 9 | 35.7% |
-| `http` | 65 | 317 | 25 | 6 | 17.0% |
-| `http2` | 0 | 0 | 40 | 255 | — |
-| `https` | 0 | 0 | 2 | 69 | — |
-| `inspector` | 0 | 2 | 18 | 140 | 0.0% |
-| `module` | 14 | 49 | 12 | 11 | 22.2% |
-| `net` | 60 | 100 | 11 | 2 | 37.5% |
+| `fs` | 146 | 191 | 50 | 9 | 43.3% |
+| `http` | 135 | 260 | 29 | 1 | 34.2% |
+| `http2` | 99 | 167 | 50 | 0 | 37.2% |
+| `https` | 4 | 69 | 2 | 1 | 5.5% |
+| `inspector` | 0 | 2 | 18 | 141 | 0.0% |
+| `module` | 14 | 51 | 11 | 11 | 21.5% |
+| `net` | 64 | 100 | 13 | 0 | 39.0% |
 | `os` | 0 | 6 | 2 | 0 | 0.0% |
-| `other` | 47 | 229 | 151 | 58 | 17.0% |
+| `other` | 60 | 231 | 154 | 46 | 20.6% |
 | `path` | 10 | 6 | 0 | 1 | 62.5% |
-| `perf_hooks` | 5 | 26 | 8 | 0 | 16.1% |
-| `process` | 31 | 103 | 28 | 21 | 23.1% |
-| `querystring` | 4 | 0 | 0 | 0 | 100.0% |
-| `quic` | 0 | 3 | 5 | 246 | 0.0% |
+| `perf_hooks` | 6 | 29 | 9 | 0 | 17.1% |
+| `process` | 47 | 98 | 31 | 7 | 32.4% |
+| `querystring` | 3 | 1 | 0 | 0 | 75.0% |
+| `quic` | 0 | 3 | 5 | 256 | 0.0% |
 | `readline` | 6 | 9 | 7 | 0 | 40.0% |
-| `repl` | 1 | 84 | 16 | 3 | 1.2% |
-| `sqlite` | 0 | 1 | 5 | 14 | 0.0% |
-| `stream` | 72 | 124 | 16 | 1 | 36.7% |
-| `stream/iter` | 0 | 43 | 0 | 0 | 0.0% |
-| `stream/web` | 7 | 20 | 16 | 0 | 25.9% |
+| `repl` | 2 | 83 | 16 | 3 | 2.4% |
+| `sqlite` | 3 | 12 | 5 | 0 | 20.0% |
+| `stream` | 74 | 121 | 18 | 0 | 37.9% |
+| `stream/iter` | 0 | 46 | 1 | 0 | 0.0% |
+| `stream/web` | 10 | 24 | 16 | 0 | 29.4% |
 | `string_decoder` | 2 | 1 | 0 | 0 | 66.7% |
-| `test` | 12 | 57 | 9 | 5 | 17.4% |
+| `test` | 12 | 58 | 11 | 5 | 17.1% |
 | `timers` | 27 | 15 | 19 | 0 | 64.3% |
-| `tls` | 0 | 1 | 16 | 225 | 0.0% |
-| `trace_events` | 0 | 20 | 5 | 4 | 0.0% |
+| `tls` | 12 | 202 | 20 | 14 | 5.6% |
+| `trace_events` | 0 | 21 | 5 | 3 | 0.0% |
 | `tty` | 1 | 1 | 1 | 0 | 50.0% |
-| `url` | 8 | 24 | 6 | 6 | 25.0% |
-| `util` | 1 | 24 | 17 | 5 | 4.0% |
+| `url` | 21 | 10 | 7 | 6 | 67.7% |
+| `util` | 1 | 25 | 17 | 5 | 3.8% |
 | `v8` | 5 | 6 | 8 | 4 | 45.5% |
-| `vm` | 22 | 74 | 4 | 0 | 22.9% |
-| `wasi` | 5 | 21 | 0 | 0 | 19.2% |
+| `vm` | 23 | 73 | 4 | 0 | 24.0% |
+| `wasi` | 7 | 19 | 0 | 0 | 26.9% |
 | `wasm` | 3 | 4 | 0 | 0 | 42.9% |
-| `worker_threads` | 19 | 101 | 20 | 7 | 15.8% |
-| `zlib` | 21 | 38 | 7 | 1 | 35.6% |
+| `worker_threads` | 41 | 87 | 18 | 3 | 32.0% |
+| `zlib` | 24 | 41 | 6 | 0 | 36.9% |
 
-Ignored files by first matching reason — V8 memory flag (81), deprecation (62), error wording (78), node-gyp (3), private API (439).
+Ignored files by first matching reason — V8 memory flag (86), deprecation (62), error wording (105), node-gyp (3), private API (447).
 Skipped files reported a skip from the upstream harness. The WASI suite and
 Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 

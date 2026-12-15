@@ -30,15 +30,16 @@ use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::node_cluster::ServerListener;
 use async_channel::{Receiver, Sender};
 use async_dup::{Arc as SharedStream, Mutex as SharedStreamLock};
-use async_net::{TcpListener, TcpStream};
+use async_net::TcpStream;
 use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use futures_lite::StreamExt;
 use futures_rustls::{TlsAcceptor, TlsConnector};
 use futures_util::future::{select, Either};
 use futures_util::stream::FuturesUnordered;
-use rquickjs::{Array, Ctx, Exception, Object, Promise, Result, TypedArray, Value};
+use rquickjs::{Array, Ctx, Exception, IntoJs, Object, Promise, Result, TypedArray, Value};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use url::Url;
@@ -67,7 +68,8 @@ fn http_handles(ctx: &Ctx) -> Rc<HttpHandles> {
 
 struct ServerShared {
     id: u64,
-    listener: RefCell<Option<TcpListener>>,
+    listener: RefCell<Option<HttpListener>>,
+    pipe_path: RefCell<Option<String>>,
     tls: Option<Arc<rustls::ServerConfig>>,
     closed: Cell<bool>,
     driver_started: Cell<bool>,
@@ -119,7 +121,29 @@ enum ServerEvent {
 }
 
 #[derive(Clone)]
+enum HttpListener {
+    Tcp(ServerListener),
+    #[cfg(unix)]
+    Pipe(super::node_cluster::PipeListener),
+}
+
+impl HttpListener {
+    async fn accept(&self) -> io::Result<HttpIo> {
+        match self {
+            Self::Tcp(listener) => listener
+                .accept()
+                .await
+                .map(|(stream, _)| HttpIo::Plain(stream)),
+            #[cfg(unix)]
+            Self::Pipe(listener) => listener.accept().await.map(HttpIo::Pipe),
+        }
+    }
+}
+
+#[derive(Clone)]
 enum HttpIo {
+    #[cfg(unix)]
+    Pipe(async_net::unix::UnixStream),
     Plain(TcpStream),
     ClientTls(SharedStream<SharedStreamLock<futures_rustls::client::TlsStream<TcpStream>>>),
     ServerTls(SharedStream<SharedStreamLock<futures_rustls::server::TlsStream<TcpStream>>>),
@@ -132,6 +156,8 @@ impl AsyncRead for HttpIo {
         buf: &mut [u8],
     ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
+            #[cfg(unix)]
+            HttpIo::Pipe(stream) => Pin::new(stream).poll_read(cx, buf),
             HttpIo::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
             HttpIo::ClientTls(stream) => Pin::new(stream).poll_read(cx, buf),
             HttpIo::ServerTls(stream) => Pin::new(stream).poll_read(cx, buf),
@@ -146,6 +172,8 @@ impl AsyncWrite for HttpIo {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
+            #[cfg(unix)]
+            HttpIo::Pipe(stream) => Pin::new(stream).poll_write(cx, buf),
             HttpIo::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
             HttpIo::ClientTls(stream) => Pin::new(stream).poll_write(cx, buf),
             HttpIo::ServerTls(stream) => Pin::new(stream).poll_write(cx, buf),
@@ -154,6 +182,8 @@ impl AsyncWrite for HttpIo {
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
+            HttpIo::Pipe(stream) => Pin::new(stream).poll_flush(cx),
             HttpIo::Plain(stream) => Pin::new(stream).poll_flush(cx),
             HttpIo::ClientTls(stream) => Pin::new(stream).poll_flush(cx),
             HttpIo::ServerTls(stream) => Pin::new(stream).poll_flush(cx),
@@ -162,6 +192,8 @@ impl AsyncWrite for HttpIo {
 
     fn poll_close(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
+            HttpIo::Pipe(stream) => Pin::new(stream).poll_close(cx),
             HttpIo::Plain(stream) => Pin::new(stream).poll_close(cx),
             HttpIo::ClientTls(stream) => Pin::new(stream).poll_close(cx),
             HttpIo::ServerTls(stream) => Pin::new(stream).poll_close(cx),
@@ -177,7 +209,7 @@ impl HttpIo {
     fn addresses(&self) -> (Option<std::net::SocketAddr>, Option<std::net::SocketAddr>) {
         match self {
             HttpIo::Plain(stream) => (stream.local_addr().ok(), stream.peer_addr().ok()),
-            HttpIo::ClientTls(_) | HttpIo::ServerTls(_) => (None, None),
+            _ => (None, None),
         }
     }
 }
@@ -209,7 +241,7 @@ pub(crate) struct ClientTls {
 }
 
 enum ClientMode {
-    Http,
+    Http(Option<String>),
     Https {
         servername: Option<String>,
         ca: Option<String>,
@@ -248,6 +280,7 @@ pub fn client_request<'js>(
     agent_id: f64,
     keep_alive: bool,
     trailers: Array<'js>,
+    socket_path: Option<String>,
 ) -> Result<Promise<'js>> {
     start_client_request(
         ctx,
@@ -256,7 +289,7 @@ pub fn client_request<'js>(
         target,
         headers,
         body,
-        ClientMode::Http,
+        ClientMode::Http(socket_path),
         agent_id,
         keep_alive,
         trailers,
@@ -322,7 +355,7 @@ fn start_client_request<'js>(
     let url = Url::parse(&url)
         .map_err(|error| Exception::throw_type(&ctx, &format!("Invalid URL: {error}")))?;
     match &mode {
-        ClientMode::Http => {
+        ClientMode::Http(_) => {
             if url.scheme() != "http" {
                 return Err(Exception::throw_type(
                     &ctx,
@@ -363,6 +396,10 @@ fn start_client_request<'js>(
 
     let (connected, connection) = async_channel::bounded(1);
     let prepared = PreparedRequest {
+        socket_path: match &mode {
+            ClientMode::Http(path) => path.clone(),
+            _ => None,
+        },
         method: method.clone(),
         target,
         connected: Some(connected),
@@ -373,7 +410,7 @@ fn start_client_request<'js>(
     };
 
     let tls = match mode {
-        ClientMode::Http => None,
+        ClientMode::Http(_) => None,
         ClientMode::Https {
             servername,
             ca,
@@ -467,8 +504,15 @@ pub fn server_listen<'js>(
     server_id: f64,
     port: f64,
     host: String,
+    request: u64,
+    path: Option<String>,
+    backlog: i32,
+    ipv6_only: bool,
+    reuse_port: bool,
 ) -> Result<Promise<'js>> {
-    start_server(ctx, server_id, port, host, None)
+    start_server(
+        ctx, server_id, port, host, None, request, path, backlog, ipv6_only, reuse_port,
+    )
 }
 
 #[rquickjs::function]
@@ -480,9 +524,21 @@ pub fn https_server_listen<'js>(
     host: String,
     cert: String,
     key: String,
+    request: u64,
 ) -> Result<Promise<'js>> {
     let tls = build_server_tls(&ctx, &cert, &key)?;
-    start_server(ctx, server_id, port, host, Some(tls))
+    start_server(
+        ctx,
+        server_id,
+        port,
+        host,
+        Some(tls),
+        request,
+        None,
+        511,
+        false,
+        false,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -492,6 +548,11 @@ fn start_server<'js>(
     port: f64,
     host: String,
     tls: Option<Arc<rustls::ServerConfig>>,
+    request: u64,
+    path: Option<String>,
+    backlog: i32,
+    ipv6_only: bool,
+    reuse_port: bool,
 ) -> Result<Promise<'js>> {
     if !server_id.is_finite() || server_id <= 0.0 || server_id > u64::MAX as f64 {
         return Err(Exception::throw_type(&ctx, "invalid server id"));
@@ -512,6 +573,7 @@ fn start_server<'js>(
     let server = Rc::new(ServerShared {
         id,
         listener: RefCell::new(None),
+        pipe_path: RefCell::new(None),
         tls,
         closed: Cell::new(false),
         driver_started: Cell::new(false),
@@ -530,17 +592,53 @@ fn start_server<'js>(
 
     let completion_handles = handles.clone();
     let future_server = server.clone();
+    let binding: Pin<Box<dyn Future<Output = io::Result<HttpListener>>>> = match &path {
+        #[cfg(unix)]
+        Some(path) => {
+            let bind = super::node_cluster::bind_pipe(&ctx, path.clone(), request, backlog);
+            Box::pin(async move { bind.await.map(HttpListener::Pipe) })
+        }
+        #[cfg(not(unix))]
+        Some(_) => return Err(Exception::throw_type(&ctx, "HTTP pipes require Unix")),
+        None => {
+            let bind = super::node_cluster::bind_tcp(
+                &ctx, host, port, request, backlog, ipv6_only, reuse_port,
+            );
+            Box::pin(async move { bind.await.map(HttpListener::Tcp) })
+        }
+    };
     let future = async move {
-        match TcpListener::bind((host.as_str(), port)).await {
+        match binding.await {
             Ok(listener) => {
-                let address = listener.local_addr().ok();
+                let address = match &listener {
+                    HttpListener::Tcp(tcp) => tcp.local_addr().ok(),
+                    #[cfg(unix)]
+                    HttpListener::Pipe(_) => None,
+                };
                 if future_server.closed.get() {
+                    if request == 0 {
+                        if let Some(path) = path {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    }
                     drop(listener);
                     TaskDelivery::resolve(|ctx| closed_object(ctx))
                 } else {
                     *future_server.listener.borrow_mut() = Some(listener);
-                    TaskDelivery::resolve(move |ctx| address_object(ctx, address))
+                    if request == 0 {
+                        *future_server.pipe_path.borrow_mut() = path.clone();
+                    }
+                    TaskDelivery::resolve(move |ctx| match path {
+                        Some(path) => path.into_js(ctx),
+                        None => address_object(ctx, address),
+                    })
                 }
+            }
+            // Closing a cluster worker cancels an outstanding bind request.
+            Err(error)
+                if future_server.closed.get() && error.kind() == io::ErrorKind::Interrupted =>
+            {
+                TaskDelivery::resolve(|ctx| closed_object(ctx))
             }
             Err(error) => {
                 future_server.closed.set(true);
@@ -757,6 +855,9 @@ pub fn server_close(ctx: Ctx<'_>, server_id: f64) {
     if let Some(server) = handles.servers.borrow_mut().remove(&id) {
         server.closed.set(true);
         server.listener.borrow_mut().take();
+        if let Some(path) = server.pipe_path.borrow_mut().take() {
+            let _ = std::fs::remove_file(path);
+        }
         handles
             .responses
             .borrow_mut()
@@ -806,6 +907,7 @@ type ConnectionInfo = (
     bool,
 );
 struct PreparedRequest {
+    socket_path: Option<String>,
     method: String,
     target: String,
     connected: Option<Sender<ConnectionInfo>>,
@@ -876,7 +978,8 @@ fn client_pool_key(
 ) -> String {
     let host = connect_host.to_ascii_lowercase();
     match mode {
-        ClientMode::Http => format!("{agent_id}|http|{host}|{port}"),
+        ClientMode::Http(Some(path)) => format!("{agent_id}|unix|{path}"),
+        ClientMode::Http(None) => format!("{agent_id}|http|{host}|{port}"),
         ClientMode::Https {
             servername,
             ca,
@@ -919,7 +1022,22 @@ async fn client_exchange(
                 reused = true;
                 conn
             }
-            None => open_client(&host, port, tls).await?,
+            None => match &request.socket_path {
+                #[cfg(unix)]
+                Some(path) => HttpConn::new(HttpIo::Pipe(
+                    async_net::unix::UnixStream::connect(path)
+                        .await
+                        .map_err(HttpError::from_io)?,
+                )),
+                #[cfg(not(unix))]
+                Some(_) => {
+                    return Err(HttpError::new(
+                        "ERR_NANOJS_UNSUPPORTED",
+                        "HTTP pipes require Unix",
+                    ))
+                }
+                None => open_client(&host, port, tls).await?,
+            },
         };
 
         if let Some(sender) = &request.connected {
@@ -1157,7 +1275,7 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
         let close = std::pin::pin!(close);
 
         enum Event {
-            Accept(io::Result<(TcpStream, std::net::SocketAddr)>),
+            Accept(io::Result<HttpIo>),
             Close,
             Worker,
         }
@@ -1184,8 +1302,10 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
         match event {
             Event::Close => break,
             Event::Worker => {}
-            Event::Accept(Ok((stream, _peer))) => {
-                let _ = stream.set_nodelay(server.no_delay.get());
+            Event::Accept(Ok(stream)) => {
+                if let HttpIo::Plain(tcp) = &stream {
+                    let _ = tcp.set_nodelay(server.no_delay.get());
+                }
                 let owner = server.clone();
                 let handles = handles.clone();
                 owner.connections.set(owner.connections.get() + 1);
@@ -1211,25 +1331,26 @@ async fn run_server(server: Rc<ServerShared>, handles: Rc<HttpHandles>) {
 }
 
 async fn serve_connection(
-    stream: TcpStream,
+    stream: HttpIo,
     server: Rc<ServerShared>,
     handles: Rc<HttpHandles>,
     connection_id: u64,
 ) {
-    let local = stream.local_addr().ok();
-    let peer = stream.peer_addr().ok();
+    let (local, peer) = stream.addresses();
     let tls = server.tls.clone();
-    let io = match tls {
-        Some(config) => match TlsAcceptor::from(config).accept(stream).await {
-            Ok(stream) => HttpIo::ServerTls(SharedStream::new(SharedStreamLock::new(stream))),
-            Err(error) => {
-                let _ = server
-                    .ready_sender
-                    .try_send(ServerEvent::Error(HttpError::from_io(error)));
-                return;
+    let io = match (tls, stream) {
+        (Some(config), HttpIo::Plain(stream)) => {
+            match TlsAcceptor::from(config).accept(stream).await {
+                Ok(stream) => HttpIo::ServerTls(SharedStream::new(SharedStreamLock::new(stream))),
+                Err(error) => {
+                    let _ = server
+                        .ready_sender
+                        .try_send(ServerEvent::Error(HttpError::from_io(error)));
+                    return;
+                }
             }
-        },
-        None => HttpIo::Plain(stream),
+        }
+        (_, io) => io,
     };
     let peer_text = peer.map(|address| address.to_string()).unwrap_or_default();
     let mut conn = HttpConn::new(io);
@@ -2440,6 +2561,7 @@ mod tests {
 
             let handles = Rc::new(HttpHandles::default());
             let request = PreparedRequest {
+                socket_path: None,
                 method: "GET".to_string(),
                 target: "/chunk".to_string(),
                 connected: None,
@@ -2490,6 +2612,7 @@ mod tests {
 
             let handles = Rc::new(HttpHandles::default());
             let request = PreparedRequest {
+                socket_path: None,
                 method: "GET".to_string(),
                 target: "/ws".to_string(),
                 connected: None,

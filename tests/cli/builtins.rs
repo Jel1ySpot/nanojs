@@ -37,7 +37,7 @@ fn unsupported_node_builtin_is_an_error() {
     let dir = TempDir::new("unsupported");
     let entry = dir.write(
         "entry.mjs",
-        "try { await import('node:cluster'); } catch (error) { console.log('blocked'); }\n",
+        "try { await import('node:missing-builtin'); } catch (error) { console.log('blocked'); }\n",
     );
     let output = run(&entry);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
@@ -90,7 +90,7 @@ fn node_async_only_builtins_are_absent() {
         r#"
 import { builtinModules, createRequire, isBuiltin } from "node:module";
 const require = createRequire(import.meta.url);
-const disabled = ["http", "https", "http2", "tls", "dns", "dns/promises", "net", "tty", "fs/promises", "child_process", "timers", "dgram", "worker_threads"];
+const disabled = ["http", "https", "http2", "tls", "dns", "dns/promises", "net", "tty", "fs/promises", "child_process", "cluster", "timers", "dgram", "worker_threads"];
 for (const name of disabled) {
     if (isBuiltin(name) || isBuiltin("node:" + name)) throw new Error(name + " reported available");
     if (builtinModules.includes(name) || builtinModules.includes("node:" + name)) throw new Error(name + " listed");
@@ -130,9 +130,9 @@ fn node_builtin_alias_and_esm_identity() {
 import { builtinModules, createRequire, isBuiltin } from "node:module";
 const require = createRequire(import.meta.url);
 const specs = [
-    "assert", "assert/strict", "async_hooks", "buffer", "child_process", "console",
+    "assert", "assert/strict", "async_hooks", "buffer", "child_process", "cluster", "console",
     "constants", "crypto", "dgram", "diagnostics_channel", "dns", "dns/promises",
-    "events", "fs", "fs/promises", "http", "http2", "https", "module", "net",
+    "domain", "events", "fs", "fs/promises", "http", "http2", "https", "module", "net",
     "os", "path", "path/posix", "path/win32", "perf_hooks", "process",
     "querystring", "readline", "readline/promises", "stream",
     "stream/consumers", "stream/promises", "stream/web", "string_decoder",
@@ -141,6 +141,8 @@ const specs = [
     "worker_threads", "zlib",
 ];
 const samples = {
+    "node:domain": ["create", "createDomain", "Domain"],
+    "node:cluster": ["Worker", "fork", "disconnect", "setupPrimary"],
     "node:http2": ["connect", "createServer"],
     "node:zlib": ["gzipSync", "createGzip"],
     "node:dns": ["lookup", "Resolver"],

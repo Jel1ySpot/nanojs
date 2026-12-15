@@ -1,6 +1,6 @@
-# `timers`, `child_process`, `worker_threads`, `readline`, `tty`
+# `timers`, `child_process`, `cluster`, `worker_threads`, `readline`, `tty`
 
-Timers, subprocesses, multi-threaded QuickJS workers, line-based terminal I/O, and TTY streams.
+Timers, subprocesses, process clusters, multi-threaded QuickJS workers, line-based terminal I/O, and TTY streams.
 
 ## `node:timers` & `node:timers/promises`
 
@@ -61,22 +61,53 @@ Import via `node:child_process` or `child_process`. Requires `node` + `async-io`
 - `execSync(command, options?): Buffer | string`
 - `execFile(file, args?, options?, callback?): ChildProcess`
 - `execFileSync(file, args?, options?): Buffer | string`
-- `fork(modulePath, args?, options?): ChildProcess` (supports JSON IPC)
+- `fork(modulePath, args?, options?): ChildProcess` (supports JSON or advanced IPC)
 
 ### Classes & Interfaces
 
-- **`ChildProcess`** (extends `EventEmitter`): `pid`, `stdin`, `stdout`, `stderr`, `stdio`, `connected`, `killed`, `exitCode`, `signalCode`, `spawnargs`, `spawnfile`, `kill(signal?)`, `send(message, callback?)`, `disconnect()`, `ref()`, `unref()`
+- **`ChildProcess`** (extends `EventEmitter`): `pid`, `stdin`, `stdout`, `stderr`, `stdio`, `connected`, `killed`, `exitCode`, `signalCode`, `spawnargs`, `spawnfile`, `kill(signal?)`, `send(message, socket?, options?, callback?)`, `disconnect()`, `ref()`, `unref()`
 
 ```ts
 interface SpawnOptions {
   cwd?: string | URL;
   env?: Record<string, string | undefined>;
+  serialization?: "json" | "advanced";
+  detached?: boolean;
   stdio?: "pipe" | "inherit" | "ignore" | Array<unknown>;
   shell?: boolean | string;
   signal?: AbortSignal;
   timeout?: number;
 }
 ```
+
+On Unix, `fork()` converts argument values to strings and opens an IPC channel. A child keeps the channel active while it has `message` or `disconnect` listeners. `process.disconnect()` rejects new sends and drains queued messages before emitting `disconnect`.
+
+The default is `serialization: "json"`. Use `"advanced"` for the nanojs object format, which preserves cycles, BigInt and typed arrays. Encoded frames are limited to 4 MiB. Either process can send a connected `net.Socket` with `send(message, socket, { keepOpen: true }, callback)`. Omitting `keepOpen` transfers ownership to the receiver. Other handle types raise `ERR_INVALID_HANDLE_TYPE`.
+
+On Unix, `spawn()` and `fork()` support `detached: true` for a separate session. Set `stdio[3]` to `"ipc"` and subsequent entries to `"pipe"` for extra duplex pipes. The child opens the first extra pipe with `new net.Socket({ fd: 4 })`.
+
+## `node:cluster`
+
+Import `node:cluster` or `cluster` with `node` + `async-io`. On Unix, each call to `cluster.fork(env?)` starts another nanojs process. Save this example as `cluster.mjs` and run `nanojs cluster.mjs`. Each response contains the PID of the worker that handled the request.
+
+```js
+import cluster from "node:cluster";
+import { createServer } from "node:http";
+
+if (cluster.isPrimary) {
+  cluster.fork();
+  cluster.fork();
+} else {
+  createServer((req, res) => res.end(String(process.pid))).listen(8080, "127.0.0.1");
+}
+```
+
+- Check `isPrimary` (alias `isMaster`) or `isWorker`. The primary tracks workers by ID in `workers`. Each worker accesses its own `worker` object.
+- `setupPrimary(options?)` (alias `setupMaster`) merges `exec`, `args`, `cwd`, `silent`, `stdio` and other settings for subsequent forks. The defaults use the current entry script and arguments. The primary emits `setup`, `fork`, `online`, `listening`, `message`, `disconnect` and `exit`.
+- `Worker` extends `EventEmitter` and exposes `id`, `process`, `state`, `exitedAfterDisconnect`, `isConnected()`, `isDead()`, `send(message, socket?, options?, callback?)`, `disconnect()`, `kill(signal?)` and `destroy(signal?)`. Use `cluster.disconnect(callback?)` to close shared servers and wait for worker IPC channels to disconnect.
+- TCP servers share a port across workers, including corresponding calls to `listen(0)`. Set `schedulingPolicy` before the first setup or fork. `SCHED_RR` (Unix default, `NODE_CLUSTER_SCHED_POLICY=rr`) distributes accepted connections in the primary. `SCHED_NONE` (`none`) lets the OS distribute connections. Explicit asynchronous UDP binds share a socket under either policy. Use `exclusive: true` for a worker-local bind.
+- `net` and plain `http` servers can also share Unix socket paths. Round-robin scheduling retries other workers when a TCP or Unix server reaches `maxConnections`.
+- `setupPrimary({ serialization: "advanced" })` and `worker.send()` follow the [child_process](#nodechild_process) message formats, size limit and socket transfer rules. Workers use empty `execArgv` and inherit the parent’s user and group credentials.
 
 ## `node:worker_threads`
 

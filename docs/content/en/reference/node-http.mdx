@@ -8,6 +8,8 @@ HTTP/1.1, HTTPS (`rustls`), and HTTP/2 (`nghttp2` + `rustls`) client and server 
 
 Import via `node:http` or `http`.
 
+On Unix, a plain HTTP/1.1 server can listen on a Unix socket with `server.listen(path, callback)`. Its `server.address()` returns the path string. Connect with `http.get({ socketPath: path, path: "/" }, callback)`. The local and remote IP addresses are both `undefined` for Unix sockets.
+
 ### Functions
 
 - `createServer(options?, requestListener?): Server`

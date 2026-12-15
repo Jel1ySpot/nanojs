@@ -1,6 +1,7 @@
 import { codedError } from "./errors.js";
 import { getBuiltin } from "../registry.js";
 
+export const domainState = { active: null };
 const errorMonitor = Symbol("events.errorMonitor");
 const captureRejectionSymbol = Symbol.for("nodejs.rejection");
 const kMaxEventTargetListeners = Symbol("events.maxEventTargetListeners");
@@ -117,6 +118,13 @@ function init(options) {
         capture = options.captureRejections;
     }
     this._captureRejections = capture;
+    if (domainState.active) {
+        Object.defineProperty(this, "domain", {
+            value: domainState.active,
+            writable: true,
+            configurable: true,
+        });
+    }
 }
 
 // Node exposes these as own prototype properties so `init` can tell a fresh
@@ -263,7 +271,19 @@ EventEmitter.prototype.emit = function emit(type, ...args) {
             for (const listener of monitors.slice()) listener.apply(this, args);
         }
         const listeners = events.get("error");
-        if (!listeners || listeners.length === 0) emitUnhandled(args[0]);
+        if (!listeners || listeners.length === 0) {
+            if (this.domain) {
+                const error = args[0];
+                if (error && typeof error === "object")
+                    Object.assign(error, {
+                        domain: this.domain,
+                        domainEmitter: this,
+                        domainThrown: false,
+                    });
+                return this.domain.emit("error", error);
+            }
+            emitUnhandled(args[0]);
+        }
         for (const listener of listeners.slice()) {
             invokeListener(this, key, args, listener);
         }

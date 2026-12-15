@@ -194,6 +194,30 @@ fn node_fixture_child_process() {
     );
 }
 
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn node_fixture_cluster() {
+    run_node_fixture("node-cluster", include_str!("../fixtures/node-cluster.mjs"));
+}
+
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn node_fixture_cluster_transfer() {
+    run_node_fixture(
+        "node-cluster-transfer",
+        include_str!("../fixtures/node-cluster-transfer.mjs"),
+    );
+}
+
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn node_fixture_cluster_lifecycle() {
+    run_node_fixture(
+        "node-cluster-lifecycle",
+        include_str!("../fixtures/node-cluster-lifecycle.mjs"),
+    );
+}
+
 #[cfg(feature = "node")]
 #[test]
 fn node_fixture_data_extra() {
@@ -342,4 +366,98 @@ fn node_fixture_readline() {
 #[test]
 fn node_fixture_tty() {
     run_node_fixture("node-tty", include_str!("../fixtures/node-tty.mjs"));
+}
+
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn node_fixture_cluster_listen() {
+    let dir = TempDir::new("cluster-listen");
+    let entry = dir.write(
+        "entry.mjs",
+        include_str!("../fixtures/node-cluster-listen.mjs"),
+    );
+    for policy in ["rr", "none"] {
+        let output = run_with(&entry, &[policy]);
+        assert!(output.status.success(), "{policy}: {}", stderr(&output));
+        assert_eq!(stdout(&output).trim(), "cluster-listen-ok");
+    }
+}
+
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn cluster_bootstraps_custom_entry_and_drains_ipc() {
+    let dir = TempDir::new("cluster-entry");
+    dir.write(
+        "worker.cjs",
+        r#"
+if (process.env.NODE_UNIQUE_ID !== undefined) throw new Error("worker ID leaked");
+process.send(process.argv[2]);
+process.send({act: "online"});
+process.disconnect();
+"#,
+    );
+    let entry = dir.write(
+        "primary.mjs",
+        r#"
+import cluster from "node:cluster";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+cluster.setupPrimary({exec: "./worker.cjs", cwd: process.argv[2], args: ["custom"], silent: true});
+const worker = cluster.fork();
+const messages = [];
+worker.on("online", () => messages.push("ready"));
+worker.on("message", message => messages.push(message));
+assert.deepEqual(await once(worker, "exit"), [0, null]);
+assert.deepEqual(messages, ["ready", "custom", {act:"online"}]);
+assert.equal(worker.exitedAfterDisconnect, false);
+process.stdout.write("ok");
+"#,
+    );
+    let output = run_with(&entry, &[dir.path().to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "ok");
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn cluster_role_from_environment() {
+    let dir = TempDir::new("cluster-env");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const cluster = require('cluster');
+const assert = require('node:assert/strict');
+assert.equal(cluster.isWorker, true);
+assert.equal(cluster.worker.id, 77);
+assert.equal(process.env.NODE_UNIQUE_ID, undefined);
+assert.equal(cluster.worker.process, process);
+"#,
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env("NODE_UNIQUE_ID", "77")
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn cluster_ignores_inherited_id_and_nested_fork_can_exit() {
+    let dir = TempDir::new("cluster-nested");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const assert = require('node:assert/strict');
+Object.setPrototypeOf(process.env, { NODE_UNIQUE_ID: 7 });
+assert(require('node:cluster').isPrimary);
+const child = require('node:child_process').fork(process.argv[2], [42]);
+child.on('message', value => process.stdout.write(value));
+child.on('exit', code => assert.equal(code, 0));
+"#,
+    );
+    let child = dir.write("nested.cjs", "process.send(process.argv[2]);");
+    let output = run_with(&entry, &[child.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "42");
 }

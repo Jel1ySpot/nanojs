@@ -1,12 +1,11 @@
+import { registerChannel, deliverMessage, encodeMessage, decodeMessage } from "./ipc.js";
 import native from "njs:native/child_process";
+import { getBuiltin } from "../registry.js";
 import std from "njs:native/std";
 import { Buffer } from "./buffer.js";
 import { path } from "../core.js";
 import { Readable, Writable } from "./stream.js";
 import EventEmitter from "./events.js";
-
-// Keep in sync with MAX_IPC_FRAME in src/native/node_child_process.rs.
-const MAX_IPC_MESSAGE = 4 * 1024 * 1024;
 
 const SIGNAL_NAMES = new Set([
     "SIGHUP",
@@ -94,58 +93,6 @@ function unsupportedError(message) {
 
 function ipcChannelError() {
     return codeError("ERR_IPC_CHANNEL_CLOSED", "IPC channel is closed");
-}
-
-function serializeIpcMessage(message) {
-    let text;
-    try {
-        text = JSON.stringify(message);
-    } catch (error) {
-        const wrapped = codeError(
-            "ERR_CHILD_IPC_MESSAGE_NOT_SERIALIZABLE",
-            "IPC messages must be JSON-serializable: " + error.message
-        );
-        wrapped.cause = error;
-        throw wrapped;
-    }
-    if (typeof text !== "string") {
-        throw codeError(
-            "ERR_CHILD_IPC_MESSAGE_NOT_SERIALIZABLE",
-            "IPC messages must not be undefined, functions, or symbols"
-        );
-    }
-    const size = Buffer.byteLength(text, "utf8");
-    if (size > MAX_IPC_MESSAGE) {
-        throw codeError(
-            "ERR_CHILD_IPC_MESSAGE_TOO_LARGE",
-            "IPC message of " +
-                size +
-                " bytes exceeds the " +
-                MAX_IPC_MESSAGE +
-                " byte nanojs limit"
-        );
-    }
-    return text;
-}
-
-// child.send(message[, sendHandle[, options]][, callback]) and
-// process.send share the same avoid-ambiguity rules.
-function normalizeSendArguments(sendHandle, options, callback) {
-    if (typeof sendHandle === "function") {
-        callback = sendHandle;
-        sendHandle = undefined;
-        options = undefined;
-    } else if (typeof options === "function") {
-        callback = options;
-        options = undefined;
-    }
-    if (sendHandle !== undefined && sendHandle !== null && sendHandle !== false) {
-        throw unsupportedError("nanojs IPC supports JSON messages but not handle passing");
-    }
-    if (options !== undefined && options !== null && typeof options !== "object") {
-        throw typeError("The argument 'options' must be an object");
-    }
-    return typeof callback === "function" ? callback : null;
 }
 
 function reportSendError(error, callback, emitter) {
@@ -412,20 +359,27 @@ class ChildProcess extends EventEmitter {
     }
 
     send(message, sendHandle, options, callback) {
-        const done = normalizeSendArguments(sendHandle, options, callback);
+        if (typeof sendHandle === "function") {
+            callback = sendHandle;
+            sendHandle = options = undefined;
+        } else if (typeof options === "function") {
+            callback = options;
+            options = undefined;
+        }
+        if (options != null && typeof options !== "object")
+            throw typeError("The argument 'options' must be an object");
+        const done = typeof callback === "function" ? callback : null;
         if (!this.connected || this._closed) {
             const error = ipcChannelError();
             reportSendError(error, done, this);
             return false;
         }
-        let text;
         try {
-            text = serializeIpcMessage(message);
+            this._njsSendQueue.push(encodeMessage(this, message, sendHandle, options, done));
         } catch (error) {
             reportSendError(error, done, this);
             return false;
         }
-        this._njsSendQueue.push({ text, callback: done });
         this._pumpSend();
         return true;
     }
@@ -449,7 +403,7 @@ class ChildProcess extends EventEmitter {
             child._pumpSend();
         };
         try {
-            native.ipcWrite(this._njsId, item.text).then(
+            native.ipcWrite(this._njsId, item.text, item.handle?.id, item.handle?.kind).then(
                 () => complete(null),
                 (raw) => complete(nativeError(raw, "child process IPC write failed"))
             );
@@ -488,7 +442,7 @@ class ChildProcess extends EventEmitter {
         this._maybeClose();
     }
 
-    _attachIpc() {
+    _attachIpc(advanced) {
         const child = this;
         this.connected = true;
         this._ipcDone = false;
@@ -517,6 +471,14 @@ class ChildProcess extends EventEmitter {
                 child.disconnect();
             },
         };
+        registerChannel(
+            child,
+            (item) => {
+                child._njsSendQueue.push(item);
+                child._pumpSend();
+            },
+            advanced
+        );
         startParentIpc(child);
     }
 
@@ -525,7 +487,11 @@ class ChildProcess extends EventEmitter {
         this._ipcDone = true;
         this.connected = false;
         this.channel = null;
-        this._failQueuedSends(error || ipcChannelError());
+        // Already queued writes failed on the peer socket. Subsequent calls
+        // to send() see ERR_IPC_CHANNEL_CLOSED instead.
+        this._failQueuedSends(
+            Object.assign(codeError("EPIPE", "write EPIPE"), { syscall: "write" })
+        );
         if (error) this.emit("error", error);
         this.emit("disconnect");
         this._maybeClose();
@@ -567,17 +533,17 @@ function startParentIpc(child) {
                 }
                 let message;
                 try {
-                    message = JSON.parse(text);
+                    message = decodeMessage(child, text);
                 } catch (error) {
                     const wrapped = codeError(
                         "ERR_CHILD_IPC_INVALID_MESSAGE",
-                        "IPC child sent invalid JSON"
+                        "IPC child sent an invalid message"
                     );
                     wrapped.cause = error;
                     child._ipcFinished(wrapped);
                     return;
                 }
-                child.emit("message", message);
+                deliverMessage(child, message);
                 pump();
             },
             (raw) => {
@@ -701,7 +667,19 @@ function pipeWritable(child) {
 function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, existing) {
     const cwd = normalizeCwd(config.cwd);
     const env = normalizeEnv(config.env);
-    const stdio = normalizeStdio(config.stdio);
+    const modes = config.stdio;
+    if (Array.isArray(modes) && modes[3] === "ipc") ipc = true;
+    const extra = ipc && Array.isArray(modes) ? modes.slice(4) : [];
+    if (extra.length > 65535 || extra.some((mode) => mode !== "pipe"))
+        throw valueError("Only extra pipes after the IPC channel are supported");
+    if (
+        ipc &&
+        config.serialization !== undefined &&
+        !["advanced", "json"].includes(config.serialization)
+    )
+        throw valueError("serialization must be 'json' or 'advanced'");
+    const advanced = config.serialization === "advanced";
+    const stdio = normalizeStdio(ipc && Array.isArray(modes) ? modes.slice(0, 3) : modes);
 
     const signal = normalizeAbortSignal(config.signal);
     if (signal !== null && signal.aborted) {
@@ -727,6 +705,9 @@ function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, 
         stdout: modeNumber(stdio[1]),
         stderr: modeNumber(stdio[2]),
         ipc,
+        advanced,
+        extraPipes: extra.length,
+        detached: Boolean(config.detached),
     });
 
     const child = existing || new ChildProcess();
@@ -754,8 +735,18 @@ function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, 
     if (status.stdin) child.stdin = pipeWritable(child);
     if (status.stdout) child.stdout = pipeReadable(child, 1);
     if (status.stderr) child.stderr = pipeReadable(child, 2);
+    child.stdio = [child.stdin, child.stdout, child.stderr];
     if (ipc && status.ipc === true) {
-        child._attachIpc();
+        child.stdio.push(null);
+        if (status.pipes) {
+            const { Socket } = getBuiltin("net");
+            for (const handle of status.pipes) {
+                const pipe = new Socket({ handle, unix: true });
+                child.stdio.push(pipe);
+                pipe.read(0);
+            }
+        }
+        child._attachIpc(advanced);
     }
 
     if (signal !== null) {
@@ -842,14 +833,8 @@ function normalizeForkStdio(config) {
     if (!Array.isArray(value)) {
         throw typeError("The option 'stdio' must be a string or an array");
     }
-    if (value.length > 4) {
-        throw valueError(
-            "child_process.fork supports stdio descriptors 0, 1, 2, and the internal 'ipc' channel only"
-        );
-    }
-    if (value.length === 4 && value[3] !== undefined && value[3] !== null && value[3] !== "ipc") {
+    if (value.length >= 4 && value[3] !== "ipc")
         throw valueError("The fourth child_process.fork stdio entry must be 'ipc'");
-    }
     const output = ["pipe", "pipe", "pipe"];
     for (let index = 0; index < value.length && index < 3; index += 1) {
         const entry = value[index];
@@ -861,7 +846,7 @@ function normalizeForkStdio(config) {
         }
         output[index] = entry;
     }
-    return output;
+    return output.concat(value.slice(3));
 }
 
 function normalizeExecArgv(value) {
@@ -888,15 +873,9 @@ function fork(modulePath, args, options) {
     }
     const normalized = normalizeArguments(args, options);
     const modulePathText = normalizeCommand(modulePath);
-    const argv = normalizeArgv(normalized.args);
+    const argv = normalizeArgv(normalized.args.map((value) => String(value)));
     const config = normalizeSpawnOptions(normalized.options);
     normalizeExecArgv(config.execArgv);
-    if (config.serialization !== undefined && config.serialization !== "json") {
-        throw unsupportedError("nanojs child_process.fork supports only serialization: 'json'");
-    }
-    if (config.detached) {
-        throw unsupportedError("nanojs child_process.fork does not support detached children");
-    }
     if (config.uid !== undefined || config.gid !== undefined) {
         throw unsupportedError("nanojs child_process.fork does not change child credentials");
     }

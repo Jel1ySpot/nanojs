@@ -3,7 +3,7 @@ import runtime from "njs:native/runtime";
 import signals from "njs:native/signals";
 import njs from "../std_api.js";
 import { getBuiltin, getBuiltinModule, moduleLoadList } from "../registry.js";
-import EventEmitter from "./events.js";
+import EventEmitter, { domainState } from "./events.js";
 import { OPENSSL_VERSION } from "./openssl_version.js";
 
 const nativeProcess = native.process;
@@ -288,7 +288,8 @@ process._fatalException = function _fatalException(error) {
         uncaughtCapture(error);
         return true;
     }
-    return process.emit("uncaughtException", error);
+    if (domainState.active) return domainState.active._errorHandler(error);
+    return process.emit("uncaughtException", error, "uncaughtException");
 };
 
 process.openStdin = function openStdin() {

@@ -22,8 +22,8 @@ def summarize(rows):
         total[status] += 1
         if status == "ignored":
             reasons[row["reason"]] += 1
-    if len(seen) != 4776 or not total["passed"]:
-        raise ValueError(f"Unexpected v24.22.3 run: {total}")
+    if len(seen) != 4910 or not total["passed"]:
+        raise ValueError(f"Unexpected v24.24.0 run: {total}")
 
     def result(name, c):
         tested = c["passed"] + c["failed"]
@@ -53,7 +53,7 @@ def render(summary):
         "## Node.js test results",
         "",
         f'Linux x64 · nanojs release with default features · {summary["files"]:,} files from',
-        "[Node.js v24.22.3](https://github.com/nodejs/node/tree/v24.22.3/test)",
+        "[Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test)",
         "in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is",
         "passed ÷ (passed + failed). A dash means no files contributed to the rate.",
         "",

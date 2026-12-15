@@ -26,8 +26,8 @@ const httpsModule = createHttpModule({
             trailers
         );
     },
-    serverListen(id, port, host, tls) {
-        return native.httpsServerListen(id, port, host, tls.cert, tls.key);
+    serverListen(id, port, host, tls, request) {
+        return native.httpsServerListen(id, port, host, tls.cert, tls.key, request);
     },
 });
 

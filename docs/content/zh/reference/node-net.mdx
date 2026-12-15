@@ -6,6 +6,8 @@ TCP 与 Unix 域套接字、`rustls` TLS、UDP 数据报以及操作系统/直�
 
 可通过 `node:net` 或 `net` 导入。
 
+在 Unix 上，`server.listen({ host, port, backlog, ipv6Only, reusePort })` 在绑定时应用监听选项。`reusePort` 需要系统支持 `SO_REUSEPORT`，TCP 与 UDP 均可使用。通过 `new net.Socket({ fd })` 打开由 nanojs 父进程传入的额外双向管道。
+
 ### 函数
 
 - `createServer(options?, connectionListener?): Server`
@@ -96,6 +98,7 @@ type SocketType = "udp4" | "udp6";
 interface SocketOptions {
   type: SocketType;
   reuseAddr?: boolean;
+  reusePort?: boolean;
   ipv6Only?: boolean;
   recvBufferSize?: number;
   sendBufferSize?: number;

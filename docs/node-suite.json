@@ -1,53 +1,53 @@
 {
-  "files": 4776,
+  "files": 4910,
   "results": [
     {
       "name": "Total",
-      "passed": 676,
-      "failed": 2137,
-      "ignored": 663,
-      "skipped": 1300,
-      "rate": "24.0%"
+      "passed": 1127,
+      "failed": 2550,
+      "ignored": 703,
+      "skipped": 530,
+      "rate": "30.6%"
     },
     {
       "name": "assert",
-      "passed": 4,
+      "passed": 5,
       "failed": 11,
       "ignored": 3,
-      "skipped": 1,
-      "rate": "26.7%"
+      "skipped": 0,
+      "rate": "31.2%"
     },
     {
       "name": "async_hooks",
-      "passed": 11,
+      "passed": 13,
       "failed": 30,
       "ignored": 13,
-      "skipped": 2,
-      "rate": "26.8%"
+      "skipped": 0,
+      "rate": "30.2%"
     },
     {
       "name": "buffer",
-      "passed": 12,
-      "failed": 35,
+      "passed": 16,
+      "failed": 32,
       "ignored": 23,
       "skipped": 0,
-      "rate": "25.5%"
+      "rate": "33.3%"
     },
     {
       "name": "child_process",
-      "passed": 12,
-      "failed": 90,
-      "ignored": 16,
+      "passed": 37,
+      "failed": 65,
+      "ignored": 17,
       "skipped": 2,
-      "rate": "11.8%"
+      "rate": "36.3%"
     },
     {
       "name": "cluster",
-      "passed": 0,
-      "failed": 85,
+      "passed": 85,
+      "failed": 0,
       "ignored": 2,
       "skipped": 1,
-      "rate": "0.0%"
+      "rate": "100.0%"
     },
     {
       "name": "console",
@@ -67,27 +67,27 @@
     },
     {
       "name": "crypto",
-      "passed": 0,
-      "failed": 0,
-      "ignored": 38,
-      "skipped": 180,
-      "rate": "\u2014"
+      "passed": 13,
+      "failed": 187,
+      "ignored": 46,
+      "skipped": 9,
+      "rate": "6.5%"
     },
     {
       "name": "dgram",
-      "passed": 23,
-      "failed": 47,
-      "ignored": 14,
-      "skipped": 0,
-      "rate": "32.9%"
+      "passed": 40,
+      "failed": 28,
+      "ignored": 15,
+      "skipped": 1,
+      "rate": "58.8%"
     },
     {
       "name": "diagnostics_channel",
-      "passed": 19,
-      "failed": 16,
+      "passed": 20,
+      "failed": 35,
       "ignored": 5,
-      "skipped": 20,
-      "rate": "54.3%"
+      "skipped": 1,
+      "rate": "36.4%"
     },
     {
       "name": "dns",
@@ -99,11 +99,11 @@
     },
     {
       "name": "domain",
-      "passed": 0,
-      "failed": 46,
+      "passed": 9,
+      "failed": 38,
       "ignored": 3,
-      "skipped": 1,
-      "rate": "0.0%"
+      "skipped": 0,
+      "rate": "19.1%"
     },
     {
       "name": "events",
@@ -115,59 +115,59 @@
     },
     {
       "name": "fs",
-      "passed": 120,
-      "failed": 216,
-      "ignored": 49,
+      "passed": 146,
+      "failed": 191,
+      "ignored": 50,
       "skipped": 9,
-      "rate": "35.7%"
+      "rate": "43.3%"
     },
     {
       "name": "http",
-      "passed": 65,
-      "failed": 317,
-      "ignored": 25,
-      "skipped": 6,
-      "rate": "17.0%"
+      "passed": 135,
+      "failed": 260,
+      "ignored": 29,
+      "skipped": 1,
+      "rate": "34.2%"
     },
     {
       "name": "http2",
-      "passed": 0,
-      "failed": 0,
-      "ignored": 40,
-      "skipped": 255,
-      "rate": "\u2014"
+      "passed": 99,
+      "failed": 167,
+      "ignored": 50,
+      "skipped": 0,
+      "rate": "37.2%"
     },
     {
       "name": "https",
-      "passed": 0,
-      "failed": 0,
+      "passed": 4,
+      "failed": 69,
       "ignored": 2,
-      "skipped": 69,
-      "rate": "\u2014"
+      "skipped": 1,
+      "rate": "5.5%"
     },
     {
       "name": "inspector",
       "passed": 0,
       "failed": 2,
       "ignored": 18,
-      "skipped": 140,
+      "skipped": 141,
       "rate": "0.0%"
     },
     {
       "name": "module",
       "passed": 14,
-      "failed": 49,
-      "ignored": 12,
+      "failed": 51,
+      "ignored": 11,
       "skipped": 11,
-      "rate": "22.2%"
+      "rate": "21.5%"
     },
     {
       "name": "net",
-      "passed": 60,
+      "passed": 64,
       "failed": 100,
-      "ignored": 11,
-      "skipped": 2,
-      "rate": "37.5%"
+      "ignored": 13,
+      "skipped": 0,
+      "rate": "39.0%"
     },
     {
       "name": "os",
@@ -179,11 +179,11 @@
     },
     {
       "name": "other",
-      "passed": 47,
-      "failed": 229,
-      "ignored": 151,
-      "skipped": 58,
-      "rate": "17.0%"
+      "passed": 60,
+      "failed": 231,
+      "ignored": 154,
+      "skipped": 46,
+      "rate": "20.6%"
     },
     {
       "name": "path",
@@ -195,34 +195,34 @@
     },
     {
       "name": "perf_hooks",
-      "passed": 5,
-      "failed": 26,
-      "ignored": 8,
+      "passed": 6,
+      "failed": 29,
+      "ignored": 9,
       "skipped": 0,
-      "rate": "16.1%"
+      "rate": "17.1%"
     },
     {
       "name": "process",
-      "passed": 31,
-      "failed": 103,
-      "ignored": 28,
-      "skipped": 21,
-      "rate": "23.1%"
+      "passed": 47,
+      "failed": 98,
+      "ignored": 31,
+      "skipped": 7,
+      "rate": "32.4%"
     },
     {
       "name": "querystring",
-      "passed": 4,
-      "failed": 0,
+      "passed": 3,
+      "failed": 1,
       "ignored": 0,
       "skipped": 0,
-      "rate": "100.0%"
+      "rate": "75.0%"
     },
     {
       "name": "quic",
       "passed": 0,
       "failed": 3,
       "ignored": 5,
-      "skipped": 246,
+      "skipped": 256,
       "rate": "0.0%"
     },
     {
@@ -235,43 +235,43 @@
     },
     {
       "name": "repl",
-      "passed": 1,
-      "failed": 84,
+      "passed": 2,
+      "failed": 83,
       "ignored": 16,
       "skipped": 3,
-      "rate": "1.2%"
+      "rate": "2.4%"
     },
     {
       "name": "sqlite",
-      "passed": 0,
-      "failed": 1,
+      "passed": 3,
+      "failed": 12,
       "ignored": 5,
-      "skipped": 14,
-      "rate": "0.0%"
+      "skipped": 0,
+      "rate": "20.0%"
     },
     {
       "name": "stream",
-      "passed": 72,
-      "failed": 124,
-      "ignored": 16,
-      "skipped": 1,
-      "rate": "36.7%"
+      "passed": 74,
+      "failed": 121,
+      "ignored": 18,
+      "skipped": 0,
+      "rate": "37.9%"
     },
     {
       "name": "stream/iter",
       "passed": 0,
-      "failed": 43,
-      "ignored": 0,
+      "failed": 46,
+      "ignored": 1,
       "skipped": 0,
       "rate": "0.0%"
     },
     {
       "name": "stream/web",
-      "passed": 7,
-      "failed": 20,
+      "passed": 10,
+      "failed": 24,
       "ignored": 16,
       "skipped": 0,
-      "rate": "25.9%"
+      "rate": "29.4%"
     },
     {
       "name": "string_decoder",
@@ -284,10 +284,10 @@
     {
       "name": "test",
       "passed": 12,
-      "failed": 57,
-      "ignored": 9,
+      "failed": 58,
+      "ignored": 11,
       "skipped": 5,
-      "rate": "17.4%"
+      "rate": "17.1%"
     },
     {
       "name": "timers",
@@ -299,18 +299,18 @@
     },
     {
       "name": "tls",
-      "passed": 0,
-      "failed": 1,
-      "ignored": 16,
-      "skipped": 225,
-      "rate": "0.0%"
+      "passed": 12,
+      "failed": 202,
+      "ignored": 20,
+      "skipped": 14,
+      "rate": "5.6%"
     },
     {
       "name": "trace_events",
       "passed": 0,
-      "failed": 20,
+      "failed": 21,
       "ignored": 5,
-      "skipped": 4,
+      "skipped": 3,
       "rate": "0.0%"
     },
     {
@@ -323,19 +323,19 @@
     },
     {
       "name": "url",
-      "passed": 8,
-      "failed": 24,
-      "ignored": 6,
+      "passed": 21,
+      "failed": 10,
+      "ignored": 7,
       "skipped": 6,
-      "rate": "25.0%"
+      "rate": "67.7%"
     },
     {
       "name": "util",
       "passed": 1,
-      "failed": 24,
+      "failed": 25,
       "ignored": 17,
       "skipped": 5,
-      "rate": "4.0%"
+      "rate": "3.8%"
     },
     {
       "name": "v8",
@@ -347,19 +347,19 @@
     },
     {
       "name": "vm",
-      "passed": 22,
-      "failed": 74,
+      "passed": 23,
+      "failed": 73,
       "ignored": 4,
       "skipped": 0,
-      "rate": "22.9%"
+      "rate": "24.0%"
     },
     {
       "name": "wasi",
-      "passed": 5,
-      "failed": 21,
+      "passed": 7,
+      "failed": 19,
       "ignored": 0,
       "skipped": 0,
-      "rate": "19.2%"
+      "rate": "26.9%"
     },
     {
       "name": "wasm",
@@ -371,20 +371,20 @@
     },
     {
       "name": "worker_threads",
-      "passed": 19,
-      "failed": 101,
-      "ignored": 20,
-      "skipped": 7,
-      "rate": "15.8%"
+      "passed": 41,
+      "failed": 87,
+      "ignored": 18,
+      "skipped": 3,
+      "rate": "32.0%"
     },
     {
       "name": "zlib",
-      "passed": 21,
-      "failed": 38,
-      "ignored": 7,
-      "skipped": 1,
-      "rate": "35.6%"
+      "passed": 24,
+      "failed": 41,
+      "ignored": 6,
+      "skipped": 0,
+      "rate": "36.9%"
     }
   ],
-  "reasons": "V8 memory flag (81), deprecation (62), error wording (78), node-gyp (3), private API (439)"
+  "reasons": "V8 memory flag (86), deprecation (62), error wording (105), node-gyp (3), private API (447)"
 }

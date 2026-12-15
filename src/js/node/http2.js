@@ -1,3 +1,4 @@
+import { clusterIO } from "./ipc.js";
 import native from "njs:native/http2";
 import { getBuiltin } from "../registry.js";
 import { getDefaultSettings, getPackedSettings, getUnpackedSettings } from "./http2_settings.js";
@@ -2054,26 +2055,33 @@ class Http2Server extends EventEmitter {
             nextTick(() => this.emit("error", error));
             return this;
         }
-        native._listen(this[kId], Number(listenPort) || 0, String(listenHost)).then(
-            (info) => {
-                if (this[kClosed]) return;
-                if (info && info.port !== undefined) {
-                    this[kAddress] = {
-                        address: info.address,
-                        family: info.family,
-                        port: info.port,
-                    };
+        native
+            ._listen(
+                this[kId],
+                Number(listenPort) || 0,
+                String(listenHost),
+                clusterIO.listen?.(this, String(listenHost), Number(listenPort) || 0, port) ?? 0
+            )
+            .then(
+                (info) => {
+                    if (this[kClosed]) return;
+                    if (info && info.port !== undefined) {
+                        this[kAddress] = {
+                            address: info.address,
+                            family: info.family,
+                            port: info.port,
+                        };
+                    }
+                    this[kListening] = true;
+                    this.listening = true;
+                    this.emit("listening");
+                    this._acceptLoop();
+                },
+                (error) => {
+                    if (this[kClosed]) return;
+                    this.emit("error", wrapError(error));
                 }
-                this[kListening] = true;
-                this.listening = true;
-                this.emit("listening");
-                this._acceptLoop();
-            },
-            (error) => {
-                if (this[kClosed]) return;
-                this.emit("error", wrapError(error));
-            }
-        );
+            );
         return this;
     }
 

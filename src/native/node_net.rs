@@ -21,8 +21,11 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::str::FromStr;
 
 #[cfg(unix)]
-use async_net::unix::{UnixListener, UnixStream};
-use async_net::{TcpListener, TcpStream};
+use super::node_cluster::PipeListener;
+use super::node_cluster::ServerListener;
+#[cfg(unix)]
+use async_net::unix::UnixStream;
+use async_net::TcpStream;
 use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use futures_util::future::{select, Either};
 use rquickjs::{Ctx, Exception, IntoJs, Object, Promise, Result, TypedArray};
@@ -43,9 +46,9 @@ enum Stream {
 
 #[derive(Clone)]
 enum Listener {
-    Tcp(TcpListener),
+    Tcp(ServerListener),
     #[cfg(unix)]
-    Unix(UnixListener),
+    Unix(PipeListener),
 }
 
 #[derive(Clone, Default)]
@@ -138,6 +141,13 @@ struct State {
 
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let net = Object::new(ctx.clone())?;
+    net.set("_releaseSocket", js_release_socket)?;
+    #[cfg(unix)]
+    {
+        net.set("_receiveSocket", js_receive_socket)?;
+        net.set("_openPipe", js_open_pipe)?;
+    }
+    net.set("_detachSocket", js_detach_socket)?;
     net.set("_createSocket", js_create_socket)?;
     net.set("_connect", js_connect)?;
     net.set("_connectPath", js_connect_path)?;
@@ -182,6 +192,10 @@ pub fn create_socket(ctx: Ctx<'_>) -> f64 {
 /// Used by `node:http`/`node:https` when an HTTP connection is upgraded to a
 /// raw duplex socket.
 pub(crate) fn adopt_tcp_stream(ctx: &Ctx, stream: TcpStream) -> u64 {
+    adopt_stream(ctx, Stream::Tcp(stream))
+}
+
+fn adopt_stream(ctx: &Ctx, stream: Stream) -> u64 {
     let state = super::state::<RefCell<State>>(ctx);
     {
         let mut state = state.borrow_mut();
@@ -189,7 +203,7 @@ pub(crate) fn adopt_tcp_stream(ctx: &Ctx, stream: TcpStream) -> u64 {
         state.sockets.insert(
             id,
             SocketEntry {
-                stream: Some(Stream::Tcp(stream)),
+                stream: Some(stream),
                 cancel: Cancel::new(),
                 refed: true,
                 tasks: HandleTasks::default(),
@@ -636,6 +650,9 @@ pub fn bind<'js>(
     host: String,
     port: f64,
     backlog: f64,
+    request: u64,
+    ipv6_only: bool,
+    reuse_port: bool,
 ) -> Result<Promise<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let server_id = parse_server_id(&ctx, server_id)?;
@@ -659,8 +676,17 @@ pub fn bind<'js>(
     };
 
     let address = host.clone();
+    let binding = super::node_cluster::bind_tcp(
+        &ctx,
+        host,
+        port,
+        request,
+        backlog as i32,
+        ipv6_only,
+        reuse_port,
+    );
     let future = async move {
-        match cancellable(&cancel, TcpListener::bind((host, port))).await {
+        match cancellable(&cancel, binding).await {
             None => server_closed_delivery("listen", None, None),
             Some(Err(error)) => {
                 remove_server(&state, server_id);
@@ -699,7 +725,8 @@ pub fn bind_path<'js>(
     ctx: Ctx<'js>,
     server_id: f64,
     path: String,
-    _backlog: f64,
+    backlog: i32,
+    request: u64,
 ) -> Result<Promise<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let server_id = parse_server_id(&ctx, server_id)?;
@@ -721,40 +748,46 @@ pub fn bind_path<'js>(
         (entry.cancel.clone(), entry.refed)
     };
 
+    #[cfg(unix)]
+    let binding = super::node_cluster::bind_pipe(&ctx, path.clone(), request, backlog);
     let future = async move {
-        let _ = &cancel;
         #[cfg(unix)]
         {
             let error_path = path.clone();
-            match UnixListener::bind(&path) {
-                Err(error) => {
-                    remove_server(&state, server_id);
-                    io_error_delivery(error, "listen", Some(error_path), None)
-                }
-                Ok(listener) => {
-                    let stored = {
-                        let mut state = state.borrow_mut();
-                        match state.servers.get_mut(&server_id) {
-                            Some(entry) => {
-                                entry.listener = Some(Listener::Unix(listener));
-                                entry.path = Some(path.clone());
-                                true
-                            }
-                            None => false,
-                        }
-                    };
-                    if stored {
-                        bound_path_delivery(path)
-                    } else {
-                        let _ = std::fs::remove_file(&path);
-                        server_closed_delivery("listen", None, Some(path))
+            match cancellable(&cancel, binding).await {
+                None => return server_closed_delivery("listen", None, Some(path)),
+                Some(result) => match result {
+                    Err(error) => {
+                        remove_server(&state, server_id);
+                        io_error_delivery(error, "listen", Some(error_path), None)
                     }
-                }
+                    Ok(listener) => {
+                        let stored = {
+                            let mut state = state.borrow_mut();
+                            match state.servers.get_mut(&server_id) {
+                                Some(entry) => {
+                                    entry.listener = Some(Listener::Unix(listener));
+                                    entry.path = (request == 0).then(|| path.clone());
+                                    true
+                                }
+                                None => false,
+                            }
+                        };
+                        if stored {
+                            bound_path_delivery(path)
+                        } else {
+                            if request == 0 {
+                                let _ = std::fs::remove_file(&path);
+                            }
+                            server_closed_delivery("listen", None, Some(path))
+                        }
+                    }
+                },
             }
         }
         #[cfg(not(unix))]
         {
-            let _ = (cancel, server_id);
+            let _ = (cancel, server_id, request, backlog);
             error_delivery(
                 "ERR_NANOJS_UNSUPPORTED",
                 "Unix domain sockets are only supported on Unix".to_string(),
@@ -822,15 +855,15 @@ pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Promise<'js>> {
             }
             #[cfg(unix)]
             Listener::Unix(listener) => {
-                let local_path = listener.local_addr().ok().and_then(|address| {
-                    address
-                        .as_pathname()
-                        .map(|path| path.to_string_lossy().into_owned())
-                });
+                let local_path = state
+                    .borrow()
+                    .servers
+                    .get(&server_id)
+                    .and_then(|entry| entry.path.clone());
                 match cancellable(&cancel, listener.accept()).await {
                     None => server_closed_delivery("accept", None, local_path),
                     Some(Err(error)) => io_error_delivery(error, "accept", local_path, None),
-                    Some(Ok((stream, _remote))) => {
+                    Some(Ok(stream)) => {
                         match store_accepted(&state, server_id, Stream::Unix(stream)) {
                             Some(socket_id) => accepted_delivery(socket_id, SocketInfo::default()),
                             None => server_closed_delivery("accept", None, local_path),
@@ -1080,9 +1113,11 @@ where
 {
     let future = Box::pin(future);
     let closed = Box::pin(cancel.cancelled());
-    match select(future, closed).await {
-        Either::Left((value, _)) => Some(value),
-        Either::Right((_, _)) => None,
+    // A detached IPC socket can become readable before cancellation is
+    // polled. Leave that data for the process receiving the descriptor.
+    match select(closed, future).await {
+        Either::Left((_, _)) => None,
+        Either::Right((value, _)) => Some(value),
     }
 }
 
@@ -1320,4 +1355,88 @@ fn error_code(error: &io::Error) -> &'static str {
             }
         }
     }
+}
+
+// A transferred stream must be dropped without shutdown, since the worker
+// now holds a descriptor referring to the same socket.
+#[rquickjs::function]
+fn release_socket(ctx: Ctx<'_>, id: u64) {
+    super::state::<RefCell<State>>(&ctx)
+        .borrow_mut()
+        .sockets
+        .remove(&id);
+}
+
+#[cfg(unix)]
+pub(super) fn duplicate_socket(ctx: &Ctx, id: u64, listener: bool) -> Result<std::os::fd::OwnedFd> {
+    use std::os::fd::AsFd;
+    let state = super::state::<RefCell<State>>(ctx);
+    let state = state.borrow();
+    let fd = if listener {
+        match state
+            .servers
+            .get(&id)
+            .and_then(|entry| entry.listener.as_ref())
+        {
+            Some(Listener::Tcp(ServerListener::Local(tcp))) => tcp.as_fd(),
+            Some(Listener::Unix(PipeListener::Local(pipe))) => pipe.as_fd(),
+            _ => return Err(Exception::throw_type(ctx, "Listener is closed")),
+        }
+    } else {
+        match state
+            .sockets
+            .get(&id)
+            .and_then(|entry| entry.stream.as_ref())
+        {
+            Some(Stream::Tcp(tcp)) => tcp.as_fd(),
+            Some(Stream::Unix(pipe)) => pipe.as_fd(),
+            _ => return Err(Exception::throw_type(ctx, "Socket is closed")),
+        }
+    };
+    fd.try_clone_to_owned()
+        .map_err(|err| Exception::throw_message(ctx, &err.to_string()))
+}
+
+// Detach pending reads before enqueuing a descriptor. Keep ownership until
+// sendmsg finishes even if this frame has to wait for an earlier write.
+#[rquickjs::function]
+fn detach_socket(ctx: Ctx<'_>, id: u64) {
+    let state = super::state::<RefCell<State>>(&ctx);
+    if let Some(entry) = state.borrow().sockets.get(&id) {
+        entry.cancel.close();
+    };
+}
+
+#[cfg(unix)]
+pub(super) fn adopt_pipe(ctx: &Ctx, fd: std::os::fd::OwnedFd) -> Result<u64> {
+    let pipe =
+        UnixStream::try_from(fd).map_err(|err| Exception::throw_message(ctx, &err.to_string()))?;
+    Ok(adopt_stream(ctx, Stream::Unix(pipe)))
+}
+
+#[cfg(unix)]
+#[rquickjs::function]
+fn open_pipe(ctx: Ctx<'_>, fd: i32) -> Result<u64> {
+    let pipe = super::node_child_process::take_pipe(&ctx, fd)
+        .ok_or_else(|| Exception::throw_type(&ctx, "expected an inherited child process pipe"))?;
+    adopt_pipe(&ctx, pipe)
+}
+
+#[cfg(unix)]
+#[rquickjs::function]
+fn receive_socket<'js>(ctx: Ctx<'js>, child: Option<f64>) -> Result<Object<'js>> {
+    let fd = super::node_child_process::received_socket(&ctx, child)?;
+    let peer = rustix::net::getpeername(&fd)
+        .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?
+        .ok_or_else(|| Exception::throw_type(&ctx, "unconnected IPC socket"))?;
+    let stream = if peer.address_family() == rustix::net::AddressFamily::UNIX {
+        UnixStream::try_from(fd).map(Stream::Unix)
+    } else {
+        TcpStream::try_from(fd).map(Stream::Tcp)
+    }
+    .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
+    let info = socket_info_value(&ctx, &stream.info())?;
+    info.set("unix", matches!(stream, Stream::Unix(_)))?;
+    info.set("handle", adopt_stream(&ctx, stream))?;
+    Ok(info)
 }

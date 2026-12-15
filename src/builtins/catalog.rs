@@ -51,6 +51,7 @@ pub const BUILTINS: &[Builtin] = &[
     builtin!("async_hooks", "node/async_hooks"),
     builtin!("buffer", "node/buffer"),
     builtin!("child_process", "node/child_process").io(),
+    builtin!("cluster", "node/cluster").io(),
     builtin!("console", "node/console"),
     builtin!("constants", "node/constants"),
     builtin!("crypto", "node/crypto"),
@@ -60,6 +61,7 @@ pub const BUILTINS: &[Builtin] = &[
     builtin!("dns/promises", "node/dns")
         .binding("promises")
         .io(),
+    builtin!("domain", "node/domain"),
     builtin!("events", "node/events"),
     builtin!("fs", "node/fs/index"),
     builtin!("fs/promises", "node/fs/index")

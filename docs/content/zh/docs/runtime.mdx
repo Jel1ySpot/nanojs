@@ -114,5 +114,5 @@ wasm-simd = ["wasm", "nanojs-wasm/simd"]
 - **`std-api`**：挂载 `globalThis.njs`（`fs`、`process`、`os`、`heap`），并编译供 `njs.heap` 与 `node:v8` 使用的只读 QuickJS GC 遍历器。与 `async-io` 组合时追加异步 `njs.fs` 方法。
 - **`winter-tc`**：安装 Web 全局对象（`console`、`fetch`、`URL`、`TextEncoder`/`TextDecoder`、`AbortController`、Web Streams、定时器、`Blob`/`File`、`FormData`、`Intl`）。单独启用时保持 `njs` 与 Node 模块私有。
 - **`wasm`**：独立于事件循环安装 `globalThis.WebAssembly`。与 `node` 组合时启用 `node:wasi`。
-- **`node`**：安装 `process`、`Buffer`、`global`、WebCrypto、`Intl` 与同步 Node 内置模块（`fs`、`path`、`crypto`、`zlib`、`vm`、`v8`、`node:sqlite`、`node:test` 等）。与 `async-io` 组合后启用 `fs/promises`、`timers`、`net`、`dgram`、`http`、`http2`、`https`、`tls`、`dns`、`tty`、`worker_threads` 与 `child_process`。
+- **`node`**：安装 `process`、`Buffer`、`global`、WebCrypto、`Intl` 与同步 Node 内置模块（`fs`、`path`、`crypto`、`zlib`、`vm`、`v8`、`node:sqlite`、`node:test` 等）。与 `async-io` 组合后启用 `fs/promises`、`timers`、`net`、`dgram`、`http`、`http2`、`https`、`tls`、`dns`、`tty`、`worker_threads`、`child_process` 与 `cluster`。
 - **所有配置**：QuickJS 在任何特性组合下均提供 `queueMicrotask`、`atob`、`btoa` 与 `performance`。

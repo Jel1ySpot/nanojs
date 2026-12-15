@@ -52,7 +52,7 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(classify(code, log, Path("/case.js"), source)[0], expected, log)
 
     def test_report(self):
-        rows = [dict(file=str(i), module="fs", status="skipped") for i in range(4776)]
+        rows = [dict(file=str(i), module="fs", status="skipped") for i in range(4910)]
         rows[0].update(status="passed")
         rows[1].update(status="failed")
         rows[2].update(status="ignored", reason="private API")
@@ -61,7 +61,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(summary["results"][0]["rate"], "50.0%")
         self.assertEqual(summary["results"][2]["rate"], "—")
         report = render(summary)
-        self.assertIn("| **Total** | 1 | 1 | 1 | 4773 | 50.0% |", report)
+        self.assertIn("| **Total** | 1 | 1 | 1 | 4907 | 50.0% |", report)
         self.assertIn("| `tls` | 0 | 0 | 0 | 1 | — |", report)
         with self.assertRaises(ValueError):
             summarize(rows[:-1])

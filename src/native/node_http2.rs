@@ -20,8 +20,9 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll};
 
+use super::node_cluster::ServerListener;
 use async_channel::{Receiver, Sender};
-use async_net::{TcpListener, TcpStream};
+use async_net::TcpStream;
 use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use futures_rustls::{TlsAcceptor, TlsConnector};
 use futures_util::future::{select, Either};
@@ -119,7 +120,7 @@ struct SessionEntry {
 
 #[derive(Clone)]
 struct ServerEntry {
-    listener: Rc<RefCell<Option<TcpListener>>>,
+    listener: Rc<RefCell<Option<ServerListener>>>,
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
     closed: Rc<std::cell::Cell<bool>>,
     tasks: Rc<super::promise::HandlePromises>,
@@ -1628,7 +1629,13 @@ pub fn create_secure_server(ctx: Ctx<'_>, cert: String, key: String) -> Result<f
 }
 
 #[rquickjs::function]
-pub fn listen<'js>(ctx: Ctx<'js>, server_id: f64, port: f64, host: String) -> Result<Promise<'js>> {
+pub fn listen<'js>(
+    ctx: Ctx<'js>,
+    server_id: f64,
+    port: f64,
+    host: String,
+    request: u64,
+) -> Result<Promise<'js>> {
     let entry = server_entry(&ctx, server_id)?;
     if entry.listener.borrow().is_some() {
         return Err(Exception::throw_type(
@@ -1641,8 +1648,9 @@ pub fn listen<'js>(ctx: Ctx<'js>, server_id: f64, port: f64, host: String) -> Re
     let handles = http2_handles(&ctx);
     let listener = entry.listener.clone();
     let closed = entry.closed.clone();
+    let binding = super::node_cluster::bind(&ctx, host, port, request);
     let future = async move {
-        match TcpListener::bind((host.as_str(), port)).await {
+        match binding.await {
             Ok(bound) => {
                 let address = bound.local_addr().ok();
                 if closed.get() {

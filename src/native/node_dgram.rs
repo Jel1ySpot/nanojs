@@ -38,6 +38,7 @@ use super::handle::{CancelToken as Cancel, HandleTable, HandleTasks};
 #[derive(Clone, Copy)]
 struct BindOptions {
     reuse_addr: bool,
+    reuse_port: bool,
     ipv6_only: bool,
     recv_buffer_size: Option<u32>,
     send_buffer_size: Option<u32>,
@@ -99,6 +100,7 @@ pub fn create(
     ctx: Ctx<'_>,
     kind: String,
     reuse_addr: bool,
+    reuse_port: bool,
     ipv6_only: bool,
     recv_buffer_size: f64,
     send_buffer_size: f64,
@@ -116,6 +118,7 @@ pub fn create(
     };
     let options = BindOptions {
         reuse_addr,
+        reuse_port,
         ipv6_only,
         recv_buffer_size: optional_buffer_size(&ctx, recv_buffer_size)?,
         send_buffer_size: optional_buffer_size(&ctx, send_buffer_size)?,
@@ -142,7 +145,13 @@ pub fn create(
 }
 
 #[rquickjs::function]
-pub fn bind<'js>(ctx: Ctx<'js>, id: f64, address: String, port: f64) -> Result<Promise<'js>> {
+pub fn bind<'js>(
+    ctx: Ctx<'js>,
+    id: f64,
+    address: String,
+    port: f64,
+    request: u64,
+) -> Result<Promise<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_id(&ctx, id)?;
     let port = bind_port(&ctx, port)?;
@@ -170,7 +179,15 @@ pub fn bind<'js>(ctx: Ctx<'js>, id: f64, address: String, port: f64) -> Result<P
     };
 
     let host = address.clone();
+    let shared = (request != 0).then(|| super::node_cluster::datagram(&ctx, request));
     let future = async move {
+        if let Some(rx) = shared {
+            return match cancellable(&cancel, rx.recv()).await {
+                Some(Ok(Ok(socket))) => store_bound(&state, id, socket),
+                Some(Ok(Err(error))) => io_error_delivery(error, "bind", Some(host), Some(port)),
+                _ => closed_delivery("bind"),
+            };
+        }
         let resolved = cancellable(&cancel, async_net::resolve((host.clone(), port))).await;
         let addresses = match resolved {
             None => return closed_delivery("bind"),
@@ -196,23 +213,7 @@ pub fn bind<'js>(ctx: Ctx<'js>, id: f64, address: String, port: f64) -> Result<P
             }
             attempted = true;
             match bind_socket(target, options) {
-                Ok(socket) => {
-                    let local = socket.local_addr().unwrap_or(target);
-                    let stored = {
-                        let mut state = state.borrow_mut();
-                        match state.sockets.get_mut(&id) {
-                            Some(entry) if entry.socket.is_none() => {
-                                entry.socket = Some(socket);
-                                true
-                            }
-                            _ => false,
-                        }
-                    };
-                    if stored {
-                        return address_delivery(local);
-                    }
-                    return closed_delivery("bind");
-                }
+                Ok(socket) => return store_bound(&state, id, socket),
                 Err(error) => last_error = Some(error),
             }
         }
@@ -829,6 +830,9 @@ fn bind_socket(address: SocketAddr, options: BindOptions) -> io::Result<UdpSocke
         let owned = unsafe { std::net::UdpSocket::from_raw_fd(fd) };
         unsafe {
             libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        if options.reuse_port {
+            super::node_cluster::reuse_port(&owned)?;
         }
         if options.reuse_addr {
             set_socket_option(&owned, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
@@ -1839,4 +1843,27 @@ fn error_code(error: &io::Error) -> &'static str {
             }
         }
     }
+}
+
+fn store_bound(state: &RefCell<State>, id: u64, socket: UdpSocket) -> TaskDelivery {
+    let local = match socket.local_addr() {
+        Ok(local) => local,
+        Err(error) => return io_error_delivery(error, "bind", None, None),
+    };
+    if let Some(entry) = state.borrow_mut().sockets.get_mut(&id) {
+        if entry.socket.is_none() {
+            entry.socket = Some(socket);
+            return address_delivery(local);
+        }
+    }
+    closed_delivery("bind")
+}
+
+#[cfg(unix)]
+pub(super) fn duplicate_udp(ctx: &Ctx, id: u64) -> Result<std::os::fd::OwnedFd> {
+    use std::os::fd::AsFd;
+    socket_of(ctx, id as f64)?
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|err| Exception::throw_message(ctx, &err.to_string()))
 }

@@ -1,5 +1,6 @@
 import njs from "njs:native/std";
-import { invalidArgType, validateString } from "./errors.js";
+import { invalidArgType } from "./errors.js";
+import { validateString } from "./validators.js";
 import { path as posix } from "../core.js";
 import { matchesGlobPath } from "../core.js";
 

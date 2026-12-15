@@ -1,6 +1,13 @@
 //! Shared trust roots and rustls policy. Callers supply protocol-specific ALPN.
 use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore, SupportedProtocolVersion};
+#[cfg(feature = "node")]
+mod legacy;
+#[cfg(feature = "node")]
+mod verify;
+#[cfg(feature = "node")]
+pub use verify::{node_client, tls_error_code, Authorization};
+
 type Cert = CertificateDer<'static>;
 type Key = PrivateKeyDer<'static>;
 pub fn roots(extra: impl IntoIterator<Item = Cert>) -> RootCertStore {
@@ -39,7 +46,19 @@ pub fn server(
     key: Key,
     versions: &[&'static SupportedProtocolVersion],
 ) -> Result<rustls::ServerConfig, rustls::Error> {
-    rustls::ServerConfig::builder_with_protocol_versions(versions)
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
+    use rustls::sign::{CertifiedKey, SingleCertAndKey};
+    let builder =
+        rustls::ServerConfig::builder_with_protocol_versions(versions).with_no_client_auth();
+    let signing_key = builder
+        .crypto_provider()
+        .key_provider
+        .load_private_key(key)?;
+    let certified = CertifiedKey::new(certs, signing_key);
+    if let Err(error) = certified.keys_match() {
+        let spki = legacy::public_key(certified.end_entity_cert()?).map_err(|_| error)?;
+        if certified.key.public_key().as_ref() != Some(&spki) {
+            return Err(rustls::InconsistentKeys::KeyMismatch.into());
+        }
+    }
+    Ok(builder.with_cert_resolver(std::sync::Arc::new(SingleCertAndKey::from(certified))))
 }

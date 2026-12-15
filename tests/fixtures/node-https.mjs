@@ -271,11 +271,12 @@ const origin = "https://127.0.0.1:" + address.port;
     );
 }
 
-throwsCode(
-    () => get(origin + "/echo", { ca, rejectUnauthorized: false }),
-    "ERR_NOT_SUPPORTED",
-    "rejectUnauthorized false should be rejected explicitly"
-);
+{
+    const { body } = await done(get(origin + "/echo", { rejectUnauthorized: false }));
+    equal(body.toString(), "echo:GET:", "explicit verification override");
+    const error = await failed(get(origin + "/echo"));
+    check(error instanceof Error, "strict requests must not reuse unverified connections");
+}
 
 throwsCode(
     () => get(origin + "/echo", { ca, protocol: "http:" }),

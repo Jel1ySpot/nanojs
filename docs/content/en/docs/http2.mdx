@@ -66,7 +66,7 @@ const server = createSecureServer({
 
 Both ends negotiate `h2` via ALPN. Clients verify against Mozilla roots by default; pass `ca` (PEM string, Buffer, view, or array) to supply custom trust roots and `servername` for SNI and hostname verification.
 
-- `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`.
+- Clients verify certificates by default. `rejectUnauthorized: false` permits untrusted servers.
 - Custom TLS contexts, client certificates/mTLS, PFX, passphrases, TLS version pins, custom ciphers/curves/DH, `allowHTTP1`, and encrypted server keys throw `ERR_NANOJS_UNSUPPORTED`.
 
 ## Lifecycle & shutdown

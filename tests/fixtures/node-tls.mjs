@@ -191,15 +191,6 @@ function unsupportedTests() {
 
     error = null;
     try {
-        connect({ port: 1, rejectUnauthorized: false });
-    } catch (caught) {
-        error = caught;
-    }
-    assert(error !== null, "rejectUnauthorized: false must throw");
-    assertEqual(error.code, "ERR_NANOJS_UNSUPPORTED", "rejectUnauthorized error code");
-
-    error = null;
-    try {
         connect({ port: 1, requestCert: true });
     } catch (caught) {
         error = caught;
@@ -430,6 +421,26 @@ async function trustFailureTests() {
     assert(secure === false, "default trust must not secure");
     assert(untrustedError !== null, "default trust must emit error");
     assertEqual(untrustedError.code, "ERR_TLS_CERT_INVALID", "default trust error code");
+
+    const permissive = connect({ port, host: "localhost", rejectUnauthorized: false });
+    await eventOnce(permissive, "secureConnect");
+    assert(!permissive.authorized && permissive.authorizationError, "preserve verification failure");
+    permissive.destroy();
+    await closeOnce(permissive);
+
+    const custom = connect({ port, host: "127.0.0.1", servername: "other.test", ca,
+        checkServerIdentity(host, peer) {
+            assertEqual(host, "other.test", "custom hostname");
+            return checkServerIdentity("localhost", peer);
+        },
+    });
+    await eventOnce(custom, "secureConnect");
+    assert(custom.authorized, "custom identity after trusted chain");
+    custom.destroy();
+    await closeOnce(custom);
+
+    const badChain = connect({ port, host: "localhost", checkServerIdentity: () => undefined });
+    assert(await eventualError(badChain), "identity callback cannot replace CA verification");
 
     // Without an explicit servername, `host` is the verification name and no
     // SNI is sent. 0.0.0.0 reaches the loopback listener but is not in the

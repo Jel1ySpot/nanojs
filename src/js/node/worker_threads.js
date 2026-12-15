@@ -1106,7 +1106,7 @@ class LockManager {
 
     _drain(name) {
         const queue = this._queue(name);
-        for (let index = 0; index < queue.length; ) {
+        for (let index = 0; index < queue.length;) {
             const request = queue[index];
             if (request.cancelled) {
                 index += 1;

@@ -1,5 +1,5 @@
 import EventEmitter, { domainState } from "./events.js";
-import { invalidArgOfType } from "./errors.js";
+import { invalidArgType } from "./errors.js";
 
 const stack = [];
 
@@ -8,7 +8,7 @@ function setActive(value) {
 }
 
 function checkCallback(fn) {
-    if (typeof fn !== "function") throw invalidArgOfType("fn", "function", fn);
+    if (typeof fn !== "function") throw invalidArgType("fn", "function", fn);
 }
 
 class Domain extends EventEmitter {

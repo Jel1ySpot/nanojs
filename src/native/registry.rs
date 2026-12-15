@@ -7,7 +7,7 @@ pub(super) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     bridge.set("fileUrlToPath", super::js_file_url_to_path)?;
 
     let catalog = Array::new(ctx.clone())?;
-    for (index, spec) in crate::builtins::BUILTINS.iter().enumerate() {
+    for (index, spec) in crate::builtins::catalog(ctx).enumerate() {
         let entry = Object::new(ctx.clone())?;
         entry.set("id", spec.id)?;
         entry.set("name", spec.name)?;

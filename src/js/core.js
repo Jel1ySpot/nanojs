@@ -1,6 +1,5 @@
 import cjsHooks from "njs:native/commonjs";
 import std from "njs:native/std";
-const annotatedErrors = new WeakSet();
 // ---------------------------------------------------------------------------
 // POSIX path helpers shared by the CJS loader and node:path.
 // ---------------------------------------------------------------------------
@@ -714,6 +713,7 @@ function cjsRead(filename) {
 function validateRequest(value, resolving) {
     if (typeof value !== "string") {
         const arg = resolving ? "request" : "id";
+        if (cjsHooks.validateString) cjsHooks.validateString(value, arg);
         const error = new TypeError('The "' + arg + '" argument must be of type string');
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
@@ -764,6 +764,7 @@ function cjsEvaluate(module, source, parent) {
     module.require = require;
     module.parent = parent || null;
     try {
+        if (typeof source === "string") cjsHooks.sourceMap?.(source, module.filename);
         const wrapper =
             typeof source === "function" ? source : cjsHooks.compile(source, module.filename);
         wrapper.call(module.exports, module.exports, require, module, module.filename, dirname);
@@ -771,24 +772,7 @@ function cjsEvaluate(module, source, parent) {
         return module.exports;
     } catch (error) {
         delete cjsCache[module.filename];
-        const displayName = cjsHooks.packageDebugName?.(module.filename) ?? module.filename;
-        if (error && typeof error === "object") {
-            if (!annotatedErrors.has(error)) {
-                annotatedErrors.add(error);
-                if (error.message) {
-                    error.message = "[CJS " + displayName + "] " + error.message;
-                }
-                if (typeof error.stack === "string" && !error.stack.includes(displayName)) {
-                    error.stack += "\n    at " + displayName;
-                }
-            }
-            throw error;
-        }
-        throw cjsError(
-            "[CJS " + displayName + "] " + String(error),
-            "ERR_NANOJS_CJS_THROW",
-            displayName
-        );
+        throw error;
     }
 }
 
@@ -813,6 +797,14 @@ function cjsModuleRecord(filename, parentFilename, exports, loaded) {
     };
 }
 
+function rejectNativeAddon(_module, filename) {
+    const size = std.fs.statSync(filename, true).size;
+    const reason = size < 16 ? "file too short" : "nanojs does not support native addons";
+    throw cjsError(filename + ": " + reason, "ERR_DLOPEN_FAILED", filename);
+}
+
+export { rejectNativeAddon };
+
 function cjsLoadResolved(filename, parentFilename) {
     if (cjsCache[filename]) return cjsCache[filename].exports;
     let ext = extnamePath(filename);
@@ -822,6 +814,7 @@ function cjsLoadResolved(filename, parentFilename) {
         hooked && hooked.source !== undefined && hooked.source !== null
             ? String(hooked.source)
             : undefined;
+    if (ext === ".node") rejectNativeAddon(null, filename);
     if (ext === ".json") {
         const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
         let exports;

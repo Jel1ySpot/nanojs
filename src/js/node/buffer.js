@@ -1,7 +1,8 @@
 import { callableConstructor } from "./compat_helpers.js";
 import codec from "../codec.js";
 import { Blob, File, resolveObjectURL } from "../blob.js";
-import { invalidArgType, outOfRange, validateInteger } from "./errors.js";
+import { invalidArgType, outOfRange } from "./errors.js";
+import { validateInteger } from "./validators.js";
 class Buffer extends Uint8Array {
     constructor(value, encodingOrOffset, length) {
         if (typeof value === "number") {
@@ -207,7 +208,7 @@ function checkBigIntValue(value, name, min, max, minText, maxText) {
         throw new TypeError("Cannot mix BigInt and other types, use explicit conversions");
     }
     if (value < min || value > max) {
-        throw outOfRange(name, ">= " + minText + " and <= " + maxText, value + "n");
+        throw outOfRange(name, ">= " + minText + " and <= " + maxText, value);
     }
 }
 
@@ -225,8 +226,15 @@ function dataView(buffer) {
     return new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 }
 
+function checkByteLength(byteLength) {
+    if (typeof byteLength !== "number") throw invalidArgType("byteLength", "number", byteLength);
+    if (!Number.isInteger(byteLength)) throw outOfRange("byteLength", "an integer", byteLength);
+    if (byteLength < 1 || byteLength > 6)
+        throw outOfRange("byteLength", ">= 1 and <= 6", byteLength);
+}
+
 function readUInt(buffer, offset, byteLength, littleEndian) {
-    validateInteger(byteLength, "byteLength", 1, 6);
+    checkByteLength(byteLength);
     checkOffset(offset, byteLength, buffer.length);
     let value = 0;
     if (littleEndian) {
@@ -248,7 +256,7 @@ function readInt(buffer, offset, byteLength, littleEndian) {
 }
 
 function writeUInt(buffer, value, offset, byteLength, littleEndian) {
-    validateInteger(byteLength, "byteLength", 1, 6);
+    checkByteLength(byteLength);
     const max = Math.pow(2, byteLength * 8) - 1;
     validateInteger(value, "value", 0, max);
     checkOffset(offset, byteLength, buffer.length);
@@ -268,7 +276,7 @@ function writeUInt(buffer, value, offset, byteLength, littleEndian) {
 }
 
 function writeInt(buffer, value, offset, byteLength, littleEndian) {
-    validateInteger(byteLength, "byteLength", 1, 6);
+    checkByteLength(byteLength);
     const limit = Math.pow(2, byteLength * 8 - 1);
     validateInteger(value, "value", -limit, limit - 1);
     return writeUInt(

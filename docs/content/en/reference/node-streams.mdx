@@ -71,6 +71,10 @@ Import via `node:stream`, `stream`, `node:stream/promises`, `node:stream/web`, o
 
 - **Functions**: `arrayBuffer(stream)`, `blob(stream)`, `buffer(stream)`, `bytes(stream)`, `json(stream)`, `text(stream)` (supports both Node and Web readable streams)
 
+### `node:stream/iter`
+
+Use `--experimental-stream-iter` to enable both `stream/iter` and `node:stream/iter`. `from` and `fromSync` normalize strings, binary data and iterables to batches of byte views. `pull` and `tap` apply transforms. `bytes`, `array`, `arrayBuffer` and `text` collect data with an optional byte `limit`. Synchronous variants use the `Sync` suffix.
+
 ### `node:stream/web`
 
 - **Functions**: `ReadableStreamTee`

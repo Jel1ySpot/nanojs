@@ -1,0 +1,46 @@
+import { codedError } from "../errors.js";
+import { validateObject, validateOneOf } from "../validators.js";
+
+export const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+export const INVALID_HEADER_CHARS = /[^\t\x20-\x7e\x80-\xff]/;
+const RELAXED_INVALID_CHARS = /[\x00\r\n\u0100-\uffff]/;
+
+export function isValidHeaderName(name) {
+    return typeof name === "string" && TOKEN.test(name);
+}
+
+export function validateHeaderName(name, label = "Header name") {
+    if (!isValidHeaderName(name))
+        throw codedError(
+            "ERR_INVALID_HTTP_TOKEN",
+            label + ' must be a valid HTTP token ["' + String(name) + '"]',
+            TypeError
+        );
+}
+
+export function isValidHeaderValue(value, options = undefined) {
+    let invalid = INVALID_HEADER_CHARS;
+    if (options !== undefined) {
+        validateObject(options, "options");
+        const mode = options.httpValidation;
+        if (mode !== undefined)
+            validateOneOf(mode, "options.httpValidation", ["strict", "relaxed"]);
+        if (mode === "relaxed") invalid = RELAXED_INVALID_CHARS;
+    }
+    return value !== undefined && typeof value !== "symbol" && !invalid.test(value);
+}
+
+export function validateHeaderValue(name, value) {
+    if (value === undefined)
+        throw codedError(
+            "ERR_HTTP_INVALID_HEADER_VALUE",
+            'Invalid value "undefined" for header "' + name + '"',
+            TypeError
+        );
+    if (INVALID_HEADER_CHARS.test(value))
+        throw codedError(
+            "ERR_INVALID_CHAR",
+            'Invalid character in header content ["' + name + '"]',
+            TypeError
+        );
+}

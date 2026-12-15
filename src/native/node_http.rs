@@ -2198,12 +2198,6 @@ pub(crate) fn build_client_tls_with_alpn(
     reject_unauthorized: bool,
     alpn: &[&[u8]],
 ) -> Result<ClientTls> {
-    if !reject_unauthorized {
-        return Err(Exception::throw_type(
-            ctx,
-            "node:https cannot disable certificate verification (rejectUnauthorized: false is unsupported)",
-        ));
-    }
     let name = servername.unwrap_or(host);
     let server_name = ServerName::try_from(name.to_string()).map_err(|error| {
         Exception::throw_type(ctx, &format!("invalid TLS server name: {error}"))
@@ -2214,8 +2208,8 @@ pub(crate) fn build_client_tls_with_alpn(
         None => super::node_tls::ca::default_roots(ctx),
     };
 
-    let mut config = super::tls_config::client(roots, rustls::DEFAULT_VERSIONS, None)
-        .map_err(|e| Exception::throw_type(ctx, &e.to_string()))?;
+    let (mut config, _) =
+        super::tls_config::node_client(roots, rustls::DEFAULT_VERSIONS, reject_unauthorized, false);
     config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();
     Ok(ClientTls {
         config: Arc::new(config),
@@ -2288,7 +2282,10 @@ impl HttpError {
     }
 
     fn from_tls(error: &rustls::Error) -> Self {
-        Self::new(tls_error_code(error), format!("TLS error: {error}"))
+        Self::new(
+            super::tls_config::tls_error_code(error),
+            format!("TLS error: {error}"),
+        )
     }
 
     fn from_io(error: io::Error) -> Self {
@@ -2327,21 +2324,6 @@ impl HttpError {
 
 fn io_error_to_http(error: io::Error) -> HttpError {
     HttpError::from_io(error)
-}
-
-/// Map a rustls handshake failure onto the Node error code used by
-/// `node:https`, `node:http2`, and `node:tls`.
-pub(crate) fn tls_error_code(error: &rustls::Error) -> &'static str {
-    match error {
-        rustls::Error::InvalidCertificate(
-            rustls::CertificateError::NotValidForName
-            | rustls::CertificateError::NotValidForNameContext { .. },
-        ) => "ERR_TLS_CERT_ALTNAME_INVALID",
-        rustls::Error::InvalidCertificate(rustls::CertificateError::Expired) => "CERT_HAS_EXPIRED",
-        rustls::Error::InvalidCertificate(_) => "ERR_TLS_CERT_INVALID",
-        rustls::Error::AlertReceived(_) => "ERR_TLS_ALERT",
-        _ => "ERR_TLS_HANDSHAKE",
-    }
 }
 
 fn copy_header_pairs(ctx: &Ctx, headers: &Array) -> Result<Vec<(String, String)>> {

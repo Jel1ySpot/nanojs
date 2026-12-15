@@ -1,6 +1,16 @@
 import { clusterIO } from "./ipc.js";
+import {
+    TOKEN,
+    INVALID_HEADER_CHARS,
+    isValidHeaderName,
+    isValidHeaderValue,
+    validateHeaderName,
+    validateHeaderValue,
+} from "./http/headers.js";
+import { rejectUnauthorized } from "./tls_policy.js";
 import native from "njs:native/http";
-import { codedError, validateInteger, validateFunction } from "./errors.js";
+import { codedError } from "./errors.js";
+import { validateInteger, validateFunction } from "./validators.js";
 import { callableConstructor, listenPort } from "./compat_helpers.js";
 import { Buffer } from "./buffer.js";
 import Stream, { Readable } from "./stream.js";
@@ -23,9 +33,6 @@ function createHttpModule(config) {
     const secure = Boolean(config.secure);
     const sendRequest = config.clientRequest;
     const listenServer = config.serverListen;
-
-    const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-    const INVALID_HEADER_CHARS = /[^\t\x20-\x7e\x80-\xff]/;
 
     const STATUS_CODES = {
         100: "Continue",
@@ -128,41 +135,6 @@ function createHttpModule(config) {
         "UNLOCK",
         "UNSUBSCRIBE",
     ];
-
-    function validateHeaderName(name) {
-        if (typeof name !== "string") {
-            throw codedError(
-                "ERR_INVALID_HTTP_TOKEN",
-                "Header name must be a valid HTTP token",
-                TypeError
-            );
-        }
-        if (!TOKEN.test(name)) {
-            throw codedError(
-                "ERR_INVALID_HTTP_TOKEN",
-                "Header name must be a valid HTTP token: " + JSON.stringify(name),
-                TypeError
-            );
-        }
-    }
-
-    function validateHeaderValue(name, value) {
-        if (value === undefined) {
-            throw codedError(
-                "ERR_HTTP_INVALID_HEADER_VALUE",
-                'Invalid value "undefined" for header "' + name + '"',
-                TypeError
-            );
-        }
-        const text = String(value);
-        if (INVALID_HEADER_CHARS.test(text)) {
-            throw codedError(
-                "ERR_INVALID_CHAR",
-                'Invalid character in header content ["' + name + '"]',
-                TypeError
-            );
-        }
-    }
 
     function normalizeError(error) {
         if (error instanceof Error) return error;
@@ -423,13 +395,7 @@ function createHttpModule(config) {
                 "nanojs node:https does not support client certificates (key/cert/pfx)"
             );
         }
-        if (source.rejectUnauthorized === false) {
-            throw codedError(
-                "ERR_NOT_SUPPORTED",
-                "nanojs node:https cannot disable certificate verification"
-            );
-        }
-        const tls = { rejectUnauthorized: source.rejectUnauthorized !== false };
+        const tls = { rejectUnauthorized: rejectUnauthorized(source) };
         if (source.ca !== undefined && source.ca !== null) {
             tls.ca = normalizeCa(source.ca);
         }
@@ -2773,8 +2739,10 @@ function createHttpModule(config) {
               request: request,
               get: get,
               createServer: createServer,
-              validateHeaderName: validateHeaderName,
-              validateHeaderValue: validateHeaderValue,
+              isValidHeaderName,
+              isValidHeaderValue,
+              validateHeaderName,
+              validateHeaderValue,
               _connectionListener: _connectionListener,
               maxHeaderSize: 16384,
               setGlobalProxyFromEnv: setGlobalProxyFromEnv,

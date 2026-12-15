@@ -14,6 +14,10 @@ mod jobs;
 pub mod loader;
 mod packages;
 mod specifier;
+#[cfg(feature = "node")]
+mod startup;
+#[cfg(feature = "node")]
+pub use startup::Startup;
 #[cfg(all(test, feature = "node", feature = "async-io"))]
 mod tests;
 #[cfg(feature = "wasm")]
@@ -317,6 +321,13 @@ impl Engine {
     ) -> Result<i32, EngineError> {
         crate::native::install(ctx, shared).map_err(|error| caught(ctx, error))?;
         bootstrap(ctx).map_err(|error| caught(ctx, error))?;
+        #[cfg(feature = "node")]
+        if let Some(startup) = ctx.userdata::<Startup>() {
+            startup.preload(ctx, shared)?;
+            if shared.exiting.get() {
+                return Ok(shared.exit_code.get());
+            }
+        }
         if let Some(output) = output {
             return self.expression(ctx, shared, output);
         }
@@ -403,7 +414,7 @@ impl Engine {
             if shared.exiting.get() {
                 return Ok(shared.exit_code.get());
             }
-            return Err(caught(ctx, error));
+            jobs::uncaught(ctx, error)?;
         }
 
         let promise: Promise = ctx

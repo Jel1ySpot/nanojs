@@ -1,15 +1,10 @@
 import { clusterIO } from "./ipc.js";
+import { rejectUnauthorized } from "./tls_policy.js";
 import native from "njs:native/http2";
 import { getBuiltin } from "../registry.js";
 import { getDefaultSettings, getPackedSettings, getUnpackedSettings } from "./http2_settings.js";
-import {
-    codedError,
-    validateFunction,
-    validateInteger,
-    validateString,
-    invalidArgType,
-    invalidArgValue,
-} from "./errors.js";
+import { codedError, invalidArgType, invalidArgValue } from "./errors.js";
+import { validateFunction, validateInteger, validateString } from "./validators.js";
 import { Buffer as BufferCtor } from "./buffer.js";
 import { Readable, Duplex } from "./stream.js";
 import EventEmitter from "./events.js";
@@ -512,13 +507,7 @@ function normalizeClientTls(options) {
             throw unsupported('http2.connect() TLS option "' + name + '"');
         }
     }
-    if (opts.rejectUnauthorized === false) {
-        throw codedError(
-            "ERR_NOT_SUPPORTED",
-            "nanojs node:http2 cannot disable certificate verification"
-        );
-    }
-    const tls = { rejectUnauthorized: true };
+    const tls = { rejectUnauthorized: rejectUnauthorized(opts) };
     if (opts.ca !== undefined && opts.ca !== null) tls.ca = normalizeCa(opts.ca);
     if (opts.servername !== undefined && opts.servername !== null) {
         tls.servername = String(opts.servername);
@@ -1473,7 +1462,8 @@ class Http2Session extends EventEmitter {
             port,
             Boolean(tls),
             tls && tls.servername,
-            tls && tls.ca
+            tls && tls.ca,
+            tls?.rejectUnauthorized !== false
         );
         if (!connection) {
             this._finalizeClose();

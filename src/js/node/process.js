@@ -1,4 +1,6 @@
 import native from "njs:native/std";
+import { invalidArgType } from "./errors.js";
+import { getSourceMapsSupport, setSourceMapsSupport } from "./module/source_map_cache.js";
 import runtime from "njs:native/runtime";
 import signals from "njs:native/signals";
 import njs from "../std_api.js";
@@ -252,16 +254,15 @@ process.dlopen = function dlopen() {
     throw new Error("process.dlopen() is not supported by nanojs");
 };
 
-let sourceMapsEnabled = false;
 Object.defineProperty(process, "sourceMapsEnabled", {
     configurable: true,
     enumerable: true,
     get() {
-        return sourceMapsEnabled;
+        return getSourceMapsSupport().enabled;
     },
 });
 process.setSourceMapsEnabled = function setSourceMapsEnabled(value) {
-    sourceMapsEnabled = Boolean(value);
+    setSourceMapsSupport(value, { nodeModules: value, generatedCode: value });
 };
 
 let uncaughtCapture = null;
@@ -272,25 +273,29 @@ process.setUncaughtExceptionCaptureCallback = function setUncaughtExceptionCaptu
     callback
 ) {
     if (callback !== null && typeof callback !== "function") {
-        const error = new TypeError("The 'fn' argument must be a function or null");
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
+        throw invalidArgType("fn", ["function", "null"], callback);
     }
     if (callback !== null && uncaughtCapture !== null) {
-        const error = new Error("`setUncaughtExceptionCaptureCallback()` called more than once");
+        const error = new Error(
+            "`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active"
+        );
         error.code = "ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET";
         throw error;
     }
     uncaughtCapture = callback;
 };
-process._fatalException = function _fatalException(error) {
+process._fatalException = function _fatalException(error, fromPromise = false) {
+    const origin = fromPromise ? "unhandledRejection" : "uncaughtException";
+    process.emit("uncaughtExceptionMonitor", error, origin);
     if (uncaughtCapture !== null) {
         uncaughtCapture(error);
         return true;
     }
+    if (runtime.abortOnUncaughtException) nativeProcess._abort();
     if (domainState.active) return domainState.active._errorHandler(error);
-    return process.emit("uncaughtException", error, "uncaughtException");
+    return process.emit("uncaughtException", error, origin);
 };
+runtime.setHook("uncaughtException", process._fatalException);
 
 process.openStdin = function openStdin() {
     if (!process.stdin) {
@@ -459,6 +464,8 @@ process.finalization = {
     },
 };
 
+if (runtime.noWarnings) process.noProcessWarnings = true;
+
 function emitWarning(warning, type, code, ctor) {
     let detail;
     if (type !== null && typeof type === "object") {
@@ -485,11 +492,8 @@ function emitWarning(warning, type, code, ctor) {
     ) {
         Object.setPrototypeOf(error, ctor.prototype);
     }
+    if (process.emit("warning", error)) return;
     if (process.noProcessWarnings || process.env.NODE_NO_WARNINGS === "1") return;
-    if (process.listenerCount("warning") > 0) {
-        process.emit("warning", error);
-        return;
-    }
     process.stderr.write(
         "(node:" +
             process.pid +
@@ -713,7 +717,14 @@ runtime.setHook("processEvent", function emitProcessEvent(name, arg) {
     return process.emit(name, arg);
 });
 runtime.setHook("unhandledRejection", function emitUnhandledRejection(reason, promise) {
-    return process.emit("unhandledRejection", reason, promise);
+    const mode = runtime.unhandledRejections ?? "throw";
+    if (mode === "strict" && !process._fatalException(reason, true)) return false;
+    const handled = process.emit("unhandledRejection", reason, promise);
+    if (mode === "throw") return handled || process._fatalException(reason, true);
+    if (mode === "none" || (handled && mode !== "warn")) return true;
+    process.emitWarning(String(reason?.stack ?? reason), "UnhandledPromiseRejectionWarning");
+    if (mode === "warn-with-error-code") process.exitCode = 1;
+    return true;
 });
 runtime.setHook("signal", function onSignal(name) {
     if (name === "SIGWINCH") {

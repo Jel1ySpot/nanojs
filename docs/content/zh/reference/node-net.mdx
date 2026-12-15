@@ -64,9 +64,12 @@ interface TlsConnectionOptions {
   minVersion?: "TLSv1.2" | "TLSv1.3";
   maxVersion?: "TLSv1.2" | "TLSv1.3";
   ALPNProtocols?: string[] | Uint8Array[];
+  rejectUnauthorized?: boolean;
   checkServerIdentity?: (host: string, cert: PeerCertificate) => Error | undefined;
 }
 ```
+
+用戶端預設驗證憑證鏈與主機名稱。憑證鏈驗證通過後，`checkServerIdentity` 可取代主機名稱檢查。直接信任的 X.509 v1 終端憑證使用完整 DNS 通用名稱比對。`rejectUnauthorized: false` 允許連線至未受信任的對端，可檢查 `socket.authorized` 與 `socket.authorizationError`。`NODE_TLS_REJECT_UNAUTHORIZED=0` 會更改 Node TLS、HTTPS 與 HTTP/2 用戶端的預設值，明確指定 `true` 可恢復嚴格驗證。
 
 ### 变量
 

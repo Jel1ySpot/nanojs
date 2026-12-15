@@ -1,5 +1,57 @@
 use super::common::*;
 
+#[cfg(feature = "async-io")]
+#[test]
+fn http_header_predicates_and_options() {
+    let dir = TempDir::new("http-header-predicates");
+    let entry = dir.write("entry.mjs", r#"
+import assert from 'node:assert/strict';
+import { isValidHeaderName, isValidHeaderValue } from 'node:http';
+assert.equal(isValidHeaderName('a:b'), false);
+assert.equal(isValidHeaderName('x-valid'), true);
+assert.equal(isValidHeaderValue(Symbol()), false);
+assert.equal(isValidHeaderValue('a\x01'), false);
+assert.equal(isValidHeaderValue('a\x01', {httpValidation: 'relaxed'}), true);
+assert.equal(isValidHeaderValue('a\n', {httpValidation: 'relaxed'}), false);
+assert.throws(() => isValidHeaderValue('x', {httpValidation:'bad'}), {
+    code: 'ERR_INVALID_ARG_VALUE',
+    message: "The property 'options.httpValidation' must be one of: 'strict', 'relaxed'. Received 'bad'",
+});
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn node_argument_diagnostics() {
+    let dir = TempDir::new("node-argument-diagnostics");
+    let entry = dir.write("entry.mjs", r#"
+import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
+import { Buffer } from 'node:buffer';
+const topic = channel('diagnostics');
+for (const [value, description] of [
+    [Symbol('x'), 'type symbol (Symbol(x))'],
+    [1n, 'type bigint (1n)'],
+    [-0, 'type number (-0)'],
+    [Object.create(null), '[Object: null prototype] {}'],
+    ["a'b", `type string ("a'b")`],
+    ['x'.repeat(30), `type string ('${'x'.repeat(25)}...')`],
+]) {
+    assert.throws(() => topic.subscribe(value), {
+        code: 'ERR_INVALID_ARG_TYPE',
+        message: `The "subscription" argument must be of type function. Received ${description}`,
+    });
+}
+assert.throws(() => Buffer.alloc(8).readUIntLE(0, 2 ** 36), {
+    code: 'ERR_OUT_OF_RANGE',
+    message: 'The value of "byteLength" is out of range. It must be >= 1 and <= 6. Received 68_719_476_736',
+});
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+}
+
 #[cfg(all(feature = "node", not(feature = "async-io")))]
 #[test]
 fn node_module_introspection_omits_disabled_builtins() {

@@ -1,4 +1,5 @@
-import { invalidArgOfType as invalidArgType, validateInteger } from "./errors.js";
+import { invalidArgType } from "./errors.js";
+import { validateInteger } from "./validators.js";
 
 import readline from "./readline.js";
 

@@ -103,6 +103,44 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             obj.set("setHook", state::js_set_hook)?;
             let shared = shared(ctx)?;
             obj.set("argv", shared.argv.clone())?;
+            #[cfg(feature = "node")]
+            if let Some(options) = ctx.userdata::<crate::engine::Startup>() {
+                obj.set("noWarnings", options.no_warnings)?;
+                obj.set("enableSourceMaps", options.enable_source_maps)?;
+                obj.set(
+                    "abortOnUncaughtException",
+                    options.abort_on_uncaught_exception,
+                )?;
+                obj.set(
+                    "unhandledRejections",
+                    options.unhandled_rejections.as_deref(),
+                )?;
+                let mut flags = Vec::new();
+                if options.enable_source_maps {
+                    flags.push("--enable-source-maps".to_owned());
+                }
+                if options.abort_on_uncaught_exception {
+                    flags.push("--abort-on-uncaught-exception".to_owned());
+                }
+                if options.stream_iter {
+                    flags.push("--experimental-stream-iter".to_owned());
+                }
+                if options.no_warnings {
+                    flags.push("--no-warnings".to_owned());
+                }
+                if let Some(mode) = &options.unhandled_rejections {
+                    flags.push(format!("--unhandled-rejections={mode}"));
+                }
+                for (flag, names) in [
+                    ("--require", &options.require),
+                    ("--import", &options.import),
+                ] {
+                    for name in names {
+                        flags.extend([flag.to_owned(), name.clone()]);
+                    }
+                }
+                obj.set("execArgv", flags)?;
+            }
             obj.set("entry", shared.entry_display.clone())?;
             obj.set("version", env!("CARGO_PKG_VERSION"))?;
             #[cfg(feature = "node")]

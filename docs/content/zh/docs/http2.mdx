@@ -66,7 +66,7 @@ const server = createSecureServer({
 
 双方通过 ALPN 协商 `h2`。客户端默认信任 Mozilla 根证书，可通过 `ca` 传入自定义根证书（PEM 字符串、Buffer、视图或数组），通过 `servername` 指定 SNI 和需验证的主机名。
 
-- `rejectUnauthorized: false` 抛出 `ERR_NOT_SUPPORTED`。
+- 用戶端預設驗證憑證。`rejectUnauthorized: false` 允許連線至未受信任的伺服器。
 - 自定义 TLS 上下文、客户端证书或双向 TLS、PFX、密码、锁定 TLS 版本、自定义密码套件、曲线或 DH 参数、`allowHTTP1` 和加密的服务器密钥均会触发 `ERR_NANOJS_UNSUPPORTED`。
 
 ## 生命周期与关闭

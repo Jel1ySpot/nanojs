@@ -1056,6 +1056,7 @@ pub fn connect<'js>(
     secure: bool,
     servername: Option<String>,
     ca: Option<String>,
+    reject_unauthorized: bool,
 ) -> Result<Option<Promise<'js>>> {
     let entry = session_entry(&ctx, session_id)?;
     if entry.socket.borrow().is_some() || entry.closed.get() {
@@ -1069,7 +1070,7 @@ pub fn connect<'js>(
             &host,
             servername.as_deref(),
             ca.as_deref(),
-            true,
+            reject_unauthorized,
             &[b"h2"],
         )?)
     } else {
@@ -2042,20 +2043,11 @@ fn tls_io_failure(error: &io::Error) -> (String, String) {
         .and_then(|inner| inner.downcast_ref::<rustls::Error>())
     {
         let code = match inner {
-            rustls::Error::InvalidCertificate(
-                rustls::CertificateError::NotValidForName
-                | rustls::CertificateError::NotValidForNameContext { .. },
-            ) => "ERR_TLS_CERT_ALTNAME_INVALID",
-            rustls::Error::InvalidCertificate(rustls::CertificateError::Expired) => {
-                "CERT_HAS_EXPIRED"
-            }
-            rustls::Error::InvalidCertificate(_) => "ERR_TLS_CERT_INVALID",
             rustls::Error::NoApplicationProtocol
             | rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol) => {
                 "ERR_HTTP2_NO_ALPN"
             }
-            rustls::Error::AlertReceived(_) => "ERR_TLS_ALERT",
-            _ => "ERR_TLS_HANDSHAKE",
+            _ => super::tls_config::tls_error_code(inner),
         };
         return (code.to_string(), format!("TLS error: {inner}"));
     }

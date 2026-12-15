@@ -55,6 +55,8 @@ impl ModuleFormat {
 
 #[derive(Args, Debug)]
 pub struct Run {
+    #[command(flatten)]
+    pub startup: Startup,
     /// Script or '-' for stdin, followed by script arguments. Omit for stdin or a TTY prompt.
     #[arg(num_args = 1.., trailing_var_arg = true, value_name = "ENTRY")]
     pub argv: Vec<PathBuf>,
@@ -82,8 +84,66 @@ pub struct Run {
     pub test_update_snapshots: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct Startup {
+    /// Start the interactive prompt even with piped input.
+    #[arg(short, long, conflicts_with_all = ["argv", "eval", "print"])]
+    pub interactive: bool,
+    /// Parse the entry without running it.
+    #[arg(short, long, conflicts_with_all = ["interactive", "eval", "print"])]
+    pub check: bool,
+    /// Load a CommonJS module before the entry.
+    #[cfg(feature = "node")]
+    #[arg(short, long, value_name = "MODULE")]
+    pub require: Vec<String>,
+    /// Import an ES module after CommonJS preloads.
+    #[cfg(feature = "node")]
+    #[arg(long, value_name = "MODULE")]
+    pub import: Vec<String>,
+    /// Suppress default warning output.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub no_warnings: bool,
+    /// Select how to report unhandled promise rejections.
+    #[cfg(feature = "node")]
+    #[arg(long, value_parser = ["throw", "strict", "warn", "warn-with-error-code", "none"])]
+    pub unhandled_rejections: Option<String>,
+    /// Collect source maps when loading CommonJS modules.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub enable_source_maps: bool,
+    /// Abort instead of exiting on an uncaught exception.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub abort_on_uncaught_exception: bool,
+    /// Enable the experimental stream/iter module.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub experimental_stream_iter: bool,
+}
+
+impl Startup {
+    pub fn configure(&self, engine: nanojs::Engine) -> Result<nanojs::Engine, String> {
+        #[cfg(feature = "node")]
+        let engine = engine.with_startup(nanojs::engine::Startup {
+            require: self.require.clone(),
+            import: self.import.clone(),
+            no_warnings: self.no_warnings,
+            enable_source_maps: self.enable_source_maps,
+            abort_on_uncaught_exception: self.abort_on_uncaught_exception,
+            unhandled_rejections: self.unhandled_rejections.clone(),
+            stream_iter: self.experimental_stream_iter,
+        })?;
+        Ok(engine)
+    }
+}
+
 impl Run {
     pub fn validate(&self) -> Result<(), String> {
+        #[cfg(feature = "node")]
+        if self.test && (self.startup.check || self.startup.interactive) {
+            return Err("--test conflicts with --check and --interactive".into());
+        }
         if self.entry_path.is_some() && !self.argv.first().is_some_and(|p| p.as_os_str() == "-") {
             return Err("--entry-path requires '-' as the entry".into());
         }

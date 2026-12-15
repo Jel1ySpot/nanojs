@@ -1,5 +1,6 @@
 import native from "njs:native/fs_watch";
-import { invalidArgValue, validateFunction } from "./errors.js";
+import { invalidArgValue, abortError } from "./errors.js";
+import { validateFunction } from "./validators.js";
 import { Buffer as BufferCtor } from "./buffer.js";
 import EventEmitter from "./events.js";
 
@@ -26,13 +27,6 @@ function decodeFilename(bytes, encoding) {
     if (bytes === undefined || bytes === null) return null;
     const buffer = BufferCtor.from(bytes);
     return encoding === "buffer" ? buffer : buffer.toString("utf8");
-}
-
-function abortError() {
-    const error = new Error("The operation was aborted");
-    error.name = "AbortError";
-    error.code = "ABORT_ERR";
-    return error;
 }
 
 function scheduleMicrotask(callback) {

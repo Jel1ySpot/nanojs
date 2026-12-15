@@ -1,13 +1,13 @@
 import { createWasi, isMemory } from "../wasm.js";
-import { invalidType, outOfRange } from "./errors.js";
+import { invalidArgType, outOfRange } from "./errors.js";
 
 function object(value, name) {
     if (!value || typeof value !== "object" || Array.isArray(value))
-        throw invalidType(name, "an object");
+        throw invalidArgType(name, "object", value);
     return value;
 }
 function fd(value, name) {
-    if (typeof value !== "number") throw invalidType(name, "a number");
+    if (typeof value !== "number") throw invalidArgType(name, "number", value);
     if (!Number.isInteger(value) || value < 0 || value > 0x7fffffff) throw outOfRange(name);
     return value;
 }
@@ -45,16 +45,16 @@ class WASI {
             stdout = 1,
             stderr = 2,
         } = object(options, "options");
-        if (typeof version !== "string") throw invalidType("options.version", "a string");
+        if (typeof version !== "string") throw invalidArgType("options.version", "string", version);
         if (version !== "preview1" && version !== "unstable")
             throw Object.assign(new TypeError("Unsupported options.version"), {
                 code: "ERR_INVALID_ARG_VALUE",
             });
-        if (!Array.isArray(args)) throw invalidType("options.args", "an Array");
+        if (!Array.isArray(args)) throw invalidArgType("options.args", "Array", args);
         object(env, "options.env");
         object(preopens, "options.preopens");
         if (typeof returnOnExit !== "boolean")
-            throw invalidType("options.returnOnExit", "a boolean");
+            throw invalidArgType("options.returnOnExit", "boolean", returnOnExit);
         this.#namespace = version === "preview1" ? "wasi_snapshot_preview1" : "wasi_unstable";
         const calls = createWasi({
             legacy: version === "unstable",
@@ -106,7 +106,7 @@ class WASI {
         this.finalizeBindings(instance);
         const exports = instance.exports;
         if (typeof exports._start !== "function")
-            throw invalidType("instance.exports._start", "a function");
+            throw invalidArgType("instance.exports._start", "function", exports._start);
         forbid(exports, "_initialize");
         try {
             exports._start();
@@ -121,7 +121,11 @@ class WASI {
         forbid(exports, "_start");
         if (exports._initialize !== undefined) {
             if (typeof exports._initialize !== "function")
-                throw invalidType("instance.exports._initialize", "a function");
+                throw invalidArgType(
+                    "instance.exports._initialize",
+                    "function",
+                    exports._initialize
+                );
             exports._initialize();
         }
     }

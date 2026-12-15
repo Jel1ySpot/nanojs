@@ -45,6 +45,8 @@ async-io = [
     "dep:async-dup",
     "dep:futures-rustls",
     "dep:rustls",
+    "dep:rustls-webpki",
+    "dep:x509-cert",
     "dep:webpki-roots",
     "dep:webpki-root-certs",
     "dep:rustls-native-certs",
@@ -123,6 +125,8 @@ idna_adapter = { version = "=1.1.0", optional = true }
 ring = { version = "0.17.14", optional = true }
 subtle = { version = "2.6.1", optional = true }
 rustls = { version = "0.23.35", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+rustls-webpki = { version = "0.103.17", optional = true }
+x509-cert = { version = "0.2.5", default-features = false, optional = true }
 futures-rustls = { version = "0.26.0", default-features = false, features = ["ring", "tls12"], optional = true }
 webpki-roots = { version = "1.0.12", optional = true }
 webpki-root-certs = { version = "1.0.12", optional = true }

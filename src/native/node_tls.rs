@@ -186,12 +186,7 @@ pub fn connect<'js>(ctx: Ctx<'js>, id: f64, options: Object<'js>) -> Result<Prom
     let reject_unauthorized: bool = options.get("rejectUnauthorized")?;
     let family: i32 = options.get("family")?;
     let handshake_timeout: f64 = options.get("handshakeTimeout")?;
-    if !reject_unauthorized {
-        return Err(Exception::throw_type(
-            &ctx,
-            "node:tls cannot disable certificate verification (rejectUnauthorized: false is unsupported)",
-        ));
-    }
+    let custom_identity = options.get("customIdentity")?;
     if family != 0 && family != 4 && family != 6 {
         return Err(Exception::throw_type(&ctx, "family must be 0, 4, or 6"));
     }
@@ -205,7 +200,7 @@ pub fn connect<'js>(ctx: Ctx<'js>, id: f64, options: Object<'js>) -> Result<Prom
     let server_name = ServerName::try_from(tls_name).map_err(|error| {
         Exception::throw_type(&ctx, &format!("invalid TLS server name: {error}"))
     })?;
-    let config = build_client_config(
+    let (config, authorization) = build_client_config(
         &ctx,
         context,
         ca.as_deref(),
@@ -213,6 +208,8 @@ pub fn connect<'js>(ctx: Ctx<'js>, id: f64, options: Object<'js>) -> Result<Prom
         min_version.as_deref(),
         max_version.as_deref(),
         explicit_servername.is_some(),
+        reject_unauthorized,
+        custom_identity,
     )?;
     let timeout = normalize_handshake_timeout(handshake_timeout);
 
@@ -306,7 +303,8 @@ pub fn connect<'js>(ctx: Ctx<'js>, id: f64, options: Object<'js>) -> Result<Prom
                             )
                         }
                         Some(Either::Right(Ok(stream))) => {
-                            let details = client_details(stream.get_ref().1);
+                            let details =
+                                client_details(stream.get_ref().1, authorization.get().copied());
                             let stream: futures_rustls::TlsStream<TcpStream> = stream.into();
                             let stream = SharedStream::new(SharedStreamLock::new(stream));
                             let stored = {
@@ -931,7 +929,9 @@ fn build_client_config(
     min_version: Option<&str>,
     max_version: Option<&str>,
     enable_sni: bool,
-) -> Result<Arc<rustls::ClientConfig>> {
+    reject_unauthorized: bool,
+    custom_identity: bool,
+) -> Result<(Arc<rustls::ClientConfig>, super::tls_config::Authorization)> {
     let state = super::state::<RefCell<State>>(ctx);
     let context_roots = match context_id {
         Some(id) => state
@@ -947,11 +947,11 @@ fn build_client_config(
         (None, None) => default_roots(ctx),
     };
     let versions = protocol_versions(ctx, min_version, max_version)?;
-    let mut config = super::tls_config::client(roots, &versions, None)
-        .map_err(|e| Exception::throw_type(ctx, &e.to_string()))?;
+    let (mut config, authorization) =
+        super::tls_config::node_client(roots, &versions, reject_unauthorized, custom_identity);
     config.enable_sni = enable_sni;
     config.alpn_protocols = alpn.to_vec();
-    Ok(Arc::new(config))
+    Ok((Arc::new(config), authorization))
 }
 
 fn build_server_config(
@@ -1043,13 +1043,13 @@ fn common_details(
     }
 }
 
-fn client_details(connection: &rustls::ClientConnection) -> TlsDetails {
+fn client_details(connection: &rustls::ClientConnection, failure: Option<&str>) -> TlsDetails {
     common_details(
         protocol_name(connection.protocol_version()),
         connection.alpn_protocol().map(|value| value.to_vec()),
         connection.negotiated_cipher_suite(),
-        true,
-        None,
+        failure.is_none(),
+        failure.map(str::to_owned),
         connection
             .peer_certificates()
             .and_then(|certificates| certificates.first())
@@ -1357,7 +1357,7 @@ fn tls_io_error(error: &io::Error) -> (String, String) {
         .and_then(|inner| inner.downcast_ref::<rustls::Error>())
     {
         return (
-            super::node_http::tls_error_code(inner).to_string(),
+            super::tls_config::tls_error_code(inner).to_string(),
             format!("TLS error: {inner}"),
         );
     }

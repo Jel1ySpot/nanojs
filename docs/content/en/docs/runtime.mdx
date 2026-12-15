@@ -10,6 +10,8 @@ For internal engine architecture, binary layouts, and event-loop details, see [n
 nanojs [run] [--deps-dir DIR] [--format esm|cjs|auto] [ENTRY [args...]]
 nanojs -e 'console.log(42)'
 nanojs -p '6 * 7'
+nanojs -c app.mjs
+nanojs -r ./setup.cjs --import ./setup.mjs app.mjs
 printf 'console.log(import.meta.url)\n' | nanojs --entry-path src/main.ts -
 nanojs --test
 nanojs --test --test-update-snapshots monitor.test.mjs tests/
@@ -18,7 +20,9 @@ nanojs --compiler-info
 
 `nanojs run app.mjs` and `nanojs app.mjs` are equivalent. Put runtime flags before the entry. Arguments after it, including `--help`, reach `process.argv.slice(2)` unchanged. Use `-v`, `-V` or `--version` for the version, or `--compiler-info` for JSON containing the version, features and engine fingerprint.
 
-- **Interactive prompt** — Run `nanojs` in a terminal and enter one expression per line. Each line runs in a fresh context, so variables last for one line. Type `.help` for help or use `.exit` or Ctrl-D to quit.
+- **Interactive prompt** — Run `nanojs` in a terminal or use `-i` / `--interactive` with redirected input. Each line runs in a fresh context. Type `.help` for help or use `.exit` or Ctrl-D to quit. For a persistent context in an application, use `require('node:repl').start({ input, output, prompt })` with `node` and `async-io` enabled.
+- **Syntax check** — `-c` / `--check` parses a file or stdin without executing it or loading dependencies.
+- **Node startup** — Repeated `-r` / `--require` preloads run before `--import` preloads, relative to the working directory. Imports await module evaluation. `--no-warnings` suppresses default warning output. `--unhandled-rejections` accepts `throw` (default), `strict`, `warn`, `warn-with-error-code`, and `none`. `--abort-on-uncaught-exception` aborts on uncaught CommonJS, next-tick and timer exceptions unless a capture callback is registered. `--enable-source-maps` records inline and local CommonJS maps for `module.findSourceMap()`.
 - **Standard input** — With no entry and redirected or piped input, nanojs reads until EOF. Pass `-` to request stdin explicitly. It detects CommonJS syntax and otherwise uses ESM. With `-` only, `--entry-path PATH` gives transformed JavaScript its original filename for relative imports, diagnostics and `process.argv[1]`.
 - **Inline code** — `-e` / `--eval` executes source. `-p` / `--print` prints the string value of one expression. Remaining arguments go to the script. Inline code and the prompt default to CommonJS. For top-level `await`, try `nanojs --format esm -p 'await Promise.resolve(42)'`.
 - **Tests** — With the `node` feature, `--test` discovers tests recursively from the current directory or accepts multiple files and directories. See [test discovery](../test/#cli-test-discovery).

@@ -22,6 +22,115 @@ fn cli(args: &[&str], input: &str) -> Output {
 }
 
 #[test]
+fn syntax_check_and_forced_prompt() {
+    let good = cli(&["-c", "-"], "throw new Error('not executed')");
+    assert!(good.status.success(), "{}", stderr(&good));
+    assert!(!cli(&["--check"], "const =").status.success());
+    let prompt = cli(&["-i"], "6 * 7\n.exit\n");
+    assert!(stdout(&prompt).contains("> 42"), "{}", stdout(&prompt));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn node_startup_flags() {
+    let dir = TempDir::new("preload");
+    let cjs = dir.write("first.cjs", "globalThis.order = ['require'];");
+    let esm = dir.write(
+        "second.mjs",
+        "await Promise.resolve(); order.push('import');",
+    );
+    let out = cli(
+        &[
+            "--import",
+            esm.to_str().unwrap(),
+            "-r",
+            cjs.to_str().unwrap(),
+            "--no-warnings",
+            "-p",
+            "(process.emitWarning('quiet'), order.join(','))",
+        ],
+        "",
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "require,import");
+    assert_eq!(stderr(&out), "");
+    let none = cli(
+        &["--unhandled-rejections=none", "-e", "Promise.reject(42)"],
+        "",
+    );
+    assert!(none.status.success(), "{}", stderr(&none));
+    let warn = cli(
+        &[
+            "--unhandled-rejections=warn-with-error-code",
+            "-e",
+            "Promise.reject(42)",
+        ],
+        "",
+    );
+    assert_eq!(warn.status.code(), Some(1));
+    assert!(stderr(&warn).contains("UnhandledPromiseRejectionWarning"));
+    assert!(!cli(&["--require", "./missing.cjs", "-p", "42"], "")
+        .status
+        .success());
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn startup_exception_and_source_map_policies() {
+    let captured = cli(&["--abort-on-uncaught-exception", "-e", "process.setUncaughtExceptionCaptureCallback(e => process.stdout.write(e.message)); throw Error('caught')"], "");
+    assert!(captured.status.success(), "{}", stderr(&captured));
+    assert_eq!(stdout(&captured), "caught");
+    let dir = TempDir::new("source-maps");
+    dir.write(
+        "app.map",
+        r#"{"version":3,"sources":["src.ts"],"mappings":"AAAA"}"#,
+    );
+    dir.write(
+        "app.cjs",
+        "module.exports = 42;\n//# sourceMappingURL=app.map",
+    );
+    let entry = dir.write(
+        "check.cjs",
+        r#"
+const assert = require('node:assert/strict');
+const {findSourceMap, getSourceMapsSupport} = require('node:module');
+assert(process.sourceMapsEnabled);
+assert.equal(require('./app.cjs'),42);
+const map = findSourceMap(require.resolve('./app.cjs'));
+assert(map.findEntry(0,0).originalSource.endsWith('/src.ts'));
+assert.equal(map.lineLengths.length, 2);
+process.setSourceMapsEnabled(false);
+assert.equal(getSourceMapsSupport().enabled,false);
+assert(require('node:util').isPartialDeepStrictEqual({ x:1, y:2 }, { x:1 }));
+"#,
+    );
+    let output = cli(&["--enable-source-maps", entry.to_str().unwrap()], "");
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn node_experimental_iterators() {
+    let disabled = cli(&["-p", "require('module').isBuiltin('stream/iter')"], "");
+    assert_eq!(stdout(&disabled).trim(), "false");
+    let enabled = cli(
+        &["--experimental-stream-iter", "--format", "esm", "-"],
+        r#"
+import { text, textSync, fromSync, tapSync, pullSync } from 'node:stream/iter';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+assert.equal(createRequire(import.meta.url)('stream/iter').text, text);
+assert.equal(await text(['a', new Uint8Array([98])]), 'ab');
+let count = 0;
+assert.equal(textSync(pullSync(fromSync(['A','B']), tapSync(batch => { if(batch) count++; }))), 'AB');
+assert.equal(count, 2);
+assert.throws(() => textSync('abc', {limit:2}), {code:'ERR_OUT_OF_RANGE'});
+"#,
+    );
+    assert!(enabled.status.success(), "{}", stderr(&enabled));
+}
+
+#[test]
 fn help_version_and_validation() {
     for flag in ["-v", "-V", "--version"] {
         let out = cli(&[flag], "");

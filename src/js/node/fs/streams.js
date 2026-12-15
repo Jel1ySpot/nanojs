@@ -1,5 +1,6 @@
 import { FileHandle, abortError } from "./handle.js";
-import { validateInteger, outOfRange, codedError } from "../errors.js";
+import { outOfRange, codedError } from "../errors.js";
+import { validateInteger } from "../validators.js";
 import * as fs from "./sync.js";
 import { process } from "../process.js";
 import codec from "../../codec.js";

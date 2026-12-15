@@ -1,4 +1,4 @@
-import { validateInteger } from "../errors.js";
+import { validateInteger } from "../validators.js";
 import native from "njs:native/std";
 import codec from "../../codec.js";
 import { Buffer } from "../buffer.js";

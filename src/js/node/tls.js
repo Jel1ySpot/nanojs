@@ -1,4 +1,5 @@
 import { clusterIO } from "./ipc.js";
+import { rejectUnauthorized } from "./tls_policy.js";
 import native from "njs:native/tls";
 import { DEFAULT_CIPHER_LIST } from "./cipher_list.js";
 import { getBuiltin } from "../registry.js";
@@ -379,11 +380,7 @@ class TLSSocket extends NetSocket {
             error.code = "ERR_SOCKET_CLOSED";
             throw error;
         }
-        if (options.rejectUnauthorized === false) {
-            throw unsupported(
-                "nanojs:node:tls cannot disable certificate verification (rejectUnauthorized: false is unsupported)"
-            );
-        }
+        const reject = rejectUnauthorized(options);
         const verify = options.checkServerIdentity;
         if (verify !== undefined && typeof verify !== "function") {
             throw invalidArgument("checkServerIdentity must be a function", "ERR_INVALID_ARG_TYPE");
@@ -445,15 +442,17 @@ class TLSSocket extends NetSocket {
             if (this._njsIsDestroyed() || this._handle !== id) return;
             this._njsAttachAddresses(info);
             this._njsAttachTls(info);
-            // rustls already verified the chain and host. A user callback
-            // may impose further checks before any application data flows.
-            if (verify) {
+            if (verify && this.authorized) {
                 try {
                     const error = verify(
                         options.servername || options.host,
                         this.getPeerCertificate()
                     );
-                    if (error) return failed(error);
+                    if (error) {
+                        if (reject) return failed(error);
+                        this.authorized = false;
+                        this.authorizationError = error.code || error.message;
+                    }
                 } catch (error) {
                     return failed(error);
                 }
@@ -503,7 +502,8 @@ class TLSSocket extends NetSocket {
                     alpn: alpn,
                     minVersion: minVersion,
                     maxVersion: maxVersion,
-                    rejectUnauthorized: true,
+                    rejectUnauthorized: reject,
+                    customIdentity: verify !== undefined,
                     family: options.family || 0,
                     handshakeTimeout: handshakeTimeout,
                 },

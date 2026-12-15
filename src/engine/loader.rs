@@ -39,7 +39,7 @@ impl Resolver for NanoResolver {
         if let Some(id) = super::internal::resolve(base, name)? {
             return Ok(id);
         }
-        match crate::builtins::resolve(name) {
+        match crate::builtins::resolve(ctx, name) {
             Resolution::Enabled(canonical) => {
                 return Ok(format!("njs:builtin:{canonical}"));
             }

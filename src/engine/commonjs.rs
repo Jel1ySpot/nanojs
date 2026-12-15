@@ -39,19 +39,12 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
             "packageResolve",
             Function::new(ctx.clone(), |ctx: Ctx, base: String, name: String| {
                 if !matches!(
-                    crate::builtins::resolve(&name),
+                    crate::builtins::resolve(&ctx, &name),
                     crate::builtins::Resolution::NotBuiltin
                 ) {
                     return Ok(None);
                 }
                 packages::resolve(&ctx, &base, &name, true)
-            })?,
-        )?;
-        hooks.set(
-            "packageDebugName",
-            Function::new(ctx.clone(), |ctx: Ctx, name: String| {
-                ctx.userdata::<packages::Packages>()
-                    .map(|p| p.debug_name(&name))
             })?,
         )?;
         hooks.set(

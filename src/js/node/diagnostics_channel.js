@@ -1,4 +1,5 @@
-import { invalidArgType, validateFunction } from "./errors.js";
+import { invalidArgType } from "./errors.js";
+import { validateFunction } from "./validators.js";
 // Node-compatible `node:diagnostics_channel` subset.
 //
 // Channel identity, subscription ordering, snapshot iteration, subscriber

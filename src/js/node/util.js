@@ -2375,6 +2375,7 @@ const util = {
     formatWithOptions,
     inspect,
     isDeepStrictEqual: (left, right) => deepEqual(left, right, true, null),
+    isPartialDeepStrictEqual: (actual, expected) => partialEqual(actual, expected, null),
     promisify,
     callbackify,
     deprecate,

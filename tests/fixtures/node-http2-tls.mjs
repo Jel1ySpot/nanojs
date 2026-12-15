@@ -30,16 +30,14 @@ await new Promise((resolve, reject) => {
 });
 const { port } = server.address();
 
-let invalidVerification = null;
-try {
-    connect("https://localhost:" + port, { rejectUnauthorized: false });
-} catch (error) {
-    invalidVerification = error;
-}
-check(
-    invalidVerification && invalidVerification.code === "ERR_NOT_SUPPORTED",
-    "verification must not be disabled",
-);
+const permissive = connect("https://localhost:" + port, { rejectUnauthorized: false });
+await new Promise((resolve, reject) => {
+    permissive.once("connect", resolve);
+    permissive.once("error", reject);
+});
+const closed = new Promise((resolve) => permissive.once("close", resolve));
+permissive.close();
+await closed;
 
 const session = connect("https://localhost:" + port, { ca });
 await new Promise((resolve, reject) => {

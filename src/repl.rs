@@ -1,12 +1,17 @@
 //! Minimal terminal prompt. Each expression runs in a fresh engine.
-use crate::commands::source_entry;
+use crate::{cli::Startup, commands::source_entry};
 use nanojs::{EngineOptions, Format};
 use std::{
     io::{self, Write},
     path::Path,
 };
 
-pub fn run(program: String, format: Format, deps: Option<&Path>) -> Result<i32, String> {
+pub fn run(
+    program: String,
+    format: Format,
+    deps: Option<&Path>,
+    startup: &Startup,
+) -> Result<i32, String> {
     let options = EngineOptions {
         program,
         format,
@@ -30,7 +35,7 @@ pub fn run(program: String, format: Format, deps: Option<&Path>) -> Result<i32, 
             "" => continue,
             ".exit" => return Ok(0),
             ".help" => println!("Enter one expression per line. Each runs in a fresh context. Use .exit or Ctrl-D to quit."),
-            _ => match source_entry(options.clone(), line, deps, true) {
+            _ => match source_entry(options.clone(), line, deps, true, startup) {
                 Ok(0) => {}
                 Ok(code) => return Ok(code),
                 Err(message) => eprintln!("nanojs: {message}"),

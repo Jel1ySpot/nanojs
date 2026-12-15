@@ -1,5 +1,11 @@
-import { codedError as streamError, invalidArgOfType as invalidArgType } from "./errors.js";
+import {
+    codedError as streamError,
+    invalidArgType,
+    abortError,
+    methodNotImplemented,
+} from "./errors.js";
 import { types } from "./util.js";
+import { getBuiltin, isBuiltin } from "../registry.js";
 import EventEmitter from "./events.js";
 import { Buffer as BufferCtor } from "./buffer.js";
 import codec from "../codec.js";
@@ -234,12 +240,6 @@ function destroyedError() {
 
 function prematureCloseError() {
     return streamError("ERR_STREAM_PREMATURE_CLOSE", "Premature close");
-}
-
-function abortError() {
-    const error = streamError("ABORT_ERR", "The operation was aborted");
-    error.name = "AbortError";
-    return error;
 }
 
 const { isArrayBufferView, isUint8Array } = types;
@@ -611,7 +611,7 @@ Object.defineProperties(Readable.prototype, {
 });
 
 Readable.prototype._read = function _readNotImplemented() {
-    throw streamError("ERR_METHOD_NOT_IMPLEMENTED", "The _read() method is not implemented");
+    throw methodNotImplemented("_read()");
 };
 
 Readable.prototype._destroy = function _destroyReadable(error, callback) {
@@ -1491,6 +1491,14 @@ function readableFrom(iterable, options) {
 }
 
 Readable.from = readableFrom;
+Readable.prototype[Symbol.for("Stream.toAsyncStreamable")] = function toAsyncStreamable() {
+    if (!isBuiltin("stream/iter"))
+        throw streamError(
+            "ERR_STREAM_ITER_MISSING_FLAG",
+            "ERR_STREAM_ITER_MISSING_FLAG: use --experimental-stream-iter"
+        );
+    return getBuiltin("stream/iter").fromReadable(this);
+};
 
 Readable.isDisturbed = function isDisturbed(stream) {
     return Boolean(stream && stream._readableState && stream._readableState.didRead);
@@ -1990,7 +1998,7 @@ function completeWritableFinish(stream, state) {
 }
 
 Writable.prototype._write = function _writeNotImplemented(chunk, encoding, callback) {
-    callback(streamError("ERR_METHOD_NOT_IMPLEMENTED", "The _write() method is not implemented"));
+    callback(methodNotImplemented("_write()"));
 };
 
 Writable.prototype.write = function write(chunk, encoding, callback) {
@@ -2165,9 +2173,7 @@ Transform.prototype = Object.create(Duplex.prototype);
 Transform.prototype.constructor = Transform;
 
 Transform.prototype._transform = function _transformNotImplemented(chunk, encoding, callback) {
-    callback(
-        streamError("ERR_METHOD_NOT_IMPLEMENTED", "The _transform() method is not implemented")
-    );
+    callback(methodNotImplemented("_transform()"));
 };
 
 Transform.prototype._write = function _writeTransform(chunk, encoding, callback) {

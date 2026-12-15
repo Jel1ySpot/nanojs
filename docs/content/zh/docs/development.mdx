@@ -109,8 +109,8 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 ### 运行器机制
 
 - 每个测试文件在独立的 nanojs 进程中运行（先最多 8 并发执行 parallel，其余目录逐个文件执行），单文件限时 5 秒、地址空间上限 1 GiB、单输出文件上限 16 MiB。超时、信号终止或不支持的必需 CLI 参数均计为失败。
-- 直接运行各测试文件，使用运行时提供的全局 `structuredClone`。启动器设置 `NODE_TEST_KNOWN_GLOBALS=0` 以兼容 nanojs 全局对象，并通过 `NODE_SKIP_FLAG_CHECK=1` 统一由启动器处理参数。启动器应用测试声明的环境变量，依赖 Node CLI 参数的用例计为失败。
-- 上游测试在所需特性不可用时可跳过文件。源码规则与 `tests/node-suite/ignore.json` 用于归类忽略项（私有 API、V8 内存参数、`node-gyp`、废弃特性、报错文案差异）。错误码不符或缺失异常均计为失败。
+- 使用執行環境的全域 `structuredClone` 直接執行各測試檔案。執行器設定 `NODE_TEST_KNOWN_GLOBALS=0` 以相容 nanojs 全域物件，並透過 `NODE_SKIP_FLAG_CHECK=1` 統一處理參數。執行器套用測試宣告的環境變數與 CLI 參數，保留 `--experimental-quic` 關閉狀態，讓上游在未啟用 QUIC 時自行跳過。需要此參數的測試不計為通過。
+- `tests/node-suite/run.py` 排除私有 API、V8 專屬功能及舊版 API（含已棄用功能與 `node-gyp` 擴充套件）。上游跳過的案例另計。錯誤訊息、錯誤碼不符或未拋出預期例外均計為失敗。
 - CI（Ubuntu 26.04）在运行时、引擎或测试集变动时自动触发，可直接通过 apt 安装原生依赖复现构建：
 
 ```sh

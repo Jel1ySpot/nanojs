@@ -578,6 +578,15 @@ fn pending_without_work(shared: &Shared) -> EngineError {
 /// Drive the module promise to completion, then drain timers and I/O until
 /// the loop is quiescent. Returns the process exit code.
 pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32, EngineError> {
+    drive(ctx, shared, entry, false)
+}
+
+pub(super) fn drive(
+    ctx: &Ctx,
+    shared: &Rc<Shared>,
+    entry: &Promise,
+    preload: bool,
+) -> Result<i32, EngineError> {
     shared.event_loop.borrow_mut().begin_run();
     let result = async_io::block_on(async {
         loop {
@@ -588,6 +597,7 @@ pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32
             }
             match checkpoint(ctx, shared, entry)? {
                 EntryCheckpoint::Exited => return Ok(shared.exit_code.get()),
+                EntryCheckpoint::Resolved if preload => return Ok(shared.exit_code.get()),
                 EntryCheckpoint::Pending | EntryCheckpoint::Resolved => {}
             }
 
@@ -647,7 +657,7 @@ pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32
                             if shared.exiting.get() {
                                 return Ok(shared.exit_code.get());
                             }
-                            return Err(caught(ctx, error));
+                            super::jobs::uncaught(ctx, error)?;
                         }
                     }
                     if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
@@ -679,7 +689,7 @@ pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32
                         if shared.exiting.get() {
                             return Ok(shared.exit_code.get());
                         }
-                        return Err(caught(ctx, error));
+                        super::jobs::uncaught(ctx, error)?;
                     }
                 }
                 if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
@@ -696,6 +706,9 @@ pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32
             // Confirm the entry state once more before deciding whether the
             // process may exit or must wait.
             let status = checkpoint(ctx, shared, entry)?;
+            if preload && matches!(status, EntryCheckpoint::Resolved) {
+                return Ok(shared.exit_code.get());
+            }
             if let EntryCheckpoint::Exited = status {
                 return Ok(shared.exit_code.get());
             }
@@ -742,6 +755,9 @@ pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32
                 WaitEvent::Timer => {}
                 WaitEvent::Idle => {
                     let status = checkpoint(ctx, shared, entry)?;
+                    if preload && matches!(status, EntryCheckpoint::Resolved) {
+                        return Ok(shared.exit_code.get());
+                    }
                     if let EntryCheckpoint::Exited = status {
                         return Ok(shared.exit_code.get());
                     }

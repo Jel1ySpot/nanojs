@@ -2194,6 +2194,7 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "rustls-native-certs",
+ "rustls-webpki",
  "scrypt",
  "serde_json",
  "sha2",
@@ -2202,6 +2203,7 @@ dependencies = [
  "webpki-root-certs",
  "webpki-roots",
  "writeable",
+ "x509-cert",
  "zstd",
 ]
 

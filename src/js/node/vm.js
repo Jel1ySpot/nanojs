@@ -1,4 +1,4 @@
-import { invalidArgOfType as invalidArgType, invalidArgValue, outOfRange } from "./errors.js";
+import { invalidArgType, invalidArgValue, outOfRange } from "./errors.js";
 import native from "njs:native/vm";
 import std from "njs:native/std";
 

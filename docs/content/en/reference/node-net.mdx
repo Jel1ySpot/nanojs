@@ -64,9 +64,12 @@ interface TlsConnectionOptions {
   minVersion?: "TLSv1.2" | "TLSv1.3";
   maxVersion?: "TLSv1.2" | "TLSv1.3";
   ALPNProtocols?: string[] | Uint8Array[];
+  rejectUnauthorized?: boolean;
   checkServerIdentity?: (host: string, cert: PeerCertificate) => Error | undefined;
 }
 ```
+
+Clients verify certificate chains and hostnames by default. `checkServerIdentity` replaces the hostname check after chain validation. A directly trusted X.509 v1 leaf uses its exact DNS common name. `rejectUnauthorized: false` allows an untrusted peer; check `socket.authorized` and `socket.authorizationError`. `NODE_TLS_REJECT_UNAUTHORIZED=0` changes the default for Node TLS, HTTPS and HTTP/2 clients. An explicit `true` restores strict verification.
 
 ### Variables
 

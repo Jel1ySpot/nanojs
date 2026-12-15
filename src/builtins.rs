@@ -10,10 +10,23 @@ pub enum Resolution {
     Unsupported(&'static str),
 }
 
-pub fn resolve(specifier: &str) -> Resolution {
-    let spec = BUILTINS
+pub(crate) fn catalog(ctx: &rquickjs::Ctx<'_>) -> impl Iterator<Item = &'static catalog::Builtin> {
+    #[cfg(feature = "node")]
+    let stream_iter = ctx
+        .userdata::<crate::engine::Startup>()
+        .is_some_and(|options| options.stream_iter);
+    #[cfg(not(feature = "node"))]
+    let stream_iter = {
+        let _ = ctx;
+        false
+    };
+    BUILTINS
         .iter()
-        .find(|s| s.name == specifier || s.id == specifier);
+        .filter(move |spec| spec.id != "node:stream/iter" || stream_iter)
+}
+
+pub fn resolve(ctx: &rquickjs::Ctx<'_>, specifier: &str) -> Resolution {
+    let spec = catalog(ctx).find(|s| s.name == specifier || s.id == specifier);
     match spec {
         None if !specifier.starts_with("node:") => Resolution::NotBuiltin,
         _ if !cfg!(feature = "node") => {

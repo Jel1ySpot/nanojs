@@ -1,6 +1,5 @@
-import { codedError } from "./errors.js";
 import nativeChild from "njs:native/child_process";
-import { invalidType, outOfRange } from "./errors.js";
+import { codedError, invalidArgType, outOfRange } from "./errors.js";
 import { getBuiltin } from "../registry.js";
 
 if (!globalThis.process || typeof globalThis.process.stdout !== "object") {
@@ -23,10 +22,10 @@ const assert = Object.assign({}, assertModule);
 const customAssertions = Object.create(null);
 assert.register = function register(name, fn) {
     if (typeof name !== "string" || name.length === 0) {
-        throw invalidType("name", "a non-empty string");
+        throw invalidArgType("name", "a non-empty string", name);
     }
     if (typeof fn !== "function") {
-        throw invalidType("fn", "a function");
+        throw invalidArgType("fn", "function", fn);
     }
     customAssertions[name] = fn;
     Object.defineProperty(assert, name, {
@@ -134,7 +133,7 @@ function settleSkippedTree(node) {
 function normalizeOptions(options) {
     if (options === undefined || options === null) return {};
     if (typeof options !== "object") {
-        throw invalidType("options", "an object");
+        throw invalidArgType("options", "object", options);
     }
     const copy = {};
     if (options.skip !== undefined) copy.skip = !!options.skip;
@@ -143,20 +142,20 @@ function normalizeOptions(options) {
     if (options.expectFailure !== undefined) copy.expectFailure = !!options.expectFailure;
     const { timeout, concurrency, tags, signal } = options;
     if (timeout != null) {
-        if (typeof timeout !== "number") throw invalidType("timeout", "a number");
+        if (typeof timeout !== "number") throw invalidArgType("timeout", "number", timeout);
         if (!(timeout >= 0) || (timeout > 2147483647 && timeout !== Infinity))
             throw outOfRange("timeout");
         copy.timeout = timeout;
     }
     if (concurrency != null && typeof concurrency !== "boolean") {
         if (typeof concurrency !== "number")
-            throw invalidType("concurrency", "a number or boolean");
+            throw invalidArgType("concurrency", ["number", "boolean"], concurrency);
         if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4294967295)
             throw outOfRange("concurrency");
     }
     if (tags !== undefined) {
         if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string"))
-            throw invalidType("tags", "an array of strings");
+            throw invalidArgType("tags", "an array of strings", tags);
         copy.tags = tags.slice();
     }
     if (signal !== undefined) {
@@ -165,7 +164,7 @@ function normalizeOptions(options) {
             typeof signal.addEventListener !== "function" ||
             typeof signal.aborted !== "boolean"
         )
-            throw invalidType("signal", "an AbortSignal");
+            throw invalidArgType("signal", "AbortSignal", signal);
         copy.signal = signal;
     }
     if (options.plan !== undefined) {
@@ -176,7 +175,7 @@ function normalizeOptions(options) {
 }
 
 function validatePlan(count) {
-    if (typeof count !== "number") throw invalidType("count", "a number");
+    if (typeof count !== "number") throw invalidArgType("count", "number", count);
     if (!Number.isSafeInteger(count) || count < 0) throw outOfRange("count");
 }
 
@@ -197,9 +196,9 @@ function normalizeTestArguments(name, options, fn) {
     const parsed = normalizeOptions(options);
     if (options?.fn !== undefined) fn = options.fn;
     if (options?.name !== undefined) name = options.name;
-    if (fn !== undefined && typeof fn !== "function") throw invalidType("fn", "a function");
+    if (fn !== undefined && typeof fn !== "function") throw invalidArgType("fn", "function", fn);
     if (name === undefined) name = fn?.name || "<anonymous>";
-    if (typeof name !== "string") throw invalidType("name", "a string");
+    if (typeof name !== "string") throw invalidArgType("name", "string", name);
     if (fn === undefined && !parsed.skip && !parsed.todo) parsed.todo = true;
     return { name, options: parsed, fn };
 }
@@ -316,23 +315,26 @@ function makeContext(testItem, path, parentContext) {
         _beforeEach: [],
         _afterEach: [],
         beforeEach(fn) {
-            if (typeof fn !== "function") throw invalidType("fn", "a function");
+            if (typeof fn !== "function") throw invalidArgType("fn", "function", fn);
             this._beforeEach.push(fn);
         },
         afterEach(fn) {
-            if (typeof fn !== "function") throw invalidType("fn", "a function");
+            if (typeof fn !== "function") throw invalidArgType("fn", "function", fn);
             this._afterEach.push(fn);
         },
         after(fn) {
-            if (typeof fn !== "function") throw invalidType("fn", "a function");
+            if (typeof fn !== "function") throw invalidArgType("fn", "function", fn);
             this._after.push(fn);
         },
         waitFor(condition, options = {}) {
-            if (typeof condition !== "function") throw invalidType("condition", "a function");
-            if (!options || typeof options !== "object") throw invalidType("options", "an object");
+            if (typeof condition !== "function")
+                throw invalidArgType("condition", "function", condition);
+            if (!options || typeof options !== "object")
+                throw invalidArgType("options", "object", options);
             const { interval = 50, timeout = 1000 } = options;
             for (const [key, value] of Object.entries({ interval, timeout })) {
-                if (typeof value !== "number") throw invalidType("options." + key, "a number");
+                if (typeof value !== "number")
+                    throw invalidArgType("options." + key, "number", value);
                 if (!Number.isFinite(value) || value < 0) throw outOfRange("options." + key);
             }
             return waitForCondition(condition, interval, timeout);
@@ -1458,7 +1460,7 @@ function run(options) {
                 code: "ERR_NANOJS_UNSUPPORTED",
             });
         if (!Array.isArray(options.files) || options.files.some((f) => typeof f !== "string"))
-            throw invalidType("files", "an array of strings");
+            throw invalidArgType("files", "an array of strings", options.files);
         if (process.env.NODE_TEST_CONTEXT === "child-v8")
             throw Object.assign(new Error("Nested file runs are unsupported"), {
                 code: "ERR_TEST_FAILURE",

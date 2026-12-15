@@ -71,6 +71,10 @@ type TranscodeEncoding = "ascii" | "utf8" | "utf16le" | "ucs2" | "latin1" | "bin
 
 - **函数**：`arrayBuffer(stream)`、`blob(stream)`、`buffer(stream)`、`bytes(stream)`、`json(stream)`、`text(stream)`（同时兼容 Node 与 Web 可读流）
 
+### `node:stream/iter`
+
+使用 `--experimental-stream-iter` 啟用 `stream/iter` 與 `node:stream/iter`。`from` 和 `fromSync` 將字串、二進位資料與可迭代物件轉成一批批位元組檢視。`pull` 和 `tap` 用於轉換資料。`bytes`、`array`、`arrayBuffer` 和 `text` 會收集資料，可用 `limit` 限制位元組數。同步版本以 `Sync` 結尾。
+
 ### `node:stream/web`
 
 - **函数**：`ReadableStreamTee`

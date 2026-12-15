@@ -1,4 +1,5 @@
 import { codedError } from "./errors.js";
+import { validateInteger, validateOneOf, validateArray, validateObject } from "./validators.js";
 import processObject from "./process.js";
 import util from "./util.js";
 import { getBuiltin } from "../registry.js";
@@ -29,17 +30,6 @@ const optionsMap = new WeakMap();
 // Errors and validation
 // ---------------------------------------------------------------------------
 
-function describeReceived(value) {
-    if (typeof value === "string") return "'" + value + "'";
-    if (value === null) return "null";
-    if (value === undefined) return "undefined";
-    if (typeof value === "object" || typeof value === "function") {
-        const name = value.constructor && value.constructor.name;
-        return name ? "an instance of " + name : "an object";
-    }
-    return String(value);
-}
-
 function validateWritable(name, value) {
     if (!value || typeof value.write !== "function") {
         throw codedError(
@@ -50,59 +40,8 @@ function validateWritable(name, value) {
     }
 }
 
-function validateOneOf(value, name, allowed) {
-    if (allowed.includes(value)) return;
-    const rendered = allowed
-        .map((item) => (typeof item === "string" ? "'" + item + "'" : String(item)))
-        .join(", ");
-    throw codedError(
-        "ERR_INVALID_ARG_VALUE",
-        "The argument '" +
-            name +
-            "' must be one of: " +
-            rendered +
-            ". Received " +
-            describeReceived(value),
-        TypeError
-    );
-}
-
-function validateInteger(value, name, min, max) {
-    if (typeof value !== "number" || !Number.isInteger(value)) {
-        throw codedError(
-            "ERR_OUT_OF_RANGE",
-            'The value of "' +
-                name +
-                '" is out of range. It must be an integer. Received ' +
-                describeReceived(value),
-            RangeError
-        );
-    }
-    if (value < min || value > max) {
-        throw codedError(
-            "ERR_OUT_OF_RANGE",
-            'The value of "' +
-                name +
-                '" is out of range. It must be >= ' +
-                min +
-                " && <= " +
-                max +
-                ". Received " +
-                value,
-            RangeError
-        );
-    }
-}
-
 function validateInspectOptions(value) {
-    if (value === null || typeof value !== "object") {
-        throw codedError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "options.inspectOptions" property must be of type object. Received ' +
-                describeReceived(value),
-            TypeError
-        );
-    }
+    validateObject(value, "options.inspectOptions", { allowArray: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -509,14 +448,7 @@ const consoleMethods = {
     },
 
     table(tabularData, properties) {
-        if (properties !== undefined && !Array.isArray(properties)) {
-            throw codedError(
-                "ERR_INVALID_ARG_TYPE",
-                'The "properties" argument must be an instance of Array. Received ' +
-                    describeReceived(properties),
-                TypeError
-            );
-        }
+        if (properties !== undefined) validateArray(properties, "properties");
         if (tabularData === null || typeof tabularData !== "object") {
             return this.log(tabularData);
         }

@@ -1,6 +1,6 @@
 use crate::{
     batch,
-    cli::{Cli, Command, Compile, ModuleFormat, Run},
+    cli::{Cli, Command, Compile, ModuleFormat, Run, Startup},
     executable, njc, repl,
 };
 use clap::Parser;
@@ -113,9 +113,33 @@ fn execute(program: String, options: Run) -> Result<i32, String> {
     }
     let format = options.format.and_then(ModuleFormat::explicit);
     let deps = options.deps_dir.as_deref();
+    let startup = &options.startup;
+    if startup.check {
+        let source = match options.argv.first() {
+            Some(path) if path.as_os_str() != "-" => {
+                fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
+            }
+            _ => io::read_to_string(io::stdin()).map_err(|e| e.to_string())?,
+        };
+        let format = format.unwrap_or_else(|| {
+            match options
+                .argv
+                .first()
+                .and_then(|p| p.extension())
+                .and_then(|s| s.to_str())
+            {
+                Some("mjs") => Format::Esm,
+                Some("cjs") => Format::Cjs,
+                _ => detect(&source),
+            }
+        });
+        return nanojs::engine::bytecode::compile(&source, format)
+            .map(|_| 0)
+            .map_err(|e| e.to_string());
+    }
     #[cfg(feature = "node")]
     if options.test {
-        return run_tests(&program, options.argv, format, deps);
+        return run_tests(&program, options.argv, format, deps, startup);
     }
     let print = !options.print.is_empty();
     let mut inline = if print { options.print } else { options.eval }.into_iter();
@@ -126,16 +150,16 @@ fn execute(program: String, options: Run) -> Result<i32, String> {
             format: format.unwrap_or(Format::Cjs),
             args: inline.collect(),
         };
-        return source_entry(options, source, deps, print);
+        return source_entry(options, source, deps, print, startup);
     }
     let mut argv = options.argv.into_iter();
     let path = argv.next();
-    if path.is_none() && io::stdin().is_terminal() {
-        return repl::run(program, format.unwrap_or(Format::Cjs), deps);
+    if path.is_none() && (startup.interactive || io::stdin().is_terminal()) {
+        return repl::run(program, format.unwrap_or(Format::Cjs), deps, startup);
     }
     let mut args: Vec<_> = argv.map(|v| v.to_string_lossy().into_owned()).collect();
     if let Some(entry) = path.filter(|p| p.as_os_str() != "-") {
-        return file_entry(program, entry, args, format, deps);
+        return file_entry(program, entry, args, format, deps, startup);
     }
     let source = io::read_to_string(io::stdin()).map_err(|e| e.to_string())?;
     let format = format.unwrap_or_else(|| detect(&source));
@@ -153,6 +177,7 @@ fn execute(program: String, options: Run) -> Result<i32, String> {
         source,
         deps,
         false,
+        startup,
     )
 }
 
@@ -176,9 +201,10 @@ pub(super) fn source_entry(
     source: String,
     deps: Option<&Path>,
     print: bool,
+    startup: &Startup,
 ) -> Result<i32, String> {
     let engine = Engine::from_source(options, source).map_err(|e| e.to_string())?;
-    let engine = with_dependencies(engine, deps)?;
+    let engine = startup.configure(with_dependencies(engine, deps)?)?;
     if print {
         let (outcome, value) = engine.evaluate().map_err(|e| e.to_string())?;
         if let Some(value) = value {
@@ -196,6 +222,7 @@ fn file_entry(
     args: Vec<String>,
     format: Option<Format>,
     deps: Option<&Path>,
+    startup: &Startup,
 ) -> Result<i32, String> {
     let compiled = entry.extension().is_some_and(|ext| ext == "njc");
     if compiled && format.is_some() {
@@ -229,7 +256,7 @@ fn file_entry(
     } else {
         engine
     };
-    let engine = with_dependencies(engine, deps.as_deref())?;
+    let engine = startup.configure(with_dependencies(engine, deps.as_deref())?)?;
     match record {
         // SAFETY: the CLI requires trusted NJC programs, like native executables.
         // The header checks compatibility, not authenticity.
@@ -246,6 +273,7 @@ fn run_tests(
     mut inputs: Vec<PathBuf>,
     format: Option<Format>,
     deps: Option<&Path>,
+    startup: &Startup,
 ) -> Result<i32, String> {
     if inputs.is_empty() {
         inputs.push(".".into());
@@ -273,7 +301,7 @@ fn run_tests(
         if !seen.insert(entry.clone()) {
             continue;
         }
-        match file_entry(program.to_owned(), entry, vec![], format, deps) {
+        match file_entry(program.to_owned(), entry, vec![], format, deps, startup) {
             Ok(0) => {}
             Ok(code) => status = code,
             Err(message) => {

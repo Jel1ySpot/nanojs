@@ -2,6 +2,32 @@ use super::common::*;
 #[cfg(feature = "node")]
 use std::{fs, path::Path};
 
+#[cfg(feature = "node")]
+#[test]
+fn cjs_preserves_thrown_values_and_rejects_truncated_addons() {
+    let dir = TempDir::new("cjs-errors");
+    dir.write("tiny.node", "short");
+    dir.write("throw.cjs", "throw globalThis.reason;");
+    let entry = dir.write("entry.cjs", r#"
+const assert = require('node:assert/strict');
+for (const reason of [new Error('untouched'), 42]) {
+    globalThis.reason = reason;
+    let caught;
+    try { require('./throw.cjs'); } catch (error) { caught = error; }
+    assert.equal(caught, reason);
+    if (reason instanceof Error) assert.equal(reason.message,'untouched');
+}
+assert.throws(() => require('./tiny.node'), { code: 'ERR_DLOPEN_FAILED', message: /file too short/ });
+assert.throws(() => require(false), {message:'The "id" argument must be of type string. Received type boolean (false)'});
+assert.throws(() => require.resolve(null), {message:'The "request" argument must be of type string. Received null'});
+assert.throws(() => process.setUncaughtExceptionCaptureCallback(42), {
+    message:'The "fn" argument must be of type function or null. Received type number (42)',
+});
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
 #[test]
 fn cjs_shebang_in_entry_and_required_module() {
     let dir = TempDir::new("cjs-shebang");
@@ -153,7 +179,7 @@ for (const bad of ["node:sea", "definitely-not-builtin", 123, null, undefined]) 
 }
 for (const name of builtinModules) {
     if (typeof name !== "string") throw new Error("bad name: " + name);
-    if (name.startsWith("node:") && name !== "node:test" && name !== "node:sqlite") {
+    if (name.startsWith("node:") && !["node:test", "node:test/reporters", "node:sqlite"].includes(name)) {
         throw new Error("unexpected prefix-only builtin: " + name);
     }
     const value = require(name);
@@ -165,7 +191,7 @@ for (const name of builtinModules) {
     }
     if (!isBuiltin(name)) throw new Error("unregistered builtin: " + name);
 }
-for (const bare of ["test", "sqlite"]) {
+for (const bare of ["test", "test/reporters", "sqlite"]) {
     if (builtinModules.includes(bare) || isBuiltin(bare)) {
         throw new Error("prefix-only builtin exposed as bare name: " + bare);
     }

@@ -1,4 +1,4 @@
-import { invalidArgValue, invalidArgOfType as invalidArgType } from "./errors.js";
+import { invalidArgValue, invalidArgType } from "./errors.js";
 import codec from "../codec.js";
 import { getBuiltin } from "../registry.js";
 

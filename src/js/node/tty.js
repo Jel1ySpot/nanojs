@@ -1,4 +1,4 @@
-import { invalidArgOfType as invalidArgType } from "./errors.js";
+import { invalidArgType } from "./errors.js";
 import native from "njs:native/tty";
 import signals from "njs:native/signals";
 import processObject from "./process.js";

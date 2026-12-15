@@ -1,4 +1,5 @@
-import { outOfRange, validateInteger, codedError } from "./errors.js";
+import { outOfRange, codedError, invalidThis, missingArgs as missingArgument } from "./errors.js";
+import { validateInteger, validateBoolean, validateNumber, validateObject } from "./validators.js";
 import nativePerf from "njs:native/perf";
 import web from "njs:native/web";
 import std from "njs:native/std";
@@ -73,18 +74,6 @@ function illegalConstructor() {
     return codedError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor", TypeError);
 }
 
-function invalidThis(name) {
-    return codedError("ERR_INVALID_THIS", 'Value of "this" must be of type ' + name, TypeError);
-}
-
-function missingArgument(name) {
-    return codedError(
-        "ERR_MISSING_ARGS",
-        'The "' + name + '" argument must be specified',
-        TypeError
-    );
-}
-
 function invalidArgumentType(name, expected, received) {
     return codedError(
         "ERR_INVALID_ARG_TYPE",
@@ -117,24 +106,6 @@ function missingMark(name) {
 
 function invalidMeasureOptions(message) {
     return codedError("ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS", message, TypeError);
-}
-
-function validateObject(value, name) {
-    if (value === null || (typeof value !== "object" && typeof value !== "function")) {
-        throw invalidArgumentType(name, "of type object", value === null ? "null" : typeof value);
-    }
-}
-
-function validateBoolean(value, name) {
-    if (typeof value !== "boolean") {
-        throw invalidArgumentType(name, "of type boolean", typeof value);
-    }
-}
-
-function validateNumber(value, name) {
-    if (typeof value !== "number") {
-        throw invalidArgumentType(name, "of type number", typeof value);
-    }
 }
 
 // ---------------------------------------------------------------------------

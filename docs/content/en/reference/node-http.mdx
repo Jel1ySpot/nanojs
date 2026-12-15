@@ -15,6 +15,8 @@ On Unix, a plain HTTP/1.1 server can listen on a Unix socket with `server.listen
 - `createServer(options?, requestListener?): Server`
 - `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
 - `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `isValidHeaderName(name: unknown): boolean`
+- `isValidHeaderValue(value: unknown, options?: { httpValidation?: "strict" | "relaxed" }): boolean`
 - `validateHeaderName(name: string): void`
 - `validateHeaderValue(name: string, value: unknown): void`
 - `setGlobalProxyFromEnv()`
@@ -93,7 +95,7 @@ interface HttpsRequestOptions extends RequestOptions {
 
 - `globalAgent: Agent`
 
-`rejectUnauthorized: false`, client certificates/mTLS, and HTTPS `upgrade` throw `ERR_NOT_SUPPORTED`.
+`rejectUnauthorized: false` allows untrusted HTTPS servers. Client certificates/mTLS and HTTPS `upgrade` throw `ERR_NOT_SUPPORTED`.
 
 ## `node:http2`
 
@@ -152,6 +154,6 @@ interface Http2Settings {
 - `constants: Record<string, number | string>` (HTTP/2 status codes, error codes, pseudo-headers, frame flags)
 - `sensitiveHeaders: symbol`
 
-Header blocks are capped at 64 KiB and 256 header pairs. `rejectUnauthorized: false` throws `ERR_NOT_SUPPORTED`.
+Header blocks are capped at 64 KiB and 256 header pairs. `rejectUnauthorized: false` allows untrusted HTTP/2 servers.
 
 Use `maxHeaderListPairs` to limit incoming field counts and `maxSendHeaderBlockLength` to limit outgoing header block sizes. Incoming lists over the configured limit reset the stream with `NGHTTP2_ENHANCE_YOUR_CALM`.

@@ -15,6 +15,8 @@ HTTP/1.1、HTTPS（`rustls`）与 HTTP/2（`nghttp2` + `rustls`）客户端与�
 - `createServer(options?, requestListener?): Server`
 - `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
 - `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `isValidHeaderName(name: unknown): boolean`
+- `isValidHeaderValue(value: unknown, options?: { httpValidation?: "strict" | "relaxed" }): boolean`
 - `validateHeaderName(name: string): void`
 - `validateHeaderValue(name: string, value: unknown): void`
 - `setGlobalProxyFromEnv()`
@@ -93,7 +95,7 @@ interface HttpsRequestOptions extends RequestOptions {
 
 - `globalAgent: Agent`
 
-`rejectUnauthorized: false`、客户端证书/mTLS 与 HTTPS `upgrade` 抛出 `ERR_NOT_SUPPORTED`。
+`rejectUnauthorized: false` 允許連線至未受信任的 HTTPS 伺服器。用戶端憑證、雙向 TLS 與 HTTPS `upgrade` 會拋出 `ERR_NOT_SUPPORTED`。
 
 ## `node:http2`
 
@@ -152,6 +154,6 @@ interface Http2Settings {
 - `constants: Record<string, number | string>`（HTTP/2 状态码、错误码、伪头部与帧标志）
 - `sensitiveHeaders: symbol`
 
-头部块上限为 64 KiB 且最多 256 个头部键值对。`rejectUnauthorized: false` 抛出 `ERR_NOT_SUPPORTED`。
+標頭區塊上限為 64 KiB、256 組標頭。`rejectUnauthorized: false` 允許連線至未受信任的 HTTP/2 伺服器。
 
 通过 `maxHeaderListPairs` 限制接收的标头数量，通过 `maxSendHeaderBlockLength` 限制发送的标头块大小。接收的列表超过设置的上限时，流以 `NGHTTP2_ENHANCE_YOUR_CALM` 重置。

@@ -81,13 +81,16 @@ pub const BUILTINS: &[Builtin] = &[
     builtin!("querystring", "node/querystring"),
     builtin!("readline", "node/readline"),
     builtin!("readline/promises", "node/readline_promises"),
+    builtin!("repl", "node/repl/index").io(),
     builtin!(prefixed "node:sqlite", "node/sqlite"),
     builtin!("stream", "node/stream"),
     builtin!("stream/consumers", "node/stream_consumers"),
+    builtin!("stream/iter", "node/stream_iter/index"),
     builtin!("stream/promises", "node/stream").binding("promises"),
     builtin!("stream/web", "node/stream_web"),
     builtin!("string_decoder", "node/string_decoder"),
     builtin!(prefixed "node:test", "node/test"),
+    builtin!(prefixed "node:test/reporters", "node/test/reporters"),
     builtin!("timers", "node/timer_refs").io(),
     builtin!("timers/promises", "node/timer_refs")
         .binding("promises")

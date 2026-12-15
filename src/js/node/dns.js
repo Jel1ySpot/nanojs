@@ -1,4 +1,4 @@
-import { invalidArgOfType as invalidArgType, invalidArgValue } from "./errors.js";
+import { invalidArgType, invalidArgValue } from "./errors.js";
 import native from "njs:native/dns";
 // Loaded only for node+async-io builds. The native bridge owns the OS lookup
 // path and the DNS wire protocol; this file provides Node's callback,

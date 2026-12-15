@@ -1,6 +1,6 @@
 import { clusterIO } from "./ipc.js";
 import { callableConstructor } from "./compat_helpers.js";
-import { codedError as dgramError, invalidArgOfType as invalidArgType } from "./errors.js";
+import { codedError as dgramError, invalidArgType } from "./errors.js";
 import native from "njs:native/dgram";
 import util from "./util.js";
 import netModule, { socketOperations } from "./net.js";

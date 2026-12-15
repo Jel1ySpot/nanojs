@@ -96,7 +96,7 @@ fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
                 if shared.exiting.get() {
                     return Ok(());
                 }
-                return Err(caught(ctx, error));
+                uncaught(ctx, error)?;
             }
         }
         drain_microtasks(ctx, shared)?;
@@ -104,6 +104,22 @@ fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
             return Ok(());
         }
     }
+}
+
+pub(super) fn uncaught(ctx: &Ctx, error: rquickjs::Error) -> Result<(), EngineError> {
+    if !matches!(error, rquickjs::Error::Exception) {
+        return Err(caught(ctx, error));
+    }
+    let value = ctx.catch();
+    if let Some(emit) = crate::native::hook(ctx, "uncaughtException").map_err(|e| caught(ctx, e))? {
+        if emit
+            .call::<_, bool>((value.clone(),))
+            .map_err(|e| caught(ctx, e))?
+        {
+            return Ok(());
+        }
+    }
+    Err(caught(ctx, ctx.throw(value)))
 }
 
 fn dispatch_unhandled_rejections(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {

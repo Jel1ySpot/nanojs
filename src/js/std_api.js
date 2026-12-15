@@ -86,7 +86,7 @@ const njs = {
 // ---------------------------------------------------------------------------
 
 njs.process.argv = runtime.argv.slice();
-njs.process.execArgv = [];
+njs.process.execArgv = runtime.execArgv ?? [];
 
 let exitCode;
 let hasExitCode = false;

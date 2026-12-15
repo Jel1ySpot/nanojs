@@ -95,7 +95,9 @@ For `.js` entries, nanojs detects CommonJS syntax such as `require()`, `module.e
 
 Run `nanojs` in a terminal for an interactive prompt. Each line runs in a fresh context. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. See the [CLI guide](docs/content/en/docs/runtime.mdx).
 
-With the `node` feature, run `nanojs --test` to discover tests or pass files and directories explicitly. See the [`node:test` guide](docs/content/en/docs/test.mdx).
+With the `node` feature, run `nanojs --test` to discover tests or pass files and directories explicitly. See the [`node:test` guide](docs/content/en/docs/test.mdx) and [reporters](docs/content/en/reference/node-test.mdx).
+
+Use `-c` to check syntax, `-i` to force the prompt, and `-r` or `--import` for [Node preloads](docs/content/en/docs/runtime.mdx). The Node build includes `node:repl` with async I/O and [iterator streams](docs/content/en/reference/node-streams.mdx) with `--experimental-stream-iter`. [TLS clients](docs/content/en/reference/node-net.mdx) verify peers by default; disabling verification allows untrusted servers.
 
 On Unix, [`node:cluster`](docs/content/en/reference/node-runtime.mdx#nodecluster) starts nanojs worker processes that share TCP and UDP ports or Unix socket paths. Workers can exchange connected sockets and cyclic data over IPC. It requires the `node` and `async-io` features.
 

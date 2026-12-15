@@ -63,7 +63,7 @@ export function convertALPNProtocols(protocols, out) {
         const bytes = Buffer.from(
             new Uint8Array(protocols.buffer, protocols.byteOffset, protocols.byteLength)
         );
-        for (let i = 0; i < bytes.length; ) {
+        for (let i = 0; i < bytes.length;) {
             const size = bytes[i++];
             if (!size || i + size > bytes.length) {
                 throw invalid("Invalid length-prefixed ALPN protocol", "ERR_INVALID_ARG_VALUE");
@@ -79,7 +79,7 @@ export function convertALPNProtocols(protocols, out) {
 function altNames(input) {
     const result = [];
     let field = "";
-    for (let i = 0; i < input.length; ) {
+    for (let i = 0; i < input.length;) {
         if (input.startsWith(", ", i)) {
             result.push(field);
             field = "";

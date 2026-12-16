@@ -1,6 +1,8 @@
 //! Trust stores are local to the engine context. Read NODE_EXTRA_CA_CERTS
 //! once, before application code can change the process environment.
-use super::super::{state, tls_config};
+use super::super::state;
+#[cfg(feature = "winter-tc")]
+use super::super::tls_config;
 use super::{RefCell, State};
 use base64ct::{Base64, Encoding};
 use rquickjs::{Ctx, Object, Result};
@@ -220,6 +222,7 @@ fn generation(ctx: Ctx<'_>) -> u64 {
     state::<RefCell<State>>(&ctx).borrow().ca.generation
 }
 
+#[cfg(feature = "winter-tc")]
 pub(crate) fn default_roots(ctx: &Ctx) -> RootCertStore {
     let state = state::<RefCell<State>>(&ctx);
     {

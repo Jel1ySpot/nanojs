@@ -105,7 +105,7 @@ mod handle;
     any(feature = "std-api", feature = "winter-tc", feature = "wasm")
 ))]
 pub(crate) mod promise;
-#[cfg(all(feature = "async-io", any(feature = "node", feature = "winter-tc")))]
+#[cfg(feature = "winter-tc")]
 pub mod tls_config;
 
 // Native ES modules are evaluated by QuickJS on the first private import.

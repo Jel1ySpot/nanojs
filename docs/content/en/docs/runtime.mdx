@@ -127,7 +127,7 @@ wasm-simd = ["wasm", "nanojs-wasm/simd"]
 
 ### Subsystem breakdown
 
-- **`async-io`** — Reactor-backed event loop, timer scheduling, bounded blocking worker pool, `async-process`, `async-h1`, `hickory-proto` DNS, `libnghttp2-sys`, and `rustls`.
+- **`async-io`** — Reactor-backed event loop, timer scheduling, bounded blocking worker pool, `async-process`, `hickory-proto` DNS, `libnghttp2-sys`, and `rustls`.
 - **`std-api`** — Mounts `globalThis.njs` (`fs`, `process`, `os`, `heap`) and compiles the read-only QuickJS GC visitor used by `njs.heap` and `node:v8`. Adds async `njs.fs` methods when paired with `async-io`.
 - **`winter-tc`** — Installs Web globals (`console`, `fetch`, `URL`, `TextEncoder`/`TextDecoder`, `AbortController`, Web Streams, timers, `Blob`/`File`, `FormData`, `Intl`). Keeps `njs` and Node modules private when built alone.
 - **`wasm`** — Installs `globalThis.WebAssembly` independently of the event loop. Pair with `node` for `node:wasi`.

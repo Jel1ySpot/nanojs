@@ -96,7 +96,7 @@ fn rejected_executor_shows_creation_site() {
     let log = stderr(&output);
     assert!(
         log.contains("main.cjs:2\n  throw new Error('failed');\n        ^")
-            && log.contains("at new Promise (<anonymous>)"),
+            && log.contains("at new Promise (native)"),
         "{log}"
     );
 }
@@ -112,7 +112,9 @@ Object.defineProperty(handle,'unrelated',{get(){throw Error('unexpected accessor
     );
     let log = stderr(&run(&file));
     assert!(
-        log.contains("at Timeout._onTimeout (") && log.contains("Error: timer"),
+        log.contains("timer.cjs:1:42")
+            && log.contains("Error: timer")
+            && !log.contains("unexpected accessor"),
         "{log}"
     );
 }

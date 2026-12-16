@@ -457,7 +457,7 @@ function inspect(value, options) {
             const name = proto?.constructor?.name;
             const prefix =
                 proto === null
-                    ? "[" + (registry.detachedCtorName(current) || "Object") + ": null prototype] "
+                    ? "[Object: null prototype] "
                     : name && name !== "Object"
                       ? name + " "
                       : "";

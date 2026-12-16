@@ -617,16 +617,26 @@ fn compile_module<'js>(
         CString::new(crate::engine::loader::script_label(&identifier, "vm").as_bytes())
             .map_err(|_| Exception::throw_type(&ctx, "identifier must not contain NUL bytes"))?;
 
+    // Vendored QuickJS flags: NJS_EVAL_FLAG_SKIP_MODULE_RESOLVE (1 << 30) and
+    // NJS_EVAL_FLAG_SOURCE_PHASE (1 << 29).
+    const SKIP_MODULE_RESOLVE: i32 = 1 << 30;
+    const SOURCE_PHASE: i32 = 1 << 29;
+    let source_phase_flag = if ctx
+        .userdata::<crate::engine::Startup>()
+        .is_some_and(|startup| startup.source_phase)
+    {
+        SOURCE_PHASE
+    } else {
+        0
+    };
+
     let mut options = qjs::JSEvalOptions {
         version: qjs::JS_EVAL_OPTIONS_VERSION as i32,
         eval_flags: qjs::JS_EVAL_TYPE_MODULE as i32
             | qjs::JS_EVAL_FLAG_STRICT as i32
             | qjs::JS_EVAL_FLAG_COMPILE_ONLY as i32
-            // Vendored QuickJS flag: compile without calling the runtime
-            // module loader; vm.SourceTextModule supplies dependencies in
-            // link().
-            | (1i32 << 30)
-            | if ctx.userdata::<crate::engine::Startup>().is_some_and(|s|s.source_phase){1<<29}else{0},
+            | SKIP_MODULE_RESOLVE
+            | source_phase_flag,
         filename: identifier.as_ptr(),
         line_num: line_offset.saturating_add(1).max(1),
     };

@@ -5,10 +5,6 @@ extern "C" {
     fn njs_plain_typed_array(value: rquickjs_sys::JSValue) -> bool;
     fn njs_protect_buffer(value: rquickjs_sys::JSValue);
     fn njs_map_entries(value: rquickjs_sys::JSValue) -> bool;
-    fn njs_detached_ctor_name(
-        ctx: *mut rquickjs_sys::JSContext,
-        value: rquickjs_sys::JSValue,
-    ) -> rquickjs_sys::JSValue;
 }
 
 #[rquickjs::function]
@@ -36,18 +32,6 @@ fn is_promise(value: Value<'_>) -> bool {
 fn map_entries(value: Value<'_>) -> bool {
     // SAFETY: JS_GetOpaque checks the iterator brand.
     unsafe { njs_map_entries(value.as_raw()) }
-}
-
-#[rquickjs::function]
-fn detached_ctor_name<'js>(ctx: Ctx<'js>, value: Object<'js>) -> Result<Value<'js>> {
-    // SAFETY: the engine returns an owned string or undefined for a live object.
-    unsafe {
-        let name = njs_detached_ctor_name(ctx.as_raw().as_ptr(), value.as_raw());
-        if rquickjs_sys::JS_IsException(name) {
-            return Err(rquickjs::Error::Exception);
-        }
-        Ok(Value::from_raw(ctx, name))
-    }
 }
 
 #[rquickjs::function]
@@ -102,7 +86,6 @@ pub(super) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     bridge.set("protectBuffer", js_protect_buffer)?;
     bridge.set("equalBytes", js_equal_bytes)?;
     bridge.set("mapEntries", js_map_entries)?;
-    bridge.set("detachedCtorName", js_detached_ctor_name)?;
     bridge.set("findBytes", js_find_bytes)?;
 
     let catalog = Array::new(ctx.clone())?;

@@ -685,7 +685,7 @@ assert.equal(context.called,true);
 assert.throws(()=>vm.compileFunction('});globalThis.invalidBody=true;(function(){'),SyntaxError);
 assert.equal(globalThis.invalidBody,undefined);
 const compiled=vm.compileFunction('throw new Error("boom")',[],{filename:'body.js',lineOffset:2,columnOffset:3});
-assert.throws(compiled,error=>error.stack.startsWith('Error: boom\n    at body.js:3:10'));
+assert.throws(compiled,error=>error.stack.startsWith('    at body.js:3:10'));
 assert.equal(outside,false);
 assert.throws(()=>vm.runInContext('Promise.resolve().then(()=>{while(true){}})',context,{timeout:25}),{code:'ERR_SCRIPT_EXECUTION_TIMEOUT'});
 const module=new vm.SyntheticModule(['value'],()=>{});

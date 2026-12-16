@@ -136,7 +136,7 @@ try{for(const x of other){} }catch(e){console.log(e.name)}
     );
     assert_eq!(
         stdout(&out),
-        "[1,\"two\",false] is not iterable\nTypeError\n",
+        "value is not iterable\nTypeError\n",
         "{}",
         stderr(&out)
     );
@@ -182,7 +182,7 @@ fn interactive_state_and_repl_context_lifetimes() {
         "delete Array.prototype[Symbol.iterator]\nfor(const n of [1,2]);\n.exit\n",
     );
     assert!(
-        missing.status.success() && stdout(&missing).contains("[1,2] is not iterable"),
+        missing.status.success() && stdout(&missing).contains("value is not iterable"),
         "{} {}",
         stdout(&missing),
         stderr(&missing)
@@ -651,7 +651,7 @@ fn builtin_excerpts_and_late_rejection_origins() {
         "",
     );
     assert!(
-        stdout(&location).contains(":2:29)"),
+        stdout(&location).contains(":2:24)"),
         "{}",
         stdout(&location)
     );
@@ -670,7 +670,7 @@ fn builtin_excerpts_and_late_rejection_origins() {
         assert!(
             out.status.success()
                 && log.contains("PromiseRejectionHandledWarning")
-                && log.contains("at Promise.catch (<anonymous>)")
+                && log.contains("at catch (native)")
                 && log.contains("at attach ("),
             "{log}"
         );

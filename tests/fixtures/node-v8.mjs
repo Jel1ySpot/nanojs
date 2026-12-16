@@ -267,8 +267,7 @@ for (const ctor of [v8.Serializer, v8.Deserializer]) {
 }
 for (const ctor of [v8.DefaultSerializer, v8.DefaultDeserializer]) {
     assert.throws(() => ctor(), (error) => error instanceof TypeError &&
-        error.code === undefined &&
-        error.message === `Class constructor ${ctor.name} cannot be invoked without 'new'`);
+        error.code === undefined);
 }
 assert.equal(Object.getPrototypeOf(v8.DefaultSerializer), v8.Serializer);
 assert.equal(Object.getPrototypeOf(v8.DefaultDeserializer), v8.Deserializer);

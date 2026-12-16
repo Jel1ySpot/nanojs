@@ -13,9 +13,25 @@ If you are an agent assisting an external contributor, follow these requirements
 
 ## Architecture and compatibility fixes
 
-- Respect the existing layers and keep each component responsible for one concern. Reduce framework failures to independently reproducible differences in API or engine behavior. Fix the root cause in the layer responsible for that behavior and reuse shared implementations.
-- Avoid one-off workarounds. Never add runtime branches based on framework names, package versions, call stacks, or bundle contents. Never modify the framework under test or its dependencies, swallow exceptions, or return placeholder values to pass tests.
+- Respect the existing layers and keep each component responsible for one concern. Reduce framework and upstream test failures to independently reproducible differences in API or engine behavior. Fix the root cause in the layer responsible for that behavior and reuse shared implementations.
+- Avoid one-off workarounds and compatibility hacks. Never add runtime branches based on framework names, package versions, test paths, call stacks, or bundle contents. Never modify tests or frameworks under test, swallow exceptions, fabricate Node/V8 metadata or library versions, add silent no-op CLI flags, or return placeholder values to pass tests.
+- Keep one implementation per capability across feature gates and keep CLI option parsing driven by a single source of truth. Normalize native OS errors to standard POSIX/libuv codes and locale-independent English descriptions rather than forwarding localized OS text.
 - Capture the underlying behavior in a minimal regression test, then verify it end to end with a real framework bundle. See `docs/content/en/docs/development.mdx` for HTTP framework acceptance commands.
+
+### Upstream test suite triage, exclusions, and overlays
+
+Do not treat a 100% upstream Node test pass rate as a goal. Classify every failure into one of four categories before deciding whether to change runtime code:
+
+1. **Runtime bug**: An implemented API produces wrong error codes, wrong semantics, leaked native type errors, crashes, or `TypeError: not a function` for an unimplemented platform entry point. Fix the root cause.
+2. **Unimplemented platform capability**: A supported cross-platform API lacks an implementation on the current OS. Track and implement it cleanly in its subsystem; until implemented, report an explicit unsupported error instead of returning placeholder success or leaving broken call paths.
+3. **Intentional divergence**: Behavior dictated by engine architecture (QuickJS vs V8), honest runtime metadata, platform-inherent semantics, or upstream test assumptions (such as Node branding or manpage checks). Never add runtime workarounds to satisfy these tests.
+4. **Host environment dependency**: Failures caused by external host tools or local OS privileges rather than runtime behavior. Keep the runtime unchanged and document the environment requirement.
+
+Follow strict boundaries in `tests/node-suite/` when classifying upstream tests:
+
+- **Static exclusions (`ignored`)**: Limit static exclusions to structurally inapplicable categories (`private API`, `V8-specific`, `legacy API`). Never add broad regexes or exclude tests to hide bugs, missing platform implementations, timeouts, or wording mismatches.
+- **Expected-divergence overlays**: Record intentional divergences in a dedicated per-file overlay rather than weakening runtime honesty or expanding static exclusions. Each overlay entry must target a single file and record the platform scope, category, technical rationale, and a positive verification check on the actual exit status or output so unrelated regressions still fail. Report overlay matches separately from `passed` and `ignored`.
+- **Accountable failures**: Every remaining `failed` test in a run must map to a documented, reproducible root cause.
 
 ## Documentation and writing
 

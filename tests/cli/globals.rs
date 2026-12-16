@@ -362,3 +362,18 @@ if (!input.locked || (await output.getReader().read()).value !== "ok") throw Err
 "#,
     );
 }
+
+#[cfg(feature = "winter-tc")]
+#[test]
+fn shared_web_crypto_derivation() {
+    run_node_fixture(
+        "web-kdf",
+        r#"
+const bytes = s => new TextEncoder().encode(s);
+const key = await crypto.subtle.importKey("raw", bytes("password"), "PBKDF2", false, ["deriveBits"]);
+const bits = await crypto.subtle.deriveBits({name:"PBKDF2", hash:"SHA-256", iterations:1, salt:bytes("salt")}, key, 128);
+const hex = Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2,"0")).join("");
+if (hex !== "120fb6cffcf8b32c43e7225256c4f837") throw Error(hex);
+"#,
+    );
+}

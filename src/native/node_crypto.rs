@@ -1,15 +1,21 @@
-//! Native primitives for `node:crypto`.
+//! Shared Web Crypto primitives and the Node-only bridge.
 
 mod cipher;
+#[cfg(feature = "node")]
 mod configuration;
+#[cfg(feature = "node")]
 pub(crate) use configuration::configure_crypto;
+#[cfg(feature = "node")]
 mod dh;
 mod hash;
 mod mac;
+#[cfg(feature = "node")]
 mod pkcs12;
+#[cfg(feature = "node")]
 mod x509;
 mod xof;
 use openssl::{kdf, md::Md};
+#[cfg(feature = "node")]
 use ring::rand::{SecureRandom, SystemRandom};
 use rquickjs::{Ctx, Object, Result, TypedArray};
 use subtle::ConstantTimeEq;
@@ -218,6 +224,7 @@ fn hkdf_derive<'js>(
 
 /// Uniform integer in `[min, max)` using rejection sampling over 48 random
 /// bits. The JavaScript facade enforces Node's safe-integer and range limits.
+#[cfg(feature = "node")]
 #[rquickjs::function]
 fn random_int(ctx: Ctx<'_>, min: f64, max: f64) -> Result<f64> {
     let range = max - min;
@@ -300,6 +307,7 @@ fn hkdf_async<'js>(
 }
 
 /// Create the private crypto bindings used by the JavaScript facade.
+#[cfg(feature = "node")]
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let crypto = Object::new(ctx.clone())?;
     install_shared(&crypto)?;
@@ -307,8 +315,6 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
     dh::install(&crypto)?;
     pkcs12::install(&crypto)?;
     x509::install(&crypto)?;
-    crypto.set("randomBytes", js_random_bytes)?;
-    crypto.set("randomFill", js_random_fill)?;
     crypto.set("randomInt", js_random_int)?;
     super::node_webcrypto::install_node_keys(&crypto)?;
     super::node_crypto_extra::install(&crypto)?;
@@ -316,6 +322,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
 }
 
 pub(super) fn install_shared(crypto: &Object) -> Result<()> {
+    crypto.set("randomBytes", js_random_bytes)?;
+    crypto.set("randomFill", js_random_fill)?;
     cipher::install(crypto)?;
     hash::install(crypto)?;
     xof::install(crypto)?;

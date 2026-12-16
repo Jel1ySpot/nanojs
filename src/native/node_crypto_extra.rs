@@ -1,4 +1,5 @@
 //! Password derivation and prime operations for Node.
+#[cfg(feature = "node")]
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::kdf;
 use rquickjs::{Ctx, Object, Result, TypedArray};
@@ -11,6 +12,7 @@ use rquickjs::{IntoJs, Value};
 #[cfg(feature = "async-io")]
 use crate::engine::event_loop::TaskDelivery;
 
+#[cfg(feature = "node")]
 fn invalid_scrypt(message: impl Into<String>) -> CryptoFailure {
     CryptoFailure::new("ERR_CRYPTO_INVALID_SCRYPT_PARAMS", message)
 }
@@ -23,6 +25,7 @@ fn invalid_argon2(message: impl Into<String>) -> CryptoFailure {
 // scrypt
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "node")]
 fn scrypt_bytes(
     password: &[u8],
     salt: &[u8],
@@ -46,6 +49,7 @@ fn scrypt_bytes(
     Ok(output)
 }
 
+#[cfg(feature = "node")]
 #[rquickjs::function]
 fn scrypt_sync<'js>(
     ctx: Ctx<'js>,
@@ -146,9 +150,11 @@ fn argon2_sync<'js>(
 // Prime checking and generation
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "node")]
 fn prime_failure(error: openssl::error::ErrorStack) -> CryptoFailure {
     CryptoFailure::new("ERR_CRYPTO_OPERATION_FAILED", error.to_string())
 }
+#[cfg(feature = "node")]
 fn check_prime_bytes(candidate: &[u8], checks: u32) -> std::result::Result<bool, CryptoFailure> {
     let value = BigNum::from_slice(candidate).map_err(prime_failure)?;
     let mut ctx = BigNumContext::new().map_err(prime_failure)?;
@@ -156,6 +162,7 @@ fn check_prime_bytes(candidate: &[u8], checks: u32) -> std::result::Result<bool,
         .is_prime_fasttest(checks as i32, &mut ctx, true)
         .map_err(prime_failure)
 }
+#[cfg(feature = "node")]
 fn generate_prime_bytes(
     size_bits: u32,
     safe: bool,
@@ -177,6 +184,7 @@ fn generate_prime_bytes(
     Ok(prime.to_vec())
 }
 
+#[cfg(feature = "node")]
 #[rquickjs::function]
 fn check_prime_sync<'js>(
     ctx: Ctx<'js>,
@@ -188,6 +196,7 @@ fn check_prime_sync<'js>(
         .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))
 }
 
+#[cfg(feature = "node")]
 #[rquickjs::function]
 #[allow(clippy::too_many_arguments)]
 fn generate_prime_sync<'js>(
@@ -213,6 +222,7 @@ fn reject_failure<'js>(ctx: &Ctx<'js>, failure: CryptoFailure) -> Result<Value<'
 }
 
 #[cfg(feature = "async-io")]
+#[cfg(feature = "node")]
 #[rquickjs::function]
 #[allow(clippy::too_many_arguments)]
 fn scrypt_async<'js>(
@@ -295,6 +305,7 @@ fn argon2_async<'js>(
 }
 
 #[cfg(feature = "async-io")]
+#[cfg(feature = "node")]
 #[rquickjs::function]
 fn check_prime_async<'js>(
     ctx: Ctx<'js>,
@@ -312,6 +323,7 @@ fn check_prime_async<'js>(
 }
 
 #[cfg(feature = "async-io")]
+#[cfg(feature = "node")]
 #[rquickjs::function]
 #[allow(clippy::too_many_arguments)]
 fn generate_prime_async<'js>(
@@ -345,6 +357,7 @@ pub(super) fn install_shared(crypto: &Object) -> Result<()> {
     Ok(())
 }
 /// Add extended primitives to the private crypto bindings.
+#[cfg(feature = "node")]
 pub fn install<'js>(crypto: &Object<'js>) -> Result<()> {
     crypto.set("scrypt", js_scrypt_sync)?;
     crypto.set("checkPrime", js_check_prime_sync)?;

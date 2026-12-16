@@ -77,6 +77,7 @@ assertEqual(crypto.getFips(), 1, "OpenSSL property query enabled");
 crypto.setFips(0);
 assertThrows(() => crypto.setEngine("nope"), "ERR_CRYPTO_ENGINE_UNKNOWN", "setEngine");
 assertEqual(crypto.secureHeapUsed().total, 0, "secureHeapUsed");
+if (process.versions.nanojs) assertEqual(crypto.secureHeapUsed().utilization, 0, "disabled heap");
 assertEqual(crypto.getMacs().indexOf("hmac") !== -1, true, "getMacs");
 assertEqual(require("node:crypto"), crypto, "CJS identity");
 

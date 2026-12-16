@@ -25,7 +25,7 @@ import {
     exportHybrid,
 } from "./webcrypto/hybrid.js";
 import { coordinate } from "./webcrypto/jwk.js";
-import runtime from "njs:native/runtime";
+import { inspect as hostInspect } from "./errors.js";
 import bridge from "njs:native/webcrypto";
 import codec from "./codec.js";
 import { bufferView, resizable } from "./byte_views.js";
@@ -237,10 +237,8 @@ function keyView(value) {
 class CryptoKey {
     [Symbol.for("nodejs.util.inspect.custom")](depth, options, inspect) {
         const { type, extractable, algorithm, usages } = slots(this);
-        if (!inspect) {
-            if (!bridge.cipherCreate) return "[object CryptoKey]";
-            inspect = runtime.load("node/util.js").default.inspect;
-        }
+        inspect ??= hostInspect;
+        if (!inspect) return "[object CryptoKey]";
         return "CryptoKey " + inspect({ type, extractable, algorithm, usages }, options);
     }
     constructor() {

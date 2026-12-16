@@ -30,13 +30,13 @@ mod node_child_process;
 mod node_cluster;
 #[cfg(feature = "node")]
 mod node_constants;
-#[cfg(feature = "node")]
+#[cfg(any(feature = "node", feature = "winter-tc"))]
 mod node_crypto;
 #[cfg(feature = "node")]
 mod node_versions;
 #[cfg(feature = "node")]
 pub(crate) use node_crypto::configure_crypto;
-#[cfg(feature = "node")]
+#[cfg(any(feature = "node", feature = "winter-tc"))]
 mod node_crypto_extra;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod node_dgram;

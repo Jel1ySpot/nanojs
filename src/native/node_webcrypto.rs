@@ -91,31 +91,6 @@ fn wc_aes_gcm_open<'js>(
     TypedArray::new(ctx, plaintext)
 }
 
-#[rquickjs::function]
-fn wc_random_bytes<'js>(ctx: Ctx<'js>, size: u32) -> Result<TypedArray<'js, u8>> {
-    let output = super::crypto::random_bytes_vec(size as usize)
-        .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
-    TypedArray::new(ctx, output)
-}
-
-#[rquickjs::function]
-fn wc_random_fill<'js>(ctx: Ctx<'js>, target: TypedArray<'js, u8>) -> Result<u32> {
-    let length = target.len();
-    let Some(raw) = target.as_raw() else {
-        return Err(crypto_error(
-            &ctx,
-            "ERR_INVALID_ARG_TYPE",
-            "The buffer was detached",
-        ));
-    };
-    // SAFETY: see `node_crypto::random_fill`; no JavaScript runs while the
-    // slice is borrowed.
-    let bytes = unsafe { std::slice::from_raw_parts_mut(raw.as_ptr() as *mut u8, length) };
-    super::crypto::random_fill_bytes(bytes)
-        .map_err(|failure| crypto_error(&ctx, failure.code, &failure.message))?;
-    Ok(length as u32)
-}
-
 #[cfg(feature = "node")]
 pub(crate) fn install_node_keys(crypto: &Object) -> Result<()> {
     key_io::install(crypto)
@@ -123,14 +98,11 @@ pub(crate) fn install_node_keys(crypto: &Object) -> Result<()> {
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
     key_io::install(&bridge)?;
-    #[cfg(feature = "node")]
     super::node_crypto::install_shared(&bridge)?;
     bridge.set("digest", js_wc_digest)?;
     bridge.set("hmacSign", js_wc_hmac_sign)?;
     bridge.set("hmacVerify", js_wc_hmac_verify)?;
     bridge.set("aesGcmSeal", js_wc_aes_gcm_seal)?;
     bridge.set("aesGcmOpen", js_wc_aes_gcm_open)?;
-    bridge.set("randomBytes", js_wc_random_bytes)?;
-    bridge.set("randomFill", js_wc_random_fill)?;
     Ok(bridge)
 }

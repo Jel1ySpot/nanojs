@@ -109,7 +109,14 @@ fn secure_heap_used<'js>(ctx: Ctx<'js>) -> Result<Object<'js>> {
     out.set("total", total)?;
     out.set("min", min)?;
     out.set("used", used)?;
-    out.set("utilization", used as f64 / total as f64)?;
+    out.set(
+        "utilization",
+        if total == 0 {
+            0.0
+        } else {
+            used as f64 / total as f64
+        },
+    )?;
     Ok(out)
 }
 #[rquickjs::function]

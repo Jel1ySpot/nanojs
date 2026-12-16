@@ -33,9 +33,20 @@ fn entries() -> BTreeSet<&'static str> {
         ]);
     }
     if cfg!(feature = "node") {
-        files.insert("node/bootstrap.js");
+        files.extend([
+            "node/bootstrap.js",
+            "node/freeze.js",
+            "node/vm/shadow_realm.js",
+            "node/webstorage.js",
+            "node/stream/duplexify.js",
+            "node/stream/web_adapter.js",
+        ]);
         if cfg!(feature = "async-io") {
             files.insert("node/bootstrap_io.js");
+            files.insert("node/module/loader.js");
+            if cfg!(feature = "winter-tc") {
+                files.insert("node/http/event_source.js");
+            }
         }
         let mut names = BTreeSet::new();
         for spec in catalog::BUILTINS {
@@ -92,7 +103,9 @@ impl Loader for Compiler {
         };
         let target = out.join(format!("{path}.qbc"));
         let bytes = module.write(WriteOptions {
-            strip_source: true,
+            strip_source: !catalog::BUILTINS
+                .iter()
+                .any(|spec| spec.entry == path && spec.enabled()),
             ..Default::default()
         })?;
         fs::create_dir_all(target.parent().unwrap()).map_err(loading)?;

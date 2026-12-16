@@ -291,7 +291,7 @@ function execAsync(command, options) {
         { timeout: 50 },
     );
     check(result.error instanceof Error, "timeout error missing");
-    check(result.error.code === "ETIMEDOUT", `timeout code ${result.error.code}`);
+    check(result.error.code === null, `timeout code ${result.error.code}`);
     check(result.error.signal === "SIGTERM", `timeout signal ${result.error.signal}`);
 }
 

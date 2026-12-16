@@ -6,7 +6,8 @@ import { constants, Dirent, Stats } from "./common.js";
 import { FileHandle } from "./handle.js";
 import { Dir, opendir, opendirSync } from "./directory.js";
 import { glob, globSync } from "./glob.js";
-import { Utf8Stream, fileStreams } from "./streams.js";
+import { fileStreams } from "./streams.js";
+import { Utf8Stream } from "./utf8_stream.js";
 import { watchFile, unwatchFile } from "./watch_file.js";
 import { cpSync } from "./copy.js";
 
@@ -15,7 +16,6 @@ const fs = {
     constants,
     Dirent,
     Stats,
-    FileHandle,
     Dir,
     opendir,
     opendirSync,
@@ -24,17 +24,20 @@ const fs = {
     Utf8Stream,
     cpSync,
 };
+Object.defineProperty(fs, "FileHandle", { value: FileHandle, configurable: true, writable: true });
 for (const key of ["F_OK", "R_OK", "W_OK", "X_OK"]) {
     Object.defineProperty(fs, key, { get: () => constants[key] });
 }
 if (runtime.io) {
     const asyncFs = asyncApis();
-    Object.assign(fs, asyncFs, fileStreams(asyncFs.promises), { watchFile, unwatchFile });
+    Object.assign(fs, asyncFs, fileStreams(fs), { watchFile, unwatchFile });
+    if (process.platform !== "darwin") fs.lchmod = undefined;
     if (watch) {
         fs.watch = watch;
         fs.promises.watch = watchPromise;
     }
 }
+if (process.platform !== "darwin") fs.lchmodSync = undefined;
 const { promises } = fs;
 export { fs, promises };
 export default fs;

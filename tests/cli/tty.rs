@@ -2,6 +2,16 @@ use super::common::*;
 use std::{fs, io::Write, process::Command};
 
 #[test]
+fn process_output_survives_destroy() {
+    let dir = TempDir::new("stdio-reuse");
+    let entry=dir.write("entry.cjs","process.stdout.destroy();process.stderr.destroy();process.stdout.write('out');process.stderr.write('err');");
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "out");
+    assert_eq!(stderr(&out), "err");
+}
+
+#[test]
 fn node_tty_stdin_dev_null_reads_eof() {
     let dir = TempDir::new("node-tty-stdin-null");
     let entry = dir.write(

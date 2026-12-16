@@ -27,13 +27,16 @@ def summarize(rows):
 
     def result(name, c):
         tested = c["passed"] + c["failed"]
+        rate = f'{c["passed"] / tested:.1%}' if tested else "—"
+        if c["failed"] and rate == "100.0%":
+            rate = f'{c["passed"] / tested:.2%}'
         return {
             "name": name,
             "passed": c["passed"],
             "failed": c["failed"],
             "ignored": c["ignored"],
             "skipped": c["skipped"],
-            "rate": f'{c["passed"] / tested:.1%}' if tested else "—",
+            "rate": rate,
         }
 
     return {

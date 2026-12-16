@@ -7,7 +7,9 @@ import std from "njs:native/std";
 function normalizeParts(path) {
     const absolute = path.startsWith("/");
     const parts = [];
-    for (const part of path.split("/")) {
+    const segments = path.split("/");
+    for (let index = 0; index < segments.length; index++) {
+        const part = segments[index];
         if (!part || part === ".") continue;
         if (part === "..") {
             if (parts.length > 0 && parts[parts.length - 1] !== "..") {
@@ -39,7 +41,7 @@ function normalizePath(path) {
 }
 
 function joinPath(...parts) {
-    for (const part of parts) cjsHooks.validateString?.(part, "path");
+    for (let i = 0; i < parts.length; i++) cjsHooks.validateString?.(parts[i], "path");
     return normalizePath(parts.filter(Boolean).join("/"));
 }
 
@@ -620,7 +622,8 @@ function cjsIsFile(path) {
     if (!fs || typeof fs.statSync !== "function") return false;
     try {
         return fs.statSync(path, true).isFile;
-    } catch (_) {
+    } catch (error) {
+        if (error.code === "ERR_ACCESS_DENIED") throw error;
         return false;
     }
 }
@@ -650,9 +653,16 @@ function cjsResolveDefault(specifier, fromDirectory) {
         joinPath(base, "index.cjs"),
         joinPath(base, "index.json"),
     ];
+    let denied;
     for (const candidate of candidates) {
-        if (cjsIsFile(candidate)) return std.fs.realpathSync(candidate);
+        try {
+            if (cjsIsFile(candidate)) return std.fs.realpathSync(candidate);
+        } catch (error) {
+            if (error.code !== "ERR_ACCESS_DENIED") throw error;
+            denied ??= error;
+        }
     }
+    if (denied) throw denied;
     throw cjsError(
         "Cannot find module '" + specifier + "' from '" + fromDirectory + "'",
         "MODULE_NOT_FOUND",
@@ -660,14 +670,11 @@ function cjsResolveDefault(specifier, fromDirectory) {
     );
 }
 
-function cjsResolve(specifier, fromDirectory, parentFilename) {
+function cjsResolve(specifier, fromDirectory, parentFilename, options) {
     const archived = cjsHooks.packageResolve?.(parentFilename ?? "", specifier);
     if (archived) return archived;
-    // `node:module.registerHooks()` installs synchronous resolve hooks for the
-    // CommonJS loader. The hook bridge falls back to `cjsResolveDefault`, so a
-    // passing hook never re-enters this wrapper.
     if (typeof cjsHooks.resolve === "function") {
-        const hooked = cjsHooks.resolve(specifier, fromDirectory, parentFilename);
+        const hooked = cjsHooks.resolve(specifier, fromDirectory, parentFilename, options);
         if (typeof hooked === "string" && hooked.length > 0) return hooked;
     }
     return cjsResolveDefault(specifier, fromDirectory);
@@ -711,8 +718,14 @@ function validateRequest(value, resolving) {
 }
 
 function cjsMakeRequire(filename, dirname) {
-    const require = function require(specifier) {
+    function load(specifier) {
         validateRequest(specifier, false);
+        if (cjsHooks.moduleMocks) {
+            const mock = cjsHooks.moduleMocks.get(cjsHooks.resolveBuiltin(specifier) ?? specifier);
+            if (mock) return mock.require();
+        }
+        if (!specifier.startsWith("node:") && cjsCache[specifier])
+            return cjsCache[specifier].exports;
         const builtin = cjsBuiltin(specifier);
         if (builtin) return builtin;
         if (specifier.startsWith("node:")) {
@@ -723,14 +736,27 @@ function cjsMakeRequire(filename, dirname) {
             );
         }
         const resolved = cjsResolve(specifier, dirname, filename);
+        const mock = cjsHooks.moduleMocks?.get(resolved);
+        if (mock) return mock.require();
         const resolvedBuiltin = cjsBuiltin(resolved);
         if (resolvedBuiltin) return resolvedBuiltin;
         return cjsLoadResolved(resolved, filename);
+    }
+    const require = function require(specifier) {
+        const trace = cjsHooks.requireTrace;
+        return trace?.hasSubscribers
+            ? trace.traceSync(
+                  load,
+                  { parentFilename: filename, id: specifier },
+                  undefined,
+                  specifier
+              )
+            : load(specifier);
     };
-    require.resolve = function resolve(specifier) {
+    require.resolve = function resolve(specifier, options) {
         validateRequest(specifier, true);
         if (cjsHooks.resolveBuiltin?.(specifier)) return specifier;
-        return cjsResolve(specifier, dirname, filename);
+        return cjsResolve(specifier, dirname, filename, options);
     };
     if (cjsHooks.resolveLookupPaths) {
         require.resolve.paths = function paths(request) {
@@ -738,8 +764,14 @@ function cjsMakeRequire(filename, dirname) {
             return cjsHooks.resolveLookupPaths(request, { filename, path: dirname });
         };
     }
+    if (cjsHooks.extensions) require.extensions = cjsHooks.extensions;
     require.cache = cjsCache;
-    require.main = cjsMain;
+    Object.defineProperty(require, "main", {
+        value: cjsMain,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+    });
     return require;
 }
 
@@ -750,10 +782,38 @@ function cjsEvaluate(module, source, parent) {
     module.parent = parent || null;
     try {
         if (typeof source === "string") cjsHooks.sourceMap?.(source, module.filename);
-        const wrapper =
-            typeof source === "function" ? source : cjsHooks.compile(source, module.filename);
+        let wrapper = source;
+        if (typeof source !== "function") {
+            try {
+                wrapper = cjsHooks.compile(source, module.filename, cjsHooks.wrap?.(source));
+            } catch (error) {
+                if (error instanceof SyntaxError && typeof error.stack === "string") {
+                    const line = error.stack.split("\n")[0];
+                    const match = line.match(/:(\d+):(\d+)\)?$/);
+                    if (match) {
+                        const excerpt = source.split("\n")[Number(match[1]) - 1];
+                        const offset = Number(match[2]) - 1;
+                        if (excerpt !== undefined)
+                            error.stack =
+                                module.filename +
+                                ":" +
+                                match[1] +
+                                "\n" +
+                                excerpt +
+                                "\n" +
+                                " ".repeat(Math.max(0, Math.min(offset, excerpt.length))) +
+                                "^\n\n" +
+                                String(error) +
+                                "\n" +
+                                error.stack;
+                    }
+                }
+                throw error;
+            }
+        }
         wrapper.call(module.exports, module.exports, require, module, module.filename, dirname);
         module.loaded = true;
+        cjsHooks.finishLoading?.(module);
         return module.exports;
     } catch (error) {
         delete cjsCache[module.filename];
@@ -791,14 +851,36 @@ function rejectNativeAddon(_module, filename) {
 export { rejectNativeAddon };
 
 function cjsLoadResolved(filename, parentFilename) {
-    if (cjsCache[filename]) return cjsCache[filename].exports;
+    cjsHooks.reportDependency?.(filename);
+    if (cjsCache[filename]) {
+        const cached = cjsCache[filename];
+        if (cached.loaded === false) cjsHooks.circular?.(cached);
+        return cached.exports;
+    }
     let ext = extnamePath(filename);
     const hooked = typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined;
     if (hooked && typeof hooked.format === "string") ext = "." + hooked.format;
+    else if (ext === ".js" && cjsHooks.isModule?.(filename)) ext = ".mjs";
     const hookedSource =
         hooked && hooked.source !== undefined && hooked.source !== null
             ? String(hooked.source)
             : undefined;
+    if (
+        hookedSource === undefined &&
+        cjsHooks.loadExtension &&
+        ext !== ".mjs" &&
+        !cjsHooks.packageRead
+    ) {
+        const module = cjsModuleRecord(filename, parentFilename, {}, false);
+        cjsCache[filename] = module;
+        module.parent?.children.push(module);
+        try {
+            return cjsHooks.loadExtension(module, filename);
+        } catch (error) {
+            delete cjsCache[filename];
+            throw error;
+        }
+    }
     if (ext === ".node") rejectNativeAddon(null, filename);
     if (ext === ".json") {
         const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
@@ -817,11 +899,19 @@ function cjsLoadResolved(filename, parentFilename) {
         return exports;
     }
     if (ext === ".mjs") {
-        throw cjsError(
-            "Cannot require() an ES module: '" + filename + "'",
-            "ERR_REQUIRE_ESM",
-            filename
-        );
+        if (cjsHooks.requireModule === false)
+            throw cjsError(
+                "require() of ES Module " +
+                    filename +
+                    " not supported. Instead change the require to a dynamic import() which is available in all CommonJS modules.",
+                "ERR_REQUIRE_ESM"
+            );
+        const namespace = cjsHooks.requireEsm(filename);
+        const exports = Object.hasOwn(namespace, "module.exports")
+            ? namespace["module.exports"]
+            : namespace;
+        cjsCache[filename] = cjsModuleRecord(filename, parentFilename, exports, true);
+        return exports;
     }
     // Failed reads must not leave an empty module in the cache.
     const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
@@ -838,12 +928,7 @@ function cjsExecuteEntry(source, filename) {
     const module = cjsCache[filename] || cjsModuleRecord(filename, null, {}, false);
     cjsCache[filename] = module;
     cjsMain = module;
-    try {
-        return cjsEvaluate(module, source, null);
-    } catch (error) {
-        const process = globalThis.process;
-        if (process?._exiting || !process?._fatalException?.(error)) throw error;
-    }
+    return cjsEvaluate(module, source, null);
 }
 
 function cjsLoadEntry(filename) {

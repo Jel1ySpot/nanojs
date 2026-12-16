@@ -16,6 +16,21 @@ fn run_with_env(entry: &Path, envs: &[(&str, String)]) -> Output {
 }
 
 #[test]
+fn resolver_cancellation_metadata() {
+    let dir = TempDir::new("dns-cancel");
+    let entry=dir.write("entry.mjs",r#"
+import {Resolver} from 'node:dns/promises';import assert from 'node:assert/strict';
+const resolver=new Resolver({timeout:-0,maxTimeout:50});resolver.setServers(['127.0.0.1']);
+assert.throws(()=>resolver.resolve4('bad\0name'),{code:'ERR_INVALID_ARG_VALUE'});
+const pending=resolver.reverse('127.0.0.1');
+assert.throws(()=>resolver.setServers([]),{code:'ERR_DNS_SET_SERVERS_FAILED'});
+resolver.cancel();await assert.rejects(pending,{code:'ECANCELLED',syscall:'getHostByAddr',hostname:'127.0.0.1'});
+resolver.setServers([]);assert.deepEqual(resolver.getServers(),[]);
+"#);
+    let output = run_with_env(&entry, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+#[test]
 fn node_fixture_dns_local_udp_tcp() {
     let server = DnsFixtureServer::start();
     let blackhole = start_dns_blackhole();

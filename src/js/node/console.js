@@ -1,3 +1,5 @@
+import { singleton as consoleObject, bindConsoleMethods } from "./console/global.js";
+import { displayError, displayFrames } from "./stack_trace.js";
 import { codedError } from "./errors.js";
 import { validateInteger, validateOneOf, validateArray, validateObject } from "./validators.js";
 import processObject from "./process.js";
@@ -119,6 +121,7 @@ function getInspectOptions(instance, stream) {
 function formatArgs(instance, stream, args) {
     if (args.length === 0) return "";
     if (args.length === 1 && typeof args[0] === "string") return args[0];
+    if (args.length === 1 && Error.isError(args[0])) return displayError(args[0]);
     const options = getInspectOptions(instance, stream);
     return util.formatWithOptions(options, ...args);
 }
@@ -169,12 +172,15 @@ function Console(options /* or: stdout, stderr, ignoreErrors */) {
         return new Console(arguments[0], arguments[1], arguments[2]);
     }
 
+    initialize.call(this, options, arguments[1], arguments[2]);
+}
+function initialize(options, stderrStream, ignore) {
     let settings = options;
     if (!settings || typeof settings.write === "function") {
         settings = {
             stdout: settings,
-            stderr: arguments[1],
-            ignoreErrors: arguments[2],
+            stderr: stderrStream,
+            ignoreErrors: ignore,
         };
     }
 
@@ -213,19 +219,25 @@ function Console(options /* or: stdout, stderr, ignoreErrors */) {
         optionsMap.set(this, map);
     }
 
-    // Bind every prototype method to this instance, matching Node's Console.
-    for (const key of Object.keys(Console.prototype)) {
-        const method = this[key];
-        if (typeof method !== "function") continue;
-        const bound = method.bind(this);
-        try {
-            Object.defineProperty(bound, "name", {
-                value: key,
+    if (this === consoleObject) bindConsoleMethods(Console.prototype);
+    else
+        for (const key of Object.keys(Console.prototype)) {
+            const method = this[key];
+            if (typeof method !== "function") continue;
+            const bound = method.bind(this);
+            try {
+                Object.defineProperty(bound, "name", {
+                    value: key,
+                    configurable: true,
+                });
+            } catch (_) {}
+            Object.defineProperty(this, key, {
+                value: bound,
+                writable: true,
                 configurable: true,
+                enumerable: true,
             });
-        } catch (_) {}
-        this[key] = bound;
-    }
+        }
 
     Object.defineProperties(this, {
         _stdout: {
@@ -392,7 +404,10 @@ const consoleMethods = {
         try {
             const error = { name: "Trace", message };
             if (typeof Error.captureStackTrace === "function") {
-                Error.captureStackTrace(error, Console.prototype.trace);
+                Error.captureStackTrace(
+                    error,
+                    this === consoleObject ? consoleObject.trace : Console.prototype.trace
+                );
             } else {
                 error.stack = new Error(message).stack;
             }
@@ -402,7 +417,7 @@ const consoleMethods = {
         while (lines.length !== 0 && !/^\s+at\s/.test(lines[0])) {
             lines.shift();
         }
-        frames = lines.join("\n").replace(/\s+$/, "");
+        frames = displayFrames(lines.join("\n"));
         this.error(frames ? header + "\n" + frames : header);
     },
 
@@ -571,23 +586,7 @@ const consoleMethods = {
     },
 };
 
-Console.prototype.log = consoleMethods.log;
-Console.prototype.info = consoleMethods.info;
-Console.prototype.debug = consoleMethods.debug;
-Console.prototype.warn = consoleMethods.warn;
-Console.prototype.error = consoleMethods.error;
-Console.prototype.dir = consoleMethods.dir;
-Console.prototype.time = consoleMethods.time;
-Console.prototype.timeEnd = consoleMethods.timeEnd;
-Console.prototype.timeLog = consoleMethods.timeLog;
-Console.prototype.trace = consoleMethods.trace;
-Console.prototype.assert = consoleMethods.assert;
-Console.prototype.clear = consoleMethods.clear;
-Console.prototype.count = consoleMethods.count;
-Console.prototype.countReset = consoleMethods.countReset;
-Console.prototype.group = consoleMethods.group;
-Console.prototype.groupEnd = consoleMethods.groupEnd;
-Console.prototype.table = consoleMethods.table;
+Object.assign(Console.prototype, consoleMethods);
 Console.prototype.dirxml = Console.prototype.log;
 Console.prototype.groupCollapsed = Console.prototype.group;
 
@@ -906,14 +905,7 @@ function currentStderr() {
     return processObject.stderr;
 }
 
-const consoleObject = new Console({
-    stdout: currentStdout(),
-    stderr: currentStderr(),
-});
-
-// The singleton has its own bound methods and an ordinary object
-// prototype. Console[Symbol.hasInstance] recognizes the shared brand.
-Object.setPrototypeOf(consoleObject, Object.create(Object.prototype));
+initialize.call(consoleObject, { stdout: currentStdout(), stderr: currentStderr() });
 
 // Node's global console reads process.stdout/stderr lazily so that replacing
 // process streams is reflected. Do the same for the module singleton.
@@ -942,8 +934,10 @@ Object.defineProperties(consoleObject, {
     },
 });
 
-consoleObject.Console = Console;
-consoleObject.createTask = createTask;
+Object.defineProperties(consoleObject, {
+    Console: { value: Console, writable: true, configurable: true, enumerable: true },
+    createTask: { value: createTask, writable: true, configurable: true, enumerable: true },
+});
 installInspectorMethods(consoleObject);
 
 // Node's module console methods stay bound when detached (the registry's

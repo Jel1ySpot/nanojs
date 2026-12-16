@@ -1,31 +1,9 @@
 import native from "njs:native/std";
-import codec from "../../codec.js";
-import urlClasses from "../../url.js";
 import { getBuiltin } from "../../registry.js";
-import { ERRNO, codedError, invalidArgType } from "../errors.js";
-const { URL } = urlClasses;
+import { ERRNO, invalidArgType } from "../errors.js";
+import { validateInteger } from "../validators.js";
+import { asView, toPath, optionEncoding, normalizeOffset, normalizePosition } from "./inputs.js";
 const { nativeFs } = native;
-function toPath(value) {
-    if (value instanceof URL) return getBuiltin("node:url").fileURLToPath(value);
-    if (value instanceof Uint8Array) return codec.decodeBytes(value, "utf8");
-    return String(value);
-}
-
-function optionEncoding(options, fallback) {
-    if (options === undefined || options === null) return fallback;
-    if (typeof options === "string") {
-        return options === "buffer" ? "buffer" : codec.normalizeEncoding(options);
-    }
-    if (
-        typeof options === "object" &&
-        options.encoding !== undefined &&
-        options.encoding !== null
-    ) {
-        return options.encoding === "buffer" ? "buffer" : codec.normalizeEncoding(options.encoding);
-    }
-    return fallback;
-}
-
 function platformError(code, message, syscall, path) {
     const suffix = path === undefined ? "" : ", " + syscall + " '" + path + "'";
     const error = new Error(code + ": " + message + suffix);
@@ -35,61 +13,6 @@ function platformError(code, message, syscall, path) {
     if (path !== undefined) error.path = path;
     return error;
 }
-
-function asView(value, name) {
-    if (value instanceof Uint8Array) return value;
-    if (value instanceof ArrayBuffer) return new Uint8Array(value);
-    if (ArrayBuffer.isView(value)) {
-        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    }
-    throw new TypeError("The '" + name + "' argument must be a Buffer or Uint8Array");
-}
-
-function normalizeOffset(offset, length, size) {
-    let start = offset === undefined || offset === null ? 0 : Math.trunc(Number(offset));
-    if (!Number.isFinite(start) || start < 0 || start > size) {
-        throw new RangeError("offset is outside the bounds of the buffer");
-    }
-    let count = length === undefined || length === null ? size - start : Math.trunc(Number(length));
-    if (!Number.isFinite(count) || count < 0) {
-        throw new RangeError("length must be a non-negative number");
-    }
-    if (start + count > size) count = size - start;
-    return { offset: start, length: count };
-}
-
-function normalizePosition(position) {
-    if (position === undefined || position === null) return -1;
-    const value = Number(position);
-    if (!Number.isFinite(value) || value < 0) return -1;
-    return Math.trunc(value);
-}
-
-function normalizeOpenMode(mode) {
-    if (mode === undefined || mode === null) return 0o666;
-    if (typeof mode === "string") {
-        if (!/^[0-7]+$/.test(mode)) {
-            const error = new TypeError(
-                "The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received '" +
-                    mode +
-                    "'"
-            );
-            error.code = "ERR_INVALID_ARG_VALUE";
-            throw error;
-        }
-        return Number.parseInt(mode, 8);
-    }
-    if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0xffffffff) {
-        const error = new RangeError("The argument 'mode' must be a 32-bit unsigned integer");
-        error.code = "ERR_OUT_OF_RANGE";
-        throw error;
-    }
-    return mode;
-}
-
-// -----------------------------------------------------------------------
-// Stats
-// -----------------------------------------------------------------------
 
 const S_IFMT = 0o170000;
 const S_IFREG = 0o100000;
@@ -101,7 +24,41 @@ const S_IFIFO = 0o010000;
 const S_IFSOCK = 0o140000;
 
 class Stats {
-    constructor(data) {
+    constructor(data, options) {
+        if (typeof data === "number") {
+            const [
+                dev,
+                mode,
+                nlink,
+                uid,
+                gid,
+                rdev,
+                blksize,
+                ino,
+                size,
+                blocks,
+                atimeMs,
+                mtimeMs,
+                ctimeMs,
+                birthtimeMs,
+            ] = arguments;
+            data = {
+                dev,
+                mode,
+                nlink,
+                uid,
+                gid,
+                rdev,
+                blksize,
+                ino,
+                size,
+                blocks,
+                atimeMs,
+                mtimeMs,
+                ctimeMs,
+                birthtimeMs,
+            };
+        }
         this.dev = data.dev;
         this.ino = data.ino;
         this.mode = data.mode;
@@ -120,27 +77,36 @@ class Stats {
         this.mtime = new Date(Math.round(data.mtimeMs));
         this.ctime = new Date(Math.round(data.ctimeMs));
         this.birthtime = new Date(Math.round(data.birthtimeMs));
+        if (options?.bigint) {
+            for (const key of Object.keys(this)) {
+                if (typeof this[key] !== "number") continue;
+                if (key.endsWith("Ms"))
+                    this[key.slice(0, -2) + "Ns"] =
+                        data[key.slice(0, -2) + "Ns"] ?? BigInt(Math.trunc(this[key] * 1e6));
+                this[key] = BigInt(Math.trunc(this[key]));
+            }
+        }
     }
     isFile() {
-        return (this.mode & S_IFMT) === S_IFREG;
+        return (Number(this.mode) & S_IFMT) === S_IFREG;
     }
     isDirectory() {
-        return (this.mode & S_IFMT) === S_IFDIR;
+        return (Number(this.mode) & S_IFMT) === S_IFDIR;
     }
     isSymbolicLink() {
-        return (this.mode & S_IFMT) === S_IFLNK;
+        return (Number(this.mode) & S_IFMT) === S_IFLNK;
     }
     isBlockDevice() {
-        return (this.mode & S_IFMT) === S_IFBLK;
+        return (Number(this.mode) & S_IFMT) === S_IFBLK;
     }
     isCharacterDevice() {
-        return (this.mode & S_IFMT) === S_IFCHR;
+        return (Number(this.mode) & S_IFMT) === S_IFCHR;
     }
     isFIFO() {
-        return (this.mode & S_IFMT) === S_IFIFO;
+        return (Number(this.mode) & S_IFMT) === S_IFIFO;
     }
     isSocket() {
-        return (this.mode & S_IFMT) === S_IFSOCK;
+        return (Number(this.mode) & S_IFMT) === S_IFSOCK;
     }
 }
 
@@ -222,8 +188,9 @@ const constants = {
 };
 function toUnixTimestamp(time) {
     if (time instanceof Date) return time.getTime() / 1000;
-    if (typeof time === "number") return time;
-    throw new TypeError('The "time" argument must be an instance of Date or a number of seconds');
+    if (typeof time === "string" && time.trim()) time = Number(time);
+    if (!Number.isFinite(time)) throw invalidArgType("time", ["Date", "Time in seconds"], time);
+    return time < 0 ? Date.now() / 1000 : time;
 }
 
 function toDate(value) {
@@ -258,23 +225,15 @@ function normalizeVectoredPosition(position) {
     return Math.trunc(value);
 }
 
-function disposableDirectory(path, remove) {
-    const result = { path, remove };
-    if (typeof Symbol.dispose === "symbol") {
-        result[Symbol.dispose] = remove;
-    }
-    return result;
+function disposableDirectory(path, remove, async = false) {
+    const absolute = getBuiltin("path").resolve(path);
+    const dispose = () => remove(absolute);
+    return { path, remove: dispose, [async ? Symbol.asyncDispose : Symbol.dispose]: dispose };
 }
 
 function copyMode(mode) {
     if (mode == null) return 0;
-    if (typeof mode !== "number") {
-        throw codedError("ERR_INVALID_ARG_TYPE", "mode must be a number", TypeError);
-    }
-    mode = Math.trunc(mode);
-    if (!(mode >= 0 && mode <= 7)) {
-        throw codedError("ERR_OUT_OF_RANGE", "mode must be between 0 and 7", RangeError);
-    }
+    validateInteger(mode, "mode", 0, 7);
     return mode;
 }
 
@@ -313,7 +272,6 @@ export {
     asBufferList,
     normalizeOffset,
     normalizePosition,
-    normalizeOpenMode,
     normalizeVectoredPosition,
     toUnixTimestamp,
     toDate,

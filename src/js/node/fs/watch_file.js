@@ -1,6 +1,10 @@
+import { check as checkPermission } from "../permission.js";
 import * as fs from "./sync.js";
 import EventEmitter from "../events.js";
-import { toPath } from "./common.js";
+import { toPath, Stats } from "./common.js";
+import { validateFunction, validateUint32 } from "../validators.js";
+import { path as paths } from "../../core.js";
+const emptyStats = () => new Stats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 const fileWatchers = new Map();
 
 function statSignature(stat) {
@@ -22,17 +26,20 @@ class StatWatcher extends EventEmitter {
         if (this._timer !== null) return this;
         const self = this;
         this._previous = readStatOrNull(this._path);
-        this._timer = setInterval(() => {
-            const current = readStatOrNull(self._path);
-            const previous = self._previous;
-            if (statSignature(current) === statSignature(previous)) return;
-            self._previous = current;
-            if (current !== null) {
-                self.emit("change", current, previous === null ? current : previous);
-            } else if (previous !== null) {
-                self.emit("change", previous, previous);
-            }
-        }, this._interval);
+        if (this._previous === null)
+            process.nextTick(() => {
+                if (this._timer !== null) this.emit("change", emptyStats(), emptyStats());
+            });
+        this._timer = setInterval(
+            () => {
+                const current = readStatOrNull(self._path);
+                const previous = self._previous;
+                if (statSignature(current) === statSignature(previous)) return;
+                self._previous = current;
+                self.emit("change", current ?? emptyStats(), previous ?? emptyStats());
+            },
+            Math.max(1, this._interval)
+        );
         if (!this._persistent && typeof this._timer.unref === "function") {
             this._timer.unref();
         }
@@ -43,6 +50,8 @@ class StatWatcher extends EventEmitter {
         if (this._timer !== null) {
             clearInterval(this._timer);
             this._timer = null;
+            fileWatchers.delete(this._path);
+            process.nextTick(() => this.emit("stop"));
         }
         return this;
     }
@@ -76,40 +85,24 @@ export function watchFile(file, options, listener) {
         options = {};
     }
     options = options && typeof options === "object" ? options : {};
-    if (typeof listener !== "function") {
-        throw new TypeError("The listener argument must be a function");
+    validateFunction(listener, "listener");
+    const path = paths.resolve(toPath(file));
+    checkPermission("fs.read", path);
+    const { interval = 5007, persistent = true } = options;
+    validateUint32(interval, "interval");
+    let watcher = fileWatchers.get(path);
+    if (!watcher) {
+        watcher = new StatWatcher(path, interval, persistent);
+        fileWatchers.set(path, watcher);
+        watcher.start();
     }
-    const path = toPath(file);
-    const interval = Number(options.interval) > 0 ? Number(options.interval) : 5007;
-    const watcher = new StatWatcher(path, interval, options.persistent !== false);
     watcher.on("change", listener);
-    let list = fileWatchers.get(path);
-    if (!list) {
-        list = [];
-        fileWatchers.set(path, list);
-    }
-    list.push(watcher);
-    return watcher.start();
+    return watcher;
 }
-
 export function unwatchFile(file, listener) {
-    const path = toPath(file);
-    const list = fileWatchers.get(path);
-    if (!list) return;
-    if (typeof listener === "function") {
-        const remaining = [];
-        for (const watcher of list) {
-            watcher.removeListener("change", listener);
-            if (watcher.listenerCount("change") === 0) {
-                watcher.stop();
-            } else {
-                remaining.push(watcher);
-            }
-        }
-        if (remaining.length === 0) fileWatchers.delete(path);
-        else fileWatchers.set(path, remaining);
-        return;
-    }
-    for (const watcher of list) watcher.stop();
-    fileWatchers.delete(path);
+    const watcher = fileWatchers.get(paths.resolve(toPath(file)));
+    if (!watcher) return;
+    if (typeof listener === "function") watcher.off("change", listener);
+    else watcher.removeAllListeners("change");
+    if (!watcher.listenerCount("change")) watcher.stop();
 }

@@ -1,456 +1,561 @@
-import { FileHandle, abortError } from "./handle.js";
-import { outOfRange, codedError } from "../errors.js";
-import { validateInteger } from "../validators.js";
-import * as fs from "./sync.js";
-import { process } from "../process.js";
-import codec from "../../codec.js";
+// Adapted from Node.js v24.24.0 lib/internal/fs/streams.js (MIT; see ../LICENSE.node).
 import { Buffer } from "../buffer.js";
-import EventEmitter from "../events.js";
 import { getBuiltin } from "../../registry.js";
-import { toPath } from "./common.js";
-function dirnameOf(path) {
-    const normalized = String(path).replace(/\/+$/, "");
-    const index = normalized.lastIndexOf("/");
-    if (index < 0) return ".";
-    if (index === 0) return "/";
-    return normalized.slice(0, index);
+import { FileHandle } from "./handle.js";
+import { fileTransfers } from "../../clone_state.js";
+import { toPath, descriptor, optionEncoding } from "./inputs.js";
+import { codedError, invalidThis } from "../errors.js";
+import {
+    validateInteger,
+    validateBoolean,
+    validateFunction,
+    validateAbortSignal,
+} from "../validators.js";
+import { codes } from "../stream/errors.js";
+import destroy from "../stream/destroy.js";
+import {
+    FunctionPrototypeBind,
+    FunctionPrototypeCall,
+    MathMin,
+    ObjectDefineProperty,
+    ObjectSetPrototypeOf,
+    PromisePrototypeThen,
+    ReflectApply,
+} from "../stream/primordials.js";
+const { ERR_INVALID_ARG_TYPE, ERR_METHOD_NOT_IMPLEMENTED, ERR_OUT_OF_RANGE, ERR_STREAM_DESTROYED } =
+    codes;
+const { errorOrDestroy } = destroy;
+function validateThisInternalField(target, key, name) {
+    if (!target?.[key]) throw invalidThis(name);
 }
-
-function utf8CompleteLength(buffer) {
-    const length = buffer.length;
-    if (length === 0) return 0;
-    let start = length - 1;
-    let continuation = 0;
-    while (start >= 0 && (buffer[start] & 0xc0) === 0x80 && continuation < 3) {
-        start -= 1;
-        continuation += 1;
-    }
-    if (start < 0) return length;
-    const lead = buffer[start];
-    let needed = 0;
-    if (lead >= 0xf0) needed = 4;
-    else if (lead >= 0xe0) needed = 3;
-    else if (lead >= 0xc0) needed = 2;
-    else return length;
-    return length - start >= needed ? length : start;
-}
-
-export class Utf8Stream extends EventEmitter {
-    constructor(options) {
-        super();
-        options = options && typeof options === "object" ? options : {};
-        const fdOption = options.fd;
-        this.file =
-            options.file !== undefined
-                ? toPath(options.file)
-                : typeof fdOption === "string"
-                  ? toPath(fdOption)
-                  : null;
-        this.fd = typeof fdOption === "number" ? fdOption : -1;
-        this.mode = options.mode === undefined ? 0o666 : Number(options.mode);
-        this.minLength = options.minLength === undefined ? 0 : Number(options.minLength);
-        this.maxLength = options.maxLength === undefined ? 0 : Number(options.maxLength);
-        this.writing = false;
-        this.sync = Boolean(options.sync);
-        this.fsync = Boolean(options.fsync);
-        this.append = options.append !== false;
-        this.periodicFlush =
-            options.periodicFlush === undefined ? 0 : Number(options.periodicFlush);
-        this.contentMode = options.contentMode === undefined ? 0o666 : Number(options.contentMode);
-        this.mkdir = Boolean(options.mkdir);
-        this._pending = Buffer.alloc(0);
-        this._queue = [];
-        this._closed = false;
-        this._ownFd = this.fd < 0;
-        this._timer = null;
-        if (this._ownFd && this.file === null) {
-            throw new TypeError('The "fd" argument must be one of type number or string');
-        }
-        if (this._ownFd && this.file !== null) {
-            this._open();
-        }
-        if (this.periodicFlush > 0) {
-            this._timer = setInterval(() => this.flushSync(), this.periodicFlush);
-            if (typeof this._timer.unref === "function") this._timer.unref();
-        }
-    }
-
-    _open() {
-        if (this.mkdir) {
-            fs.mkdirSync(dirnameOf(this.file), { recursive: true });
-        }
-        this.fd = fs.openSync(this.file, this.append ? "a" : "w", this.mode);
-    }
-
-    _writeBytesSync(bytes) {
-        if (this.fd === 1) {
-            process.stdout.write(Buffer.from(bytes));
-            return;
-        }
-        if (this.fd === 2) {
-            process.stderr.write(Buffer.from(bytes));
-            return;
-        }
-        if (this.fd < 0) return;
-        let written = 0;
-        while (written < bytes.length) {
-            written += fs.writeSync(this.fd, bytes, written, bytes.length - written, null);
-        }
-    }
-
-    _flushPendingSync() {
-        if (this._pending.length > 0) {
-            this._writeBytesSync(this._pending);
-            this._pending = Buffer.alloc(0);
-        }
-        if (this.fsync && this.fd > 2) fs.fsyncSync(this.fd);
-    }
-
-    _flushPendingAsync(callback) {
-        try {
-            this._flushPendingSync();
-            callback();
-        } catch (error) {
-            callback(error);
-        }
-    }
-
-    write(data) {
-        if (this._closed) throw new Error("Utf8Stream is closed");
-        const bytes =
-            typeof data === "string" ? codec.encodeString(data, "utf8") : codec.bytesFrom(data);
-        const combined = Buffer.concat([this._pending, Buffer.from(bytes)]);
-        const completeLength = utf8CompleteLength(combined);
-        this._pending = Buffer.from(combined.subarray(completeLength));
-        const complete = combined.subarray(0, completeLength);
-        if (this.maxLength > 0 && complete.length >= this.maxLength) {
-            this._pending = Buffer.alloc(0);
-            this._writeChunk(combined);
-        } else if (complete.length > 0) {
-            this._writeChunk(complete);
-        }
-        if (this._pending.length >= this.minLength && this.minLength > 0) {
-            this.flush();
-        }
-        return true;
-    }
-
-    _writeChunk(bytes) {
-        this.writing = true;
-        try {
-            this._writeBytesSync(bytes);
-            if (this.fsync && this.fd > 2) fs.fsyncSync(this.fd);
-        } finally {
-            this.writing = false;
-        }
-    }
-
-    flushSync() {
-        this._flushPendingSync();
-    }
-
-    flush() {
-        const self = this;
-        return new Promise((resolve, reject) => {
-            self._flushPendingAsync((error) => {
-                if (error) reject(error);
-                else resolve();
+function streamOptions(options) {
+    optionEncoding(options);
+    validateAbortSignal(options?.signal, "options.signal");
+    if (typeof options === "string") return { encoding: options };
+    const copy = {};
+    if (options)
+        for (const key in options)
+            Object.defineProperty(copy, key, {
+                value: options[key],
+                writable: true,
+                enumerable: true,
+                configurable: true,
             });
-        });
-    }
-
-    reopen() {
-        if (!this._ownFd || this.file === null) return;
-        if (this.fd >= 0) {
-            try {
-                fs.closeSync(this.fd);
-            } catch (_) {}
-        }
-        this._open();
-    }
-
-    reopenSync() {
-        this.reopen();
-    }
-
-    end() {
-        if (this._closed) return;
-        this._closed = true;
-        if (this._timer !== null) clearInterval(this._timer);
-        const finish = () => {
-            if (this._ownFd && this.fd >= 0) {
-                try {
-                    fs.closeSync(this.fd);
-                } catch (_) {}
-                this.fd = -1;
-            }
-            this.emit("finish");
-            this.emit("close");
-        };
-        this._flushPendingAsync((error) => {
-            if (error) this.emit("error", error);
-            finish();
-        });
-    }
-
-    destroy() {
-        if (this._timer !== null) clearInterval(this._timer);
-        this._closed = true;
-        if (this._ownFd && this.fd >= 0) {
-            try {
-                fs.closeSync(this.fd);
-            } catch (_) {}
-            this.fd = -1;
-        }
-    }
+    return copy;
 }
+export function fileStreams(fs) {
+    const { Readable, Writable, finished } = getBuiltin("node:stream");
+    const kIoDone = Symbol("kIoDone");
+    const kIsPerformingIO = Symbol("kIsPerformingIO");
 
-export function fileStreams(promises) {
-    const { Readable, Writable, addAbortSignal } = getBuiltin("node:stream");
-    function attach(stream, options, handle) {
-        if (handle && options.fs)
-            throw codedError(
-                "ERR_METHOD_NOT_IMPLEMENTED",
-                "The FileHandle with fs method is not implemented"
-            );
-        if (options.signal !== undefined)
-            addAbortSignal(options.signal, stream, { error: () => abortError(options.signal) });
-        if (handle) {
-            const stop = () => stream.destroy();
-            handle.once("close", stop);
-            stream.once("close", () => handle.off("close", stop));
-            return () => handle.off("close", stop);
-        }
-    }
+    const kFs = Symbol("kFs");
+    const kHandle = Symbol("kHandle");
 
-    function createReadStream(file, options) {
-        return new ReadStream(file, options);
-    }
-    function createWriteStream(file, options) {
-        return new WriteStream(file, options);
-    }
-
-    function ReadStream(file, options = {}) {
-        if (!(this instanceof ReadStream)) return new ReadStream(file, options);
-        options = options || {};
-        const supplied = options.fd instanceof FileHandle;
-        const path = supplied ? undefined : toPath(file);
-        const highWaterMark =
-            Number(options.highWaterMark) > 0 ? Number(options.highWaterMark) : 64 * 1024;
-        const autoClose = options.autoClose !== false;
-        const start = options.start === undefined ? null : Number(options.start);
-        const end = options.end === undefined ? null : Number(options.end);
-        if (start !== null) validateInteger(options.start, "start", 0);
-        if (end !== null && end !== Infinity) validateInteger(options.end, "end", 0);
-        if (start !== null && end !== null && start > end)
-            throw outOfRange("start", "<= end", start);
-        let offset = start;
-        let pumping = false;
-        let ended = false;
-        let handle = supplied ? options.fd : null;
-        let destroyed = false;
-        let detach;
-
+    function _construct(callback) {
         const stream = this;
-        Readable.call(stream, {
-            emitClose: options.emitClose,
-            highWaterMark,
-            read() {
-                pump();
-            },
-        });
-        stream.path = path;
-        stream.fd = handle?.fd ?? null;
-        stream.pending = !supplied;
-        stream.bytesRead = 0;
-        if (options.encoding) stream.setEncoding(options.encoding);
-
-        detach = attach(stream, options, handle);
-        const openPromise = supplied
-            ? Promise.resolve(handle)
-            : promises.open(path, options.flags || "r", options.mode);
-        openPromise.then(
-            (opened) => {
-                handle = opened;
-                stream.fd = opened.fd;
-                stream.pending = false;
-                if (destroyed) {
-                    if (autoClose) opened.close().catch(() => {});
-                    return;
-                }
-                if (!supplied) {
-                    stream.emit("open", opened.fd);
-                    stream.emit("ready");
-                }
-                pump();
-            },
-            (error) => {
-                stream.pending = false;
-                stream.destroy(error);
-            }
-        );
-
-        async function pump() {
-            if (pumping || ended || destroyed || !handle) return;
-            pumping = true;
-            try {
-                for (;;) {
-                    if (ended || destroyed) break;
-                    const position = offset;
-                    const remaining =
-                        end === null ? Infinity : end - (offset ?? stream.bytesRead) + 1;
-                    if (remaining <= 0) {
-                        ended = true;
-                        stream.push(null);
-                        break;
-                    }
-                    const size = Math.min(highWaterMark, remaining);
-                    const buffer = Buffer.allocUnsafe(size);
-                    const result = await handle.read(buffer, 0, size, position);
-                    if (destroyed) break;
-                    if (result.bytesRead === 0) {
-                        ended = true;
-                        stream.push(null);
-                        break;
-                    }
-                    if (offset !== null) offset += result.bytesRead;
-                    stream.bytesRead += result.bytesRead;
-                    const chunk = buffer.subarray(0, result.bytesRead);
-                    if (!stream.push(chunk)) break;
-                }
-            } catch (error) {
-                stream.destroy(error);
-            } finally {
-                pumping = false;
-            }
+        if (typeof stream.fd === "number") {
+            callback();
+            return;
         }
 
-        stream._destroy = function destroy(error, callback) {
-            destroyed = true;
-            detach?.();
-            const finish = () => callback(error);
-            if (handle && autoClose) {
-                handle.close().then(finish, (err) => callback(error || err));
-            } else {
-                finish();
-            }
-        };
-
-        stream.on("close", () => {
-            destroyed = true;
-        });
-
-        return stream;
-    }
-
-    function WriteStream(file, options = {}) {
-        if (!(this instanceof WriteStream)) return new WriteStream(file, options);
-        options = options || {};
-        const supplied = options.fd instanceof FileHandle;
-        const path = supplied ? undefined : toPath(file);
-        const autoClose = options.autoClose !== false;
-        let handle = supplied ? options.fd : null;
-        let destroyed = false;
-        let detach;
-        let position = options.start ?? null;
-        if (position !== null) validateInteger(position, "start", 0);
-        const stream = this;
-        Writable.call(stream, {
-            emitClose: options.emitClose,
-            highWaterMark: options.highWaterMark,
-            decodeStrings: options.decodeStrings !== false,
-            write(chunk, encoding, callback) {
-                async function writeAll() {
-                    const opened = handle || (await openPromise);
-                    const bytes = typeof chunk === "string" ? Buffer.from(chunk, encoding) : chunk;
-                    let written = 0;
-                    while (written < bytes.byteLength) {
-                        const result = await opened.write(
-                            bytes,
-                            written,
-                            bytes.byteLength - written,
-                            position
-                        );
-                        if (!result.bytesWritten) throw new Error("write returned zero bytes");
-                        written += result.bytesWritten;
-                        stream.bytesWritten += result.bytesWritten;
-                        if (position !== null) position += result.bytesWritten;
-                    }
-                }
-                writeAll().then(() => callback(), callback);
-            },
-            final(callback) {
-                if (autoClose) {
-                    detach?.();
-                    openPromise.then((opened) => opened.close()).then(() => callback(), callback);
-                } else {
+        if (typeof stream.open === "function") {
+            const orgEmit = stream.emit;
+            stream.emit = function (...args) {
+                if (args[0] === "open") {
+                    this.emit = orgEmit;
                     callback();
-                }
-            },
-            destroy(error, callback) {
-                destroyed = true;
-                detach?.();
-                if (handle && autoClose) {
-                    handle.close().then(
-                        () => callback(error),
-                        () => callback(error)
-                    );
+                    ReflectApply(orgEmit, this, args);
+                } else if (args[0] === "error") {
+                    this.emit = orgEmit;
+                    callback(args[1]);
                 } else {
-                    callback(error);
+                    ReflectApply(orgEmit, this, args);
                 }
-            },
-        });
-        stream.path = path;
-        stream.fd = handle?.fd ?? null;
-        stream.pending = !supplied;
-        stream.bytesWritten = 0;
-
-        detach = attach(stream, options, handle);
-        const openPromise = supplied
-            ? Promise.resolve(handle)
-            : promises.open(path, options.flags || "w", options.mode);
-        openPromise.then(
-            (opened) => {
-                handle = opened;
-                stream.fd = opened.fd;
-                stream.pending = false;
-                if (destroyed) {
-                    if (autoClose) opened.close().catch(() => {});
-                    return;
-                }
-                if (!supplied) {
-                    stream.emit("open", opened.fd);
+            };
+            stream.open();
+        } else {
+            stream[kFs].open(stream.path, stream.flags, stream.mode, (er, fd) => {
+                if (er) {
+                    callback(er);
+                } else {
+                    stream.fd = fd;
+                    callback();
+                    stream.emit("open", stream.fd);
                     stream.emit("ready");
                 }
+            });
+        }
+    }
+
+    const FileHandleOperations = (handle) => {
+        return {
+            open: (path, flags, mode, cb) => {
+                throw new ERR_METHOD_NOT_IMPLEMENTED("open()");
             },
-            (error) => {
-                stream.pending = false;
-                stream.destroy(error);
-            }
-        );
-
-        return stream;
-    }
-
-    for (const [Type, Base] of [
-        [ReadStream, Readable],
-        [WriteStream, Writable],
-    ]) {
-        Object.setPrototypeOf(Type.prototype, Base.prototype);
-        Object.setPrototypeOf(Type, Base);
-        Type.prototype.close = function close(callback) {
-            if (callback) this.once("close", callback);
-            if (Type === WriteStream) this.end();
-            else this.destroy();
+            close: (fd, cb) => {
+                PromisePrototypeThen(handle.close(), () => cb(), cb);
+            },
+            fsync: (fd, cb) => {
+                PromisePrototypeThen(handle.sync(), () => cb(), cb);
+            },
+            read: (fd, buf, offset, length, pos, cb) => {
+                PromisePrototypeThen(
+                    handle.read(buf, offset, length, pos),
+                    (r) => cb(null, r.bytesRead, r.buffer),
+                    (err) => cb(err, 0, buf)
+                );
+            },
+            write: (fd, buf, offset, length, pos, cb) => {
+                PromisePrototypeThen(
+                    handle.write(buf, offset, length, pos),
+                    (r) => cb(null, r.bytesWritten, r.buffer),
+                    (err) => cb(err, 0, buf)
+                );
+            },
+            writev: (fd, buffers, pos, cb) => {
+                PromisePrototypeThen(
+                    handle.writev(buffers, pos),
+                    (r) => cb(null, r.bytesWritten, r.buffers),
+                    (err) => cb(err, 0, buffers)
+                );
+            },
         };
+    };
+
+    function close(stream, err, cb) {
+        if (stream.fd == null) {
+            cb(err);
+        } else if (stream.flush) {
+            stream[kFs].fsync(stream.fd, (flushErr) => {
+                _close(stream, err || flushErr, cb);
+            });
+        } else {
+            _close(stream, err, cb);
+        }
     }
+
+    function _close(stream, err, cb) {
+        stream[kFs].close(stream.fd, (er) => {
+            cb(er || err);
+        });
+        stream.fd = null;
+    }
+
+    function importFd(stream, options) {
+        if (typeof options.fd === "number") {
+            stream[kFs] = options.fs || fs;
+            return options.fd;
+        } else if (typeof options.fd === "object" && options.fd instanceof FileHandle) {
+            if (options.fs) {
+                throw new ERR_METHOD_NOT_IMPLEMENTED("FileHandle with fs");
+            }
+            stream[kHandle] = options.fd;
+            stream[kFs] = FileHandleOperations(stream[kHandle]);
+
+            const handle = options.fd;
+            const close = FunctionPrototypeBind(stream.close, stream);
+            fileTransfers.get(handle).attach();
+            handle.on("close", close);
+            stream.once("close", () => {
+                handle.off("close", close);
+                fileTransfers.get(handle).detach();
+            });
+            return options.fd.fd;
+        }
+
+        throw new ERR_INVALID_ARG_TYPE("options.fd", ["number", "FileHandle"], options.fd);
+    }
+
+    function ReadStream(path, options) {
+        if (!(this instanceof ReadStream)) return new ReadStream(path, options);
+
+        options = streamOptions(options);
+        if (options.highWaterMark === undefined) options.highWaterMark = 64 * 1024;
+
+        if (options.autoDestroy === undefined) {
+            options.autoDestroy = false;
+        }
+
+        if (options.fd != null && options.windowsHandle != null) {
+            throw codedError(
+                "ERR_INCOMPATIBLE_OPTION_PAIR",
+                'Option "windowsHandle" cannot be used in combination with option "fd"',
+                TypeError
+            );
+        } else if (options.windowsHandle != null) {
+            throw codedError(
+                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+                "The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js",
+                TypeError
+            );
+        } else if (options.fd == null) {
+            this.fd = null;
+            this[kFs] = options.fs || fs;
+            validateFunction(this[kFs].open, "options.fs.open");
+
+            this.path = toPath(path);
+            this.flags = options.flags === undefined ? "r" : options.flags;
+            this.mode = options.mode === undefined ? 0o666 : options.mode;
+        } else {
+            this.fd = descriptor(importFd(this, options));
+        }
+
+        options.autoDestroy = options.autoClose === undefined ? true : options.autoClose;
+
+        validateFunction(this[kFs].read, "options.fs.read");
+
+        if (options.autoDestroy) {
+            validateFunction(this[kFs].close, "options.fs.close");
+        }
+
+        this.start = options.start;
+        this.end = options.end;
+        this.pos = undefined;
+        this.bytesRead = 0;
+        this[kIsPerformingIO] = false;
+
+        if (this.start !== undefined) {
+            validateInteger(this.start, "start", 0);
+
+            this.pos = this.start;
+        }
+
+        if (this.end === undefined) {
+            this.end = Infinity;
+        } else if (this.end !== Infinity) {
+            validateInteger(this.end, "end", 0);
+
+            if (this.start !== undefined && this.start > this.end) {
+                throw new ERR_OUT_OF_RANGE("start", `<= "end" (here: ${this.end})`, this.start);
+            }
+        }
+
+        FunctionPrototypeCall(Readable, this, options);
+    }
+    ObjectSetPrototypeOf(ReadStream.prototype, Readable.prototype);
+    ObjectSetPrototypeOf(ReadStream, Readable);
+
+    ObjectDefineProperty(ReadStream.prototype, "autoClose", {
+        __proto__: null,
+        get() {
+            validateThisInternalField(this, kFs, "ReadStream");
+            return this._readableState.autoDestroy;
+        },
+        set(val) {
+            validateThisInternalField(this, kFs, "ReadStream");
+            this._readableState.autoDestroy = val;
+        },
+    });
+
+    ReadStream.prototype._construct = _construct;
+
+    ReadStream.prototype._read = function (n) {
+        n =
+            this.pos !== undefined
+                ? MathMin(this.end - this.pos + 1, n)
+                : MathMin(this.end - this.bytesRead + 1, n);
+
+        if (n <= 0) {
+            this.push(null);
+            return;
+        }
+
+        const buf = Buffer.allocUnsafeSlow(n);
+
+        this[kIsPerformingIO] = true;
+        this[kFs].read(this.fd, buf, 0, n, this.pos, (er, bytesRead, buf) => {
+            this[kIsPerformingIO] = false;
+
+            if (this.destroyed) {
+                this.emit(kIoDone, er);
+                return;
+            }
+
+            if (er) {
+                errorOrDestroy(this, er);
+            } else if (bytesRead > 0) {
+                if (this.pos !== undefined) {
+                    this.pos += bytesRead;
+                }
+
+                this.bytesRead += bytesRead;
+
+                if (bytesRead !== buf.length) {
+                    const dst = Buffer.allocUnsafeSlow(bytesRead);
+                    buf.copy(dst, 0, 0, bytesRead);
+                    buf = dst;
+                }
+
+                this.push(buf);
+            } else {
+                this.push(null);
+            }
+        });
+    };
+
+    ReadStream.prototype._destroy = function (err, cb) {
+        if (this[kIsPerformingIO]) {
+            this.once(kIoDone, (er) => close(this, err || er, cb));
+        } else {
+            close(this, err, cb);
+        }
+    };
+
+    ReadStream.prototype.close = function (cb) {
+        if (typeof cb === "function") finished(this, cb);
+        this.destroy();
+    };
+
+    ObjectDefineProperty(ReadStream.prototype, "pending", {
+        __proto__: null,
+        get() {
+            return this.fd === null;
+        },
+        configurable: true,
+    });
+
+    function WriteStream(path, options) {
+        if (!(this instanceof WriteStream)) return new WriteStream(path, options);
+
+        options = streamOptions(options);
+
+        options.decodeStrings = true;
+
+        if (options.fd != null && options.windowsHandle != null) {
+            throw codedError(
+                "ERR_INCOMPATIBLE_OPTION_PAIR",
+                'Option "windowsHandle" cannot be used in combination with option "fd"',
+                TypeError
+            );
+        } else if (options.windowsHandle != null) {
+            throw codedError(
+                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+                "The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js",
+                TypeError
+            );
+        } else if (options.fd == null) {
+            this.fd = null;
+            this[kFs] = options.fs || fs;
+            validateFunction(this[kFs].open, "options.fs.open");
+
+            this.path = toPath(path);
+            this.flags = options.flags === undefined ? "w" : options.flags;
+            this.mode = options.mode === undefined ? 0o666 : options.mode;
+        } else {
+            this.fd = descriptor(importFd(this, options));
+        }
+
+        options.autoDestroy = options.autoClose === undefined ? true : options.autoClose;
+
+        if (!this[kFs].write && !this[kFs].writev) {
+            throw new ERR_INVALID_ARG_TYPE("options.fs.write", "function", this[kFs].write);
+        }
+
+        if (this[kFs].write) {
+            validateFunction(this[kFs].write, "options.fs.write");
+        }
+
+        if (this[kFs].writev) {
+            validateFunction(this[kFs].writev, "options.fs.writev");
+        }
+
+        if (options.autoDestroy) {
+            validateFunction(this[kFs].close, "options.fs.close");
+        }
+
+        this.flush = options.flush;
+        if (this.flush == null) {
+            this.flush = false;
+        } else {
+            validateBoolean(this.flush, "options.flush");
+            validateFunction(this[kFs].fsync, "options.fs.fsync");
+        }
+
+        if (!this[kFs].write) {
+            this._write = null;
+        }
+        if (!this[kFs].writev) {
+            this._writev = null;
+        }
+
+        this.start = options.start;
+        this.pos = undefined;
+        this.bytesWritten = 0;
+        this[kIsPerformingIO] = false;
+
+        if (this.start !== undefined) {
+            validateInteger(this.start, "start", 0);
+
+            this.pos = this.start;
+        }
+
+        FunctionPrototypeCall(Writable, this, options);
+
+        if (options.encoding) this.setDefaultEncoding(options.encoding);
+    }
+    ObjectSetPrototypeOf(WriteStream.prototype, Writable.prototype);
+    ObjectSetPrototypeOf(WriteStream, Writable);
+
+    ObjectDefineProperty(WriteStream.prototype, "autoClose", {
+        __proto__: null,
+        get() {
+            validateThisInternalField(this, kFs, "WriteStream");
+            return this._writableState.autoDestroy;
+        },
+        set(val) {
+            validateThisInternalField(this, kFs, "WriteStream");
+            this._writableState.autoDestroy = val;
+        },
+    });
+
+    WriteStream.prototype._construct = _construct;
+
+    function writeAll(data, size, pos, cb, retries = 0) {
+        this[kFs].write(this.fd, data, 0, size, pos, (er, bytesWritten, buffer) => {
+            if (er?.code === "EAGAIN") {
+                er = null;
+                bytesWritten = 0;
+            }
+
+            if (this.destroyed || er) {
+                return cb(er || new ERR_STREAM_DESTROYED("write"));
+            }
+
+            this.bytesWritten += bytesWritten;
+
+            retries = bytesWritten ? 0 : retries + 1;
+            size -= bytesWritten;
+            if (pos !== undefined) pos += bytesWritten;
+
+            if (retries > 5) {
+                cb(codedError("ERR_SYSTEM_ERROR", "write failed"));
+            } else if (size) {
+                writeAll.call(this, buffer.slice(bytesWritten), size, pos, cb, retries);
+            } else {
+                cb();
+            }
+        });
+    }
+
+    function writevAll(chunks, size, pos, cb, retries = 0) {
+        this[kFs].writev(this.fd, chunks, pos, (er, bytesWritten, buffers) => {
+            if (er?.code === "EAGAIN") {
+                er = null;
+                bytesWritten = 0;
+            }
+
+            if (this.destroyed || er) {
+                return cb(er || new ERR_STREAM_DESTROYED("writev"));
+            }
+
+            this.bytesWritten += bytesWritten;
+
+            retries = bytesWritten ? 0 : retries + 1;
+            size -= bytesWritten;
+            if (pos !== undefined) pos += bytesWritten;
+
+            if (retries > 5) {
+                cb(codedError("ERR_SYSTEM_ERROR", "writev failed"));
+            } else if (size) {
+                writevAll.call(
+                    this,
+                    [Buffer.concat(buffers).slice(bytesWritten)],
+                    size,
+                    pos,
+                    cb,
+                    retries
+                );
+            } else {
+                cb();
+            }
+        });
+    }
+
+    WriteStream.prototype._write = function (data, encoding, cb) {
+        this[kIsPerformingIO] = true;
+        writeAll.call(this, data, data.length, this.pos, (er) => {
+            this[kIsPerformingIO] = false;
+            if (this.destroyed) {
+                cb(er);
+                return this.emit(kIoDone, er);
+            }
+
+            cb(er);
+        });
+
+        if (this.pos !== undefined) this.pos += data.length;
+    };
+
+    WriteStream.prototype._writev = function (data, cb) {
+        const len = data.length;
+        const chunks = new Array(len);
+        let size = 0;
+
+        for (let i = 0; i < len; i++) {
+            const chunk = data[i].chunk;
+
+            chunks[i] = chunk;
+            size += chunk.length;
+        }
+
+        this[kIsPerformingIO] = true;
+        writevAll.call(this, chunks, size, this.pos, (er) => {
+            this[kIsPerformingIO] = false;
+            if (this.destroyed) {
+                cb(er);
+                return this.emit(kIoDone, er);
+            }
+
+            cb(er);
+        });
+
+        if (this.pos !== undefined) this.pos += size;
+    };
+
+    WriteStream.prototype._destroy = function (err, cb) {
+        if (this[kIsPerformingIO]) {
+            this.once(kIoDone, (er) => close(this, err || er, cb));
+        } else {
+            close(this, err, cb);
+        }
+    };
+
+    WriteStream.prototype.close = function (cb) {
+        if (cb) {
+            if (this.closed) {
+                process.nextTick(cb);
+                return;
+            }
+            this.on("close", cb);
+        }
+
+        if (!this.autoClose) {
+            this.on("finish", this.destroy);
+        }
+
+        this.end();
+    };
+
+    WriteStream.prototype.destroySoon = WriteStream.prototype.end;
+
+    ObjectDefineProperty(WriteStream.prototype, "pending", {
+        __proto__: null,
+        get() {
+            return this.fd === null;
+        },
+        configurable: true,
+    });
 
     return {
         ReadStream,
         WriteStream,
         FileReadStream: ReadStream,
         FileWriteStream: WriteStream,
-        createReadStream,
-        createWriteStream,
+        createReadStream: function createReadStream(file, options) {
+            return new ReadStream(file, options);
+        },
+        createWriteStream: function createWriteStream(file, options) {
+            return new WriteStream(file, options);
+        },
     };
 }

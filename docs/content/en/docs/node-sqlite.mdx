@@ -29,6 +29,7 @@ Pass `":memory:"` for an ephemeral in-memory database.
 | --- | --- |
 | `readOnly` | Open an existing database read-only |
 | `timeout` | Busy timeout in milliseconds |
+| `limits` | Per-connection limits, for example `{ column: 100 }`. Adjust them at runtime with `db.limits.column`. |
 | `open` | Set to `false` to open later with `db.open()` |
 | `enableForeignKeyConstraints` | Enforce foreign keys (default `true`) |
 | `defensive` | Enable SQLite defensive mode (default `true`) |
@@ -49,7 +50,7 @@ console.log(rows.length);
 
 Both bare and prefixed keys work by default; toggle matching with `setAllowBareNamedParameters()` and `setAllowUnknownNamedParameters()`.
 
-Supported parameter types: `null`, `number`, `bigint`, `string`, `Uint8Array`, `Buffer`, `ArrayBuffer`, and `boolean` (stored as `0` / `1`). Passing `undefined` throws.
+Supported parameter types: `null`, `number`, `bigint`, `string`, `ArrayBufferView`, `ArrayBuffer`, `SharedArrayBuffer`, and `boolean` (stored as `0` / `1`). Passing `undefined` throws.
 
 ## Statements & results
 
@@ -120,4 +121,4 @@ SQLite errors include `code`, `errcode`, and `errstr`; user-defined function exc
 | `ERR_OUT_OF_RANGE` | Integer out of range |
 | `ERR_LOAD_SQLITE_EXTENSION` | Extension load failure |
 
-`StatementSync.expandedSQL`, `database.limits`, and lazy streaming cursors are not implemented. Building session support requires `libclang` (included in the Nix shell).
+`StatementSync.expandedSQL` and lazy streaming cursors are not implemented. Building session support requires `libclang` (included in the Nix shell).

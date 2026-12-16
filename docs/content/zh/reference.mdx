@@ -1,6 +1,6 @@
 # API 参考
 
-本章节完整列出 `njs` 系统对象、Web 与引擎全局 API 以及 nanojs 内置的全部 48 个 Node.js 模块。每一页按**函数（Functions）**、**类与接口（Classes & Interfaces）**、**类型（Types）**和**变量（Variables）**分类整理。
+本章介紹 `njs` 系統物件、Web 與引擎的全域 API，以及支援的 Node.js 內建模組。各頁依**函式**、**類別與介面**、**型別**和**變數**整理預設建置提供的 API。
 
 ## 模块加载与对象标识
 
@@ -11,8 +11,8 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 
 - 在同一 Realm 内，`import`、`require()` 与 `process.getBuiltinModule()` 返回同一个内置模块对象。
 - 大多数内置模块同时支持裸名称（`fs`）与 `node:` 前缀（`node:fs`）；`node:sqlite` 与 `node:test` 必须使用 `node:` 前缀。
-- `process.versions.nanojs` 报告当前 nanojs 版本，`process.release.name` 为 `"nanojs"`；为兼容第三方库检测，`process.version` 报告 `v18.0.0`（`process.versions.node === "18.0.0"`）。
-- `process.versions.openssl` 报告与 `crypto.constants.OPENSSL_VERSION_NUMBER` 对应的 OpenSSL 兼容版本。nanojs 使用 ring 实现加密，使用 rustls 实现 TLS。`process.versions.sqlite` 报告内置 SQLite 的版本，与 `sqlite_version()` 的返回值一致。
+- `process.versions.nanojs` 报告当前 nanojs 版本，`process.release.name` 为 `"node"`；为兼容第三方库检测，`process.version` 报告 `v24.24.0`（`process.versions.node === "24.24.0"`）。
+- [`process.versions`](./node-core/#nodeprocess) 顯示實際連結的函式庫版本。`openssl` 對應 `crypto.constants.OPENSSL_VERSION_NUMBER`，`sqlite` 則與 `sqlite_version()` 一致。
 
 ## Cargo 特性门控总览
 
@@ -45,12 +45,14 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 | `node:events` | [events / domain / util / assert / console / constants](./node-events-util/#nodeevents) | `node` |
 | `node:fs`、`node:fs/promises` | [fs 与 fs/promises](./node-fs/) | `node`（异步需 `async-io`） |
 | `node:http`、`node:https`、`node:http2` | [http / https / http2](./node-http/) | `node` + `async-io` |
+| `node:inspector`、`node:inspector/promises` | [本機檢查工作階段](./node-internals/#nodeinspector) | `node` |
 | `node:module` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodemodule) | `node` |
 | `node:net` | [net / tls / dgram / dns](./node-net/#nodenet) | `node` + `async-io` |
 | `node:os` | [process / os / path / url / querystring](./node-core/#nodeos) | `node` |
 | `node:path`、`node:path/posix`、`node:path/win32` | [process / os / path / url / querystring](./node-core/#nodepathnodepathposixnodepathwin32) | `node` |
 | `node:perf_hooks` | [module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel](./node-internals/#nodeperf_hooks) | `node` |
 | `node:process` | [process / os / path / url / querystring](./node-core/#nodeprocess) | `node` |
+| `node:punycode` | [舊版 Punycode 編解碼器](./node-core/#nodepunycode) | `node` |
 | `node:querystring` | [process / os / path / url / querystring](./node-core/#nodequerystring) | `node` |
 | `node:readline`、`node:readline/promises` | [timers / child_process / cluster / worker_threads / readline / tty](./node-runtime/#nodereadline-与-nodereadlinepromises) | `node` |
 | `node:sqlite`（必须带前缀） | [`node:sqlite`](./node-sqlite/) | `node` |

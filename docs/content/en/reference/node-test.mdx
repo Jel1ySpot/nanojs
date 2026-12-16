@@ -44,6 +44,10 @@ interface TestContext {
   readonly filePath: string | undefined;
   readonly tags: string[];
   readonly assert: typeof import("node:assert") & {
+    called(fn: Function): void;
+    callCount(fn: Function, count: number): void;
+    nthCalledWith(fn: Function, n: number, ...args: unknown[]): void;
+    lastCalledWith(fn: Function, ...args: unknown[]): void;
     snapshot(value: unknown, options?: object): void;
     fileSnapshot(value: unknown, path: string, options?: object): void;
   };
@@ -51,7 +55,8 @@ interface TestContext {
   readonly signal: AbortSignal;
   test(name?, options?, fn?): Promise<void>;
   diagnostic(message: string): void;
-  plan(count: number): void;
+  log(message: string, data?: unknown): void;
+  plan(count: number, options?: { wait?: boolean | number }): void;
   skip(message?: string): void;
   todo(message?: string): void;
   waitFor<T>(fn: () => T | Promise<T>, options?: { interval?: number; timeout?: number }): Promise<T>;
@@ -61,6 +66,7 @@ interface TestContext {
 }
 
 interface MockTracker {
+  module?(specifier: string | URL, options?: { exports?: object; namedExports?: object; defaultExport?: unknown; cache?: boolean }): { restore(): void };
   fn(original?, implementation?, options?): MockFunction;
   method(object, methodName, implementation?, options?): MockFunction;
   getter(object, methodName, implementation?, options?): MockFunction;
@@ -72,6 +78,7 @@ interface MockTracker {
     enable(options?: { apis?: string[]; now?: number | Date }): void;
     disable(): void;
     reset(): void;
+    setTime(now: number | Date): void;
     tick(ms: number): void;
     runAll(): void;
   };
@@ -79,6 +86,11 @@ interface MockTracker {
 
 interface RunOptions {
   files?: string[];
+  cwd?: string;
+  globalSetupPath?: string;
+  isolation?: 'none' | 'process';
+  concurrency?: boolean | number;
+  testTagFilters?: string | string[];
   signal?: AbortSignal;
   timeout?: number;
   only?: boolean;
@@ -88,6 +100,7 @@ interface RunOptions {
 ## Variables
 
 - `mock: MockTracker` — top-level mocking and virtual timers (`mock.timers`)
+- `--experimental-test-module-mocks` enables `mock.module(specifier, { exports, cache })` for built-ins and files. Use `exports.default` for the default value, or use `namedExports` and `defaultExport` instead of `exports`. Each load creates a fresh mock unless `cache` is true. `restore()` and test cleanup restore subsequent loads.
 - `snapshot: { setResolveSnapshotPath(fn); setDefaultSnapshotSerializers(serializers) }`
 - `assert: { register(name: string, fn: Function): void }` — registers test-scoped custom assertions without mutating `node:assert`
 

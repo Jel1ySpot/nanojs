@@ -1,3 +1,4 @@
+import FixedQueue from "./stream/queue.js";
 import { codedError, invalidArgType, outOfRange, abortError } from "./errors.js";
 import {
     validateBoolean,
@@ -5,6 +6,7 @@ import {
     validateObject,
     validateAbortSignal,
     validateNumber,
+    validateInteger,
 } from "./validators.js";
 import webPlatform, { resistStop } from "../web_platform.js";
 import { getBuiltin } from "../registry.js";
@@ -15,6 +17,14 @@ const captureRejectionSymbol = Symbol.for("nodejs.rejection");
 const kMaxEventTargetListeners = Symbol("events.maxEventTargetListeners");
 const kMaxEventTargetListenersWarned = Symbol("events.maxEventTargetListenersWarned");
 const asyncResourceSlot = new WeakMap();
+function emitterResource(emitter) {
+    const resource = asyncResourceSlot.get(emitter);
+    if (!resource)
+        throw new TypeError(
+            "Cannot read private member #asyncResource from an object whose class did not declare it"
+        );
+    return resource;
+}
 let defaultCaptureRejections = false;
 
 function eventKey(type) {
@@ -38,11 +48,51 @@ function isEventTargetLike(value) {
 function nextTick(callback) {
     process.nextTick(callback);
 }
-function emitUnhandled(value) {
-    if (Error.isError(value)) {
-        if (typeof value.stack === "string" && value.stack.startsWith("    at "))
-            value.stack = Error.prototype.toString.call(value) + "\n" + value.stack.trimEnd();
-        throw value;
+const errorEventOrigins = new WeakMap();
+const { captureStackTrace } = Error;
+const nativeStack = Object.getOwnPropertyDescriptor(Error.prototype, "stack").get;
+
+// Only the fatal reporter needs the second trace. A catch or uncaughtException
+// listener must see the original error without the emission frames appended.
+export function getErrorEventOrigin(error) {
+    const origin = errorEventOrigins.get(error);
+    if (!origin) return;
+    let name = "";
+    try {
+        const ctorName = origin.emitter.constructor?.name;
+        if (typeof ctorName === "string" && ctorName !== "EventEmitter") name = ctorName;
+    } catch {
+        // A user-defined constructor getter cannot replace the original error.
+    }
+    const { stack } = origin;
+    const start = stack.indexOf("    at ");
+    return { name, stack: start < 0 ? "" : stack.slice(start) };
+}
+
+function unhandledError(emitter, value, emit) {
+    if (value instanceof Error) {
+        const capture = {};
+        captureStackTrace(capture, emit);
+        const { stack } = capture;
+        if (typeof stack === "string") errorEventOrigins.set(value, { emitter, stack });
+        else errorEventOrigins.delete(value);
+        // QuickJS's raw stack omits the heading. Preserve custom stacks and
+        // never let formatting a user-defined name or message mask the error.
+        if (Error.isError(value) && !Object.hasOwn(value, "stack") && Object.isExtensible(value)) {
+            const raw = nativeStack.call(value);
+            if (typeof raw === "string" && raw.startsWith("    at ")) {
+                try {
+                    Object.defineProperty(value, "stack", {
+                        value: Error.prototype.toString.call(value) + "\n" + raw.trimEnd(),
+                        configurable: true,
+                        writable: true,
+                    });
+                } catch {
+                    return value;
+                }
+            }
+        }
+        return value;
     }
     let text;
     try {
@@ -52,7 +102,7 @@ function emitUnhandled(value) {
     }
     const error = codedError("ERR_UNHANDLED_ERROR", "Unhandled error. (" + text + ")");
     error.context = value;
-    throw error;
+    return error;
 }
 function onceWrapper(emitter, type, listener) {
     let fired = false;
@@ -227,12 +277,18 @@ EventEmitter.prototype.emit = function emit(type, ...args) {
                 });
             return this.domain.emit("error", error);
         }
-        emitUnhandled(args[0]);
+        return raiseUnhandled(unhandledError(this, args[0], emit));
     }
     if (typeof current === "function") invokeListener(this, type, args, current);
-    else for (const fn of current.slice()) invokeListener(this, type, args, fn);
+    else {
+        const listeners = current.slice();
+        for (let i = 0; i < listeners.length; i++) invokeListener(this, type, args, listeners[i]);
+    }
     return true;
 };
+function raiseUnhandled(er) {
+    throw er; // Unhandled 'error' event
+}
 function raw(current) {
     return !current ? [] : typeof current === "function" ? [current] : current.slice();
 }
@@ -310,32 +366,30 @@ const EventEmitterAsyncResource = class EventEmitterAsyncResource extends EventE
         }
         super(options);
         const AsyncResource = resolveAsyncResource();
-        asyncResourceSlot.set(this, new AsyncResource(name, options));
+        const resource = new AsyncResource(name, options);
+        Object.defineProperty(resource, "eventEmitter", { get: () => this, configurable: true });
+        asyncResourceSlot.set(this, resource);
     }
 
     emit(type, ...args) {
-        const resource = asyncResourceSlot.get(this);
-        if (!resource) return EventEmitter.prototype.emit.call(this, type, ...args);
+        const resource = emitterResource(this);
         return resource.runInAsyncScope(EventEmitter.prototype.emit, this, type, ...args);
     }
 
     emitDestroy() {
-        const resource = asyncResourceSlot.get(this);
-        if (resource) resource.emitDestroy();
+        emitterResource(this).emitDestroy();
     }
 
     get asyncId() {
-        const resource = asyncResourceSlot.get(this);
-        return resource ? resource.asyncId() : 0;
+        return emitterResource(this).asyncId();
     }
 
     get triggerAsyncId() {
-        const resource = asyncResourceSlot.get(this);
-        return resource ? resource.triggerAsyncId() : 0;
+        return emitterResource(this).triggerAsyncId();
     }
 
     get asyncResource() {
-        return asyncResourceSlot.get(this) || null;
+        return emitterResource(this);
     }
 };
 
@@ -385,6 +439,7 @@ function once(emitter, name, options = {}) {
     });
 }
 
+export const firstEventParam = Symbol("firstEventParam");
 function on(emitter, name, options) {
     const key = eventKey(name);
     options = options || {};
@@ -397,8 +452,14 @@ function on(emitter, name, options) {
             TypeError
         );
     }
-    const queue = [];
+    const high = options.highWaterMark ?? options.highWatermark ?? Number.MAX_SAFE_INTEGER;
+    const low = options.lowWaterMark ?? options.lowWatermark ?? 1;
+    validateInteger(high, "options.highWaterMark", 1);
+    validateInteger(low, "options.lowWaterMark", 1);
+    const first = options[firstEventParam];
+    const queue = new FixedQueue();
     const waiters = [];
+    let paused = false;
     let finished = false;
     let failure = null;
 
@@ -421,17 +482,22 @@ function on(emitter, name, options) {
 
     function onEvent(...args) {
         if (finished) return;
-        if (waiters.length) {
-            waiters.shift().resolve({ value: args, done: false });
-        } else {
-            queue.push({ value: args });
+        const value = first ? args[0] : args;
+        if (waiters.length) waiters.shift().resolve({ value, done: false });
+        else {
+            queue.push(value);
+            if (!paused && queue.length > high) {
+                paused = true;
+                emitter.pause();
+            }
         }
     }
 
     function onError(error) {
         if (finished) return;
         if (waiters.length) waiters.shift().reject(error);
-        else queue.push({ error });
+        else failure = error;
+        onClose();
     }
 
     function onClose() {
@@ -444,9 +510,10 @@ function on(emitter, name, options) {
     function onAbort() {
         if (finished) return;
         finished = true;
-        failure = abortError();
+        const error = abortError(signal.reason);
+        if (!waiters.length) failure = error;
         removeListeners();
-        settleWaiters(undefined, failure);
+        settleWaiters(undefined, error);
     }
 
     if (signal) {
@@ -465,13 +532,34 @@ function on(emitter, name, options) {
     }
 
     const iterator = {
+        [Symbol.for("nodejs.watermarkData")]: {
+            get size() {
+                return queue.length;
+            },
+            get low() {
+                return low;
+            },
+            get high() {
+                return high;
+            },
+            get isPaused() {
+                return paused;
+            },
+        },
         next() {
             if (queue.length) {
-                const item = queue.shift();
-                if (item.error) return Promise.reject(item.error);
-                return Promise.resolve({ value: item.value, done: false });
+                const value = queue.shift();
+                if (paused && queue.length < low) {
+                    paused = false;
+                    emitter.resume();
+                }
+                return Promise.resolve({ value, done: false });
             }
-            if (failure) return Promise.reject(failure);
+            if (failure) {
+                const error = failure;
+                failure = null;
+                return Promise.reject(error);
+            }
             if (finished) return Promise.resolve({ value: undefined, done: true });
             return new Promise((resolve, reject) => {
                 waiters.push({ resolve, reject });
@@ -482,7 +570,6 @@ function on(emitter, name, options) {
                 finished = true;
                 removeListeners();
             }
-            queue.length = 0;
             settleWaiters({ value, done: true });
             return Promise.resolve({ value, done: true });
         },
@@ -491,7 +578,6 @@ function on(emitter, name, options) {
                 finished = true;
                 removeListeners();
             }
-            queue.length = 0;
             settleWaiters(undefined, error);
             return Promise.reject(error);
         },

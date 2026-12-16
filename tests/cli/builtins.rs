@@ -1,5 +1,138 @@
 use super::common::*;
 
+#[test]
+fn crypto_prime_constraints_and_invalid_pkcs12() {
+    let dir = TempDir::new("crypto-prime");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {generatePrimeSync,checkPrimeSync,parsePKCS12} from 'node:crypto';
+assert.equal(generatePrimeSync(4,{add:15n,rem:13n,bigint:true}),13n);
+assert.throws(()=>generatePrimeSync(64,{add:1n<<64n}),{code:'ERR_OUT_OF_RANGE'});
+assert.throws(()=>checkPrimeSync(-1n),{code:'ERR_OUT_OF_RANGE'});
+assert.throws(()=>parsePKCS12(Buffer.alloc(8),{passphrase:'a\0b'}),{code:'ERR_INVALID_ARG_VALUE'});
+assert.throws(()=>parsePKCS12(Buffer.alloc(8)),{code:'ERR_CRYPTO_OPERATION_FAILED'});
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn crypto_dh_key_lifecycle() {
+    let dir = TempDir::new("crypto-dh");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {getDiffieHellman,createDiffieHellman,createECDH} from 'node:crypto';
+const peer=getDiffieHellman('modp14');const local=createDiffieHellman(peer.getPrime(),2);
+const first=local.generateKeys();assert.deepEqual(first,local.generateKeys());
+local.setPrivateKey(Buffer.from([1,2,3,4]));assert.deepEqual(local.getPublicKey(),first);
+const next=local.generateKeys();assert.notDeepEqual(next,first);
+assert.deepEqual(local.computeSecret(peer.generateKeys()),peer.computeSecret(next));
+const ec=createECDH('secp256k1');const original=ec.generateKeys();
+assert.throws(()=>ec.setPrivateKey(Buffer.alloc(32)));assert.deepEqual(ec.getPublicKey(),original);
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn crypto_encrypted_key_roundtrip() {
+    let dir = TempDir::new("crypto-encrypted");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,createPrivateKey,sign,verify,encapsulate,decapsulate} from 'node:crypto';
+const kem=generateKeyPairSync('ml-kem-768');const packet=encapsulate(kem.publicKey);
+const restored=createPrivateKey({key:kem.privateKey.export({format:'raw-seed'}),format:'raw-seed',asymmetricKeyType:'ml-kem-768'});
+assert.equal(packet.sharedKey.length,32);
+assert.deepEqual(decapsulate(restored,packet.ciphertext),packet.sharedKey);
+const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:1024});
+const jwk=privateKey.export({format:'jwk'});
+assert.throws(()=>createPrivateKey({key:{...jwk,p:'AQAB'},format:'jwk'}),{code:'ERR_CRYPTO_INVALID_JWK'});
+const ec=generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey;
+const parameters='-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n-----END EC PARAMETERS-----\n';
+assert(ec.equals(createPrivateKey(parameters+ec.export({type:'sec1',format:'pem'}))));
+const key=privateKey.export({type:'pkcs8',format:'pem',cipher:'aes-256-cbc',passphrase:'pass'});
+assert.throws(()=>createPrivateKey({key,passphrase:'wrong'}));
+const msg=Buffer.from('signed');
+assert.throws(()=>verify('sha256',msg,publicKey,1),{code:'ERR_INVALID_ARG_TYPE',message:/string or an instance of ArrayBuffer/});
+const bytes=msg.buffer.slice(msg.byteOffset,msg.byteOffset+msg.length);
+const signature=sign('sha256',bytes,privateKey);assert(verify('sha256',bytes,publicKey,signature.buffer.slice(signature.byteOffset,signature.byteOffset+signature.length)));
+const {createSign}=await import('node:crypto');
+const pss=generateKeyPairSync('rsa-pss',{modulusLength:1024,hashAlgorithm:'sha256',saltLength:16});
+assert.throws(()=>createSign('sha1').sign({key:pss.privateKey,saltLength:8}),/pss saltlen too small/);
+assert.equal(SubtleCrypto.supports('deriveBits',{name:'Argon2id',memory:8,parallelism:1,nonce:Buffer.alloc(8),passes:1,version:20},32),false);
+const signed=sign('sha256',msg,{key,passphrase:'pass',padding:6,saltLength:16});
+assert(verify('sha256',msg,{key:structuredClone(publicKey),padding:6,saltLength:16},signed));
+assert(!verify('sha256',msg,{key:publicKey,padding:6,saltLength:20},signed));
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn webcrypto_derivation_and_key_slots() {
+    let dir = TempDir::new("webcrypto-derive");
+    let entry=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+const {subtle}=crypto;
+const name='MLKEM768-X25519';
+const pair=await subtle.generateKey(name,true,['encapsulateBits','decapsulateBits']);
+const packet=await subtle.encapsulateBits(name,pair.publicKey);
+assert.deepEqual(await subtle.decapsulateBits(name,structuredClone(pair.privateKey),packet.ciphertext),packet.sharedKey);
+const key=await subtle.importKey('raw',Buffer.from('password'),'PBKDF2',false,['deriveBits']);
+const params={name:'PBKDF2',iterations:1,salt:Buffer.from('salt'),hash:'SHA-256'};
+key.algorithm.name='HMAC';key.usages.push('deriveKey');
+const copy=structuredClone(key);
+assert.equal(copy.algorithm.name,'PBKDF2');
+assert.deepEqual(copy.usages,['deriveBits']);
+assert.equal(Buffer.from(await subtle.deriveBits(params,copy,128)).toString('hex'),'120fb6cffcf8b32c43e7225256c4f837');
+await assert.rejects(subtle.deriveKey(params,key,{name:'AES-GCM',length:128},true,['encrypt']),{name:'InvalidAccessError'});
+await assert.rejects(subtle.digest.call({},'SHA-256',Buffer.alloc(0)),{code:'ERR_INVALID_THIS'});
+assert.equal(SubtleCrypto.supports('digest','ſha-256'),false);
+assert.equal(Buffer.from(await subtle.digest({name:'TurboSHAKE128',outputLength:256,domainSeparation:7},new Uint8Array())).toString('hex'),'5a223ad30b3b8c66a243048cfced430f54e7529287d15150b973133adfac6a2f');
+
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn crypto_digest_streams_and_kdf_options() {
+    let dir = TempDir::new("crypto-digest");
+    let entry=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+import {createCipheriv,createHash,createMac,hash,randomFillSync,argon2Sync,scryptSync} from 'node:crypto';
+import {Transform} from 'node:stream';
+const cipher=createCipheriv('aes-128-cbc',Buffer.alloc(16),Buffer.alloc(16));
+assert(cipher instanceof Transform);
+assert.equal(cipher.update(Buffer.alloc(16)).toString('hex'),'66e94bd4ef8a2c3b884cfa59ca342b2e');
+assert.equal(cipher.final().length,16);
+assert.throws(()=>cipher.final(),{code:'ERR_CRYPTO_INVALID_STATE'});
+const digest=createHash('shake128',{outputLength:8}).update('abc');
+assert(digest instanceof Transform);
+const mac=createMac('cmac',Buffer.from('2b7e151628aed2a6abf7158809cf4f3c','hex'),{cipher:'aes-128-cbc'});
+assert.equal(mac.final('hex'),'bb1d6929e95937287fa37d129b756746');
+assert.throws(()=>mac.final(),{code:'ERR_CRYPTO_MAC_FINALIZED'});
+assert.equal(digest.copy().digest().length,16);
+assert.equal(digest.digest('hex'),'5881092dd818bf5c');
+assert.equal(hash('shake128','abc',{outputLength:0}),'');
+const view=new Uint16Array(4);Object.defineProperty(view,'byteLength',{value:4096});
+assert.throws(()=>randomFillSync(view,4,1),{code:'ERR_OUT_OF_RANGE'});
+assert.equal(scryptSync('','',4,{cost:16,maxmem:2**52}).toString('hex'),'e2b18837');
+assert.equal(argon2Sync('argon2id',{message:'test',nonce:'12345678',memory:32,parallelism:1,passes:1,tagLength:16,associatedData:'abc'}).toString('hex'),'22babab978e094af344c11e60f0c5200');
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
 #[cfg(feature = "async-io")]
 #[test]
 fn http_header_predicates_and_options() {
@@ -62,12 +195,14 @@ fn node_module_introspection_omits_disabled_builtins() {
 import { builtinModules, isBuiltin } from "node:module";
 import fs, * as esmFs from "node:fs";
 for (const name of Object.keys(esmFs)) {
-    if (esmFs[name] === undefined) throw new Error("undefined fs export " + name);
+    if (name === 'lchmodSync' && process.platform !== 'darwin') {
+        if (esmFs[name] !== undefined || fs[name] !== undefined) throw new Error('unexpected lchmodSync implementation');
+    } else if (esmFs[name] === undefined) throw new Error("undefined fs export " + name);
 }
 for (const key of ["cp", "readv", "writev", "watchFile", "ReadStream", "openAsBlob"]) {
     if (key in esmFs || key in fs) throw new Error("disabled fs API " + key);
 }
-for (const name of ["fs/promises", "timers", "timers/promises"]) {
+for (const name of ["fs/promises", "timers", "timers/promises", "_http_common"]) {
     if (builtinModules.includes(name)) throw new Error("listed disabled builtin: " + name);
     if (isBuiltin(name)) throw new Error("reported disabled builtin: " + name);
 }
@@ -154,7 +289,7 @@ for (const name of ["v8", "vm", "async_hooks", "zlib", "readline", "path/win32",
     if (!isBuiltin(name) || !builtinModules.includes(name)) throw new Error(name + " should be available");
     if (typeof require("node:" + name) !== "object") throw new Error(name + " should load");
 }
-for (const name of ["node:sqlite", "node:test"]) {
+for (const name of ["node:sqlite", "node:test", "node:sea"]) {
     const bare = name.slice("node:".length);
     if (isBuiltin(bare) || builtinModules.includes(bare)) throw new Error(bare + " must require node: prefix");
     if (!isBuiltin(name) || !builtinModules.includes(name)) throw new Error(name + " should be available");
@@ -189,7 +324,7 @@ const specs = [
     "querystring", "readline", "readline/promises", "stream",
     "stream/consumers", "stream/promises", "stream/web", "string_decoder",
     "timers",
-    "timers/promises", "tty", "url", "util", "util/types", "v8", "vm",
+    "timers/promises", "tty", "url", "util", "util/types", "sys", "v8", "vm",
     "worker_threads", "zlib",
 ];
 const samples = {
@@ -219,6 +354,7 @@ const samples = {
     "node:string_decoder": ["StringDecoder"],
     "node:stream/consumers": ["text", "buffer"],
     "node:stream/web": ["ReadableStream", "WritableStream"],
+    "node:sea": ["isSea", "getAsset", "getRawAsset", "getAssetAsBlob", "getAssetKeys"],
     "node:sqlite": ["DatabaseSync", "StatementSync", "Session", "backup"],
     "node:test": ["test", "describe"],
     "node:util/types": ["isDate", "isPromise"],
@@ -243,7 +379,7 @@ for (const bare of specs) {
     }
     if (!builtinModules.includes(bare)) throw new Error("builtinModules missing: " + bare);
 }
-for (const [bare, prefixed] of [["test", "node:test"], ["sqlite", "node:sqlite"]]) {
+for (const [bare, prefixed] of [["test", "node:test"], ["sqlite", "node:sqlite"], ["sea", "node:sea"]]) {
     if (isBuiltin(bare) || builtinModules.includes(bare)) throw new Error("bare alias should be absent: " + bare);
     if (typeof process.getBuiltinModule(bare) !== "undefined") throw new Error("getBuiltinModule accepted " + bare);
     if (!isBuiltin(prefixed) || !builtinModules.includes(prefixed)) throw new Error("missing prefix-only builtin: " + prefixed);
@@ -306,6 +442,8 @@ for (const id of [undefined, null, {}, 123, new String("fs")]) {
 }
 throws(() => require(""), "ERR_INVALID_ARG_VALUE");
 throws(() => require("node:unknown"), "ERR_UNKNOWN_BUILTIN_MODULE");
+check(!isBuiltin('internal/async_context_frame'), 'exposed private frame');
+throws(() => require("node:internal/async_context_frame"), "ERR_UNKNOWN_BUILTIN_MODULE");
 throws(() => require.resolve("node:unknown"), "MODULE_NOT_FOUND");
 let unknown;
 try { await import("node:unknown"); } catch (error) { unknown = error; }
@@ -396,6 +534,27 @@ check(rejected, "CommonJS filename exposed internal imports");
     );
     let output = run(&entry);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
+}
+
+#[test]
+fn punycode_handles_labels_and_unpaired_surrogates() {
+    let dir = TempDir::new("punycode");
+    let entry=dir.write("entry.mjs",r#"
+import p,{decode,encode,ucs2,toASCII,toUnicode} from 'node:punycode';
+import a from 'node:assert/strict';
+a.equal(p,process.getBuiltinModule('punycode'));
+a.equal(encode('日本語'),'wgv71a119e');
+a.equal(decode('maana-pta'),'mañana');
+a.equal(toASCII('user@例。com'),'user@xn--fsq.com');
+a.equal(toUnicode('xn--Maana-pta.com'),'mañana.com');
+a.equal(ucs2.encode(ucs2.decode('a\ud800𩸽')),'a\ud800𩸽');
+a.equal(decode(encode('\ud800')),'\ud800');
+a.throws(()=>decode('x'),{name:'RangeError',message:'Invalid input'});
+a.throws(()=>decode('99999999999'),{name:'RangeError',message:'Overflow: input needs wider integers to process'});
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("[DEP0040]"));
 }
 
 #[test]

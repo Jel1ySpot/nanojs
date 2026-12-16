@@ -160,6 +160,10 @@ const env = parseEnv('A=1\n# c\nB="x\\ny"\nexport C=3\nD: 4');
 if (env.A !== "1" || env.B !== "x\ny" || env.C !== "3" || "D" in env) {
     throw new Error("parseEnv");
 }
+const exported = parseEnv('export   WIDE=1\nexport\tTAB=2\nexport =literal\nexportNAME=3');
+if (exported.WIDE !== "1" || exported["export\tTAB"] !== "2" || exported.export !== "literal" || exported.exportNAME !== "3") {
+    throw new Error("parseEnv export prefix");
+}
 if (toUSVString("a\ud800b") !== "a\ufffdb") throw new Error("toUSVString");
 if (convertProcessSignalToExitCode("SIGTERM") !== 143) {
     throw new Error("convertProcessSignalToExitCode");

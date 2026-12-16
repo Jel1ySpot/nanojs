@@ -38,7 +38,7 @@ pub(super) fn invalidate<'js>(
     }
 }
 
-fn wrap<'js>(
+pub(super) fn wrap<'js>(
     ctx: Ctx<'js>,
     owner: Value<'js>,
     previous: Option<ArrayBuffer<'js>>,

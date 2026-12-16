@@ -1,12 +1,18 @@
 # `net`、`tls`、`dgram`、`dns`
 
-TCP 与 Unix 域套接字、`rustls` TLS、UDP 数据报以及操作系统/直连 DNS 解析。本页所有模块均需 `node` + `async-io`。
+TCP 与 Unix 域套接字、OpenSSL TLS、UDP 数据报以及操作系统/直连 DNS 解析。本页所有模块均需 `node` + `async-io`。
 
 ## `node:net`
+
+在 Unix 上，`new net.BoundSocket({ host, port })` 可同步保留數字 IP 位址與 TCP 連接埠，改傳 `{ path }` 則保留本機通訊端。在傳給 `server.listen(bound)` 或 `new net.Socket({ handle: bound })` 前可呼叫 `address()` 或 `fd()`。移交或呼叫 `close()` 後，原物件便無法再使用。
+
+本機 `listen(0)` 會先分配連接埠再回傳，之後觸發 `listening`。伺服器支援 `pauseOnConnect`、`maxConnections`、`drop`、`blockList`、中止訊號與非同步釋放。`connect()` 支援自訂 `lookup`、`autoSelectFamily`、`autoSelectFamilyAttemptTimeout` 和 `onread` 緩衝區。可用 `--no-network-family-autoselection` 或 `--network-family-autoselection-attempt-timeout=MS` 設定預設值。在 Unix 上，可用 `resetAndDestroy()` 重設 TCP 連線，並透過 `setTypeOfService()` 和 `getTypeOfService()` 控制 IP 流量類別。
 
 可通过 `node:net` 或 `net` 导入。
 
 在 Unix 上，`server.listen({ host, port, backlog, ipv6Only, reusePort })` 在绑定时应用监听选项。`reusePort` 需要系统支持 `SO_REUSEPORT`，TCP 与 UDP 均可使用。通过 `new net.Socket({ fd })` 打开由 nanojs 父进程传入的额外双向管道。
+
+Linux 支援以 NUL 字元開頭的抽象 Unix 通訊端位址。這類位址不接受 `readableAll` 和 `writableAll`。`server.listen({ fd })` 可使用繼承的 TCP 監聽通訊端。
 
 ### 函数
 
@@ -22,7 +28,7 @@ TCP 与 Unix 域套接字、`rustls` TLS、UDP 数据报以及操作系统/直�
 
 - **`Socket`**（别名 `Stream`，继承 `Duplex`）：`connect`、`write`、`end`、`destroy`、`setTimeout`、`setKeepAlive`、`setNoDelay`、`ref`、`unref`、`hasRef`、`address`、`localAddress`、`localPort`、`remoteAddress`、`remotePort`、`remoteFamily`、`bytesRead`、`bytesWritten`
 - **`Server`**（继承 `EventEmitter`）：`listen`、`close`、`address`、`getConnections`、`ref`、`unref`、`listening`
-- **`BlockList`**：`addAddress`、`addRange`、`addSubnet`、`check`、`rules`
+- **`BlockList`**：`addAddress`、`addAddresses`、`addRange`、`addSubnet`、`addCIDR`、`addCIDRs`、對應的移除方法、`clear`、`check`、`rules`、`size`、`toJSON`、`fromJSON`、`BlockList.isBlockList` 與 `BlockList.PRIVATE_RANGES`。IPv4 與對應的 IPv4 映射 IPv6 位址可互相比對。結構化複製與工作執行緒訊息會共用同一份規則。
 - **`SocketAddress`**：`address`、`family`、`flowlabel`、`port`
 
 ```ts
@@ -35,7 +41,7 @@ interface AddressInfo {
 
 ## `node:tls`
 
-可通过 `node:tls` 或 `tls` 导入。底层基于 `rustls` 与 `async-net`。
+可通过 `node:tls` 或 `tls` 导入。底层基于 `OpenSSL` 与 `async-net`。
 
 ### 函数
 
@@ -51,7 +57,7 @@ interface AddressInfo {
 
 ### 类与接口
 
-- **`TLSSocket`**（继承 `net.Socket`）：`encrypted`、`authorized`、`alpnProtocol`、`servername`、`getProtocol()`、`getCipher()`、`getPeerCertificate()`、`setTimeout`、`ref`、`unref`、`hasRef`
+- **`TLSSocket`**（继承 `net.Socket`）：`encrypted`、`authorized`、`alpnProtocol`、`servername`、`getProtocol()`、`getCipher()`、`getPeerCertificate()`, `getPeerX509Certificate()`、`setTimeout`、`ref`、`unref`、`hasRef`
 - **`Server`**（继承 `net.Server`）：支持最多 64 个并发握手，触发 `secureConnection` 与 `tlsClientError`
 - **`SecureContext`**
 
@@ -60,16 +66,28 @@ interface TlsConnectionOptions {
   host?: string;
   port?: number;
   servername?: string;
+  socket?: Duplex;
   ca?: string | Buffer | Array<string | Buffer>;
-  minVersion?: "TLSv1.2" | "TLSv1.3";
-  maxVersion?: "TLSv1.2" | "TLSv1.3";
+  cert?: string | Buffer;
+  key?: string | Buffer;
+  pfx?: Buffer;
+  passphrase?: string;
+  crl?: string | Buffer;
+  minVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
+  maxVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
   ALPNProtocols?: string[] | Uint8Array[];
   rejectUnauthorized?: boolean;
   checkServerIdentity?: (host: string, cert: PeerCertificate) => Error | undefined;
 }
 ```
 
+TLS 伺服器設定 `requestCert: true` 時，會要求用戶端提供受信任的憑證。伺服器可設定 `rejectUnauthorized: false` 來接受未提供憑證或憑證不受信任的連線，再檢查 `socket.authorized` 和 `socket.authorizationError`。可使用 PEM 憑證與金鑰或 PKCS#12 `pfx`。`getCiphers()` 列出 OpenSSL 加密套件。`tls.connect({ socket })` 可將現有雙向串流升級為 TLS，`server.addContext()` 則依 SNI 選擇憑證。
+
+TLS 通訊端支援 PSK 回呼、OCSP 裝訂（`requestOCSP`、`OCSPRequest` 和 `OCSPResponse`），以及依伺服器名稱區分的工作階段票證。共用監聽通訊端的叢集工作行程會共用初始票證金鑰。`--tls-keylog=FILE` 會將工作階段金鑰寫入檔案，僅供本機除錯。`node:_tls_common` 提供安全內容建構函式和 `translatePeerCertificate()`。
+
 用戶端預設驗證憑證鏈與主機名稱。憑證鏈驗證通過後，`checkServerIdentity` 可取代主機名稱檢查。直接信任的 X.509 v1 終端憑證使用完整 DNS 通用名稱比對。`rejectUnauthorized: false` 允許連線至未受信任的對端，可檢查 `socket.authorized` 與 `socket.authorizationError`。`NODE_TLS_REJECT_UNAUTHORIZED=0` 會更改 Node TLS、HTTPS 與 HTTP/2 用戶端的預設值，明確指定 `true` 可恢復嚴格驗證。
+
+命令列支援 `--tls-min-v1.0`, `--tls-min-v1.1`, `--tls-min-v1.2`, `--tls-min-v1.3`, `--tls-max-v1.2`, `--tls-max-v1.3`, `--tls-cipher-list`, `--use-bundled-ca`, `--use-system-ca` 和 `--use-openssl-ca`.
 
 ### 变量
 
@@ -82,6 +100,8 @@ interface TlsConnectionOptions {
 - `CLIENT_RENEG_WINDOW: number`
 
 ## `node:dgram`
+
+自訂 `lookup` 可解析綁定、連線與傳送位址。使用預設解析器時，符合通訊協定的數字位址會略過 DNS。`sendBlockList` 以 `ERR_IP_BLOCKED` 拒絕傳送，`receiveBlockList` 會丟棄符合規則的封包。中止訊號會關閉通訊端。關閉後仍可呼叫 `await socket[Symbol.asyncDispose]()`。`getSendQueueSize()` 和 `getSendQueueCount()` 分別回報等候傳送的位元組數與封包數。
 
 可通过 `node:dgram` 或 `dgram` 导入。
 
@@ -106,6 +126,9 @@ interface SocketOptions {
   recvBufferSize?: number;
   sendBufferSize?: number;
   signal?: AbortSignal;
+  lookup?: typeof import('node:dns').lookup;
+  sendBlockList?: import('node:net').BlockList;
+  receiveBlockList?: import('node:net').BlockList;
 }
 
 interface RemoteInfo {
@@ -124,13 +147,17 @@ interface RemoteInfo {
 
 - **系统解析**：`lookup(hostname, options?, callback)`、`lookupService(address, port, callback)`
 - **DNS 记录查询**：`resolve`、`resolve4`、`resolve6`、`resolveAny`、`resolveCaa`、`resolveCname`、`resolveMx`、`resolveNaptr`、`resolveNs`、`resolvePtr`、`resolveSoa`、`resolveSrv`、`resolveTlsa`、`resolveTxt`、`reverse`
+
+在 Unix 上，`reverse()` 會先查詢 `/etc/hosts`，再送出 PTR 查詢。`resolvePtr()` 則直接查詢 DNS。TLS 通訊端可作為另一層 TLS 連線的傳輸通道。
 - **配置**：`getServers()`、`setServers(servers: string[])`、`getDefaultResultOrder()`、`setDefaultResultOrder(order)`
 
 `node:dns/promises` 提供同名 Promise 版本函数。
 
 ### 类与接口
 
-- **`Resolver`**：`new Resolver(options?: { timeout?: number; tries?: number })`、`setServers`、`getServers`、`cancel` 以及全部 `resolve*` 与 `reverse` 方法
+`setLocalAddress(ipv4, ipv6?)` 指定 UDP 和 TCP 的來源位址。`maxTimeout` 限制每次重試的等待時間（毫秒）。`cancel()` 以 `ECANCELLED` 中止待處理的請求。`resolve4` 與 `resolve6` 可傳入 `{ ttl: true }` 取得 `{ address, ttl }` 記錄。成功的操作會產生 `dns` 效能記錄。
+
+- **`Resolver`**：`new Resolver(options?: { timeout?: number; tries?: number; maxTimeout?: number })`、`setServers`、`getServers`、`cancel` 以及全部 `resolve*` 与 `reverse` 方法
 
 ### 变量
 

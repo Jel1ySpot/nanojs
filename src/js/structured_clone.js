@@ -1,7 +1,19 @@
-import { markedUncloneable, markedUntransferable, portTransfers } from "./clone_state.js";
-import { Blob, File } from "./blob.js";
+import {
+    environmentObjects,
+    markedUncloneable,
+    transferableSignals,
+    histogramState,
+    blockLists,
+    markedUntransferable,
+    portTransfers,
+    networkTransfers,
+    fileTransfers,
+} from "./clone_state.js";
+import { modules as wasmModules, sharedMemories } from "./wasm_modules.js";
+import { Blob, File, isFileBlob } from "./blob.js";
 import streams from "./web_streams.js";
-import web from "./web_platform.js";
+import { keyObjectStates } from "./node/key_object.js";
+import web, { isCryptoKey } from "./web_platform.js";
 import runtime from "njs:native/runtime";
 import codec from "./codec.js";
 
@@ -44,11 +56,18 @@ function transferStream(stream) {
         return new streams.ReadableStream(
             {
                 async pull(controller) {
-                    const { done, value } = await reader.read();
-                    if (done) controller.close();
-                    else controller.enqueue(structuredClone(value));
+                    try {
+                        const { done, value } = await reader.read();
+                        if (done) {
+                            reader.releaseLock();
+                            controller.close();
+                        } else controller.enqueue(structuredClone(value));
+                    } catch (error) {
+                        reader.releaseLock();
+                        throw error;
+                    }
                 },
-                cancel: (reason) => reader.cancel(reason),
+                cancel: (reason) => reader.cancel(reason).finally(() => reader.releaseLock()),
             },
             { highWaterMark: 0 }
         );
@@ -57,8 +76,8 @@ function transferStream(stream) {
         const writer = stream.getWriter();
         return new streams.WritableStream({
             write: (chunk) => writer.write(structuredClone(chunk)),
-            close: () => writer.close(),
-            abort: (reason) => writer.abort(reason),
+            close: () => writer.close().finally(() => writer.releaseLock()),
+            abort: (reason) => writer.abort(reason).finally(() => writer.releaseLock()),
         });
     }
     return Object.create(streams.TransformStream.prototype, {
@@ -73,13 +92,25 @@ function streamLocked(item) {
         : item.locked;
 }
 
-function encode(value, transfer, sender) {
+function encode(value, transfer, sender, worker, BufferType) {
     const wire = sender !== undefined;
     const ids = new Map();
     const records = [];
     const buffers = [];
     const ports = [];
     const transfers = new Set();
+    const network = [];
+    function movable(value) {
+        const handle = networkTransfers.get(value);
+        const id = handle.handle();
+        if (!wire || !id)
+            throw Object.assign(
+                new Error("The handle cannot be transferred in its current state"),
+                { code: "ERR_WORKER_HANDLE_NOT_TRANSFERABLE" }
+            );
+        return id;
+    }
+    const signals = [];
     const localStreams = [];
     if (transfer !== undefined) {
         if (typeof transfer === "string" || typeof transfer?.[Symbol.iterator] !== "function")
@@ -96,8 +127,18 @@ function encode(value, transfer, sender) {
             }
             transfers.add(item);
             if (item instanceof ArrayBuffer && !item.detached) buffers.push(item);
-            else if (portTransfers.get(item)?.active()) ports.push(item);
-            else if (
+            else if (transferableSignals.has(item)) continue;
+            else if (networkTransfers.has(item)) {
+                movable(item);
+                network.push(item);
+            } else if (portTransfers.get(item)?.active()) ports.push(item);
+            else if (portTransfers.has(item))
+                fail("MessagePort in transfer list is already detached");
+            else if (worker && fileTransfers.has(item)) {
+                if (!fileTransfers.get(item).active())
+                    fail("Cannot transfer FileHandle while in use");
+                worker.files.push(item);
+            } else if (
                 !wire &&
                 (item instanceof streams.ReadableStream ||
                     item instanceof streams.WritableStream ||
@@ -118,17 +159,87 @@ function encode(value, transfer, sender) {
     }
 
     function describe(item) {
-        if (typeof item === "symbol" || typeof item === "function") fail();
+        if (typeof item === "symbol") fail(String(item) + " could not be cloned.");
+        if (typeof item === "function") fail();
         if (item === undefined) return ["undefined"];
         if (typeof item === "bigint") return ["bigint", String(item)];
         if (typeof item === "number" && (!Number.isFinite(item) || Object.is(item, -0)))
             return ["number", Object.is(item, -0) ? "-0" : String(item)];
         if (item === null || typeof item !== "object") return ["value", item];
-        if (runtime.isProxy(item) || markedUncloneable.has(item)) fail();
+        if (networkTransfers.has(item)) {
+            if (!transfers.has(item)) fail("Socket must be listed in transferList");
+            return ["network", network.indexOf(item)];
+        }
+        if (worker && fileTransfers.has(item)) {
+            if (!transfers.has(item)) fail("FileHandle must be listed in transferList");
+            const { data, deserializeInfo } = fileTransfers.get(item).describe();
+            if (deserializeInfo !== "internal/fs/promises:FileHandle")
+                return ["unsupportedTransfer", String(deserializeInfo)];
+            return ["file", worker.files.indexOf(item), data];
+        }
+        if ((worker || (!wire && runtime.sharedView)) && item instanceof SharedArrayBuffer) {
+            if (item.growable) fail("Growable shared buffers are unsupported");
+            return ["shared", worker ? worker.buffers.push(item) - 1 : runtime.sharedView(item)];
+        }
+        if (sharedMemories.has(item)) {
+            const state = sharedMemories.get(item);
+            if (worker || (!wire && runtime.sharedView))
+                return [
+                    "wasmMemory",
+                    visit(state.storage),
+                    state.is64,
+                    visit(state.pages),
+                    state.maximum,
+                ];
+            fail();
+        }
+        if (worker && wasmModules.has(item))
+            return ["wasm", codec.bytesToBase64(wasmModules.get(item).data)];
+        if (
+            (runtime.isProxy(item) && !environmentObjects.has(item)) ||
+            (markedUncloneable.has(item) && !(item instanceof ArrayBuffer))
+        )
+            fail();
         if (portTransfers.has(item)) {
-            if (!transfers.has(item)) fail("MessagePort must be listed in transfer");
+            if (!transfers.has(item))
+                fail(
+                    "Object that needs transfer was found in message but not listed in transferList"
+                );
             return ["port", ports.indexOf(item)];
         }
+        if (blockLists.has(item) && !BufferType) {
+            const state = blockLists.get(item);
+            return ["blockList", worker ? worker.buffers.push(state) - 1 : state];
+        }
+        if (transferableSignals.has(item)) {
+            if (!transfers.has(item))
+                fail(
+                    "Object that needs transfer was found in message but not listed in transferList"
+                );
+            if (item.aborted) return ["aborted", visit(item.reason)];
+            return ["abortSignal", signals.push(item) - 1];
+        }
+        if (histogramState.has(item))
+            return [
+                "histogram",
+                runtime.load("node/perf_hooks/histogram.js").describeHistogram(item),
+            ];
+        if (keyObjectStates.has(item)) {
+            const { type, secret, handle } = keyObjectStates.get(item);
+            const bytes =
+                type === "secret"
+                    ? secret
+                    : type === "private"
+                      ? handle.exportPkcs8()
+                      : handle.exportSpki();
+            return ["keyObject", type, codec.bytesToBase64(bytes)];
+        }
+        if (isCryptoKey(item))
+            return ["cryptoKey", runtime.load("webcrypto.js").encodeCryptoKey(item)];
+        if (isFileBlob(item))
+            throw Object.assign(new Error("Invalid state: File-backed Blobs are not cloneable"), {
+                code: "ERR_INVALID_STATE",
+            });
         if (item instanceof Blob)
             return [
                 "blob",
@@ -151,6 +262,7 @@ function encode(value, transfer, sender) {
             return ["buffer", wire ? codec.bytesToBase64(bytes) : bytes.slice().buffer];
         }
         if (ArrayBuffer.isView(item)) {
+            if (BufferType?.isBuffer(item)) return ["nodeBuffer", codec.bytesToBase64(item)];
             const kind = views.findIndex((Type) => item instanceof Type);
             if (kind < 0 || item.buffer.detached) fail();
             return [
@@ -213,18 +325,62 @@ function encode(value, transfer, sender) {
     // A getter can throw, detach a buffer or transfer a port during traversal.
     // Check transfer state again before committing any moves.
     if (
-        localStreams.some(streamLocked) ||
+        localStreams.some(
+            (item) =>
+                streamLocked(item) ||
+                (item instanceof streams.TransformStream &&
+                    (transfers.has(item.readable) || transfers.has(item.writable)))
+        ) ||
+        worker?.files.some((file) => !fileTransfers.get(file).active()) ||
         buffers.some((b) => b.detached) ||
         ports.some((p) => !portTransfers.get(p).active())
     )
         fail();
+    const handles = network.map(movable);
+    const sockets = network.map((value, index) => {
+        const move = networkTransfers.get(value);
+        const token = runtime.load("node/worker_threads.js").moveNetwork(move.kind, handles[index]);
+        move.detach();
+        return token;
+    });
     const movedStreams = localStreams.map(transferStream);
     const endpoints = ports.map((p) => portTransfers.get(p).move(wire));
-    for (const buffer of buffers) ArrayBuffer.prototype.transfer.call(buffer, 0);
-    return { records, ports: endpoints, movedStreams };
+    for (let index = 0; index < signals.length; index++) {
+        const signal = signals[index];
+        const { MessageChannel } = runtime.load("node/worker_threads.js").default;
+        const { port1, port2 } = new MessageChannel();
+        const notify = () => {
+            try {
+                port1.postMessage(signal.reason);
+            } finally {
+                port1.close();
+            }
+        };
+        if (signal.aborted) notify();
+        else {
+            signal.addEventListener("abort", notify, { once: true });
+            port1.once("close", () => signal.removeEventListener("abort", notify));
+            port1.unref();
+        }
+        endpoints.push(portTransfers.get(port2).move(wire));
+    }
+    for (let i = 0; i < buffers.length; i++) ArrayBuffer.prototype.transfer.call(buffers[i], 0);
+    return {
+        records,
+        ports: endpoints,
+        movedStreams,
+        sockets,
+        signalCount: signals.length || undefined,
+    };
 }
 
-function decode({ records, ports, movedStreams }) {
+function decode(
+    { records, ports, movedStreams, sockets, signalCount },
+    worker,
+    realm = globalThis,
+    BufferType
+) {
+    const signalPorts = signalCount ? ports.splice(ports.length - signalCount) : undefined;
     const results = [];
     function read(id) {
         if (Object.hasOwn(results, id)) return results[id];
@@ -240,12 +396,69 @@ function decode({ records, ports, movedStreams }) {
             case "bigint":
                 return BigInt(a);
             case "boxed":
-                result = Object(read(a));
+                result = realm.Object(read(a));
                 break;
+            case "unsupportedTransfer":
+                if (a.includes("/") && !a.startsWith("internal/"))
+                    throw new Error("Missing internal module '" + a + "'");
+                throw new Error("Unknown deserialize spec " + a);
+            case "file":
+                result = worker.openFile(worker.files[a], b);
+                break;
+            case "shared":
+                result = worker ? worker.buffers[a] : a;
+                break;
+            case "wasmMemory":
+                result = runtime.load("wasm.js").restoreSharedMemory(read(a), b, read(c), d);
+                break;
+            case "wasm":
+                result = new WebAssembly.Module(codec.base64ToBytes(a));
+                break;
+            case "network":
+                result = runtime.load("node/worker_threads.js").takeNetwork(sockets[a]);
+                break;
+            case "aborted":
+            case "abortSignal": {
+                const controller = new web.AbortController();
+                results[id] = result = controller.signal;
+                transferableSignals.add(result);
+                if (kind === "aborted") controller.abort(read(a));
+                else {
+                    const port = signalPorts[a];
+                    port.once("message", (reason) => {
+                        controller.abort(reason);
+                        port.close();
+                    });
+                    port.unref();
+                }
+                break;
+            }
             case "port":
                 return ports[a];
             case "stream":
                 return movedStreams[a];
+            case "keyObject": {
+                const crypto = runtime.load("node/crypto/keys.js");
+                const bytes = codec.base64ToBytes(b);
+                result =
+                    a === "secret"
+                        ? crypto.createSecretKey(bytes)
+                        : a === "private"
+                          ? crypto.createPrivateKey({ key: bytes, type: "pkcs8", format: "der" })
+                          : crypto.createPublicKey({ key: bytes, type: "spki", format: "der" });
+                break;
+            }
+            case "blockList":
+                result = runtime
+                    .load("node/net/blocklist.js")
+                    .restoreBlockList(worker ? worker.buffers[a] : a);
+                break;
+            case "histogram":
+                result = runtime.load("node/perf_hooks/histogram.js").restoreHistogram(a);
+                break;
+            case "cryptoKey":
+                result = runtime.load("webcrypto.js").decodeCryptoKey(a);
+                break;
             case "blob":
                 result =
                     c === null
@@ -253,25 +466,36 @@ function decode({ records, ports, movedStreams }) {
                         : new File([read(a)], c, { type: b, lastModified: d });
                 break;
             case "buffer":
-                result = typeof a === "string" ? codec.base64ToBytes(a).buffer : a;
+                result = typeof a === "string" ? realm.Uint8Array.fromBase64(a).buffer : a;
+                break;
+            case "nodeBuffer":
+                result = BufferType.from(a, "base64");
                 break;
             case "view":
-                result = new views[a](read(b), c, d);
+                result = new realm[views[a].name](read(b), c, d);
                 break;
             case "regexp":
-                result = new RegExp(a, b);
+                result = new realm.RegExp(a, b);
                 break;
             case "date":
-                result = new Date(Number(a));
+                result = new realm.Date(Number(a));
                 break;
             case "dom":
                 result = new DOMException(a, b);
-                result.stack = c;
+                Object.defineProperty(result, "stack", {
+                    value: c,
+                    writable: true,
+                    configurable: true,
+                });
                 break;
             case "error":
                 const ErrorType = errors.find((Type) => Type.name === a) ?? Error;
                 results[id] = result = new ErrorType(b);
-                result.stack = c;
+                Object.defineProperty(result, "stack", {
+                    value: c,
+                    writable: true,
+                    configurable: true,
+                });
                 if (d !== null)
                     Object.defineProperty(result, "cause", {
                         value: read(d),
@@ -280,15 +504,15 @@ function decode({ records, ports, movedStreams }) {
                     });
                 break;
             case "set":
-                results[id] = result = new Set();
+                results[id] = result = new realm.Set();
                 for (const v of a) result.add(read(v));
                 break;
             case "map":
-                results[id] = result = new Map();
+                results[id] = result = new realm.Map();
                 for (const [k, v] of a) result.set(read(k), read(v));
                 break;
             case "object":
-                results[id] = result = b === null ? {} : new Array(b);
+                results[id] = result = b === null ? new realm.Object() : new realm.Array(b);
                 for (const [key, v] of a)
                     Object.defineProperty(result, key, {
                         value: read(v),
@@ -320,12 +544,80 @@ export function cloneMessage(value, transfer) {
     return decode(encode(value, transfer));
 }
 
-export function encodeMessage(value, transfer, sender) {
-    return JSON.stringify(encode(value, transfer, sender));
+export function encodeProcessMessage(value, BufferType) {
+    return JSON.stringify(encode(value, undefined, null, undefined, BufferType));
+}
+export function decodeProcessMessage(text, BufferType) {
+    return decode(JSON.parse(text), undefined, globalThis, BufferType).data;
 }
 
-export function decodeMessage(text, takePort) {
+export function prepareWorkerData(value, transfer) {
+    const worker = { files: [], buffers: [] };
+    const graph = encode(value, transfer, null, worker);
+    return {
+        data: JSON.stringify(graph),
+        descriptors: worker.files.map((file) => file.fd),
+        buffers: worker.buffers,
+        commit() {
+            for (const file of worker.files) fileTransfers.get(file).move();
+        },
+    };
+}
+export function decodeWorkerData(text, takePort, worker) {
     const graph = JSON.parse(text);
     graph.ports = graph.ports.map(takePort);
-    return decode(graph);
+    return decode(graph, worker).data;
+}
+export function encodeMessage(value, transfer, sender, bridge) {
+    const worker = { files: [], buffers: [] };
+    const graph = encode(value, transfer, sender, worker);
+    if (worker.files.length) {
+        graph.files = bridge.stageFiles(worker.files.map((file) => file.fd));
+        for (const file of worker.files) fileTransfers.get(file).move();
+    }
+    return { graph: JSON.stringify(graph), buffers: worker.buffers };
+}
+
+export function decodeMessage(payload, takePort, realm, openFile) {
+    const graph = JSON.parse(payload.graph);
+    const files = graph.files && new Set(graph.files);
+    try {
+        if (
+            realm &&
+            graph.records.some(([kind]) =>
+                [
+                    "blockList",
+                    "histogram",
+                    "keyObject",
+                    "cryptoKey",
+                    "file",
+                    "network",
+                    "blob",
+                    "wasm",
+                    "wasmMemory",
+                ].includes(kind)
+            )
+        )
+            throw Object.assign(new Error("Message target context unavailable"), {
+                code: "ERR_MESSAGE_TARGET_CONTEXT_UNAVAILABLE",
+            });
+        if (graph.ports.length || realm)
+            graph.ports = realm
+                ? realm.Array.from(graph.ports, takePort)
+                : graph.ports.map(takePort);
+        return decode(
+            graph,
+            {
+                buffers: payload.buffers,
+                files: graph.files,
+                openFile(token, path) {
+                    files.delete(token);
+                    return openFile(token, path, false);
+                },
+            },
+            realm
+        );
+    } finally {
+        if (files) for (const token of files) openFile(token, undefined, true);
+    }
 }

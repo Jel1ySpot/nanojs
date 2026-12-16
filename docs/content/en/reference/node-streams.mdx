@@ -73,9 +73,13 @@ Import via `node:stream`, `stream`, `node:stream/promises`, `node:stream/web`, o
 
 ### `node:stream/iter`
 
+`push()` connects a writer to an async iterable; `duplex()` connects two endpoints. Use `pipeTo` or `pipeToSync` to write batches, `merge` to combine sources, `broadcast` to distribute writes, and `share` or `shareSync` to share reads. `fromReadable`, `fromWritable`, `toReadable`, `toReadableSync` and `toWritable` bridge classic streams.
+
 Use `--experimental-stream-iter` to enable both `stream/iter` and `node:stream/iter`. `from` and `fromSync` normalize strings, binary data and iterables to batches of byte views. `pull` and `tap` apply transforms. `bytes`, `array`, `arrayBuffer` and `text` collect data with an optional byte `limit`. Synchronous variants use the `Sync` suffix.
 
 ### `node:stream/web`
+
+With WinterTC enabled, the module shares its stream constructors with the globals. `finished()` and `addAbortSignal()` also work with Web streams. BYOB readers accept `read(view, { min })`.
 
 - **Functions**: `ReadableStreamTee`
 - **Classes**: `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamBYOBReader`, `ReadableStreamDefaultController`, `ReadableByteStreamController`, `ReadableStreamBYOBRequest`, `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `ByteLengthQueuingStrategy`, `CountQueuingStrategy`, `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream` (`deflate`, `deflate-raw`, `gzip`, `brotli`)
@@ -90,7 +94,11 @@ Import via `node:string_decoder` or `string_decoder`.
 
 ## `node:zlib`
 
-Import via `node:zlib` or `zlib`. Backed by `flate2`, `brotli`, and `zstd` (default decompression cap: 256 MiB, configurable via `maxOutputLength`).
+Deflate, Brotli and Zstandard support dictionaries. Use `info: true` to obtain `{ buffer, engine }` and `rejectGarbageAfterEnd: true` for strict decompression. Streams support `flush(kind?, callback?)`, `close(callback?)` and `reset()`. Resetting incomplete gzip or Zstandard output raises `ERR_ZLIB_INCOMPLETE_FRAME`. Deflate `params(level, strategy, callback)` flushes queued writes before changing settings.
+
+With `--experimental-stream-iter`, `node:zlib/iter` and `zlib/iter` provide `compressGzip`, `compressDeflate`, `compressBrotli`, `compressZstd`, their `decompress` counterparts, and `Sync` variants for `pullSync`.
+
+Import via `node:zlib` or `zlib`. Backed by `flate2`, `brotlic-sys`, and `zstd` (default decompression cap: 256 MiB, configurable via `maxOutputLength`).
 
 ### Functions
 
@@ -111,6 +119,9 @@ interface ZlibOptions {
   finishFlush?: number;
   chunkSize?: number;
   level?: number;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
   maxOutputLength?: number;
 }
 
@@ -119,6 +130,9 @@ interface BrotliOptions {
   finishFlush?: number;
   chunkSize?: number;
   params?: Record<number, number | boolean>;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
   maxOutputLength?: number;
 }
 ```

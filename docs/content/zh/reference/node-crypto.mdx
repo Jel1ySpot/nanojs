@@ -1,22 +1,22 @@
 # `node:crypto`
 
-基于 `ring`、`scrypt`、`argon2`、`p256` 与 `p384` 实现的密码学模块。可通过 `node:crypto` 或 `crypto` 导入，需启用 `node` 特性（异步 KDF 与素数函数在启用 `async-io` 时运行于阻塞线程池）。
+基于 `ring` 与 `OpenSSL` 实现的密码学模块。可通过 `node:crypto` 或 `crypto` 导入，需启用 `node` 特性（异步 KDF 与素数函数在启用 `async-io` 时运行于阻塞线程池）。
 
 ## 函数
 
 ### 哈希、HMAC 与 MAC
 
-- `createHash(algorithm: string, options?): Hash`（SHA-1、SHA-256、SHA-384、SHA-512）
+- `createHash(algorithm: string, options?): Hash`（包括 SHA-2、SHA-3 和可通过 `outputLength` 指定输出字节数的 SHAKE）
 - `createHmac(algorithm: string, key: BinaryLike | KeyObject, options?): Hmac`
-- `createMac(algorithm: string, key: BinaryLike | KeyObject)`
-- `hash(algorithm: string, input: BinaryLike, outputEncoding?: string): string | Buffer`
+- `createMac(algorithm: string, key: BufferSource | KeyObject, options?)` — `update(data, encoding?)`, `final(encoding?)` (HMAC, CMAC, GMAC, KMAC, BLAKE2 MAC, Poly1305, SipHash)
+- `hash(algorithm: string, input: BinaryLike, options?: string | { outputEncoding?: string; outputLength?: number }): string | Buffer`
 - `getHashes(): string[]`、`getMacs(): string[]`
 - `timingSafeEqual(a: ArrayBufferView, b: ArrayBufferView): boolean`
 
 ### 随机数、素数与密钥派生（KDF）
 
 - `randomBytes(size: number, callback?)`
-- `randomFill(buffer, offset?, size?, callback)` / `randomFillSync(buffer, offset?, size?)`
+- `randomFill(buffer, offset?, size?, callback)` / `randomFillSync(buffer, offset?, size?)` （类型化数组的范围以元素为单位）
 - `randomInt(min?, max, callback?)`
 - `randomUUID(options?): string` / `randomUUIDv7(): string`
 - `getRandomValues(typedArray)`
@@ -29,32 +29,36 @@
 
 ### 对称加解密
 
-- `createCipheriv(algorithm, key, iv, options?): Cipheriv`（AES-128-GCM、AES-256-GCM；12 字节 IV、16 字节标签）
+- `createCipheriv(algorithm, key, iv, options?): Cipheriv`（支持 `getCiphers()` 列出的 OpenSSL 算法，包括 AES-CBC、CTR、GCM、CCM、OCB、XTS 和 ChaCha20-Poly1305；CCM 和 OCB 需按字节设置 `authTagLength`）
 - `createDecipheriv(algorithm, key, iv, options?): Decipheriv`
 - `getCiphers(): string[]`、`getCipherInfo(nameOrNid, options?)`
 
 ### 密钥、签名、RSA 与密钥交换
 
 - `createSecretKey(key, encoding?): KeyObject`
-- `createPrivateKey(key): KeyObject` / `createPublicKey(key): KeyObject`
+- `createPrivateKey(key): KeyObject`（支持本地 `file:` URL） / `createPublicKey(key): KeyObject`
 - `generateKey(type, options, callback)` / `generateKeySync(type, options)`
-- `generateKeyPair(type, options, callback)` / `generateKeyPairSync(type, options)`（EC P-256/P-384、Ed25519）
+- `generateKeyPair(type, options, callback)` / `generateKeyPairSync(type, options)`（RSA、RSA-PSS、DSA、EC、Ed25519、Ed448、X25519、X448、DH、ML-DSA、ML-KEM、SLH-DSA）
 - `createSign(algorithm): Sign` / `createVerify(algorithm): Verify`
 - `sign(algorithm, data, key, callback?)` / `verify(algorithm, data, key, signature, callback?)`
 - `publicEncrypt(key, buffer)`、`privateDecrypt(key, buffer)`、`privateEncrypt(key, buffer)`、`publicDecrypt(key, buffer)`（PKCS#1 v1.5、OAEP、raw）
 - `getDiffieHellman(groupName)` / `createDiffieHellmanGroup(name)` / `DiffieHellmanGroup(name)`（RFC 3526）
 - `createDiffieHellman(prime, primeEncoding?, generator?, generatorEncoding?): DiffieHellman`
-- `createECDH(curveName: "prime256v1" | "secp384r1"): ECDH`、`getCurves(): string[]`
-- `diffieHellman({ privateKey, publicKey }): Buffer`
-- 占位/未实现项：`getFips`、`setFips`、`setEngine`、`secureHeapUsed`、`encapsulate`、`decapsulate`、`parsePKCS12`
+- `createECDH(curveName: "prime256v1" | "secp224r1" | "secp256k1" | "secp384r1" | "secp521r1"): ECDH`、`getCurves(): string[]`
+- `diffieHellman({ privateKey, publicKey }, callback?): Buffer | undefined`
+- `secureHeapUsed()` 回報 OpenSSL 安全堆積用量。`getFips()` 和 `setFips()` 讀取或設定 OpenSSL 預設 FIPS 屬性。啟用後的 OpenSSL 運算需要 FIPS 提供者。尚未支援 `setEngine()`。
+- `parsePKCS12(bundle, { passphrase }?)` → `{ privateKey, certificate, additionalCertificates }`
+- `encapsulate(publicKey, callback?)` / `decapsulate(privateKey, ciphertext, callback?)`
 
 ## 类与接口
 
-- **`Hash`**、**`Hmac`**（继承 `Transform`）：`update(data, encoding?)`、`digest(encoding?)`、`copy()`
+- **`Hash`**、**`Hmac`**（继承 `Transform`）：`update(data, encoding?)`、`digest(encoding?)`；`Hash.copy(options?)`
 - **`Cipheriv`**、**`Decipheriv`**（继承 `Transform`）：`update`、`final`、`setAAD`、`getAuthTag`、`setAuthTag`
 - **`KeyObject`**：`type`（`"secret" | "public" | "private"`）、`asymmetricKeyType`、`asymmetricKeyDetails`、`symmetricKeySize`、`export(options?)`、`equals(other)`、`toCryptoKey(algorithm, extractable, keyUsages)`、静态 `KeyObject.from(cryptoKey)`
 - **`Sign`**、**`Verify`**：`update`、`sign` / `verify`
-- **`X509Certificate`**：DER/PEM 解析、`subject`、`issuer`、`serialNumber`、`validFrom`、`validTo`、`fingerprint`、`fingerprint256`、`fingerprint512`、`publicKey`、`subjectAltName`、`checkHost`、`checkEmail`、`checkIP`、`verify`、`toString`
+- **`X509Certificate`**：DER/PEM 解析、`subject`、`issuer`、`serialNumber`、`validFrom`、`validTo`、`fingerprint`、`fingerprint256`、`fingerprint512`、`publicKey`、`subjectAltName`、`infoAccess`、`toLegacyObject`、`checkHost`、`checkEmail`、`checkIP`、`verify`、`toString`
+
+`checkHost` 和 `checkEmail` 預設只在沒有對應類型的主體別名時比對主體。傳入 `{ subject: "always" }` 或 `{ subject: "never" }` 可調整此行為。`checkHost` 也接受 `wildcards`、`partialWildcards`、`multiLabelWildcards` 和 `singleLabelSubdomains`。
 - **`Certificate`**：传统 SPKAC 辅助类
 - **`DiffieHellman`**、**`ECDH`**：`generateKeys`、`computeSecret`、`getPublicKey`、`getPrivateKey`、`setPublicKey`、`setPrivateKey`
 

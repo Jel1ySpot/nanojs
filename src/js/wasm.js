@@ -1,7 +1,8 @@
 import { defineGlobal } from "./globals.js";
 // The native store owns Wasm values. JS owns wrappers and callbacks so cycles
 // through imports, instances and exported functions remain visible to the GC.
-import { modules } from "./wasm_modules.js";
+import { modules, sharedMemories } from "./wasm_modules.js";
+import { memoryOperations } from "./wasm_threads.js";
 import native from "njs:native/wasm";
 
 const instances = new WeakMap();
@@ -37,28 +38,40 @@ function requireEntry(map, key) {
     if (!map.has(key)) throw new TypeError("Incompatible WebAssembly object");
     return map.get(key);
 }
+let compilationAllowed = true;
+function checkCompilation() {
+    if (!compilationAllowed) throw new CompileError("Wasm code generation disallowed by embedder");
+}
 class Module {
     constructor(source) {
+        checkCompilation();
         const data = bytes(source).slice();
         try {
             const info = native.compile(data);
+            prepareModule(info);
             modules.set(this, { ...info, data });
         } catch (e) {
             throw new CompileError(e.message);
         }
     }
     static imports(module) {
-        return requireEntry(modules, module).imports.map(({ module, name, kind }) => ({
+        const info = requireEntry(modules, module);
+        return (info.publicImports ?? info.imports).map(({ module, name, kind }) => ({
             module,
             name,
             kind,
         }));
     }
     static exports(module) {
-        return requireEntry(modules, module).exports.map(({ name, kind }) => ({ name, kind }));
+        const info = requireEntry(modules, module);
+        return (info.publicExports ?? info.exports).map(({ name, kind }) => ({ name, kind }));
     }
     static customSections(module, name) {
-        return native.sections(requireEntry(modules, module).module, String(name));
+        const info = requireEntry(modules, module);
+        const key = String(name);
+        if (info.custom)
+            return info.custom.filter((s) => s.name === key).map((s) => s.bytes.slice().buffer);
+        return native.sections(info.module, key);
     }
 }
 
@@ -81,7 +94,6 @@ function limits(desc, max, max64 = max) {
         throw new TypeError("Invalid WebAssembly address type");
     const is64 = address === "i64";
     if (is64) max = max64;
-    if (desc.shared) throw new TypeError("Shared memories are unsupported");
     const initial = addressIndex(desc.initial ?? desc.minimum, is64, max);
     const maximum = desc.maximum === undefined ? undefined : addressIndex(desc.maximum, is64, max);
     if (initial > max || maximum > max || maximum < initial)
@@ -94,6 +106,8 @@ function group() {
 // Materialize standalone resources when first linked. This lets independent
 // Memory, Global and Table constructors participate in a single store.
 function bind(state, g) {
+    if (state.shared)
+        throw new LinkError("Guest access to shared WebAssembly memory requires threads support");
     if (state.g) {
         if (state.g !== g)
             throw new LinkError("Cannot combine resources from independent Wasm stores");
@@ -102,37 +116,74 @@ function bind(state, g) {
     const id = g.machine.resource(state);
     state.id = id;
     state.g = g;
-    if (state.kind === "memory" && state.buffer) native.buffer(g.machine, id, state.buffer);
+    if (state.kind === "memory" && state.buffer) {
+        native.buffer(g.machine, id, state.buffer);
+        state.reservation = undefined;
+    }
     return id;
 }
 class Memory {
     constructor(desc) {
         const info = limits(desc, 65536, 2 ** 48);
         if (info.initial > 4096) throw new RangeError("WebAssembly.Memory exceeds 256 MiB");
-        resources.set(this, { kind: "memory", ...info, buffer: undefined });
+        if (desc.shared) {
+            if (!native.sharedView)
+                throw new TypeError("Shared WebAssembly memory requires worker support");
+            if (info.maximum === undefined)
+                throw new TypeError(
+                    "WebAssembly.Memory(): If shared is true, maximum property should be defined."
+                );
+            const storage = native.wasmStorage(Math.min(info.maximum, 4096) * 65536);
+            const pages = new Int32Array(new SharedArrayBuffer(4));
+            pages[0] = info.initial;
+            registerShared(this, storage, info.is64, pages, info.maximum);
+        } else {
+            const reservation = native.reserve?.(info.is64);
+            resources.set(this, {
+                kind: "memory",
+                ...info,
+                reservation,
+                buffer: reservation
+                    ? reservation.view(info.initial)
+                    : native.standalone(info.initial * 65536),
+            });
+        }
     }
     get buffer() {
         const m = requireEntry(resources, this);
-        if (!m.buffer || m.buffer.detached)
-            m.buffer = m.g
-                ? native.buffer(m.g.machine, m.id, undefined)
-                : native.standalone(m.initial * 65536);
+        if (m.shared) {
+            const size = Atomics.load(m.pages, 0) * 65536;
+            if (m.buffer?.byteLength !== size)
+                m.buffer = Object.freeze(native.wasmPrefix(m.storage, size));
+            return m.buffer;
+        }
+        if (!m.buffer || m.buffer.detached) m.buffer = native.buffer(m.g.machine, m.id, undefined);
         return m.buffer;
     }
     grow(delta) {
         const m = requireEntry(resources, this);
         const n = addressIndex(delta, m.is64);
+        if (m.shared) {
+            for (;;) {
+                const old = Atomics.load(m.pages, 0);
+                if (old + n > m.storage.byteLength / 65536)
+                    throw new RangeError("WebAssembly.Memory growth exceeds limit");
+                if (Atomics.compareExchange(m.pages, 0, old, old + n) !== old) continue;
+                m.buffer = undefined;
+                return m.is64 ? BigInt(old) : old;
+            }
+        }
         let old;
         if (!m.g) {
             old = m.initial;
             if (old + n > 4096 || old + n > m.maximum)
                 throw new RangeError("WebAssembly.Memory growth exceeds limit");
-            if (m.buffer) {
-                const next = native.standalone((old + n) * 65536);
-                new Uint8Array(next).set(new Uint8Array(m.buffer));
-                native.detach(m.buffer);
-                m.buffer = next;
-            }
+            const next = m.reservation
+                ? m.reservation.view(old + n)
+                : native.standalone((old + n) * 65536);
+            if (!m.reservation) new Uint8Array(next).set(new Uint8Array(m.buffer));
+            native.detach(m.buffer);
+            m.buffer = next;
             m.initial += n;
         } else {
             old = m.g.machine.grow(m.id, n);
@@ -292,6 +343,52 @@ function promising(fn) {
     return async (...args) => execute(g, id, true, args);
 }
 
+function registerShared(memory, storage, is64, pages, maximum) {
+    const state = { kind: "memory", shared: true, storage, pages, maximum, is64 };
+    resources.set(memory, state);
+    sharedMemories.set(memory, state);
+    return memory;
+}
+export function restoreSharedMemory(storage, is64, pages, maximum) {
+    return registerShared(Object.create(Memory.prototype), storage, is64, pages, maximum);
+}
+function sharedImport(imports, item, initial, maximum, is64) {
+    const namespace = imports?.[item.module];
+    if (namespace == null) throw new TypeError("Missing import module " + item.module);
+    const memory = namespace[item.name];
+    const state = sharedMemories.get(memory);
+    if (
+        !state ||
+        state.is64 !== is64 ||
+        Atomics.load(state.pages, 0) < initial ||
+        state.maximum > maximum
+    )
+        throw new LinkError("Incompatible shared WebAssembly memory");
+    return memory;
+}
+function linkShared(info, imports) {
+    const memories = info.sharedMemories.map(({ pages, is64 }, i) => {
+        const item = info.imports[i];
+        if (item) return sharedImport(imports, item, pages, pages, is64);
+        const initial = is64 ? BigInt(pages) : pages;
+        return new Memory({
+            initial,
+            maximum: initial,
+            shared: true,
+            address: is64 ? "i64" : "i32",
+        });
+    });
+    for (const { index, offset, bytes } of info.segments) {
+        if (offset + bytes.length > memories[index].buffer.byteLength)
+            throw new RuntimeError("WebAssembly data segment is out of bounds");
+    }
+    for (const { index, offset, bytes } of info.segments)
+        new Uint8Array(memories[index].buffer).set(bytes, offset);
+    const exports = Object.create(null);
+    for (const { name, index } of info.exports) exports[name] = memories[index];
+    return Object.freeze(exports);
+}
+
 class Instance {
     constructor(module, imports) {
         const info = requireEntry(modules, module);
@@ -300,9 +397,19 @@ class Instance {
             (imports === null || (typeof imports !== "object" && typeof imports !== "function"))
         )
             throw new TypeError("Expected import object");
-        let g;
+        if (info.sharedMemories) {
+            instances.set(this, linkShared(info, imports));
+            return;
+        }
+        const plan = info.threaded;
+        let g, memory;
         const byKind = { function: [], memory: [], global: [], table: [] };
-        const inputs = info.imports.map((item) => {
+        const inputs = [];
+        for (const item of info.publicImports ?? info.imports) {
+            if (plan && item === plan.import) {
+                memory = sharedImport(imports, item, plan.initial, plan.maximum, false);
+                continue;
+            }
             const ns = imports?.[item.module];
             if (!ns || (typeof ns !== "object" && typeof ns !== "function"))
                 throw new TypeError("Missing import module " + item.module);
@@ -312,7 +419,8 @@ class Instance {
                 const fn = suspend ? suspending.get(value) : value;
                 if (typeof fn !== "function") throw new LinkError("Expected function " + item.name);
                 byKind.function.push(undefined);
-                return { fn, suspend, params: item.params, count: item.results };
+                inputs.push({ fn, suspend, params: item.params, count: item.results });
+                continue;
             }
             if (item.kind === "global" && !item.mutable && !resources.has(value)) {
                 if (typeof value !== (item.value === "i64" ? "bigint" : "number"))
@@ -323,10 +431,19 @@ class Instance {
             if (state?.kind !== item.kind) throw new LinkError("Invalid " + item.kind + " import");
             g ??= state.g;
             byKind[item.kind].push(value);
-            return state;
-        });
+            inputs.push(state);
+        }
         g ??= group();
-        const ids = inputs.map((s) => (s.fn ? g.callbacks.push(s) - 1 : bind(s, g)));
+        const ids = [];
+        if (plan) {
+            memory ??= new Memory({ shared: true, initial: plan.initial, maximum: plan.maximum });
+            const operations = memoryOperations(memory, plan, RuntimeError);
+            for (const [i, fn] of operations.entries()) {
+                const item = info.imports[i];
+                ids.push(g.callbacks.push({ fn, params: item.params, count: item.results }) - 1);
+            }
+        }
+        for (const s of inputs) ids.push(s.fn ? g.callbacks.push(s) - 1 : bind(s, g));
         const exports = Object.create(null);
         let handles,
             callbackFailed = false;
@@ -352,8 +469,13 @@ class Instance {
             if (e.name === "RuntimeError") throw new RuntimeError(e.message);
             throw new LinkError(e.message);
         }
-        for (const [i, { name, kind, index }] of info.exports.entries()) {
-            const id = handles[i];
+        let handle = 0;
+        for (const { name, kind, index } of info.publicExports ?? info.exports) {
+            if (plan && kind === "memory") {
+                exports[name] = memory;
+                continue;
+            }
+            const id = handles[handle++];
             let value = byKind[kind][index];
             if (!value) {
                 if (kind === "function") value = wrapFunction(g, id, index);
@@ -375,12 +497,26 @@ class Instance {
     }
 }
 
+function prepareModule(info) {
+    if ((info.sharedMemories || info.threaded) && !native.sharedView)
+        throw new CompileError("Shared WebAssembly memory requires worker support");
+    const plan = info.threaded;
+    if (!plan) return;
+    info.publicImports = info.imports.slice(plan.ops.length);
+    if (plan.import) info.publicImports.splice(plan.import.index, 0, plan.import);
+    info.publicExports = info.exports.map((item) =>
+        item.kind === "function" ? { ...item, index: item.index - plan.ops.length } : item
+    );
+    for (const alias of plan.aliases) info.publicExports.splice(alias.index, 0, alias);
+}
 function compiled(info) {
+    prepareModule(info);
     const module = Object.create(Module.prototype);
     modules.set(module, info);
     return module;
 }
 async function compile(source) {
+    checkCompilation();
     const data = bytes(source);
     try {
         return compiled(await native.compileAsync(data));
@@ -394,9 +530,10 @@ async function instantiate(source, imports) {
     return { module, instance: new Instance(module, imports) };
 }
 function validate(source) {
-    return native.validate(bytes(source));
+    return native.validate(bytes(source), !!native.sharedView);
 }
 async function compileStreaming(source) {
+    checkCompilation();
     const response = await source;
     if (
         !response?.ok ||
@@ -436,7 +573,8 @@ async function instantiateStreaming(source, imports) {
     return { module, instance: new Instance(module, imports) };
 }
 
-export function install(shared) {
+export function install(shared, allow = true) {
+    compilationAllowed = allow;
     if (shared) resources = shared;
 
     const api = {
@@ -470,10 +608,14 @@ export function createWasi(options) {
     const wasi = native.wasiCreate(options);
     const calls = {};
     for (const name of native.wasiNames) {
+        const direct = native.wasiCalls?.[name];
         calls[name] = (memory, args) => {
             const m = requireEntry(resources, memory);
-            bind(m, m.g ?? group());
-            return native.syscall(wasi, m.g.machine, m.id, name, args);
+            if (!m.shared) bind(m, m.g ?? group());
+            const owner = m.shared ? memory.buffer : m.g.machine;
+            return direct
+                ? direct(wasi, owner, m.id, args)
+                : native.syscall(wasi, owner, m.id, name, args);
         };
     }
     return calls;

@@ -245,9 +245,10 @@ if (typeof AbortController === "function") {
 
 // 7. destroy() in flight reports ECONNRESET once.
 {
+    const before = seen.length;
     const request = http.get(origin + "/slow");
     const events = track(request);
-    await waitFor(() => seen.includes("/slow"), "server should receive the slow request");
+    await waitFor(() => seen.slice(before).includes("/slow"), "server should receive the slow request");
     request.destroy();
     await new Promise((resolve) => request.once("close", resolve));
     equal(events.join(","), "finish,error:ECONNRESET,close", "destroy in flight events");
@@ -255,11 +256,12 @@ if (typeof AbortController === "function") {
 
 // 8. destroy(error) preserves the caller's error.
 {
+    const before = seen.length;
     const request = http.get(origin + "/slow");
     const events = track(request);
     const boom = new Error("boom");
     boom.code = "EBOOM";
-    await waitFor(() => seen.includes("/slow"), "server should receive the slow request");
+    await waitFor(() => seen.slice(before).includes("/slow"), "server should receive the slow request");
     request.destroy(boom);
     await new Promise((resolve) => request.once("close", resolve));
     equal(events.join(","), "finish,error:EBOOM,close", "destroy(error) in flight events");
@@ -277,9 +279,10 @@ if (typeof AbortController === "function") {
 
 // 10. abort() keeps the deprecated abort event and ECONNRESET.
 {
+    const before = seen.length;
     const request = http.get(origin + "/slow");
     const events = track(request);
-    await waitFor(() => seen.includes("/slow"), "server should receive the slow request");
+    await waitFor(() => seen.slice(before).includes("/slow"), "server should receive the slow request");
     request.abort();
     await new Promise((resolve) => request.once("close", resolve));
     equal(events.join(","), "finish,abort,error:ECONNRESET,close", "abort in flight events");
@@ -378,7 +381,7 @@ if (typeof AbortController === "function") {
     equal(body.toString("utf8"), "ok", "server still serves after response destroy");
 }
 
-// 17. server.requestTimeout is propagated to the native accept deadline.
+// 17. The request deadline starts on connection.
 {
     const probe = http.createServer();
     equal(probe.requestTimeout, 300000, "default server.requestTimeout");
@@ -401,7 +404,7 @@ if (typeof AbortController === "function") {
             resolve(clientError);
         });
     });
-    equal(timeoutError.code, "ETIMEDOUT", "requestTimeout rejection code");
+    equal(timeoutError.code, "ERR_HTTP_REQUEST_TIMEOUT", "requestTimeout rejection code");
     socket.destroy();
     await close(probe);
 }

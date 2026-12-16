@@ -1,4 +1,5 @@
 import { registerChannel, deliverMessage, encodeMessage, decodeMessage } from "./ipc.js";
+import { validateObject } from "./validators.js";
 import native from "njs:native/child_process";
 (function bootstrapProcessIpc() {
     "use strict";
@@ -74,7 +75,7 @@ import native from "njs:native/child_process";
             return;
         }
         if (closed) {
-            failQueuedSends(ipcError("ERR_IPC_CHANNEL_CLOSED", "IPC channel is closed"));
+            failQueuedSends(ipcError("ERR_IPC_CHANNEL_CLOSED", "Channel closed"));
             return;
         }
         const item = sendQueue.shift();
@@ -89,7 +90,7 @@ import native from "njs:native/child_process";
             pumpSend();
         };
         try {
-            native.ipcChildWrite(item.text, item.handle?.id).then(
+            native.ipcChildWrite(item.text, item.handle?.id, item.handle?.kind).then(
                 () => complete(null),
                 (raw) => complete(toError(raw, "IPC write failed"))
             );
@@ -102,9 +103,9 @@ import native from "njs:native/child_process";
         if (closed) return;
         closed = true;
         process.connected = false;
-        failQueuedSends(error || ipcError("ERR_IPC_CHANNEL_CLOSED", "IPC channel is closed"));
+        failQueuedSends(error || ipcError("ERR_IPC_CHANNEL_CLOSED", "Channel closed"));
         if (error) process.emit("error", error);
-        process.emit("disconnect");
+        process.nextTick(() => process.emit("disconnect"));
     }
 
     registerChannel(
@@ -156,11 +157,9 @@ import native from "njs:native/child_process";
             callback = options;
             options = undefined;
         }
-        if (options !== undefined && options !== null && typeof options !== "object") {
-            throw ipcError("ERR_INVALID_ARG_TYPE", 'The "options" argument must be an object');
-        }
+        if (options !== undefined) validateObject(options, "options");
         if (closed || !process.connected) {
-            const error = ipcError("ERR_IPC_CHANNEL_CLOSED", "IPC channel is closed");
+            const error = ipcError("ERR_IPC_CHANNEL_CLOSED", "Channel closed");
             if (typeof callback === "function") {
                 report(error, callback);
                 return false;
@@ -202,7 +201,7 @@ import native from "njs:native/child_process";
             (text) => {
                 if (closed) return;
                 if (text === null) {
-                    markDisconnected(null);
+                    process.disconnect();
                     return;
                 }
                 let message;

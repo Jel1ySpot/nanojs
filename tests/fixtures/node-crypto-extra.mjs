@@ -66,7 +66,6 @@ function callAsync(fn, ...args) {
     });
 }
 
-const isNanojs = typeof globalThis.njs === "object" && globalThis.njs !== null;
 
 // ---------------------------------------------------------------------------
 // PBKDF2
@@ -304,26 +303,12 @@ const open128 = createDecipheriv("aes-128-gcm", Buffer.alloc(16, 7), iv);
 open128.setAuthTag(cipher128.getAuthTag());
 assertEqual(Buffer.concat([open128.update(sealed128), open128.final()]).toString(), "abc", "aes-128-gcm roundtrip");
 
-if (isNanojs) {
-    // ring's GCM uses its native 96-bit nonce; other Node-supported IV lengths
-    // are documented as unsupported by this runtime.
-    assertThrows(
-        () => createCipheriv("aes-256-gcm", gcmKey, Buffer.alloc(16)),
-        RangeError,
-        "ERR_CRYPTO_INVALID_IV",
-        "12-byte IV",
-        "non-96-bit IV",
-    );
-    // ring only exposes full 128-bit tags, so shorter truncated tags are
-    // rejected instead of being accepted with a deprecation warning.
-    assertThrows(
-        () => createDecipheriv("aes-256-gcm", gcmKey, gcmIv).setAuthTag(Buffer.alloc(4)),
-        RangeError,
-        "ERR_CRYPTO_INVALID_AUTH_TAG",
-        "Invalid authentication tag",
-        "short auth tag",
-    );
-}
+const iv16 = Buffer.alloc(16, 3);
+const truncated = createCipheriv("aes-256-gcm", gcmKey, iv16, { authTagLength: 12 });
+const encrypted = Buffer.concat([truncated.update("message"), truncated.final()]);
+const authenticated = createDecipheriv("aes-256-gcm", gcmKey, iv16, { authTagLength: 12 });
+authenticated.setAuthTag(truncated.getAuthTag());
+assertEqual(Buffer.concat([authenticated.update(encrypted), authenticated.final()]).toString(), "message", "variable IV and tag");
 
 // CJS and ESM must observe one module instance.
 const require = createRequire(import.meta.url);

@@ -73,9 +73,13 @@ type TranscodeEncoding = "ascii" | "utf8" | "utf16le" | "ucs2" | "latin1" | "bin
 
 ### `node:stream/iter`
 
+`push()` 將寫入端接到非同步可迭代物件，`duplex()` 連接兩個端點。用 `pipeTo` 或 `pipeToSync` 寫入批次，`merge` 合併來源，`broadcast` 分送寫入資料，`share` 或 `shareSync` 共用讀取結果。`fromReadable`、`fromWritable`、`toReadable`、`toReadableSync` 與 `toWritable` 可轉換傳統串流。
+
 使用 `--experimental-stream-iter` 啟用 `stream/iter` 與 `node:stream/iter`。`from` 和 `fromSync` 將字串、二進位資料與可迭代物件轉成一批批位元組檢視。`pull` 和 `tap` 用於轉換資料。`bytes`、`array`、`arrayBuffer` 和 `text` 會收集資料，可用 `limit` 限制位元組數。同步版本以 `Sync` 結尾。
 
 ### `node:stream/web`
+
+啟用 WinterTC 時，此模組與全域物件共用串流建構函式。`finished()` 與 `addAbortSignal()` 也支援 Web 串流。BYOB 讀取器可使用 `read(view, { min })`。
 
 - **函数**：`ReadableStreamTee`
 - **类**：`ReadableStream`、`ReadableStreamDefaultReader`、`ReadableStreamBYOBReader`、`ReadableStreamDefaultController`、`ReadableByteStreamController`、`ReadableStreamBYOBRequest`、`WritableStream`、`WritableStreamDefaultWriter`、`WritableStreamDefaultController`、`TransformStream`、`TransformStreamDefaultController`、`ByteLengthQueuingStrategy`、`CountQueuingStrategy`、`TextEncoderStream`、`TextDecoderStream`、`CompressionStream`、`DecompressionStream`（`deflate`、`deflate-raw`、`gzip`、`brotli`）
@@ -90,7 +94,11 @@ type TranscodeEncoding = "ascii" | "utf8" | "utf16le" | "ucs2" | "latin1" | "bin
 
 ## `node:zlib`
 
-可通过 `node:zlib` 或 `zlib` 导入。底层使用 `flate2`、`brotli` 与 `zstd`（默认解压上限 256 MiB，可通过 `maxOutputLength` 配置）。
+Deflate、Brotli 與 Zstandard 支援字典。使用 `info: true` 取得 `{ buffer, engine }`，或用 `rejectGarbageAfterEnd: true` 拒絕解壓縮後多餘的資料。串流支援 `flush(kind?, callback?)`、`close(callback?)` 和 `reset()`。重設未完成的 gzip 或 Zstandard 輸出會觸發 `ERR_ZLIB_INCOMPLETE_FRAME`。Deflate 的 `params(level, strategy, callback)` 會先清空寫入佇列再變更設定。
+
+使用 `--experimental-stream-iter` 後，`node:zlib/iter` 與 `zlib/iter` 提供 `compressGzip`、`compressDeflate`、`compressBrotli`、`compressZstd`、對應的 `decompress` 解壓縮函式，以及可搭配 `pullSync` 的 `Sync` 版本。
+
+可通过 `node:zlib` 或 `zlib` 导入。底层使用 `flate2`、`brotlic-sys` 與 `zstd`（默认解压上限 256 MiB，可通过 `maxOutputLength` 配置）。
 
 ### 函数
 
@@ -111,6 +119,9 @@ interface ZlibOptions {
   finishFlush?: number;
   chunkSize?: number;
   level?: number;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
   maxOutputLength?: number;
 }
 
@@ -119,6 +130,9 @@ interface BrotliOptions {
   finishFlush?: number;
   chunkSize?: number;
   params?: Record<number, number | boolean>;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
   maxOutputLength?: number;
 }
 ```

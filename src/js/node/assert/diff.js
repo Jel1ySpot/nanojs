@@ -2,6 +2,7 @@ import { internal } from "../util.js";
 
 const options = {
     compact: false,
+    showProxy: false,
     depth: 1000,
     customInspect: false,
     maxArrayLength: Infinity,

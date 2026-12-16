@@ -72,7 +72,9 @@ assertEqual(crypto.prng, crypto.randomBytes, "prng alias");
 assertEqual(crypto.pseudoRandomBytes, crypto.randomBytes, "pseudoRandomBytes alias");
 assertEqual(crypto.fips, 0, "fips value");
 assertEqual(crypto.getFips(), 0, "getFips value");
-assertThrows(() => crypto.setFips(1), "ERR_CRYPTO_FIPS_UNAVAILABLE", "setFips");
+crypto.setFips(1);
+assertEqual(crypto.getFips(), 1, "OpenSSL property query enabled");
+crypto.setFips(0);
 assertThrows(() => crypto.setEngine("nope"), "ERR_CRYPTO_ENGINE_UNKNOWN", "setEngine");
 assertEqual(crypto.secureHeapUsed().total, 0, "secureHeapUsed");
 assertEqual(crypto.getMacs().indexOf("hmac") !== -1, true, "getMacs");
@@ -107,7 +109,7 @@ assertBytes(
     "HMAC with KeyObject",
 );
 const mac = crypto.createMac("hmac", Buffer.from("key"), { digest: "sha256" });
-assertEqual(mac.update("x").digest("hex"),
+assertEqual(mac.update("x").final("hex"),
     require("node:crypto").createHmac("sha256", "key").update("x").digest("hex"),
     "createMac hmac");
 
@@ -231,7 +233,14 @@ const ecdhPublicA = ecdhA.generateKeys();
 const ecdhPublicB = ecdhB.generateKeys();
 assert(ecdhA.computeSecret(ecdhPublicB).equals(ecdhB.computeSecret(ecdhPublicA)),
     "ECDH shared secret");
-assertEqual(ecdhA.getPrivateKey().length, 32, "ECDH private length");
+const scalar = crypto.createECDH("prime256v1");
+const padded = Buffer.alloc(32);
+padded[31] = 1;
+scalar.setPrivateKey(padded);
+assertBytes(scalar.getPrivateKey(), "01", "ECDH omits leading zero bytes");
+padded[0] = 1;
+scalar.setPrivateKey(padded);
+assertBytes(scalar.getPrivateKey(), padded.toString("hex"), "ECDH full-width scalar");
 assertEqual(ecdhA.getPublicKey(null, "compressed").length, 33, "ECDH compressed length");
 assertEqual(crypto.ECDH.convertKey(ecdhPublicA, "prime256v1", null, null, "compressed").length,
     33,

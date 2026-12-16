@@ -2,7 +2,24 @@
 use rquickjs::{Ctx, Exception, Result};
 use std::ffi::c_char;
 
+#[cfg(feature = "node")]
+pub(super) fn configure_data(options: &crate::engine::Startup) {
+    static INITIALIZE: std::sync::Once = std::sync::Once::new();
+    INITIALIZE.call_once(|| {
+        if let Some(path) = options.env("NODE_ICU_DATA").filter(|p| !p.is_empty()) {
+            if let Ok(path) = std::ffi::CString::new(path.as_encoded_bytes()) {
+                // SAFETY: ICU copies the path before returning and this runs once before bootstrap.
+                unsafe { njs_intl_set_data_directory(path.as_ptr()) };
+            }
+        }
+    });
+}
+
 extern "C" {
+    #[cfg(feature = "node")]
+    fn njs_intl_versions(library: *mut u8, unicode: *mut u8, cldr: *mut u8) -> *const c_char;
+    #[cfg(feature = "node")]
+    fn njs_intl_set_data_directory(path: *const c_char);
     fn njs_intl_call(
         group: *const c_char,
         group_len: usize,
@@ -14,6 +31,44 @@ extern "C" {
         out_len: *mut usize,
     ) -> *const c_char;
     fn njs_intl_free(pointer: *const c_char);
+}
+
+#[cfg(feature = "node")]
+pub(crate) struct Versions {
+    pub icu: String,
+    pub unicode: String,
+    pub cldr: Option<String>,
+    pub tz: Option<String>,
+}
+
+#[cfg(feature = "node")]
+pub(crate) fn versions() -> &'static Versions {
+    fn version([major, minor, patch, build]: [u8; 4]) -> String {
+        match (patch, build) {
+            (0, 0) => format!("{major}.{minor}"),
+            (_, 0) => format!("{major}.{minor}.{patch}"),
+            _ => format!("{major}.{minor}.{patch}.{build}"),
+        }
+    }
+    static DATA: std::sync::OnceLock<Versions> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        let [mut library, mut unicode, mut cldr] = [[0; 4]; 3];
+        // SAFETY: UVersionInfo is four bytes; ICU owns the returned NUL-terminated data version.
+        let tz = unsafe {
+            let ptr = njs_intl_versions(
+                library.as_mut_ptr(),
+                unicode.as_mut_ptr(),
+                cldr.as_mut_ptr(),
+            );
+            (!ptr.is_null()).then(|| std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned())
+        };
+        Versions {
+            icu: version(library),
+            unicode: version(unicode),
+            cldr: (cldr[0] != 0).then(|| version(cldr)),
+            tz,
+        }
+    })
 }
 
 pub(super) fn call(ctx: Ctx<'_>, group: String, op: String, args: Vec<String>) -> Result<String> {

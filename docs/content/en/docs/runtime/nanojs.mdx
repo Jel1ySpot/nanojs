@@ -23,7 +23,7 @@ NANOJS_BYTECODE=1 cargo test             # test bytecode loading in debug builds
 NANOJS_BYTECODE=0 cargo build --release  # embed source in a release build
 ```
 
-Compiled internal functions strip source text (`Function.prototype.toString()` returns `[native code]`) while preserving line numbers and virtual filenames for stack traces. User source entries always load through the source loader; `.njc` entries deserialize precompiled bytecode from a matching engine build.
+Compiled Node built-in entry modules retain function source for `Function.prototype.toString()`. Other internal modules strip source text while preserving line numbers and virtual filenames for stack traces. User source entries always load through the source loader; `.njc` entries deserialize precompiled bytecode from a matching engine build.
 
 ## Binary formats
 
@@ -54,7 +54,7 @@ An optional signature block (up to 64 KiB) can trail the payload. Each record st
 ### ESM & CommonJS
 
 - **ESM resolution**: relative and absolute specifiers resolve to canonical paths—exact path first, then `.mjs`, `.js`, `.cjs`; directories try `index.mjs`, `index.js`, `index.cjs`. Dynamic `import()` shares the same resolver and QuickJS module cache. In `node` builds, file modules expose a percent-encoded `file:` URL in `import.meta.url`.
-- **CommonJS**: entries and `.cjs` files execute inside `src/engine/commonjs.rs` with `exports`, `require`, `module`, `__filename`, and `__dirname`. Relative requires cache by realpath so symlinks share exports with ESM imports. Circular requires return partially populated `exports`, `.json` parses directly, and ESM imports of CJS expose `module.exports` as `default` plus statically detected named exports. In `node` builds, `.js` files without static ESM syntax are scanned for CommonJS syntax and loaded as CJS.
+- **CommonJS**: entries and `.cjs` files execute inside `src/engine/commonjs.rs` with `exports`, `require`, `module`, `__filename`, and `__dirname`. Relative requires cache by realpath so symlinks share exports with ESM imports. Circular requires return partially populated `exports`, `.json` parses directly, and ESM imports of CJS expose `module.exports` as `default` plus statically detected named exports. In `node` builds, `.js` files without static ESM syntax are scanned for CommonJS syntax and loaded as CJS. `require()` loads synchronous `.mjs` graphs; a dependency with top-level `await` raises `ERR_REQUIRE_ASYNC_MODULE` before evaluation.
 
 ### Unified built-in registry
 

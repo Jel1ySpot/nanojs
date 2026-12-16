@@ -57,6 +57,9 @@ function copyOffset(value, name, defaultValue = 0) {
     return result;
 }
 class Buffer extends Uint8Array {
+    static get [Symbol.species]() {
+        return Buffer;
+    }
     constructor(value, encodingOrOffset, length) {
         if (typeof value === "number") {
             if (typeof encodingOrOffset === "string")
@@ -867,7 +870,17 @@ function transcode(source, fromEnc, toEnc) {
 
 let inspectMaxBytes = 50;
 const constants = { MAX_LENGTH: maxLength, MAX_STRING_LENGTH: 0x1fffffe8 };
-const publicBuffer = callableConstructor(Buffer);
+let warned = false;
+function warnConstructor() {
+    if (warned) return;
+    warned = true;
+    process.emitWarning(
+        "Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.",
+        "DeprecationWarning",
+        "DEP0005"
+    );
+}
+const publicBuffer = callableConstructor(Buffer, warnConstructor);
 const bufferModule = {
     Buffer: publicBuffer,
     constants,

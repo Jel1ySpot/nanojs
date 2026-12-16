@@ -256,6 +256,45 @@ define(Number.prototype, "toLocaleString", numberHooks.toLocaleString, 0);
 if (typeof bigintValueOf === "function") {
     define(BigInt.prototype, "toLocaleString", bigintHooks.toLocaleString, 0);
 }
+const intrinsicString = Date.prototype.toString;
+const intrinsicTime = Date.prototype.toTimeString;
+let zoneFormat, zoneId;
+function withZone(date, stringify) {
+    const text = stringify.call(date);
+    if (!/GMT[+-]\d{4}$/.test(text)) return text;
+    const zone = globalThis.process?.env?.TZ;
+    if (!zoneFormat || zone !== zoneId) {
+        const options = { timeZoneName: "long" };
+        if (zone) options.timeZone = zone;
+        try {
+            zoneFormat = new DateTimeFormatIntrinsic(undefined, options);
+        } catch (error) {
+            if (!(error instanceof RangeError)) throw error;
+            return text;
+        }
+        zoneId = zone;
+    }
+    const name = zoneFormat
+        .formatToParts(dateGetTime.call(date))
+        .find((part) => part.type === "timeZoneName");
+    return name ? text + " (" + name.value + ")" : text;
+}
+define(
+    Date.prototype,
+    "toString",
+    function toString() {
+        return withZone(this, intrinsicString);
+    },
+    0
+);
+define(
+    Date.prototype,
+    "toTimeString",
+    function toTimeString() {
+        return withZone(this, intrinsicTime);
+    },
+    0
+);
 define(Date.prototype, "toLocaleString", dateHooks.toLocaleString, 0);
 define(Date.prototype, "toLocaleDateString", dateHooks.toLocaleDateString, 0);
 define(Date.prototype, "toLocaleTimeString", dateHooks.toLocaleTimeString, 0);

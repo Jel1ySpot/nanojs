@@ -64,6 +64,17 @@ if (!invalid) throw new Error("fatal decoder");
 const bom = new Uint8Array([0xef, 0xbb, 0xbf, 0x61]);
 if (new TextDecoder().decode(bom) !== "a") throw new Error("bom strip");
 if (new TextDecoder("utf-8", { ignoreBOM: true }).decode(bom) !== "\ufeffa") throw new Error("bom keep");
+const headers=new Headers([['x-a','first'],['a','value'],['X-A','second'],['set-cookie','a=b'],['set-cookie','c=d']]);
+if(JSON.stringify([...headers])!==JSON.stringify([['a','value'],['set-cookie','a=b'],['set-cookie','c=d'],['x-a','first, second']]))throw Error('header ordering');
+const cause={};
+if(new DOMException('failed',{name:'Error',cause}).cause!==cause)throw Error('cause');
+try {atob('!!!!');throw Error('accepted invalid base64');} catch(e){if(!(e instanceof DOMException)||e.code!==5)throw e;}
+const source=new AbortController(), derived=AbortSignal.any([source.signal]);
+const events=[];
+source.signal.onabort=()=>events.push(derived.aborted?'source':'pending');
+derived.onabort=()=>events.push('derived');
+source.abort('stop');
+if(events.join(',')!=='source,derived'||derived.reason!=='stop')throw Error('abort order');
 if (btoa("hello") !== "aGVsbG8=") throw new Error("btoa");
 if (atob("aGVsbG8=") !== "hello") throw new Error("atob");
 if (performance.now() < 0 || typeof performance.timeOrigin !== "number") throw new Error("performance");
@@ -141,6 +152,27 @@ fn global_alias_is_absent_without_node() {
     );
     let output = run(&entry);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
+}
+
+#[cfg(all(feature = "node", feature = "winter-tc"))]
+#[test]
+fn console_data_descriptor_survives_global_replacement() {
+    let dir = TempDir::new("console-descriptor");
+    let entry = dir.write(
+        "main.cjs",
+        r#"
+const saved = Object.getOwnPropertyDescriptor(globalThis, 'console');
+if (!saved.value || !saved.writable || saved.enumerable) throw Error('descriptor');
+globalThis.console = {};
+const log = saved.value.log;
+if (process.moduleLoadList.includes("NativeModule console")) throw Error("eager console");
+if (require('console') !== saved.value || require('console').log !== log) throw Error('identity');
+log('saved');
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "saved\n");
 }
 
 #[cfg(all(feature = "node", feature = "winter-tc"))]

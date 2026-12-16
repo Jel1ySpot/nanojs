@@ -14,6 +14,9 @@
 //! are owned `Send` data; the JavaScript callbacks are invoked by the event
 //! loop on the JS thread.
 
+use super::handle::CancelToken;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -21,7 +24,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use async_net::{TcpStream, UdpSocket};
+use async_net::UdpSocket;
 use futures_lite::future::race;
 use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
@@ -30,8 +33,7 @@ use rquickjs::{Array, ArrayBuffer, Ctx, Exception, IntoJs, Object, Promise, Resu
 
 use crate::engine::event_loop::TaskDelivery;
 
-const DEFAULT_TIMEOUT_MS: u64 = 5_000;
-const DEFAULT_TRIES: u64 = 4;
+type Queries = RefCell<HashMap<u64, CancelToken>>;
 const MAX_MESSAGE: usize = 65_535;
 const MAX_CNAME_CHAIN: usize = 8;
 
@@ -117,6 +119,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     dns.set("_lookup", js_lookup)?;
     dns.set("_lookupService", js_lookup_service)?;
     dns.set("_query", js_query)?;
+    dns.set("_cancel", js_cancel)?;
     Ok(dns)
 }
 
@@ -212,13 +215,26 @@ pub fn lookup_service<'js>(ctx: Ctx<'js>, address: String, port: f64) -> Result<
 }
 
 #[rquickjs::function]
+fn cancel(ctx: Ctx<'_>, id: u64) {
+    if let Some(token) = super::state::<Queries>(&ctx).borrow_mut().remove(&id) {
+        token.close();
+    }
+}
+#[rquickjs::function]
+#[allow(clippy::too_many_arguments)]
 pub fn query<'js>(
     ctx: Ctx<'js>,
     servers: Vec<String>,
     hostname: String,
     rtype: String,
-    timeout_ms: f64,
-    tries: f64,
+    timeout_ms: u32,
+    tries: u32,
+    max_timeout: u32,
+    ipv4: Option<String>,
+    ipv6: Option<String>,
+    ttl: bool,
+    id: u64,
+    reverse: Option<String>,
 ) -> Result<Promise<'js>> {
     let record_type = record_type_from_name(&rtype).ok_or_else(|| {
         throw_code(
@@ -234,30 +250,74 @@ pub fn query<'js>(
     for input in &servers {
         parsed_servers.push(parse_server(input).map_err(|error| throw_code(&ctx, error))?);
     }
-    if parsed_servers.is_empty() {
-        parsed_servers = read_system_servers();
-    }
-    if parsed_servers.is_empty() {
-        parsed_servers.push(Server {
-            ip: IpAddr::from_str("127.0.0.1").expect("loopback parses"),
-            port: 53,
-        });
-    }
-    let timeout = Duration::from_millis(normalize_timeout(timeout_ms));
-    let tries = normalize_tries(tries);
+    let addresses = [ipv4, ipv6].map(|ip| ip.as_deref().and_then(|s| s.parse::<IpAddr>().ok()));
+    let timeout = Duration::from_millis(u64::from(timeout_ms.max(1)));
+    let cap = if max_timeout == 0 {
+        Duration::MAX
+    } else {
+        Duration::from_millis(max_timeout.into())
+    };
     let query_name = match canonical_name(&hostname) {
         Ok(name) => name,
         Err(error) => return Err(throw_code(&ctx, error.with_hostname(hostname))),
     };
     let target = hostname.clone();
     let syscall = query_syscall(record_type);
+    let queries = super::state::<Queries>(&ctx);
+    let cancel = CancelToken::new();
+    queries.borrow_mut().insert(id, cancel.clone());
     let future = async move {
-        match resolve_query(parsed_servers, query_name, record_type, timeout, tries).await {
+        #[cfg(unix)]
+        if let Some(address) = reverse.and_then(|value| value.parse().ok()) {
+            if let Some(names) = blocking::unblock(move || hosts_names(address)).await {
+                queries.borrow_mut().remove(&id);
+                return TaskDelivery::resolve(move |ctx| names.into_js(ctx));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = reverse;
+        let result = if hostname
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+            .ends_with(".onion")
+        {
+            Err(DnsError::new("ENOTFOUND", "special-use domain", syscall))
+        } else if parsed_servers.is_empty() {
+            Err(DnsError::new(
+                "UNKNOWN_ARES_ERROR",
+                "no DNS servers",
+                syscall,
+            ))
+        } else {
+            race(
+                resolve_query(
+                    parsed_servers,
+                    query_name,
+                    record_type,
+                    timeout,
+                    tries,
+                    cap,
+                    addresses,
+                ),
+                async {
+                    cancel.cancelled().await;
+                    Err(DnsError::new("ECANCELLED", "DNS query cancelled", syscall))
+                },
+            )
+            .await
+        };
+        queries.borrow_mut().remove(&id);
+        match result {
             Ok(records) => TaskDelivery::resolve(move |ctx| {
                 let array = Array::new(ctx.clone())?;
                 let mut index = 0usize;
                 for record in records {
-                    let value = if record_type == RecordType::ANY {
+                    let value = if ttl && matches!(record_type, RecordType::A | RecordType::AAAA) {
+                        let object = Object::new(ctx.clone())?;
+                        object.set("address", record_to_value(ctx, record.data())?)?;
+                        object.set("ttl", f64::from(record.ttl()))?;
+                        Ok(object.into_value())
+                    } else if record_type == RecordType::ANY {
                         record_any_to_value(&ctx, &record)
                     } else {
                         record_to_value(&ctx, record.data())
@@ -276,6 +336,26 @@ pub fn query<'js>(
         }
     };
     super::promise::spawn_promise(&ctx, true, future)
+}
+
+#[cfg(unix)]
+fn hosts_names(address: IpAddr) -> Option<Vec<String>> {
+    let hosts = std::fs::read_to_string("/etc/hosts").ok()?;
+    for line in hosts.lines() {
+        let mut fields = line.split('#').next()?.split_ascii_whitespace();
+        if fields.next().and_then(|ip| ip.parse::<IpAddr>().ok()) != Some(address) {
+            continue;
+        }
+        let Some(canonical) = fields.next() else {
+            continue;
+        };
+        let mut names: Vec<_> = fields.map(str::to_owned).collect();
+        if names.is_empty() {
+            names.push(canonical.to_owned());
+        }
+        return Some(names);
+    }
+    None
 }
 
 fn throw_code(ctx: &Ctx<'_>, error: DnsError) -> rquickjs::Error {
@@ -443,7 +523,7 @@ fn lookup_service_blocking(
             host.len() as libc::socklen_t,
             service.as_mut_ptr(),
             service.len() as libc::socklen_t,
-            0,
+            libc::NI_NAMEREQD,
         )
     };
     if result != 0 {
@@ -505,12 +585,17 @@ async fn resolve_query(
     name: Name,
     rtype: RecordType,
     timeout: Duration,
-    tries: u64,
+    tries: u32,
+    cap: Duration,
+    addresses: [Option<IpAddr>; 2],
 ) -> std::result::Result<Vec<Record>, DnsError> {
     let mut last = DnsError::new("ETIMEOUT", "DNS query timed out", query_syscall(rtype));
+    let mut timeout = timeout.min(cap);
     for _ in 0..tries {
         for server in &servers {
-            match resolve_on_server(*server, name.clone(), rtype, timeout).await {
+            let local =
+                addresses[usize::from(server.ip.is_ipv6())].map(|ip| SocketAddr::new(ip, 0));
+            match resolve_on_server(*server, name.clone(), rtype, timeout, local).await {
                 Ok(records) => return Ok(records),
                 Err(error)
                     if error.code == "ENOTFOUND"
@@ -522,6 +607,7 @@ async fn resolve_query(
                 Err(error) => last = error,
             }
         }
+        timeout = timeout.saturating_mul(2).min(cap);
     }
     Err(last)
 }
@@ -531,10 +617,11 @@ async fn resolve_on_server(
     mut name: Name,
     rtype: RecordType,
     timeout: Duration,
+    local: Option<SocketAddr>,
 ) -> std::result::Result<Vec<Record>, DnsError> {
     let mut visited: Vec<String> = Vec::new();
     for _ in 0..MAX_CNAME_CHAIN {
-        let message = query_attempt(server, &name, rtype, timeout).await?;
+        let message = query_attempt(server, &name, rtype, timeout, local).await?;
         let records = extract_records(message.answers(), rtype);
         if !records.is_empty() {
             return Ok(records);
@@ -576,11 +663,12 @@ async fn query_attempt(
     name: &Name,
     rtype: RecordType,
     timeout: Duration,
+    local: Option<SocketAddr>,
 ) -> std::result::Result<Message, DnsError> {
     let id = next_id();
     let request = build_query(name, rtype, id)
         .map_err(|error| DnsError::new("EBADQUERY", error, query_syscall(rtype)))?;
-    let response = query_udp(server, &request, timeout).await?;
+    let response = query_udp(server, &request, timeout, local).await?;
     let message = Message::from_vec(&response).map_err(|error| {
         DnsError::new(
             "EBADRESP",
@@ -590,7 +678,7 @@ async fn query_attempt(
     })?;
     validate_response(&message, name, rtype, id, server)?;
     if message.truncated() {
-        let response = query_tcp(server, &request, timeout).await?;
+        let response = query_tcp(server, &request, timeout, local).await?;
         let message = Message::from_vec(&response).map_err(|error| {
             DnsError::new(
                 "EBADRESP",
@@ -716,12 +804,18 @@ async fn query_udp(
     server: Server,
     request: &[u8],
     timeout: Duration,
+    local: Option<SocketAddr>,
 ) -> std::result::Result<Vec<u8>, DnsError> {
-    let bind = if server.ip.is_ipv4() {
-        "0.0.0.0:0"
-    } else {
-        "[::]:0"
-    };
+    let bind = local.unwrap_or_else(|| {
+        SocketAddr::new(
+            if server.ip.is_ipv4() {
+                std::net::Ipv4Addr::UNSPECIFIED.into()
+            } else {
+                std::net::Ipv6Addr::UNSPECIFIED.into()
+            },
+            0,
+        )
+    });
     let socket = UdpSocket::bind(bind)
         .await
         .map_err(|error| io_error(error, "queryA", server, None))?;
@@ -760,6 +854,7 @@ async fn query_tcp(
     server: Server,
     request: &[u8],
     timeout: Duration,
+    local: Option<SocketAddr>,
 ) -> std::result::Result<Vec<u8>, DnsError> {
     if request.len() > u16::MAX as usize {
         return Err(DnsError::new(
@@ -770,7 +865,7 @@ async fn query_tcp(
     }
     let server_addr = server.socket_addr();
     let operation = async {
-        let mut stream = TcpStream::connect(server_addr)
+        let mut stream = super::node_net::connect_one(server_addr, local)
             .await
             .map_err(|error| io_error(error, "queryA", server, None))?;
         stream
@@ -876,7 +971,7 @@ fn record_to_value<'js>(ctx: &Ctx<'js>, record: &RData) -> rquickjs::Result<rqui
         }
         RData::CAA(caa) => {
             let object = Object::new(ctx.clone())?;
-            object.set("critical", if caa.issuer_critical() { 1 } else { 0 })?;
+            object.set("critical", if caa.issuer_critical() { 128 } else { 0 })?;
             let value = String::from_utf8_lossy(caa.raw_value()).into_owned();
             match caa.tag().as_str() {
                 "issue" => object.set("issue", value)?,
@@ -890,11 +985,11 @@ fn record_to_value<'js>(ctx: &Ctx<'js>, record: &RData) -> rquickjs::Result<rqui
             let object = Object::new(ctx.clone())?;
             object.set("nsname", name_string(soa.mname()))?;
             object.set("hostmaster", name_string(soa.rname()))?;
-            object.set("serial", soa.serial())?;
+            object.set("serial", f64::from(soa.serial()))?;
             object.set("refresh", soa.refresh())?;
             object.set("retry", soa.retry())?;
             object.set("expire", soa.expire())?;
-            object.set("minttl", soa.minimum())?;
+            object.set("minttl", f64::from(soa.minimum()))?;
             Ok(object.into_value())
         }
         RData::NAPTR(naptr) => {
@@ -937,11 +1032,11 @@ fn record_any_to_value<'js>(
     match record.data() {
         RData::A(address) => {
             object.set("address", address.0.to_string())?;
-            object.set("ttl", record.ttl())?;
+            object.set("ttl", f64::from(record.ttl()))?;
         }
         RData::AAAA(address) => {
             object.set("address", address.0.to_string())?;
-            object.set("ttl", record.ttl())?;
+            object.set("ttl", f64::from(record.ttl()))?;
         }
         RData::CNAME(name) => {
             object.set("value", name_string(&name.0))?;
@@ -970,7 +1065,7 @@ fn record_any_to_value<'js>(
             object.set("name", name_string(srv.target()))?;
         }
         RData::CAA(caa) => {
-            object.set("critical", if caa.issuer_critical() { 1 } else { 0 })?;
+            object.set("critical", if caa.issuer_critical() { 128 } else { 0 })?;
             let value = String::from_utf8_lossy(caa.raw_value()).into_owned();
             match caa.tag().as_str() {
                 "issue" => object.set("issue", value)?,
@@ -982,11 +1077,11 @@ fn record_any_to_value<'js>(
         RData::SOA(soa) => {
             object.set("nsname", name_string(soa.mname()))?;
             object.set("hostmaster", name_string(soa.rname()))?;
-            object.set("serial", soa.serial())?;
+            object.set("serial", f64::from(soa.serial()))?;
             object.set("refresh", soa.refresh())?;
             object.set("retry", soa.retry())?;
             object.set("expire", soa.expire())?;
-            object.set("minttl", soa.minimum())?;
+            object.set("minttl", f64::from(soa.minimum()))?;
         }
         RData::NAPTR(naptr) => {
             object.set("flags", String::from_utf8_lossy(naptr.flags()).into_owned())?;
@@ -1135,13 +1230,14 @@ fn parse_server(input: &str) -> std::result::Result<Server, DnsError> {
 
 fn parse_port(text: &str, input: &str) -> std::result::Result<u16, DnsError> {
     match text.parse::<u32>() {
+        Ok(0) => Ok(53),
         Ok(port) if port <= u16::MAX as u32 => Ok(port as u16),
-        Ok(_) => Err(DnsError::new(
+        _ if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => Err(DnsError::new(
             "ERR_SOCKET_BAD_PORT",
             format!("Port should be >= 0 and < 65536. Received {text}."),
             "setServers",
         )),
-        Err(_) => Err(DnsError::new(
+        _ => Err(DnsError::new(
             "ERR_INVALID_IP_ADDRESS",
             format!("Invalid IP address: {input}"),
             "setServers",
@@ -1161,22 +1257,6 @@ fn validate_port(ctx: &Ctx<'_>, value: f64) -> Result<u16> {
                 "getnameinfo",
             ),
         ))
-    }
-}
-
-fn normalize_timeout(value: f64) -> u64 {
-    if value.is_finite() && value > 0.0 {
-        value as u64
-    } else {
-        DEFAULT_TIMEOUT_MS
-    }
-}
-
-fn normalize_tries(value: f64) -> u64 {
-    if value.is_finite() && value >= 1.0 {
-        (value as u64).min(10)
-    } else {
-        DEFAULT_TRIES
     }
 }
 

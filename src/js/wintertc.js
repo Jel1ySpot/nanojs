@@ -1,3 +1,4 @@
+import { beginTiming } from "./node/perf_hooks/observe.js";
 import * as messaging from "./messaging.js";
 import runtime from "njs:native/runtime";
 import web from "njs:native/web";
@@ -225,102 +226,7 @@ defineGlobal("URLSearchParams", urlClasses.URLSearchParams);
 // Headers / Request / Response / fetch
 // ---------------------------------------------------------------------------
 
-const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-
-function normalizeHeaderName(name) {
-    name = String(name);
-    if (!HEADER_NAME.test(name)) throw new TypeError("Invalid header name: " + name);
-    return name.toLowerCase();
-}
-
-function normalizeHeaderValue(value, name = "header") {
-    value = String(value).replace(/^[\t ]+|[\t ]+$/g, "");
-    if (/[\r\n\0]/.test(value)) {
-        throw new TypeError("Invalid value for header '" + name + "': " + JSON.stringify(value));
-    }
-    return value;
-}
-
-class Headers {
-    constructor(init) {
-        this._map = new Map();
-        if (init === undefined || init === null) return;
-        if (init instanceof Headers) {
-            init.forEach((value, name) => this.append(name, value));
-            return;
-        }
-        if (Array.isArray(init)) {
-            for (const pair of init) {
-                if (!pair || pair.length !== 2)
-                    throw new TypeError("Headers expects name/value pairs");
-                this.append(pair[0], pair[1]);
-            }
-            return;
-        }
-        if (typeof init === "object") {
-            for (const name of Object.keys(init)) this.append(name, init[name]);
-            return;
-        }
-        throw new TypeError("Unsupported Headers initializer");
-    }
-
-    append(name, value) {
-        const key = normalizeHeaderName(name);
-        const entry = this._map.get(key) || { name: key, values: [] };
-        entry.values.push(normalizeHeaderValue(value, key));
-        this._map.set(key, entry);
-    }
-
-    delete(name) {
-        this._map.delete(normalizeHeaderName(name));
-    }
-
-    get(name) {
-        const entry = this._map.get(normalizeHeaderName(name));
-        return entry ? entry.values.join(", ") : null;
-    }
-
-    getSetCookie() {
-        const entry = this._map.get("set-cookie");
-        return entry ? entry.values.slice() : [];
-    }
-
-    has(name) {
-        return this._map.has(normalizeHeaderName(name));
-    }
-
-    set(name, value) {
-        const key = normalizeHeaderName(name);
-        this._map.set(key, { name: key, values: [normalizeHeaderValue(value, key)] });
-    }
-
-    forEach(callback, thisArg) {
-        if (typeof callback !== "function") throw new TypeError("callback must be a function");
-        for (const [name, value] of this.entries()) {
-            callback.call(thisArg, value, name, this);
-        }
-    }
-
-    *entries() {
-        for (const entry of this._map.values()) {
-            for (const value of entry.values) {
-                yield [entry.name, value];
-            }
-        }
-    }
-
-    *keys() {
-        for (const [name] of this.entries()) yield name;
-    }
-
-    *values() {
-        for (const [, value] of this.entries()) yield value;
-    }
-
-    [Symbol.iterator]() {
-        return this.entries();
-    }
-}
+import { Headers, token } from "./headers.js";
 
 // Returns the buffered body bytes plus a Content-Type inferred from the body
 // type. FormData encoding happens synchronously because the current fetch
@@ -352,6 +258,7 @@ function bodyToBytes(body) {
     throw new TypeError("Unsupported body type");
 }
 
+const disturbed = runtime.node ? Symbol.for("nodejs.stream.disturbed") : "_disturbed";
 function isReadableStreamBody(value) {
     return Boolean(
         value &&
@@ -750,6 +657,7 @@ function lazyTee(source) {
 }
 
 function createFetchBody(payload, signal, abortRequest) {
+    let bytesRead = 0;
     const handle = payload.bodyHandle;
     const guard = {};
     const state = {
@@ -783,10 +691,12 @@ function createFetchBody(payload, signal, abortRequest) {
                     if (this.finished) return;
                     if (chunk === null) {
                         this.zero();
+                        payload.onComplete?.(bytesRead);
                         value.close();
                         return;
                     }
                     if (chunk.byteLength > 0) {
+                        bytesRead += chunk.byteLength;
                         value.enqueue(chunk);
                         return;
                     }
@@ -880,7 +790,7 @@ class Request {
         if (!["follow", "manual", "error"].includes(this.redirect)) {
             throw new TypeError("Invalid redirect mode: " + this.redirect);
         }
-        if (!HEADER_NAME.test(this.method)) throw new TypeError("Invalid method: " + this.method);
+        if (!token.test(this.method)) throw new TypeError("Invalid method: " + this.method);
         if (
             (this.method === "GET" || this.method === "HEAD") &&
             (inheritBody || this._bytes !== null || this._stream !== null)
@@ -894,7 +804,7 @@ class Request {
             if (original.body.locked) throw new TypeError(BODY_LOCKED);
             this._stream = original.body.pipeThrough(new TransformStream());
             original._transferred = true;
-        } else if (this._stream?.locked || this._stream?._disturbed) {
+        } else if (this._stream?.locked || this._stream?.[disturbed]) {
             throw new TypeError("Request body is locked or disturbed");
         }
     }
@@ -923,7 +833,7 @@ class Request {
 
     get bodyUsed() {
         if (this._used || this._transferred) return true;
-        return Boolean(this._stream && this._stream._disturbed);
+        return Boolean(this._stream && this._stream[disturbed]);
     }
 
     clone() {
@@ -1017,7 +927,7 @@ class Response {
         if (payload.bodyHandle) {
             response._source = createFetchBody(payload, signal, abortRequest);
             response._stream = wrapBody(response._source);
-        }
+        } else payload.onComplete?.(0);
         return response;
     }
 
@@ -1079,7 +989,7 @@ class Response {
 
     get bodyUsed() {
         if (this._used) return true;
-        return Boolean(this._stream && this._stream._disturbed);
+        return Boolean(this._stream && this._stream[disturbed]);
     }
 
     _consume() {
@@ -1186,46 +1096,53 @@ function tlsOptions(init) {
     return output;
 }
 
+async function fetchRequest(input, init) {
+    const request = new Request(input, init);
+    const timing = beginTiming("fetch");
+    const pairs = Array.from(request.headers.entries());
+    const signal = request.signal;
+    const tls = tlsOptions(init);
+    if (signal.aborted) throw signal.reason;
+    const body =
+        request._stream && request._bytes === null
+            ? await readAllBytes(request._stream, signal)
+            : (request._bytes ?? undefined);
+    if (signal.aborted) throw signal.reason;
+    let pending;
+    const cancel = () => nativeFetch.abort(pending.id);
+    try {
+        pending = nativeFetch.start(request.method, request.url, {
+            headers: pairs,
+            body,
+            redirect: request.redirect,
+            ...tls,
+        });
+        signal.addEventListener("abort", cancel, { once: true });
+        if (signal.aborted) cancel();
+        const payload = await pending;
+        if (timing) payload.onComplete = timing(request.url, payload.status, payload.headers);
+        try {
+            return payload.bodyHandle
+                ? Response.__fromFetch(payload, signal, cancel)
+                : Response.__fromFetch(payload);
+        } catch (error) {
+            if (payload.bodyHandle) nativeFetch.cancel(payload.bodyHandle);
+            throw error;
+        }
+    } catch (error) {
+        if (signal.aborted) throw signal.reason;
+        if (error && error.name === "AbortError") throw error;
+        throw new TypeError(error && error.message ? error.message : String(error), {
+            cause: error,
+        });
+    } finally {
+        signal.removeEventListener("abort", cancel);
+    }
+}
 defineGlobal(
     "fetch",
-    async function fetch(input, init = {}) {
-        const request = new Request(input, init);
-        const pairs = Array.from(request.headers.entries());
-        const signal = request.signal;
-        const tls = tlsOptions(init);
-        if (signal.aborted) throw signal.reason;
-        const body =
-            request._stream && request._bytes === null
-                ? await readAllBytes(request._stream, signal)
-                : (request._bytes ?? undefined);
-        if (signal.aborted) throw signal.reason;
-        let pending;
-        const cancel = () => nativeFetch.abort(pending.id);
-        try {
-            pending = nativeFetch.start(request.method, request.url, {
-                headers: pairs,
-                body,
-                redirect: request.redirect,
-                ...tls,
-            });
-            signal.addEventListener("abort", cancel, { once: true });
-            if (signal.aborted) cancel();
-            const payload = await pending;
-            try {
-                return payload.bodyHandle
-                    ? Response.__fromFetch(payload, signal, cancel)
-                    : Response.__fromFetch(payload);
-            } catch (error) {
-                if (payload.bodyHandle) nativeFetch.cancel(payload.bodyHandle);
-                throw error;
-            }
-        } catch (error) {
-            if (signal.aborted) throw signal.reason;
-            if (error && error.name === "AbortError") throw error;
-            throw new TypeError(error && error.message ? error.message : String(error));
-        } finally {
-            signal.removeEventListener("abort", cancel);
-        }
+    function fetch(input, init = {}) {
+        return fetchRequest(input, init);
     },
     true
 );

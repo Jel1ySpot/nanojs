@@ -6,10 +6,12 @@ Event emitters, utility helpers, assertions, formatted console output, and POSIX
 
 Import via `node:events` or `events`. Default export is callable (`EventEmitter`).
 
+For an unhandled `error` event, fatal diagnostics show both the error creation stack and the emission site. A catch block or `uncaughtException` listener receives the original error without the extra emission frames.
+
 ### Functions
 
 - `once(emitterOrTarget, name, options?: { signal?: AbortSignal }): Promise<unknown[]>`
-- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>` (supports `signal` and `close`)
+- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>` (supports `signal`, `close`, `highWaterMark` and `lowWaterMark`)
 - `getEventListeners(emitterOrTarget, name): Function[]`
 - `listenerCount(emitterOrTarget, eventName): number`
 - `getMaxListeners(emitterOrTarget): number`
@@ -42,11 +44,14 @@ An `EventEmitter` created in the scope forwards unhandled `error` events to its 
 
 Import via `node:util`, `util`, `node:util/types`, or `util/types` (`util.types === require("node:util/types")`).
 
+`sys` and `node:sys` share the `util` default export and emit deprecation warning `DEP0025` on first load.
+
 ### Functions (`node:util`)
 
 - **Formatting & inspection**: `format(format, ...param)`, `formatWithOptions(options, format, ...param)`, `inspect(object, options?)`, `styleText(format, text)`, `stripVTControlCharacters(str)`, `diff(actual, expected)`, `toUSVString(str)`
 - **Async & wrappers**: `promisify(fn)`, `callbackify(fn)`, `deprecate(fn, msg, code?)`, `debuglog(section, callback?)`, `debug(section)`, `inherits(ctor, superCtor)`, `aborted(signal, resource)`, `markPromiseAsHandled(promise)`
 - **Parsing & errors**: `parseArgs(config?)`, `parseEnv(content)`, `getSystemErrorName(err)`, `getSystemErrorMap()`, `getSystemErrorMessage(err)`, `convertProcessSignalToExitCode(signal)`, `getCallSites(frameCount?, { sourceMap }?)`, `setTraceSigInt(enable)`
+- `parseArgs()` uses the current script arguments when `args` is omitted. Inline evaluation starts at `process.argv[1]`, files at `process.argv[2]`. It supports option groups, `multiple`, typed defaults, `tokens` and `allowNegative` for boolean flags.
 - **Equality & rate-limiting**: `isDeepStrictEqual(val1, val2)`, `isPartialDeepStrictEqual(actual, expected)`, `isArray(object)`, `transferableAbortController()`, `transferableAbortSignal(signal)`, plus (`async-io`) `debounce(fn, delay)`, `throttle(fn, delay)`
 
 ### Functions (`node:util/types`)
@@ -56,7 +61,7 @@ Import via `node:util`, `util`, `node:util/types`, or `util/types` (`util.types 
 ### Classes & Interfaces
 
 - **`TextEncoder`**, **`TextDecoder`**: shared with Web globals
-- **`MIMEType`**, **`MIMEParams`**: WHATWG MIME parser and parameter map
+- **`MIMEType`**, **`MIMEParams`**: WHATWG MIME parser and parameter map. `MIMEType.parse(input)` returns `null` for invalid MIME syntax.
 
 ```ts
 interface InspectOptions {

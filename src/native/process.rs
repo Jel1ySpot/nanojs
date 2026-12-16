@@ -23,6 +23,13 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, shared: &Rc<Shared
     process.set("cwd", js_cwd)?;
     process.set("chdir", js_chdir)?;
     process.set("envSnapshot", js_env_snapshot)?;
+    #[cfg(feature = "node")]
+    process.set(
+        "parseEnv",
+        Function::new(ctx.clone(), |text: String| {
+            crate::engine::dotenv::parse(&text)
+        })?,
+    )?;
     process.set("setEnv", js_set_env)?;
     process.set("unsetEnv", js_unset_env)?;
     process.set("platform", js_platform)?;
@@ -47,6 +54,8 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, shared: &Rc<Shared
     process.set("_abort", js_abort)?;
     #[cfg(unix)]
     {
+        #[cfg(feature = "node")]
+        process.set("_identity", js_identity)?;
         process.set("_uid", js_uid)?;
         process.set("_euid", js_euid)?;
         process.set("_gid", js_gid)?;
@@ -178,7 +187,10 @@ pub fn cwd<'js>(ctx: Ctx<'js>) -> Result<String> {
 #[rquickjs::function]
 pub fn chdir<'js>(ctx: Ctx<'js>, path: String) -> Result<()> {
     std::env::set_current_dir(&path)
-        .map_err(|error| throw(&ctx, SysError::io("chdir", &path, error)))
+        .map_err(|error| throw(&ctx, SysError::io("chdir", &path, error)))?;
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    super::shared_buffer::cwd_changed();
+    Ok(())
 }
 
 #[rquickjs::function]
@@ -360,13 +372,26 @@ pub fn set_env<'js>(ctx: Ctx<'js>, key: String, value: String) -> Result<()> {
             "environment variable name must not be empty",
         ));
     }
-    std::env::set_var(key, value);
+    std::env::set_var(&key, value);
+    refresh_timezone(&key);
     Ok(())
 }
 
 #[rquickjs::function]
 pub fn unset_env(key: String) {
-    std::env::remove_var(key);
+    std::env::remove_var(&key);
+    refresh_timezone(&key);
+}
+
+fn refresh_timezone(_key: &str) {
+    #[cfg(unix)]
+    if _key == "TZ" {
+        extern "C" {
+            fn tzset();
+        }
+        // localtime_r may retain the previous timezone until tzset is called.
+        unsafe { tzset() };
+    }
 }
 
 fn write_stdout(value: Value) -> Result<()> {
@@ -687,6 +712,44 @@ pub fn set_umask(_mask: f64) -> f64 {
 #[rquickjs::function]
 pub fn abort() {
     std::process::abort()
+}
+
+#[cfg(all(unix, feature = "node"))]
+#[rquickjs::function]
+fn identity(name: String, group: bool) -> Option<u32> {
+    let name = CString::new(name).ok()?;
+    let mut buf = vec![0i8; 1024];
+    loop {
+        let (rc, id) = unsafe {
+            if group {
+                let mut entry = std::mem::MaybeUninit::<libc::group>::uninit();
+                let mut result = std::ptr::null_mut();
+                let rc = libc::getgrnam_r(
+                    name.as_ptr(),
+                    entry.as_mut_ptr(),
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                    &mut result,
+                );
+                (rc, result.as_ref().map(|g| g.gr_gid))
+            } else {
+                let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+                let mut result = std::ptr::null_mut();
+                let rc = libc::getpwnam_r(
+                    name.as_ptr(),
+                    entry.as_mut_ptr(),
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                    &mut result,
+                );
+                (rc, result.as_ref().map(|p| p.pw_uid))
+            }
+        };
+        if rc != libc::ERANGE {
+            return id;
+        }
+        buf.resize(buf.len() * 2, 0);
+    }
 }
 
 #[cfg(unix)]

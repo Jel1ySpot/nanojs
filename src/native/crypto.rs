@@ -51,7 +51,21 @@ impl Algorithm {
 pub(crate) fn crypto_error<'js>(ctx: &Ctx<'js>, code: &str, message: &str) -> rquickjs::Error {
     match Exception::from_message(ctx.clone(), message) {
         Ok(exception) => {
-            let _ = exception.as_object().set("code", code);
+            let object = exception.as_object();
+            if let Err(err) = object
+                .remove("message")
+                .and_then(|_| {
+                    object.prop(
+                        "message",
+                        rquickjs::object::Property::from(message)
+                            .writable()
+                            .configurable(),
+                    )
+                })
+                .and_then(|_| object.set("code", code))
+            {
+                return err;
+            }
             exception.throw()
         }
         Err(error) => error,

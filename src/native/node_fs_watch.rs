@@ -71,7 +71,18 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
     bridge.set("fs_watch_close", js_watch_close)?;
     bridge.set("fs_watch_set_ref", js_watch_set_ref)?;
     bridge.set("fs_watch_has_ref", js_watch_has_ref)?;
+    bridge.set("activeCount", js_active_count)?;
     Ok(bridge)
+}
+
+#[rquickjs::function]
+fn active_count(ctx: Ctx<'_>) -> usize {
+    super::state::<Registry>(&ctx)
+        .borrow()
+        .values()
+        .filter(|entry| entry.refed)
+        .map(|entry| entry.state.borrow().watches.len())
+        .sum()
 }
 
 #[rquickjs::function]
@@ -207,7 +218,7 @@ fn start_watcher(
     };
     let added = if is_dir {
         if recursive {
-            add_dir_tree(&mut watch_state, Path::new(""))
+            add_dir_tree(&mut watch_state, Path::new(""), None)
         } else {
             add_watch(&mut watch_state, Path::new(""), true).map(|_| ())
         }
@@ -308,43 +319,55 @@ fn parse_events(state: &mut WatchState, buffer: &[u8]) -> Vec<RawEvent> {
         } else {
             relative_dir.join(Path::new(OsStr::from_bytes(name_bytes)))
         };
-        let event_type = if raw.mask
-            & (libc::IN_CREATE
-                | libc::IN_DELETE
-                | libc::IN_MOVED_FROM
-                | libc::IN_MOVED_TO
-                | libc::IN_DELETE_SELF
-                | libc::IN_MOVE_SELF)
-            != 0
+        let link = state.recursive
+            && state.is_dir
+            && name_bytes.is_empty()
+            && !relative_dir.as_os_str().is_empty()
+            && state.target.join(&relative_dir).is_symlink();
+        if state.recursive && is_directory && raw.mask & libc::IN_ATTRIB != 0 {
+            continue;
+        }
+        let event_type = if link
+            || raw.mask
+                & (libc::IN_CREATE
+                    | libc::IN_DELETE
+                    | libc::IN_MOVED_FROM
+                    | libc::IN_MOVED_TO
+                    | libc::IN_DELETE_SELF
+                    | libc::IN_MOVE_SELF)
+                != 0
         {
             "rename"
         } else {
             "change"
         };
 
-        let filename = if state.is_dir {
-            if relative_path.as_os_str().is_empty() {
+        let filename =
+            if state.recursive && event_type == "rename" && relative_path.as_os_str().is_empty() {
+                Vec::new()
+            } else if state.is_dir {
+                if relative_path.as_os_str().is_empty() {
+                    state
+                        .target
+                        .file_name()
+                        .map(|name| name.as_bytes().to_vec())
+                        .unwrap_or_default()
+                } else {
+                    relative_path.as_os_str().as_bytes().to_vec()
+                }
+            } else {
                 state
                     .target
                     .file_name()
                     .map(|name| name.as_bytes().to_vec())
                     .unwrap_or_default()
-            } else {
-                relative_path.as_os_str().as_bytes().to_vec()
-            }
-        } else {
-            state
-                .target
-                .file_name()
-                .map(|name| name.as_bytes().to_vec())
-                .unwrap_or_default()
-        };
+            };
 
         if state.is_dir && state.recursive && is_directory {
             let created = raw.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0;
             let removed = raw.mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0;
             if created {
-                let _ = add_dir_tree(state, &relative_path);
+                let _ = add_dir_tree(state, &relative_path, Some(&mut events));
             } else if removed && !relative_path.as_os_str().is_empty() {
                 remove_tree(state, &relative_path);
             }
@@ -395,7 +418,11 @@ fn add_watch(state: &mut WatchState, relative: &Path, directory: bool) -> io::Re
     Ok(wd)
 }
 
-fn add_dir_tree(state: &mut WatchState, relative: &Path) -> io::Result<()> {
+fn add_dir_tree(
+    state: &mut WatchState,
+    relative: &Path,
+    mut discovered: Option<&mut Vec<RawEvent>>,
+) -> io::Result<()> {
     add_watch(state, relative, true)?;
     let root = state.target.clone();
     let mut stack = vec![watched_path(&root, relative)];
@@ -408,12 +435,18 @@ fn add_dir_tree(state: &mut WatchState, relative: &Path) -> io::Result<()> {
                 Ok(file_type) => file_type,
                 Err(_) => continue,
             };
-            if !file_type.is_dir() {
-                continue;
-            }
             let path = entry.path();
-            let relative = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
-            if add_watch(state, &relative, true).is_ok() {
+            let relative = path.strip_prefix(&root).unwrap_or(&path);
+            if let Some(events) = discovered.as_mut() {
+                events.push(RawEvent {
+                    event_type: "rename",
+                    filename: relative.as_os_str().as_bytes().to_vec(),
+                });
+            }
+            if file_type.is_symlink() && path.is_file() {
+                let _ = add_watch(state, relative, false);
+            }
+            if file_type.is_dir() && add_watch(state, relative, true).is_ok() {
                 stack.push(path);
             }
         }

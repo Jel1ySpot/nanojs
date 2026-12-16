@@ -2,7 +2,7 @@ import { invalidArgType } from "./errors.js";
 import native from "njs:native/tty";
 import signals from "njs:native/signals";
 import processObject from "./process.js";
-import { Readable, Writable } from "./stream.js";
+import { Readable, Writable } from "./stream/index.js";
 import codec from "../codec.js";
 
 // Loaded for node+async-io builds after node:stream. `process.stdin`,
@@ -68,12 +68,30 @@ class ReadStream extends Readable {
         this._njsReadEnded = false;
         this._njsRefed = true;
         this._njsReadId = 0;
+        this._handle = {
+            ref: () => this.ref(),
+            unref: () => this.unref(),
+            close: () =>
+                this.destroy(
+                    Object.assign(new Error("read EBADF"), {
+                        code: "EBADF",
+                        errno: -9,
+                        syscall: "read",
+                    })
+                ),
+        };
+        this.on("pause", () => {
+            if (this._njsReadId) native._setReadRef(this.fd, this._njsReadId, false);
+        });
+        this.on("resume", () => {
+            if (this._njsReadId) native._setReadRef(this.fd, this._njsReadId, this._njsRefed);
+        });
     }
 
     _read() {
         if (this._njsPendingRead || this._njsReadEnded || this.destroyed) return;
         this._njsPendingRead = true;
-        const read = native._read(this.fd, 65536, this._njsRefed);
+        const read = native._read(this.fd, 65536, this._njsRefed && !this.isPaused());
         this._njsReadId = read.readId;
         read.then(
             (chunk) => {
@@ -195,6 +213,7 @@ class WriteStream extends Writable {
         this.fd = fd === undefined ? 1 : fd;
         this.isTTY = Boolean(native._isatty(this.fd));
         this._type = this.isTTY ? "tty" : "pipe";
+        this.readable = false;
         this._njsWindowSize = this.isTTY ? windowSize(this.fd) : null;
     }
 
@@ -205,10 +224,8 @@ class WriteStream extends Writable {
             callback();
         } catch (caught) {
             const error = ttyError(caught);
-            if (error.code === "EPIPE" && (this.fd === 1 || this.fd === 2)) {
-                callback();
-                return;
-            }
+            if (error.errno > 0) error.errno = -error.errno;
+
             callback(error);
         }
     }
@@ -342,8 +359,13 @@ function clearScreenDown(target, callback) {
 
 export function createStdio() {
     const stdin = new ReadStream(0);
-    const stdout = new WriteStream(1);
-    const stderr = new WriteStream(2);
+    // The process owns these descriptors even after a stream destroy request.
+    function destroy(error, done) {
+        done(error);
+        this._undestroy();
+    }
+    const stdout = new WriteStream(1, { destroy });
+    const stderr = new WriteStream(2, { destroy });
     if (stdout.isTTY && signals) {
         try {
             // The TTY watcher must not keep an otherwise idle process alive.

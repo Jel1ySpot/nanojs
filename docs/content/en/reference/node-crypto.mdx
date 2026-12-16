@@ -1,22 +1,22 @@
 # `node:crypto`
 
-Cryptographic primitives backed by `ring`, `scrypt`, `argon2`, `p256`, and `p384`. Import via `node:crypto` or `crypto`. Requires the `node` feature (async KDF/prime functions use the blocking worker pool with `async-io`).
+Cryptographic primitives backed by `ring` and `OpenSSL`. Import via `node:crypto` or `crypto`. Requires the `node` feature (async KDF/prime functions use the blocking worker pool with `async-io`).
 
 ## Functions
 
 ### Hashes, HMAC & MAC
 
-- `createHash(algorithm: string, options?): Hash` (SHA-1, SHA-256, SHA-384, SHA-512)
+- `createHash(algorithm: string, options?): Hash` (including SHA-2, SHA-3 and SHAKE with `outputLength` in bytes)
 - `createHmac(algorithm: string, key: BinaryLike | KeyObject, options?): Hmac`
-- `createMac(algorithm: string, key: BinaryLike | KeyObject)`
-- `hash(algorithm: string, input: BinaryLike, outputEncoding?: string): string | Buffer`
+- `createMac(algorithm: string, key: BufferSource | KeyObject, options?)` — `update(data, encoding?)`, `final(encoding?)` (HMAC, CMAC, GMAC, KMAC, BLAKE2 MAC, Poly1305, SipHash)
+- `hash(algorithm: string, input: BinaryLike, options?: string | { outputEncoding?: string; outputLength?: number }): string | Buffer`
 - `getHashes(): string[]`, `getMacs(): string[]`
 - `timingSafeEqual(a: ArrayBufferView, b: ArrayBufferView): boolean`
 
 ### Random, Primes & KDFs
 
 - `randomBytes(size: number, callback?)`
-- `randomFill(buffer, offset?, size?, callback)` / `randomFillSync(buffer, offset?, size?)`
+- `randomFill(buffer, offset?, size?, callback)` / `randomFillSync(buffer, offset?, size?)` (typed array ranges count elements)
 - `randomInt(min?, max, callback?)`
 - `randomUUID(options?): string` / `randomUUIDv7(): string`
 - `getRandomValues(typedArray)`
@@ -29,32 +29,36 @@ Cryptographic primitives backed by `ring`, `scrypt`, `argon2`, `p256`, and `p384
 
 ### Symmetric Ciphers
 
-- `createCipheriv(algorithm, key, iv, options?): Cipheriv` (AES-128-GCM, AES-256-GCM; 12-byte IV, 16-byte tag)
+- `createCipheriv(algorithm, key, iv, options?): Cipheriv` (OpenSSL ciphers from `getCiphers()`, including AES-CBC, CTR, GCM, CCM, OCB, XTS and ChaCha20-Poly1305; CCM and OCB require `authTagLength` in bytes)
 - `createDecipheriv(algorithm, key, iv, options?): Decipheriv`
 - `getCiphers(): string[]`, `getCipherInfo(nameOrNid, options?)`
 
 ### Keys, Signing, RSA & Key Exchange
 
 - `createSecretKey(key, encoding?): KeyObject`
-- `createPrivateKey(key): KeyObject` / `createPublicKey(key): KeyObject`
+- `createPrivateKey(key): KeyObject` (including local `file:` URLs) / `createPublicKey(key): KeyObject`
 - `generateKey(type, options, callback)` / `generateKeySync(type, options)`
-- `generateKeyPair(type, options, callback)` / `generateKeyPairSync(type, options)` (EC P-256/P-384, Ed25519)
+- `generateKeyPair(type, options, callback)` / `generateKeyPairSync(type, options)` (RSA, RSA-PSS, DSA, EC, Ed25519, Ed448, X25519, X448, DH, ML-DSA, ML-KEM, SLH-DSA)
 - `createSign(algorithm): Sign` / `createVerify(algorithm): Verify`
 - `sign(algorithm, data, key, callback?)` / `verify(algorithm, data, key, signature, callback?)`
 - `publicEncrypt(key, buffer)`, `privateDecrypt(key, buffer)`, `privateEncrypt(key, buffer)`, `publicDecrypt(key, buffer)` (PKCS#1 v1.5, OAEP, raw)
 - `getDiffieHellman(groupName)` / `createDiffieHellmanGroup(name)` / `DiffieHellmanGroup(name)` (RFC 3526)
 - `createDiffieHellman(prime, primeEncoding?, generator?, generatorEncoding?): DiffieHellman`
-- `createECDH(curveName: "prime256v1" | "secp384r1"): ECDH`, `getCurves(): string[]`
-- `diffieHellman({ privateKey, publicKey }): Buffer`
-- Unsupported stubs: `getFips`, `setFips`, `setEngine`, `secureHeapUsed`, `encapsulate`, `decapsulate`, `parsePKCS12`
+- `createECDH(curveName: "prime256v1" | "secp224r1" | "secp256k1" | "secp384r1" | "secp521r1"): ECDH`, `getCurves(): string[]`
+- `diffieHellman({ privateKey, publicKey }, callback?): Buffer | undefined`
+- `secureHeapUsed()` reports OpenSSL secure heap usage. `getFips()` and `setFips()` query and change OpenSSL’s default FIPS property. Enabling the property requires a FIPS provider for subsequent OpenSSL operations. `setEngine()` is unsupported.
+- `parsePKCS12(bundle, { passphrase }?)` → `{ privateKey, certificate, additionalCertificates }`
+- `encapsulate(publicKey, callback?)` / `decapsulate(privateKey, ciphertext, callback?)`
 
 ## Classes & Interfaces
 
-- **`Hash`**, **`Hmac`** (extend `Transform`): `update(data, encoding?)`, `digest(encoding?)`, `copy()`
+- **`Hash`**, **`Hmac`** (extend `Transform`): `update(data, encoding?)`, `digest(encoding?)`; `Hash.copy(options?)`
 - **`Cipheriv`**, **`Decipheriv`** (extend `Transform`): `update`, `final`, `setAAD`, `getAuthTag`, `setAuthTag`
 - **`KeyObject`**: `type` (`"secret" | "public" | "private"`), `asymmetricKeyType`, `asymmetricKeyDetails`, `symmetricKeySize`, `export(options?)`, `equals(other)`, `toCryptoKey(algorithm, extractable, keyUsages)`, static `KeyObject.from(cryptoKey)`
 - **`Sign`**, **`Verify`**: `update`, `sign` / `verify`
-- **`X509Certificate`**: DER/PEM parsing, `subject`, `issuer`, `serialNumber`, `validFrom`, `validTo`, `fingerprint`, `fingerprint256`, `fingerprint512`, `publicKey`, `subjectAltName`, `checkHost`, `checkEmail`, `checkIP`, `verify`, `toString`
+- **`X509Certificate`**: DER/PEM parsing, `subject`, `issuer`, `serialNumber`, `validFrom`, `validTo`, `fingerprint`, `fingerprint256`, `fingerprint512`, `publicKey`, `subjectAltName`, `infoAccess`, `toLegacyObject`, `checkHost`, `checkEmail`, `checkIP`, `verify`, `toString`
+
+`checkHost` and `checkEmail` use the subject only when there is no corresponding alternative name. Pass `{ subject: "always" }` or `{ subject: "never" }` to override that policy. `checkHost` also accepts `wildcards`, `partialWildcards`, `multiLabelWildcards` and `singleLabelSubdomains`.
 - **`Certificate`**: legacy SPKAC helpers
 - **`DiffieHellman`**, **`ECDH`**: `generateKeys`, `computeSecret`, `getPublicKey`, `getPrivateKey`, `setPublicKey`, `setPrivateKey`
 

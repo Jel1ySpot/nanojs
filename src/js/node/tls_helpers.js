@@ -1,3 +1,5 @@
+import { invalidArgType } from "./errors.js";
+import url from "./url.js";
 import { Buffer } from "./buffer.js";
 
 import native from "njs:native/tls";
@@ -20,7 +22,7 @@ export function getCACertificates(type = "default") {
 }
 
 export function setDefaultCACertificates(certs) {
-    if (!Array.isArray(certs)) throw invalid("The 'certs' argument must be an Array");
+    if (!Array.isArray(certs)) throw invalidArgType("certs", "Array", certs);
     const pem = Array.from(certs, (cert, index) => {
         if (typeof cert === "string") return cert;
         if (ArrayBuffer.isView(cert)) {
@@ -28,7 +30,12 @@ export function setDefaultCACertificates(certs) {
                 new Uint8Array(cert.buffer, cert.byteOffset, cert.byteLength)
             ).toString();
         }
-        throw invalid("certs[" + index + "] must be a string or ArrayBufferView");
+        throw invalidArgType(
+            "certs[" + index + "]",
+            ["string", "ArrayBufferView"],
+            cert,
+            "argument"
+        );
     });
     if (!native._replaceCertificates(pem)) {
         const error = new Error("No valid certificates found in the provided array");
@@ -52,7 +59,12 @@ export function convertALPNProtocols(protocols, out) {
                 );
             }
             if (bytes.length > 255) {
-                const error = new RangeError("Protocol at index " + index + " exceeds 255 bytes");
+                const error = new RangeError(
+                    "The byte length of the protocol at index " +
+                        index +
+                        " exceeds the maximum length. It must be <= 255. Received " +
+                        bytes.length
+                );
                 error.code = "ERR_OUT_OF_RANGE";
                 throw error;
             }
@@ -112,13 +124,7 @@ function matches(host, pattern) {
         return false;
     const parts = names[0].split("*");
     if (parts.length === 1) return labels[0] === names[0];
-    if (
-        parts.length !== 2 ||
-        labels.length < 3 ||
-        labels[0].startsWith("xn--") ||
-        names[0].includes("xn--")
-    )
-        return false;
+    if (parts.length !== 2 || labels.length < 3 || names[0].includes("xn--")) return false;
     return (
         labels[0].length >= parts[0].length + parts[1].length &&
         labels[0].startsWith(parts[0]) &&
@@ -128,7 +134,11 @@ function matches(host, pattern) {
 
 export function checkServerIdentity(hostname, cert) {
     const host = String(hostname).replace(/\.$/, "");
-    const address = native._canonicalIp(host);
+    const address = native._canonicalIp(
+        host.startsWith("[") && host.endsWith("]") && host.includes(":") ? host.slice(1, -1) : host
+    );
+    const forbidden = !address && /[\x00-\x20#%/:<>?@[\\\]\^|\x7f]/.test(host);
+    const ascii = address || forbidden ? "" : url.domainToASCII(host);
     const dns = [];
     const ips = [];
     for (const item of altNames(cert.subjectaltname || "")) {
@@ -139,15 +149,17 @@ export function checkServerIdentity(hostname, cert) {
         }
     }
     let reason;
-    if (address) {
+    if (forbidden) reason = "Host contains a forbidden host code point";
+    else if (!address && native._canonicalIp(ascii)) reason = "Host is a non-canonical IP address";
+    else if (address) {
         if (ips.includes(address)) return;
         reason = "IP: " + host + " is not in the cert's list: " + ips.join(", ");
     } else if (dns.length) {
-        if (dns.some((name) => matches(host, name))) return;
+        if (dns.some((name) => matches(ascii, name))) return;
         reason = "Host: " + host + ". is not in the cert's altnames: " + cert.subjectaltname;
     } else if (cert.subject?.CN) {
         const names = [].concat(cert.subject.CN);
-        if (names.some((name) => matches(host, name))) return;
+        if (names.some((name) => matches(ascii, name))) return;
         reason = "Host: " + host + ". is not cert's CN: " + cert.subject.CN;
     } else {
         reason = "Cert does not contain a DNS name";

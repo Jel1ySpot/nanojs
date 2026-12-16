@@ -1,15 +1,28 @@
 import native from "njs:native/std";
+import { permission, check as checkPermission } from "./permission.js";
 import { parseEnv } from "./util/env.js";
-import { invalidArgType } from "./errors.js";
+import { displayError } from "./stack_trace.js";
+import { enhanceError } from "./fatal_error.js";
+import { invalidArgType, invalidArgValue, codedError } from "./errors.js";
+import {
+    validateString,
+    validateInteger,
+    validateNumber,
+    validateObject,
+    validateArray,
+} from "./validators.js";
 import { getSourceMapsSupport, setSourceMapsSupport } from "./module/source_map_cache.js";
 import runtime from "njs:native/runtime";
 import signals from "njs:native/signals";
+import { pendingFs, runInPromiseContext, runInExceptionContext } from "./async_context.js";
+
+import fsWatch from "njs:native/fs_watch";
 import njs from "../std_api.js";
-import { getBuiltin, getBuiltinModule, moduleLoadList } from "../registry.js";
+import { getBuiltin, getBuiltinModule, isBuiltin, moduleLoadList } from "../registry.js";
 import EventEmitter, { domainState } from "./events.js";
-import { OPENSSL_VERSION } from "./openssl_version.js";
 
 const nativeProcess = native.process;
+if (runtime.stackTraceLimit !== undefined) Error.stackTraceLimit = runtime.stackTraceLimit;
 // Share the exitCode accessor, streams, and environment with std-api.
 const process = new (class process extends EventEmitter {
     get [Symbol.toStringTag]() {
@@ -37,7 +50,9 @@ if (runtime.io) {
                 enumerable: true,
                 configurable: true,
                 get() {
-                    stdio ??= runtime.load("node/tty.js").createStdio();
+                    stdio ??= runtime.workerEnv
+                        ? runtime.load("node/worker_threads/stdio.js").workerStreams()
+                        : runtime.load("node/tty.js").createStdio();
                     return stdio[key];
                 },
                 set(value) {
@@ -55,24 +70,45 @@ if (runtime.io) {
 // Baseline reported to JavaScript bundles that gate features on a minimum Node
 // version. It is not the nanojs package version and does not imply API parity:
 // the supported Node surface is documented individually in README.md.
-const NODE_COMPATIBILITY_VERSION = "18.0.0";
-process.title = "nanojs";
+const { versions } = runtime;
+let title = process.argv[0];
+Object.defineProperty(process, "title", {
+    configurable: true,
+    enumerable: true,
+    get: () => title,
+    set(value) {
+        const text = String(value);
+        title =
+            runtime.setTitle && !runtime.workerEnv && !runtime.internalLoader
+                ? runtime.setTitle(text)
+                : text;
+    },
+});
+if (runtime.title != null) process.title = runtime.title;
 process.platform = njs.process.platform();
 process.arch = njs.process.arch();
 process.pid = njs.process.pid();
 process.ppid = njs.process.ppid();
-process.version = "v" + NODE_COMPATIBILITY_VERSION;
-process.versions = {
-    node: NODE_COMPATIBILITY_VERSION,
-    nanojs: runtime.version,
-};
-Object.defineProperties(process.versions, {
-    openssl: { value: OPENSSL_VERSION, enumerable: true, configurable: true },
-    sqlite: { value: runtime.sqliteVersion, enumerable: true, configurable: true },
+function versionField(value) {
+    return { __proto__: null, value, enumerable: true, configurable: true };
+}
+Object.defineProperties(process, {
+    version: versionField("v" + versions.node),
+    versions: versionField(versions),
+    release: versionField(
+        Object.defineProperties(
+            {},
+            {
+                name: versionField("node"),
+                lts: versionField("Krypton"),
+            }
+        )
+    ),
 });
-process.release = { name: "nanojs" };
 process.getBuiltinModule = getBuiltinModule;
 process.moduleLoadList = moduleLoadList;
+if (permission)
+    Object.defineProperty(process, "permission", { value: permission, enumerable: true });
 
 process._kill = nativeProcess._kill;
 const watchedSignals = new Set();
@@ -81,7 +117,7 @@ function isSignalEvent(event) {
     return typeof event === "string" && /^SIG[A-Z0-9]+$/.test(event);
 }
 
-function watchSignal(event, refed) {
+function watchSignal(event) {
     if (
         !isSignalEvent(event) ||
         watchedSignals.has(event) ||
@@ -90,7 +126,7 @@ function watchSignal(event, refed) {
         return;
     }
     try {
-        signals.signal_watch(event, refed !== false);
+        signals.signal_watch(event, false);
         watchedSignals.add(event);
     } catch (_) {
         // Unsupported or platform-specific signal names are ignored
@@ -112,7 +148,19 @@ function unwatchSignal(event) {
 
 // EventEmitter reports newListener before insertion and removeListener
 // after removal. Release a signal only when its last listener leaves.
-process.on("newListener", (event) => watchSignal(event, true));
+let multipleResolvesHook = false;
+process.on("newListener", (event) => {
+    if (event === "multipleResolves" && !multipleResolvesHook) {
+        multipleResolvesHook = true;
+        runtime.setHook("multipleResolves", (reject, promise, value) => {
+            if (process.listenerCount("multipleResolves"))
+                process.nextTick(() =>
+                    process.emit("multipleResolves", reject ? "reject" : "resolve", promise, value)
+                );
+        });
+    }
+    watchSignal(event);
+});
 process.on("removeListener", (event) => {
     if (watchedSignals.has(event) && process.listenerCount(event) === 0) {
         unwatchSignal(event);
@@ -139,15 +187,82 @@ process.hrtime.bigint = function hrtimeBigInt() {
 process.uptime = () => nativeProcess._uptime();
 process.memoryUsage = () => nativeProcess._memoryUsage();
 process.memoryUsage.rss = () => nativeProcess._memoryUsage().rss;
-process.cpuUsage = function cpuUsage(previous) {
-    const current = nativeProcess._cpuUsage();
+function usage(current, previous) {
     if (!previous) return current;
-    return {
-        user: Math.max(0, current.user - (previous.user || 0)),
-        system: Math.max(0, current.system - (previous.system || 0)),
-    };
+    validateObject(previous, "prevValue");
+    for (const key of ["user", "system"]) {
+        const value = previous[key];
+        validateNumber(value, "prevValue." + key);
+        if (!(value >= 0 && value <= Number.MAX_SAFE_INTEGER))
+            throw codedError(
+                "ERR_INVALID_ARG_VALUE",
+                "The property 'prevValue." + key + "' is invalid. Received " + value,
+                RangeError
+            );
+        current[key] -= value;
+    }
+    return current;
+}
+process.cpuUsage = (previous) => usage(nativeProcess._cpuUsage(), previous);
+process.chdir = function chdir(directory) {
+    if (runtime.workerEnv)
+        throw codedError(
+            "ERR_WORKER_UNSUPPORTED_OPERATION",
+            "process.chdir() is not supported in workers"
+        );
+    validateString(directory, "directory");
+    checkPermission("fs.read", directory);
+    try {
+        return nativeProcess.chdir(directory);
+    } catch (error) {
+        if (error.code) {
+            const from = process.cwd();
+            error.path = from;
+            error.dest = directory;
+            error.message = error.message.replace(
+                /chdir .*$/,
+                "chdir " + JSON.stringify(from).replaceAll('"', "'") + " -> '" + directory + "'"
+            );
+        }
+        throw error;
+    }
 };
-process.kill = (pid, signal = "SIGTERM") => process._kill(pid, signal);
+
+function currentDirectory() {
+    try {
+        return nativeProcess.cwd();
+    } catch (error) {
+        if (error.code === "ENOENT") {
+            error.syscall = "uv_cwd";
+            error.message =
+                "ENOENT: process.cwd failed with error no such file or directory, the current working directory was likely removed without changing the working directory, uv_cwd";
+        }
+        throw error;
+    }
+}
+process.cwd = currentDirectory;
+if (runtime.workerEnv) {
+    const counter = new Uint32Array(runtime.cwdCounter);
+    const AtomicsLoad = Atomics.load;
+    let epoch, cached;
+    process.cwd = function cwd() {
+        const current = AtomicsLoad(counter, 0);
+        if (epoch !== current) {
+            cached = currentDirectory();
+            epoch = current;
+        }
+        return cached;
+    };
+}
+
+process.kill = (pid, signal = "SIGTERM") => {
+    try {
+        return process._kill(pid, signal);
+    } catch (error) {
+        if (error.code) error.message = "kill " + error.code;
+        throw error;
+    }
+};
 
 // -------------------------------------------------------------------
 // Process configuration, diagnostics, and identity.
@@ -170,64 +285,78 @@ process.constrainedMemory = () => {
     return bytes > 0 ? bytes : undefined;
 };
 process.resourceUsage = () => nativeProcess._resourceUsage();
-process.threadCpuUsage = () => nativeProcess._threadCpuUsage();
+process.threadCpuUsage = (previous) => usage(nativeProcess._threadCpuUsage(), previous);
 process.getgroups = () => {
     const groups = typeof nativeProcess._getgroups === "function" ? nativeProcess._getgroups() : [];
     return Array.from(groups, (group) => Number(group));
 };
-process.setgroups = (groups) => {
-    if (!Array.isArray(groups)) {
-        throw new TypeError("The 'groups' argument must be an array");
+function identity(value, name, group) {
+    if (typeof value === "string") {
+        const id = nativeProcess._identity(value, group);
+        if (id === undefined || id === null)
+            throw codedError(
+                "ERR_UNKNOWN_CREDENTIAL",
+                (group ? "Group" : "User") + " identifier does not exist: " + value
+            );
+        return id;
     }
-    return nativeProcess._setgroups(groups);
+    if (typeof value !== "number") throw invalidArgType(name, ["number", "string"], value);
+    validateInteger(value, name, 0, 0xffffffff);
+    return value;
+}
+process.setgroups = (groups) => {
+    validateArray(groups, "groups");
+    return nativeProcess._setgroups(groups.map((v, i) => identity(v, "groups[" + i + "]", true)));
 };
-process.setuid = (uid) => nativeProcess._setuid(uid);
-process.seteuid = (euid) => nativeProcess._seteuid(euid);
-process.setgid = (gid) => nativeProcess._setgid(gid);
-process.setegid = (egid) => nativeProcess._setegid(egid);
-process.initgroups = (user, extraGroup) => nativeProcess._initgroups(String(user), extraGroup);
+for (const key of ["setuid", "seteuid", "setgid", "setegid"])
+    process[key] = function (id) {
+        const number = identity(id, "id", key.includes("gid"));
+        try {
+            return nativeProcess["_" + key](number);
+        } catch (error) {
+            if (error.code === "EPERM") error.message = "EPERM, operation not permitted";
+            throw error;
+        }
+    };
+process.initgroups = (user, extraGroup) => {
+    if (!["number", "string"].includes(typeof user))
+        throw invalidArgType("user", ["number", "string"], user);
+    const group = identity(extraGroup, "extraGroup", true);
+    return nativeProcess._initgroups(String(user), group);
+};
 process.umask = (mask) => {
     if (mask === undefined) return nativeProcess._umask();
-    const value = typeof mask === "string" ? parseInt(mask, 8) : Number(mask);
-    if (!Number.isFinite(value) || value < 0 || value > 0o777) {
-        const error = new RangeError("The argument 'mask' must be an integer between 0 and 0o777");
-        error.code = "ERR_OUT_OF_RANGE";
-        throw error;
+    if (runtime.workerEnv)
+        throw codedError(
+            "ERR_WORKER_UNSUPPORTED_OPERATION",
+            "Setting process.umask() is not supported in workers",
+            TypeError
+        );
+    if (typeof mask === "string") {
+        if (!/^[0-7]+$/.test(mask))
+            throw invalidArgValue(
+                "mask",
+                mask,
+                "must be a 32-bit unsigned integer or an octal string"
+            );
+        mask = parseInt(mask, 8);
     }
-    return nativeProcess._setUmask(Math.trunc(value));
+    validateInteger(mask, "mask", 0, 0xffffffff);
+    return nativeProcess._setUmask(mask);
 };
-process.execve = (file, args, env) => {
-    if (typeof file !== "string" || file.length === 0) {
-        const error = new TypeError("The 'file' argument must be a non-empty string");
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
-    if (!Array.isArray(args)) {
-        const error = new TypeError("The 'args' argument must be an array");
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
-    let entries;
-    if (env === undefined || env === null) {
-        entries = Object.keys(process.env).map((key) => key + "=" + process.env[key]);
-    } else if (typeof env === "object") {
-        entries = Object.keys(env).map((key) => key + "=" + env[key]);
-    } else {
-        const error = new TypeError("The 'env' argument must be an object");
-        error.code = "ERR_INVALID_ARG_TYPE";
-        throw error;
-    }
-    return nativeProcess._execve(file, args.map(String), entries);
-};
+import { execve } from "./process/per_thread.js";
+process.execve = execve;
 process.abort = () => {
     process._exiting = true;
     return nativeProcess._abort();
 };
 
-process._debugEnd = function _debugEnd() {};
-process._debugProcess = function _debugProcess() {};
-process._startProfilerIdleNotifier = function _startProfilerIdleNotifier() {};
-process._stopProfilerIdleNotifier = function _stopProfilerIdleNotifier() {};
+if (!runtime.workerEnv) {
+    process._debugEnd = function _debugEnd() {};
+    process._debugProcess = function _debugProcess() {};
+    process._startProfilerIdleNotifier = function _startProfilerIdleNotifier() {};
+    process._stopProfilerIdleNotifier = function _stopProfilerIdleNotifier() {};
+}
 process._tickCallback = function _tickCallback() {};
 process._rawDebug = function _rawDebug(...args) {
     process.stderr.write(args.map(String).join(" ") + "\n");
@@ -241,7 +370,14 @@ process._getActiveRequests = function _getActiveRequests() {
     return [];
 };
 process.getActiveResourcesInfo = function getActiveResourcesInfo() {
-    return [];
+    const result = Array(fsWatch?.activeCount() ?? 0).fill("FSEventWrap");
+    if (runtime.io)
+        result.push(
+            ...runtime.activeNetResources(),
+            ...runtime.load("node/timer_refs.js").activeTimers()
+        );
+    for (let i = 0; i < pendingFs.count; i++) result.push("FSReqCallback");
+    return result;
 };
 process._linkedBinding = function _linkedBinding(name) {
     const error = new Error("No such binding was linked: " + String(name));
@@ -249,6 +385,11 @@ process._linkedBinding = function _linkedBinding(name) {
     throw error;
 };
 process.binding = function binding(name) {
+    if (permission)
+        throw codedError(
+            "ERR_ACCESS_DENIED",
+            "process.binding() is blocked by the permission model"
+        );
     throw new Error("No such module: " + String(name));
 };
 process.dlopen = function dlopen() {
@@ -294,9 +435,60 @@ process._fatalException = function _fatalException(error, fromPromise = false) {
     }
     if (runtime.abortOnUncaughtException) nativeProcess._abort();
     if (domainState.active) return domainState.active._errorHandler(error);
-    return process.emit("uncaughtException", error, origin);
+    if (process.emit("uncaughtException", error, origin)) return true;
+    if (runtime.workerEnv) {
+        runtime.load("node/worker_threads/errors.js").reportError(error);
+        process.exit(1);
+    }
+    return false;
 };
-runtime.setHook("uncaughtException", process._fatalException);
+function handleFatal(error) {
+    if (typeof process._fatalException !== "function") process.reallyExit(6);
+    try {
+        if (process._fatalException(error)) return true;
+    } catch (failure) {
+        if (runtime.workerEnv) {
+            if (exiting) throw failure;
+            runtime.load("node/worker_threads/errors.js").reportError(failure);
+            process.exit(1);
+        }
+        const message = String(failure.message).replace(
+            /^'([^']+)' is not defined$/,
+            "$1 is not defined"
+        );
+        const fields = Object.create(null);
+        for (const key of Object.keys(failure ?? {})) {
+            const descriptor = Object.getOwnPropertyDescriptor(failure, key);
+            if ("value" in descriptor && !["message", "stack", "name"].includes(key))
+                fields[key] = descriptor.value;
+        }
+        const extra = Object.keys(fields).length
+            ? " " + getBuiltin("util").inspect({ ...fields }, { customInspect: false }) + "\n"
+            : "";
+        nativeProcess.stderrWrite(
+            failure.name +
+                ": " +
+                message +
+                "\n" +
+                String(failure.stack ?? "").trimEnd() +
+                extra +
+                "\n"
+        );
+        process.reallyExit(7);
+    }
+    enhanceError(error);
+    if (process.listenerCount("exit") && !exiting) {
+        process.exitCode = 1;
+        exiting = process._exiting = true;
+        process.emit("exit", 1);
+        if (process.exitCode !== 1) {
+            nativeProcess.stderrWrite(String(error) + "\n" + (error?.stack ?? ""));
+            process.reallyExit(process.exitCode);
+        }
+    }
+    return false;
+}
+runtime.setHook("uncaughtException", (error) => runInExceptionContext(handleFatal, error));
 
 process.openStdin = function openStdin() {
     if (!process.stdin) {
@@ -306,12 +498,11 @@ process.openStdin = function openStdin() {
     }
     return process.stdin;
 };
-process.ref = function ref() {
-    return process;
-};
-process.unref = function unref() {
-    return process;
-};
+for (const name of ["ref", "unref"])
+    process[name] = function (value) {
+        const fn = value?.[Symbol.for("nodejs." + name)] ?? value?.[name];
+        if (typeof fn === "function") fn.call(value);
+    };
 
 process.features = {
     inspector: false,
@@ -324,7 +515,7 @@ process.features = {
     tls: true,
     openssl_is_boringssl: false,
     cached_builtins: false,
-    require_module: true,
+    require_module: !runtime.noRequireModule,
     quic: false,
     typescript: false,
 };
@@ -335,15 +526,18 @@ process.config = {
         target_arch: process.arch,
         node_byteorder: njs.os.endianness() === "LE" ? "little" : "big",
         node_install_npm: false,
+        node_builtin_shareable_builtins: [],
         node_install_corepack: false,
         node_shared: false,
         node_use_node_snapshot: false,
+        node_use_amaro: false,
+        node_module_version: Number(versions.modules),
+        ...(versions.icu ? { icu_ver_major: versions.icu.split(".", 1)[0] } : {}),
         node_use_node_code_cache: false,
         node_use_openssl: true,
         openssl_is_boringssl: false,
         node_use_sqlite: true,
         v8_enable_i18n_support: Number(typeof Intl === "object"),
-        napi_build_version: "0",
     },
     target_defaults: {
         include_dirs: [],
@@ -355,8 +549,11 @@ process.config = {
     },
 };
 
-// Node exposes the flags accepted through NODE_OPTIONS. nanojs does not
-// consume them, but exposing the set keeps feature detection working.
+function freezeConfig(value) {
+    for (const v of Object.values(value)) if (v && typeof v === "object") freezeConfig(v);
+    Object.freeze(value);
+}
+freezeConfig(process.config);
 process.allowedNodeEnvironmentFlags = new Set([
     "--abort-on-uncaught-exception",
     "--allow-addons",
@@ -367,6 +564,7 @@ process.allowedNodeEnvironmentFlags = new Set([
     "--experimental-loader",
     "--experimental-specifier-resolution",
     "--experimental-vm-modules",
+    ...(isBuiltin("wasi") ? ["--experimental-wasi-unstable-preview1"] : []),
     "--experimental-wasm-modules",
     "--force-context-aware",
     "--inspect",
@@ -404,6 +602,12 @@ process.allowedNodeEnvironmentFlags = new Set([
     "--trace-event-categories",
     "--trace-event-file-pattern",
     "--trace-events-enabled",
+    "--expose-gc",
+    "--heapsnapshot-signal",
+    "--diagnostic-dir",
+    "--trace-env",
+    "--trace-env-js-stack",
+    "--trace-env-native-stack",
     "--trace-exit",
     "--trace-sigint",
     "--trace-sync-io",
@@ -465,70 +669,108 @@ process.finalization = {
     },
 };
 
-if (runtime.noWarnings) process.noProcessWarnings = true;
+if (runtime.noWarnings || process.env.NODE_NO_WARNINGS === "1") process.noProcessWarnings = true;
 
 function emitWarning(warning, type, code, ctor) {
     let detail;
-    if (type !== null && typeof type === "object") {
-        const options = type;
-        type = options.type;
-        code = options.code;
-        ctor = options.ctor;
-        detail = options.detail;
+    if (typeof type === "function") {
+        ctor = type;
+        type = undefined;
+    } else if (type !== null && typeof type === "object" && !Array.isArray(type)) {
+        ({ type, code, ctor, detail } = type);
     }
-    let error;
-    if (warning instanceof Error) {
-        error = warning;
-    } else {
-        error = new Error(String(warning));
-        error.name = typeof type === "string" && type.length > 0 ? type : "Warning";
+    if (typeof code === "function") {
+        ctor = code;
+        code = undefined;
     }
-    if (code !== undefined && code !== null) error.code = String(code);
-    if (detail !== undefined) error.detail = String(detail);
+    if (type !== undefined) validateString(type, "type");
+    if (code !== undefined) validateString(code, "code");
+    if (typeof warning !== "string" && !(warning instanceof Error))
+        throw invalidArgType("warning", ["string", "Error"], warning);
+    const error = typeof warning === "string" ? new Error(warning) : warning;
+    if (typeof warning === "string") error.name = type || "Warning";
+    if (code !== undefined) error.code = code;
+    if (typeof detail === "string") error.detail = detail;
+    if (typeof warning === "string" && Error.captureStackTrace) {
+        Error.captureStackTrace(error, ctor ?? emitWarning);
+        if (typeof error.stack === "string" && error.stack.startsWith("    at "))
+            error.stack = Error.prototype.toString.call(error) + "\n" + error.stack;
+    }
     if (
-        ctor !== undefined &&
-        typeof ctor === "function" &&
-        !(warning instanceof Error) &&
-        Object.getPrototypeOf(error) !== ctor.prototype
-    ) {
-        Object.setPrototypeOf(error, ctor.prototype);
+        runtime.disableWarnings?.includes(error.code) ||
+        runtime.disableWarnings?.includes(error.name)
+    )
+        return;
+    if (error.name === "DeprecationWarning") {
+        if (process.noDeprecation) return;
+        if (process.throwDeprecation)
+            return process.nextTick(() => {
+                throw error;
+            });
     }
     process.nextTick(deliverWarning, error);
 }
 function deliverWarning(error) {
     process.emit("warning", error);
-    if (process.noProcessWarnings || process.env.NODE_NO_WARNINGS === "1") return;
-    process.stderr.write(
+}
+process.on("warning", writeWarning);
+let showedWarningHint = false;
+function writeWarning(error) {
+    if (!Error.isError(error)) return;
+    if (process.noProcessWarnings) return;
+    let output =
         "(node:" +
-            process.pid +
-            ") " +
-            (error.code ? "[" + error.code + "] " : "") +
-            error.name +
-            ": " +
-            error.message +
-            "\n" +
-            (error.detail ? error.detail + "\n" : "")
-    );
+        process.pid +
+        ") " +
+        (error.code ? "[" + error.code + "] " : "") +
+        (runtime.traceWarnings ? displayError(error) : Error.prototype.toString.call(error)) +
+        "\n";
+    if (error.detail) output += error.detail + "\n";
+    if (!runtime.traceWarnings && !showedWarningHint) {
+        showedWarningHint = true;
+        output += "(Use `nanojs --trace-warnings ...` to show where the warning was created)\n";
+    }
+    const destination = runtime.redirectWarnings ?? process.env.NODE_REDIRECT_WARNINGS;
+    if (destination) getBuiltin("fs").appendFileSync(destination, output);
+    else process.stderr.write(output);
 }
 process.emitWarning = emitWarning;
-
-process.loadEnvFile = function loadEnvFile(path) {
-    const filename = path === undefined || path === null ? ".env" : String(path);
-    let text;
-    try {
-        text = getBuiltin("node:fs").readFileSync(filename, "utf8");
-    } catch (cause) {
-        const error = new Error(
-            "Failed to load environment file: " + filename + " (" + cause.message + ")"
-        );
-        error.code = cause.code || "ENOENT";
-        error.path = filename;
-        throw error;
+if (runtime.permissions) {
+    for (const key of ["read", "write"]) {
+        if (runtime.permissions[key].some((path) => path.includes(",")))
+            emitWarning(
+                "The --allow-fs-" +
+                    key +
+                    " CLI flag has changed. Pass each path with a separate flag; commas are part of the path."
+            );
     }
+    const flags = [
+        "addons",
+        "child-process",
+        "net",
+        "inspector",
+        "wasi",
+        "worker",
+        "openssl-store",
+    ];
+    flags.forEach((name, i) => {
+        const flag = "--allow-" + name;
+        if (runtime.execArgv.includes(flag))
+            emitWarning(
+                "The flag " +
+                    flag +
+                    " must be used with extreme caution. It could invalidate the permission model.",
+                "SecurityWarning",
+                "PERM000" + (i + 1)
+            );
+    });
+}
+process.loadEnvFile = function loadEnvFile(file = ".env") {
+    const text = getBuiltin("fs").readFileSync(file, "utf8");
     const values = parseEnv(text);
-    for (const key of Object.keys(values)) process.env[key] = values[key];
+    for (const key of Object.keys(values))
+        if (!Object.hasOwn(process.env, key)) process.env[key] = values[key];
 };
-
 function buildReport(error) {
     const memory = process.memoryUsage();
     const usage = process.resourceUsage();
@@ -581,7 +823,7 @@ function buildReport(error) {
 }
 
 process.report = {
-    directory: process.cwd(),
+    directory: "",
     filename:
         "report." + new Date().toISOString().replace(/[:.]/g, "-") + "." + process.pid + ".json",
     compact: false,
@@ -599,19 +841,11 @@ process.report = {
             error = filename;
             filename = undefined;
         }
-        let target;
-        if (typeof filename === "string") {
-            target = filename;
-        } else {
-            const directory = String(process.report.directory || ".");
-            const name = String(process.report.filename || "report.json");
-            const absolute = name.startsWith("/") || /^[A-Za-z]:[\\/]/.test(name);
-            target = absolute
-                ? name
-                : directory.endsWith("/")
-                  ? directory + name
-                  : directory + "/" + name;
-        }
+        const directory = process.report.directory;
+        const name = filename ?? process.report.filename;
+        const target = directory ? getBuiltin("path").resolve(directory, name) : name;
+        if (!filename && !directory && !getBuiltin("path").isAbsolute(name))
+            checkPermission("fs.write", process.cwd());
         const report = buildReport(error);
         if (report.header) report.header.filename = target;
         const text = process.report.compact
@@ -639,6 +873,16 @@ if (typeof nativeProcess._uid === "function") {
 const nativeExit = njs.process.exit;
 let exiting = false;
 process.exit = function exit(code) {
+    if (runtime.traceExit && !exiting)
+        process.stderr.write(
+            "(node:" +
+                process.pid +
+                (runtime.workerEnv ? ", thread:" + getBuiltin("worker_threads").threadId : "") +
+                ") WARNING: Exited the environment with code " +
+                (code ?? process.exitCode ?? 0) +
+                "\n" +
+                new Error().stack
+        );
     if (arguments.length !== 0) {
         process.exitCode = code;
     }
@@ -664,7 +908,7 @@ process.exit = function exit(code) {
     }
     // Resolve the effective status after listeners and finalizers run,
     // matching Node's reallyExit(process.exitCode || 0) call.
-    return nativeExit();
+    return process.reallyExit(process.exitCode ?? 0);
 };
 process.reallyExit = function reallyExit(code) {
     process._exiting = true;
@@ -674,19 +918,77 @@ process.reallyExit = function reallyExit(code) {
 // The native event loop asks these hooks to deliver Node's process
 // lifecycle and rejection events on the JS-owning thread.
 runtime.setHook("processEvent", function emitProcessEvent(name, arg) {
+    if (name === "exit") {
+        if (exiting) return;
+        exiting = process._exiting = true;
+    }
     return process.emit(name, arg);
 });
-runtime.setHook("unhandledRejection", function emitUnhandledRejection(reason, promise) {
+const rejected = new WeakMap();
+let rejectionId = 0;
+const rejectionExplanation =
+    "This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch().";
+function rejectionError(reason) {
+    if (Error.isError(reason)) return reason;
+    const text = reason !== null && typeof reason === "object" ? "#<Object>" : String(reason);
+    const error = new Error(
+        rejectionExplanation + ' The promise rejected with the reason "' + text + '".'
+    );
+    Object.defineProperty(error, "name", {
+        value: "UnhandledPromiseRejection",
+        writable: true,
+        configurable: true,
+    });
+    error.code = "ERR_UNHANDLED_REJECTION";
+    return error;
+}
+runtime.setHook("afterTicks", function processTicksAndRejections() {
+    return runtime.drainMicrotasks();
+});
+runtime.setHook("rejectionHandled", function handledRejection(promise, stack) {
+    const id = rejected.get(promise);
+    if (id === undefined) return;
+    rejected.delete(promise);
+    if (!process.emit("rejectionHandled", promise)) {
+        const warning = new Error(
+            "Promise rejection was handled asynchronously (rejection id: " + id + ")"
+        );
+        warning.name = "PromiseRejectionHandledWarning";
+        if (stack && typeof warning.stack === "string")
+            warning.stack = warning.stack.trimEnd() + "\n" + stack;
+        process.emitWarning(warning);
+    }
+});
+runtime.setHook("unhandledRejection", (reason, promise) =>
+    runInPromiseContext(promise, emitUnhandledRejection, reason)
+);
+function emitUnhandledRejection(reason, promise) {
     const mode = runtime.unhandledRejections ?? "throw";
-    if (mode === "strict" && !process._fatalException(reason, true)) return false;
+    const id = ++rejectionId;
+    rejected.set(promise, id);
+    if (mode === "strict" && !process._fatalException(rejectionError(reason), true)) return false;
     const handled = process.emit("unhandledRejection", reason, promise);
-    if (mode === "throw") return handled || process._fatalException(reason, true);
+    if (mode === "throw") return handled || process._fatalException(rejectionError(reason), true);
     if (mode === "none" || (handled && mode !== "warn")) return true;
-    process.emitWarning(String(reason?.stack ?? reason), "UnhandledPromiseRejectionWarning");
+    const stack = Error.isError(reason) ? displayError(reason) : reason?.stack;
+    process.emitWarning(
+        typeof stack === "string" ? stack : String(reason),
+        "UnhandledPromiseRejectionWarning"
+    );
+    const warning = new Error(
+        "Unhandled promise rejection. " +
+            rejectionExplanation +
+            " To terminate the node process on unhandled promise rejection, use the CLI flag `--unhandled-rejections=strict` (see https://nodejs.org/api/cli.html#cli_unhandled_rejections_mode). (rejection id: " +
+            id +
+            ")"
+    );
+    warning.name = "UnhandledPromiseRejectionWarning";
+    if (typeof stack === "string") warning.stack = stack;
+    process.emitWarning(warning);
     if (mode === "warn-with-error-code") process.exitCode = 1;
     return true;
-});
-runtime.setHook("signal", function onSignal(name) {
+}
+runtime.setHook("signal", function onSignal(name, number) {
     if (name === "SIGWINCH") {
         for (const stream of [process.stdout, process.stderr]) {
             if (stream && typeof stream._refreshSize === "function") {
@@ -694,8 +996,40 @@ runtime.setHook("signal", function onSignal(name) {
             }
         }
     }
-    process.emit(name);
+    process.emit(name, name, number);
 });
 
+if (runtime.workerEnv) {
+    const unavailable = (member) => {
+        throw codedError(
+            "ERR_WORKER_UNSUPPORTED_OPERATION",
+            "process." + member + " is not supported in workers",
+            TypeError
+        );
+    };
+    for (const key of [
+        "abort",
+        "chdir",
+        "send",
+        "disconnect",
+        "setuid",
+        "seteuid",
+        "setgid",
+        "setegid",
+        "setgroups",
+        "initgroups",
+    ]) {
+        if (key === "send" || key === "disconnect" || key in process)
+            process[key] = Object.assign(() => unavailable(key + "()"), { disabled: true });
+    }
+    if (process.env.NODE_CHANNEL_FD !== undefined) {
+        for (const key of ["channel", "connected"])
+            Object.defineProperty(process, key, {
+                get() {
+                    return unavailable(key);
+                },
+            });
+    }
+}
 export { process };
 export default process;

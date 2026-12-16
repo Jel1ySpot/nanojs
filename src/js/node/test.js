@@ -1,5 +1,23 @@
+import { trackActivity, trackedHook } from "./test/activity.js";
+import { rerunState } from "./test/rerun.js";
+import { replayDefinition } from "./test/events.js";
+import { validateRun } from "./test/options.js";
+import { matchers } from "./test/assertions.js";
+import { seedFor, ordered, siblingQueue } from "./test/order.js";
+import { createMock } from "./test/mock.js";
+import { tags as normalizeTags, tagFilters } from "./test/tags.js";
+import { definition, info, trace, push, sendEvent, runFiles } from "./test/events.js";
+import {
+    validateObject,
+    validateString,
+    validateInteger,
+    validateArray,
+    validateFunction,
+} from "./validators.js";
+import runtime from "njs:native/runtime";
+import { isModule } from "./module/resolution.js";
 import nativeChild from "njs:native/child_process";
-import { codedError, invalidArgType, outOfRange } from "./errors.js";
+import { codedError, invalidArgType, invalidArgValue, outOfRange } from "./errors.js";
 import { getBuiltin } from "../registry.js";
 
 if (!globalThis.process || typeof globalThis.process.stdout !== "object") {
@@ -10,7 +28,35 @@ const assertModule = getBuiltin("node:assert");
 const process = globalThis.process;
 const realSetTimeout = globalThis.setTimeout;
 const realClearTimeout = globalThis.clearTimeout;
-const SIGNAL = Symbol("nanojs.test.signal");
+const sessions = new (getBuiltin("async_hooks").AsyncLocalStorage)();
+const contexts = new (getBuiltin("async_hooks").AsyncLocalStorage)();
+const childChannel =
+    process.env.NODE_TEST_CONTEXT === "child-v8" && typeof process.send === "function";
+const defaults = runtime.testOptions ?? {};
+const defaultFilters = tagFilters(defaults.tags, "--experimental-test-tag-filter");
+function pattern(source) {
+    if (source instanceof RegExp) return source;
+    const re = /^\/(.*)\/([imsu]*)$/.exec(source);
+    return re ? new RegExp(re[1], re[2]) : new RegExp(source);
+}
+function patterns(values) {
+    return values === undefined ? [] : (Array.isArray(values) ? values : [values]).map(pattern);
+}
+function settings(options) {
+    return {
+        seed: seedFor(options),
+        rerun:
+            options.rerunFailuresFilePath === undefined
+                ? undefined
+                : rerunState(options.rerunFailuresFilePath, options.cwd),
+        only: options.only,
+        filters: options === defaults ? defaultFilters : tagFilters(options.testTagFilters),
+        include: patterns(options.testNamePatterns),
+        exclude: patterns(options.testSkipPatterns),
+        timeout: options.timeout,
+    };
+}
+const defaultSettings = settings(defaults);
 const now =
     typeof performance !== "undefined" && typeof performance.now === "function"
         ? () => performance.now()
@@ -18,16 +64,12 @@ const now =
 
 // Keep registration on the test module. Each context wraps its own assertions
 // so that plans count calls without modifying node:assert.
-const assert = Object.assign({}, assertModule);
-const customAssertions = Object.create(null);
+const assert = Object.assign({}, assertModule, matchers);
 assert.register = function register(name, fn) {
-    if (typeof name !== "string" || name.length === 0) {
-        throw invalidArgType("name", "a non-empty string", name);
-    }
+    validateString(name, "name");
     if (typeof fn !== "function") {
         throw invalidArgType("fn", "function", fn);
     }
-    customAssertions[name] = fn;
     Object.defineProperty(assert, name, {
         configurable: true,
         enumerable: true,
@@ -40,7 +82,7 @@ assert.register = function register(name, fn) {
 
 let activeContext = null;
 function getTestContext() {
-    return activeContext || undefined;
+    return contexts.getStore() ?? activeContext ?? undefined;
 }
 
 function createSuite(parent, name, options) {
@@ -60,7 +102,11 @@ function createSuite(parent, name, options) {
 }
 
 const root = createSuite(null, "", {});
-let currentSuite = root;
+let loading;
+let importQueue = Promise.resolve();
+const registration = () => sessions.getStore() ?? loading;
+const currentSuite = () => registration()?.suite ?? root;
+const running = new Set();
 let started = false;
 let finished = false;
 let totalStart = now();
@@ -101,28 +147,45 @@ function makeResult(name, status, diagnostics, errors, elapsed) {
     };
 }
 
-function recordResult(result) {
-    results.push(result);
-    let type = "test:pass";
-    if (result.status === "failed") type = "test:fail";
-    else if (result.status === "skipped") type = "test:skip";
-    else if (result.status === "todo") type = "test:todo";
-    reporterEvent(type, {
-        name: result.name,
-        nesting: 0,
-        file: entryPath(),
-        duration_ms: result.durationMs,
-        details: {
-            type: result.status,
-            error: result.errors && result.errors.length > 0 ? result.errors[0] : undefined,
-        },
-    });
+function recordResult(result, item, context, path = []) {
+    const session = sessions.getStore();
+    (session?.results ?? results).push(result);
+    if (!item) return;
+    const data = info(item, context, Math.max(path.length - 1, 0));
+    const failed =
+        result.status === "failed" || (result.status === "todo" && result.errors.length > 0);
+    if (result.status === "skipped") data.skip = true;
+    else if (result.status === "todo") data.todo = true;
+    if (result.expectFailure) data.expectFailure = true;
+    if (context?._hasChildren)
+        reporterEvent("test:plan", { nesting: data.nesting + 1, count: context._childrenCount });
+    const cause = result.errors[0];
+    const error = failed
+        ? Object.assign(new Error(cause?.message ?? String(cause)), {
+              code: "ERR_TEST_FAILURE",
+              failureType: cause?.failureType ?? "testCodeFailure",
+              cause,
+          })
+        : undefined;
+    data.details = { type: item.kind, error, duration_ms: result.durationMs, passed: !failed };
+    (session?.settings ?? defaultSettings).rerun?.finish(data);
+    result.passedOnAttempt = data.details.passed_on_attempt;
+    reporterEvent("test:complete", data);
+    reporterEvent(failed ? "test:fail" : "test:pass", data);
+    for (const message of result.diagnostics)
+        reporterEvent("test:diagnostic", { ...data, message, level: "info" });
+}
+function begin(item, context, path) {
+    const data = info(item, context, Math.max(path.length - 1, 0));
+    const saved = (sessions.getStore()?.settings ?? defaultSettings).rerun?.start(data);
+    for (const kind of ["enqueue", "dequeue", "start"]) reporterEvent("test:" + kind, data);
+    return saved;
 }
 
 function settleSkippedTree(node) {
     if (node.kind === "test") {
         if (node.resolve) {
-            node.resolve(makeResult(node.name, "skipped", [], [], 0));
+            node.resolve();
             node.resolve = null;
         }
         return;
@@ -137,9 +200,19 @@ function normalizeOptions(options) {
     }
     const copy = {};
     if (options.skip !== undefined) copy.skip = !!options.skip;
-    if (options.todo !== undefined) copy.todo = !!options.todo;
+    if (options.todo !== undefined) copy.todo = typeof options.todo === "string" || !!options.todo;
     if (options.only !== undefined) copy.only = !!options.only;
-    if (options.expectFailure !== undefined) copy.expectFailure = !!options.expectFailure;
+    if (options.expectFailure !== undefined) {
+        const expected = options.expectFailure;
+        if (
+            expected &&
+            typeof expected === "object" &&
+            !(expected instanceof RegExp) &&
+            !Object.keys(expected).length
+        )
+            throw invalidArgValue("options.expectFailure", expected, "must not be an empty object");
+        copy.expectFailure = expected === "" ? true : expected;
+    }
     const { timeout, concurrency, tags, signal } = options;
     if (timeout != null) {
         if (typeof timeout !== "number") throw invalidArgType("timeout", "number", timeout);
@@ -153,11 +226,8 @@ function normalizeOptions(options) {
         if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4294967295)
             throw outOfRange("concurrency");
     }
-    if (tags !== undefined) {
-        if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string"))
-            throw invalidArgType("tags", "an array of strings", tags);
-        copy.tags = tags.slice();
-    }
+    if (tags !== undefined) copy.tags = normalizeTags(tags);
+    if (concurrency != null) copy.concurrency = concurrency;
     if (signal !== undefined) {
         if (
             !signal ||
@@ -199,7 +269,7 @@ function normalizeTestArguments(name, options, fn) {
     if (fn !== undefined && typeof fn !== "function") throw invalidArgType("fn", "function", fn);
     if (name === undefined) name = fn?.name || "<anonymous>";
     if (typeof name !== "string") throw invalidArgType("name", "string", name);
-    if (fn === undefined && !parsed.skip && !parsed.todo) parsed.todo = true;
+
     return { name, options: parsed, fn };
 }
 
@@ -208,7 +278,7 @@ function registerTest(name, options, fn, forced) {
     const merged = Object.assign({}, parsed.options, forced || {});
     const item = {
         kind: "test",
-        parent: currentSuite,
+        parent: currentSuite(),
         name: parsed.name,
         options: merged,
         fn: parsed.fn,
@@ -219,9 +289,11 @@ function registerTest(name, options, fn, forced) {
     item.promise = new Promise((resolve) => {
         item.resolve = resolve;
     });
-    currentSuite.children.push(item);
+    definition(item, registration()?.file ?? entryPath());
+    currentSuite().children.push(item);
     deferredStart();
-    return item.promise;
+    // A suite must finish registering before any of its children can run.
+    return item.parent.parent ? Promise.resolve() : item.promise;
 }
 
 function test(name, options, fn) {
@@ -233,28 +305,40 @@ function describe(name, options, fn) {
     name = normalized.name;
     fn = normalized.fn;
     const parsed = normalized.options;
-    const item = createSuite(currentSuite, name, parsed);
-    currentSuite.children.push(item);
+    const item = createSuite(currentSuite(), name, parsed);
+    definition(item, registration()?.file ?? entryPath());
+    currentSuite().children.push(item);
     deferredStart();
-    if (parsed.skip || parsed.todo) return item;
-    const previous = currentSuite;
-    currentSuite = item;
+    if (parsed.skip || !fn) return item;
+    const names = suiteChain(item)
+        .map((s) => s.name)
+        .filter(Boolean);
+    const context = makeContext(item, names, null);
+    item.context = context;
+    const session = registration();
     try {
-        const names = suiteChain(item)
-            .map((s) => s.name)
-            .filter(Boolean);
-        fn(makeContext(item, names, null));
+        const build = sessions.run({ ...session, suite: item }, () =>
+            contexts.run(context, () => fn.call(context, context))
+        );
+        if (build?.then)
+            item.build = Promise.resolve(build).catch((error) => {
+                item.loadError = error;
+            });
     } catch (error) {
         item.loadError = error;
-    } finally {
-        currentSuite = previous;
     }
     return item;
 }
 
 function addHook(kind, fn) {
     if (typeof fn !== "function") throw new TypeError("hook must be a function");
-    currentSuite[kind].push(fn);
+    const session = registration();
+    fn = trackedHook(kind, fn, session?.file ?? entryPath());
+    if (kind === "before" && session?.manual && !currentSuite().parent) {
+        session.ready.push(invokeHook(fn, []));
+        return;
+    }
+    currentSuite()[kind].push(fn);
     deferredStart();
 }
 
@@ -304,11 +388,14 @@ function makeContext(testItem, path, parentContext) {
     for (const tag of testItem?.options.tags || []) tags.add(tag);
     const context = {
         fullName: path.join(" > ") || "<root>",
-        filePath: entryPath(),
-        attempt: 0,
+        filePath: testItem?.entryFile ?? entryPath(),
+        workerId: Number(process.env.NODE_TEST_WORKER_ID ?? 1),
+        _parentId: parentContext?._id ?? testItem?.parent?.id ?? 0,
+        _id: testItem?.id ?? 0,
+        attempt: (registration()?.settings ?? defaultSettings).rerun?.attempt ?? 0,
         passed: false,
-        tags: [...tags],
-        mock,
+        tags: Object.freeze([...tags]),
+        mock: createMock(),
         signal: controller?.signal,
         _controller: controller,
         _after: [],
@@ -339,11 +426,17 @@ function makeContext(testItem, path, parentContext) {
             }
             return waitForCondition(condition, interval, timeout);
         },
-        name: path.length ? path[path.length - 1] : testItem ? testItem.name : "",
+        name: path.length ? path[path.length - 1] : testItem?.name || "<root>",
         _plan: testItem?.options.plan,
         _count: 0,
-        plan(count) {
+        plan(count, options = {}) {
             validatePlan(count);
+            validateObject(options, "options");
+            const { wait = false } = options;
+            if (typeof wait !== "boolean" && typeof wait !== "number")
+                throw invalidArgType("options.wait", ["boolean", "number"], wait);
+            if (typeof wait === "number") validateInteger(wait, "options.wait", 0);
+            this._wait = wait;
             if (this._plan !== undefined)
                 throw Object.assign(new Error("A plan already exists"), {
                     code: "ERR_TEST_FAILURE",
@@ -357,6 +450,15 @@ function makeContext(testItem, path, parentContext) {
         _subtestErrors: [],
         _skip: false,
         _todo: false,
+        log(message, data) {
+            validateString(message, "message");
+            reporterEvent("test:log", {
+                ...info(testItem ?? root, this, Math.max(0, path.length - 1)),
+                message,
+                data,
+            });
+            this._diagnostics.push(message);
+        },
         diagnostic(message) {
             this._diagnostics.push(String(message));
         },
@@ -368,11 +470,11 @@ function makeContext(testItem, path, parentContext) {
             if (testItem && testItem.options.expectFailure && parsed.expectFailure === undefined) {
                 // Subtests created inside an `expectFailure` test inherit the
                 // expectation, matching Node's parent lookup.
-                parsed.expectFailure = true;
+                parsed.expectFailure = testItem.options.expectFailure;
             }
             const child = {
                 kind: "test",
-                parent: testItem ? testItem.parent : currentSuite,
+                parent: testItem ? testItem.parent : currentSuite(),
                 name,
                 options: parsed,
                 fn,
@@ -380,32 +482,45 @@ function makeContext(testItem, path, parentContext) {
                 promise: null,
                 resolve: null,
             };
+            definition(child, testItem?.entryFile ?? entryPath());
             child.promise = new Promise((resolve) => {
                 child.resolve = resolve;
             });
+            this._hasChildren = true;
+            this._childrenCount = (this._childrenCount ?? 0) + 1;
             this._count++;
+            if (this._count >= this._plan) this._resolvePlan?.();
             const childPath = path.concat(name);
-            const promise = executeRuntimeTest(child, childPath, this);
+            const seed = (sessions.getStore()?.settings ?? defaultSettings).seed;
+            const enqueue = (this._enqueue ??= siblingQueue(seed, testItem?.options.concurrency));
+            const promise = enqueue(() => {
+                if (!this.signal?.aborted) return executeRuntimeTest(child, childPath, this);
+                const context = makeContext(child, childPath, this);
+                const error = Object.assign(
+                    new Error("test did not finish before its parent and was cancelled"),
+                    { failureType: "cancelledByParent", code: "ERR_TEST_FAILURE" }
+                );
+                begin(child, context, childPath);
+                recordResult(
+                    makeResult(childPath.join(" > "), "failed", [], [error], 0),
+                    child,
+                    context,
+                    childPath
+                );
+                child.resolve();
+            });
             this._pending.add(promise);
             promise.then(
                 () => this._pending.delete(promise),
                 () => this._pending.delete(promise)
             );
-            return promise;
+            return promise.then(() => undefined);
         },
-        skip(message) {
+        skip() {
             this._skip = true;
-            const error = new Error(message === undefined ? "test skipped" : String(message));
-            error.code = "ERR_TEST_SKIP";
-            error[SIGNAL] = "skip";
-            throw error;
         },
-        todo(message) {
+        todo() {
             this._todo = true;
-            const error = new Error(message === undefined ? "test todo" : String(message));
-            error.code = "ERR_TEST_TODO";
-            error[SIGNAL] = "todo";
-            throw error;
         },
     };
     context.assert = {};
@@ -420,6 +535,7 @@ function makeContext(testItem, path, parentContext) {
             typeof fn === "function"
                 ? function (...args) {
                       context._count++;
+                      if (context._count >= context._plan) context._resolvePlan?.();
                       return fn.apply(context, args);
                   }
                 : fn;
@@ -437,23 +553,59 @@ async function waitForPending(context) {
 async function invokeHook(hook, path) {
     const context = makeContext(null, path, null);
     const previous = activeContext;
+    running.add(context);
     activeContext = context;
     try {
-        await hook(context);
+        await contexts.run(context, () => hook.call(context, context));
         await waitForPending(context);
         return context;
     } finally {
+        running.delete(context);
         activeContext = previous;
     }
 }
 
-function failedBySignal(error, signal) {
-    return error && error[SIGNAL] === signal;
+function runBody(item, context) {
+    if (item.fn.length < 2) return item.fn.call(context, context);
+    const { promise, resolve, reject } = Promise.withResolvers();
+    let called = false;
+    function done(error) {
+        if (called) throw codedError("ERR_TEST_FAILURE", "Callback invoked multiple times");
+        called = true;
+        if (error) reject(error);
+        else resolve();
+    }
+    const result = item.fn.call(context, context, done);
+    if (typeof result?.then === "function") {
+        promise.catch(() => {});
+        return Promise.resolve(result).then(() => {
+            throw codedError("ERR_TEST_FAILURE", "passed a callback but also returned a Promise");
+        });
+    }
+    return promise;
 }
 
+async function runWithPlan(item, context) {
+    await runBody(item, context);
+    await waitForPending(context);
+    if (!context._wait || context._count >= context._plan || context.signal?.aborted) return;
+    let timer;
+    try {
+        await new Promise((resolve) => {
+            context._resolvePlan = resolve;
+            context.signal?.addEventListener("abort", resolve, { once: true });
+            if (typeof context._wait === "number") timer = realSetTimeout(resolve, context._wait);
+        });
+    } finally {
+        if (timer !== undefined) realClearTimeout(timer);
+        context.signal?.removeEventListener("abort", context._resolvePlan);
+        context._resolvePlan = undefined;
+    }
+}
 async function invokeTest(item, context) {
-    const { signal, timeout } = item.options;
-    if (!signal && !(timeout > 0 && Number.isFinite(timeout))) return item.fn(context);
+    const { signal, timeout = (sessions.getStore()?.settings ?? defaultSettings).timeout } =
+        item.options;
+    if (!signal && !(timeout > 0 && Number.isFinite(timeout))) return runWithPlan(item, context);
     if (timeout > 0 && Number.isFinite(timeout) && !realSetTimeout)
         throw Object.assign(new Error("Test timeouts require async-io"), {
             code: "ERR_NANOJS_UNSUPPORTED",
@@ -469,6 +621,7 @@ async function invokeTest(item, context) {
             timer = realSetTimeout(() => {
                 const error = Object.assign(new Error("test timed out after " + timeout + "ms"), {
                     code: "ERR_TEST_FAILURE",
+                    failureType: "testTimeoutFailure",
                 });
                 context._controller?.abort(error);
                 reject(error);
@@ -479,28 +632,77 @@ async function invokeTest(item, context) {
             abort();
             return await cancelled;
         }
-        return await Promise.race([cancelled, item.fn(context)]);
+        return await Promise.race([cancelled, runWithPlan(item, context)]);
     } finally {
         if (timer !== undefined) realClearTimeout(timer);
         signal?.removeEventListener("abort", abort);
     }
 }
 
-async function executeRuntimeTest(testItem, path, parentContext) {
+function replayPass(item, context, path, saved) {
+    for (const node of saved.children) {
+        const child = replayDefinition(node, item.entryFile);
+        const names = path.concat(child.name);
+        const childContext = makeContext(child, names, context);
+        const prior = begin(child, childContext, names);
+        if (!prior)
+            throw codedError(
+                "ERR_INVALID_STATE",
+                "Missing result for replayed subtest " + child.name
+            );
+        replayPass(child, childContext, names, prior);
+    }
+    context._hasChildren = saved.children.length > 0;
+    context._childrenCount = saved.children.length;
+    context.passed = true;
+    recordResult(
+        makeResult(
+            path.join(" > "),
+            item.options.todo ? "todo" : "passed",
+            [],
+            [],
+            saved.duration_ms
+        ),
+        item,
+        context,
+        path
+    );
+    item.resolve?.();
+}
+function executeRuntimeTest(testItem, path, parentContext) {
+    const context = makeContext(testItem, path, parentContext);
+    const config = sessions.getStore()?.settings ?? defaultSettings;
+    const matches = (regex) => regex.test(context.name) || regex.test(context.fullName);
+    if (
+        !config.filters.every((fn) => fn(context.tags)) ||
+        config.exclude.some(matches) ||
+        (config.include.length && !config.include.some(matches))
+    ) {
+        settleSkippedTree(testItem);
+        return testItem.promise;
+    }
+    const saved = begin(testItem, context, path);
+    if (saved) {
+        replayPass(testItem, context, path, saved);
+        return testItem.promise;
+    }
+    return trace(testItem, () =>
+        contexts.run(context, () => executeBody(testItem, path, parentContext, context))
+    );
+}
+async function executeBody(testItem, path, parentContext, context) {
     const fullName = path.join(" > ");
     const startedAt = now();
     if (testItem.options.skip) {
         const result = makeResult(fullName, "skipped", [], [], 0);
-        recordResult(result);
-        if (testItem.resolve) testItem.resolve(result);
+        recordResult(result, testItem, context, path);
+        if (testItem.resolve) testItem.resolve();
         return result;
     }
-    const context = makeContext(testItem, path, parentContext);
-    const previousContext = activeContext;
-    activeContext = context;
+    running.add(context);
     const errors = [];
     let skipped = false;
-    let todo = !!testItem.options.todo || typeof testItem.fn !== "function";
+    let todo = !!testItem.options.todo;
     const hooks = suiteChain(testItem.parent);
     if (parentContext)
         hooks.push({
@@ -511,31 +713,15 @@ async function executeRuntimeTest(testItem, path, parentContext) {
 
     // The argument describes the child, while getTestContext observes the
     // suite or parent test that registered the hook.
-    const invokeEach = async (suite, hook) => {
-        activeContext =
-            suite.owner ??
-            makeContext(
-                suite,
-                suiteChain(suite)
-                    .map((s) => s.name)
-                    .filter(Boolean),
-                null
-            );
-        try {
-            await hook(context);
-        } finally {
-            activeContext = context;
-        }
-    };
+    const invokeEach = (suite, hook) =>
+        contexts.run(suite.owner ?? suite.context ?? context, () => hook.call(context, context));
 
     for (const suite of hooks) {
         for (const hook of suite.beforeEach) {
             try {
                 await invokeEach(suite, hook);
             } catch (error) {
-                if (failedBySignal(error, "skip")) skipped = true;
-                else if (failedBySignal(error, "todo")) todo = true;
-                else errors.push(error);
+                errors.push(error);
             }
             if (errors.length || skipped) break;
         }
@@ -544,21 +730,15 @@ async function executeRuntimeTest(testItem, path, parentContext) {
 
     if (!errors.length && !skipped && typeof testItem.fn === "function") {
         try {
-            await invokeTest(testItem, context);
+            await trackActivity(testItem, () => invokeTest(testItem, context));
         } catch (error) {
-            if (failedBySignal(error, "skip")) skipped = true;
-            else if (failedBySignal(error, "todo")) todo = true;
-            else errors.push(error);
+            errors.push(error);
         }
     }
     if (context._skip) skipped = true;
     if (context._todo) todo = true;
 
-    try {
-        await waitForPending(context);
-    } catch (error) {
-        errors.push(error);
-    }
+    if (context._pending.size) await waitForPending(context);
     for (const error of context._subtestErrors) errors.push(error);
 
     for (const suite of hooks.slice().reverse()) {
@@ -589,34 +769,59 @@ async function executeRuntimeTest(testItem, path, parentContext) {
         );
     }
     context._controller?.abort();
-    activeContext = previousContext;
-    // Node restores test mocks and the fake timers once each test finishes.
-    mock.reset();
+    running.delete(context);
+    context.mock.reset();
 
-    const inheritedExpectFailure = suiteChain(testItem.parent).some(
-        (suite) => suite.options.expectFailure
-    );
-    const expectFailure = !!testItem.options.expectFailure || inheritedExpectFailure;
+    const expected =
+        testItem.options.expectFailure ??
+        suiteChain(testItem.parent)
+            .reverse()
+            .find((s) => s.options.expectFailure !== undefined)?.options.expectFailure;
+    const expectFailure = !!expected;
+    const config =
+        expected &&
+        typeof expected === "object" &&
+        !(expected instanceof RegExp) &&
+        Object.keys(expected).every((k) => k === "label" || k === "match");
+    const match = config
+        ? expected.match
+        : typeof expected === "string" || typeof expected === "boolean"
+          ? undefined
+          : expected;
     let status;
     if (skipped) status = "skipped";
     else if (todo) status = "todo";
     else if (expectFailure) {
-        if (errors.length) {
+        if (errors.length || context._hasChildren) {
             status = "passed";
-            context._diagnostics.push("EXPECTED FAILURE");
+            if (errors.length && match !== undefined) {
+                try {
+                    assertModule.throws(() => {
+                        throw errors[0];
+                    }, match);
+                } catch (error) {
+                    status = "failed";
+                    errors.unshift(error);
+                }
+            }
         } else {
             status = "failed";
-            errors.push(new Error("test was expected to fail but passed"));
+            errors.push(
+                Object.assign(new Error("test was expected to fail but passed"), {
+                    failureType: "expectedFailure",
+                })
+            );
         }
     } else if (errors.length) status = "failed";
     else status = "passed";
     const result = makeResult(fullName, status, context._diagnostics, errors, now() - startedAt);
     result.expectFailure = expectFailure;
-    recordResult(result);
+    result.label = typeof expected === "string" ? expected : config ? expected.label : undefined;
+    recordResult(result, testItem, context, path);
     if (status === "failed" && parentContext !== null) {
         parentContext._subtestErrors.push(errors[0] || new Error("subtest failed: " + fullName));
     }
-    if (testItem.resolve) testItem.resolve(result);
+    if (testItem.resolve) testItem.resolve();
     return result;
 }
 
@@ -625,10 +830,86 @@ async function runTopLevelTest(testItem, path) {
 }
 
 async function runSuite(suite, path) {
-    const onlyMode = containsOnly(suite);
-    const children = suite.children;
+    await suite.build;
+    if (!suite.parent) return trace(suite, () => runChildren(suite, path));
+    const context = suite.context ?? makeContext(suite, path, null);
+    const config = sessions.getStore()?.settings ?? defaultSettings;
+    if (config.filters.length || config.include.length || config.exclude.length) {
+        const selected = (node, parents) => {
+            const names = parents.concat(node.name);
+            const matches = (re) => re.test(names.join(" > ")) || re.test(node.name);
+            if (config.exclude.some(matches)) return false;
+            if (node.kind === "suite") return node.children.some((child) => selected(child, names));
+            const tags = suiteChain(node.parent)
+                .flatMap((parent) => parent.options.tags ?? [])
+                .concat(node.options.tags ?? []);
+            return (
+                (!config.include.length || config.include.some(matches)) &&
+                config.filters.every((test) => test(tags))
+            );
+        };
+        if (!selected(suite, path.slice(0, -1))) {
+            settleSkippedTree(suite);
+            return;
+        }
+    }
+    const start = now();
+    const target = sessions.getStore()?.results ?? results;
+    const offset = target.length;
+    begin(suite, context, path);
+    if (
+        !sessions.getStore()?.manual &&
+        !childChannel &&
+        (!defaults.reporter || defaults.reporter === "tap")
+    ) {
+        for (const message of context._diagnostics) process.stdout.write("# " + message + "\n");
+    }
+    await trace(suite, () => runChildren(suite, path));
+    const expected = suite.options.expectFailure;
+    const passed = expected
+        ? target.length > offset
+        : !target.slice(offset).some((r) => r.status === "failed");
+    const data = info(suite, context, path.length - 1);
+    if (suite.options.skip) data.skip = true;
+    else if (suite.options.todo) data.todo = true;
+    if (expected) data.expectFailure = true;
+    data.details = { type: "suite", passed, duration_ms: now() - start };
+    config.rerun?.finish(data);
+    if (!sessions.getStore()?.manual && !childChannel) {
+        const result = makeResult(
+            path.join(" > "),
+            passed ? "passed" : "failed",
+            [],
+            [],
+            data.details.duration_ms
+        );
+        result.suite = true;
+        result.expectFailure = !!expected;
+        result.label = typeof expected === "string" ? expected : expected?.label;
+        target.push(result);
+    }
+    reporterEvent("test:complete", data);
+    reporterEvent(passed ? "test:pass" : "test:fail", data);
+}
+async function runChildren(suite, path) {
+    const onlyMode = (sessions.getStore()?.settings ?? defaultSettings).only && containsOnly(suite);
+    const children = ordered(
+        suite.children,
+        (sessions.getStore()?.settings ?? defaultSettings).seed
+    );
     const selected = children.filter((child) => selectedByOnly(child, onlyMode));
-    if (suite.options.skip || suite.options.todo) {
+    if (
+        !selected.length &&
+        suite === root &&
+        !children.length &&
+        suite.before.length === 0 &&
+        suite.after.length === 0
+    )
+        return;
+    if (suite.options.todo && children.length) {
+        for (const child of children) child.options.todo = true;
+    }
+    if (suite.options.skip || (suite.options.todo && !children.length)) {
         const name = path.concat(suite.name).join(" > ");
         recordResult(
             makeResult(name || suite.name, suite.options.skip ? "skipped" : "todo", [], [], 0)
@@ -636,7 +917,7 @@ async function runSuite(suite, path) {
         for (const child of children) settleSkippedTree(child);
         return;
     }
-    if (!suite.loadError && selected.length === 0) {
+    if (!suite.loadError && selected.length === 0 && !suite.before.length && !suite.after.length) {
         for (const child of children) settleSkippedTree(child);
         return;
     }
@@ -652,6 +933,21 @@ async function runSuite(suite, path) {
         try {
             await invokeHook(hook, path);
         } catch (error) {
+            if (suite.options.todo) {
+                for (const child of children) {
+                    const childPath = path.concat(child.name);
+                    const context = makeContext(child, childPath, null);
+                    begin(child, context, childPath);
+                    recordResult(
+                        makeResult(child.name, "todo", [], [error], 0),
+                        child,
+                        context,
+                        childPath
+                    );
+                }
+                beforeFailed = true;
+                break;
+            }
             recordResult(
                 makeResult(
                     path.concat(suite.name, "before").filter(Boolean).join(" > "),
@@ -665,17 +961,22 @@ async function runSuite(suite, path) {
         }
     }
     if (!beforeFailed) {
-        for (const child of children) {
-            if (!selectedByOnly(child, onlyMode)) {
-                settleSkippedTree(child);
-                continue;
-            }
-            if (child.kind === "test") {
-                await runTopLevelTest(child, path);
-            } else {
-                await runSuite(child, path.concat(child.name));
+        let cursor = 0;
+        async function runNext() {
+            while (cursor < children.length) {
+                const child = children[cursor++];
+                if (!selectedByOnly(child, onlyMode)) {
+                    settleSkippedTree(child);
+                    continue;
+                }
+                if (child.kind === "test") await runTopLevelTest(child, path);
+                else await runSuite(child, path.concat(child.name));
             }
         }
+        const limit =
+            suite.options.concurrency === true ? children.length : suite.options.concurrency || 1;
+        if (limit === 1) await runNext();
+        else await Promise.all(Array.from({ length: Math.min(limit, children.length) }, runNext));
     } else {
         for (const child of children) settleSkippedTree(child);
     }
@@ -717,14 +1018,19 @@ function errorStack(error) {
 
 function printTap() {
     const lines = ["TAP version 13"];
+    if (defaultSettings.seed !== undefined)
+        lines.push("# Randomized test order seed: " + defaultSettings.seed);
+    let suites = 0;
     let pass = 0;
-    let fail = 0;
+    let fail = 0,
+        cancelled = 0;
     let skipped = 0;
     let todo = 0;
     results.forEach((result, index) => {
         const ok = result.status !== "failed";
         let directive = "";
-        if (result.status === "skipped") {
+        if (result.suite) suites++;
+        else if (result.status === "skipped") {
             skipped += 1;
             directive = " # SKIP";
         } else if (result.status === "todo") {
@@ -735,9 +1041,22 @@ function printTap() {
         } else {
             fail += 1;
         }
+        if (result.passedOnAttempt !== undefined)
+            directive += " (passed on attempt " + result.passedOnAttempt + ")";
+        if (result.expectFailure)
+            directive =
+                " # EXPECTED FAILURE" + (result.label ? " " + escapeTapName(result.label) : "");
+        if (result.status === "failed" && result.errors[0]?.failureType === "testTimeoutFailure")
+            cancelled++;
         lines.push(
-            (ok ? "ok " : "not ok ") + (index + 1) + " - " + escapeTapName(result.name) + directive
+            (ok ? "ok " : "not ok ") +
+                (index + 1) +
+                " - " +
+                escapeTapName(result.name.split(" > ").at(-1)) +
+                directive
         );
+        if (ok && result.status === "passed")
+            lines.push("  ---", "  duration_ms: " + result.durationMs.toFixed(3), "  ...");
         for (const diagnostic of result.diagnostics) {
             lines.push("# " + diagnostic);
         }
@@ -758,46 +1077,61 @@ function printTap() {
         }
     });
     lines.push("1.." + results.length);
-    lines.push("# tests " + results.length);
+    lines.push("# tests " + (results.length - suites));
+    lines.push("# suites " + suites);
     lines.push("# pass " + pass);
-    lines.push("# fail " + fail);
-    lines.push("# cancelled 0");
+    lines.push("# fail " + (fail - cancelled));
+    lines.push("# cancelled " + cancelled);
     lines.push("# skipped " + skipped);
     lines.push("# todo " + todo);
     lines.push("# duration_ms " + (now() - totalStart).toFixed(3));
-    process.stdout.write(lines.join("\n") + "\n");
+    if (!childChannel && (!defaults.reporter || defaults.reporter === "tap")) {
+        const text = lines.join("\n") + "\n";
+        if (defaults.destination && !["stdout", "stderr"].includes(defaults.destination))
+            getBuiltin("fs").writeFileSync(defaults.destination, text);
+        else (defaults.destination === "stderr" ? process.stderr : process.stdout).write(text);
+    }
+    if (defaults.reporter && defaults.reporter !== "tap") {
+        for (const line of lines.slice(-8))
+            reporterEvent("test:diagnostic", { nesting: 0, level: "info", message: line.slice(2) });
+    }
+    reporterEvent("test:plan", { count: root.children.length, nesting: 0 });
     if (fail > 0) process.exitCode = 1;
 
+    if (defaultSettings.rerun) {
+        if (childChannel) sendEvent("test:rerun", defaultSettings.rerun.current);
+        else defaultSettings.rerun.save();
+    }
     reporterEvent("test:summary", {
+        success: fail === 0,
         counts: {
-            tests: results.length,
-            suites: 0,
+            tests: results.length - suites,
+            suites,
             pass,
             fail,
-            cancelled: 0,
+            passed: pass,
+            failed: fail,
+            cancelled,
             skipped,
             todo,
             expectFailure: results.filter((result) => result.expectFailure).length,
         },
         duration_ms: now() - totalStart,
     });
-    for (const reporter of reporters) {
-        try {
-            reporter.push(null);
-        } catch (_) {
-            // The reporter was already ended by its consumer.
-        }
-    }
+    for (const reporter of reporters) if (!reporter.destroyed) reporter.push(null);
+    if (defaults.forceExit && (!defaults.reporter || defaults.reporter === "tap"))
+        process.stdout.write("", () => process.exit(process.exitCode ?? 0));
 }
 
 function deferredStart() {
+    if (registration()?.manual || started || defaults.local) return;
     const start = () => {
         if (started) return;
         started = true;
         // A pending promise alone cannot keep the event loop alive.
         const pendingAtExit = () => {
             if (finished) return;
-            const name = activeContext?.fullName || "unfinished test";
+            const name = running.values().next().value?.fullName || "unfinished test";
             const error = new Error("Promise resolution is still pending at exit");
             recordResult(makeResult(name, "failed", [], [error], 0));
             finished = true;
@@ -826,6 +1160,7 @@ function deferredStart() {
 async function runRoot() {
     totalStart = now();
     await runSuite(root, []);
+    mock.reset();
     // Give promise jobs and a macrotask turn a chance to settle before the
     // final report. Tests registered after this point are not collected.
     if (typeof setTimeout === "function") {
@@ -872,301 +1207,7 @@ function expectFailure(name, options, fn) {
 // Mocking (test.mock)
 // ---------------------------------------------------------------------------
 
-const activeMocks = [];
-
-function makeMockFunction(original, implementation, methodName, restore) {
-    const calls = [];
-    const results = [];
-    const contexts = [];
-    const once = [];
-    let current = implementation === undefined ? original : implementation;
-
-    function mockFunction(...args) {
-        const call = {
-            arguments: args,
-            error: undefined,
-            result: undefined,
-            target: this,
-        };
-        calls.push(call);
-        contexts.push(this);
-        const next = once.length > 0 ? once.shift() : current;
-        try {
-            const result = typeof next === "function" ? next.apply(this, args) : undefined;
-            call.result = result;
-            results.push({ type: "return", value: result });
-            return result;
-        } catch (error) {
-            call.error = error;
-            results.push({ type: "throw", value: error });
-            throw error;
-        }
-    }
-
-    const mock = {
-        get calls() {
-            return calls;
-        },
-        get results() {
-            return results;
-        },
-        get contexts() {
-            return contexts;
-        },
-        get lastCall() {
-            return calls.length > 0 ? calls[calls.length - 1] : undefined;
-        },
-        callCount() {
-            return calls.length;
-        },
-        mockImplementation(fn) {
-            if (typeof fn !== "function") {
-                throw new TypeError("implementation must be a function");
-            }
-            current = fn;
-            return this;
-        },
-        mockImplementationOnce(fn) {
-            if (typeof fn !== "function") {
-                throw new TypeError("implementation must be a function");
-            }
-            once.push(fn);
-            return this;
-        },
-        resetCalls() {
-            calls.length = 0;
-            results.length = 0;
-            contexts.length = 0;
-            return this;
-        },
-        restore() {
-            if (typeof restore === "function") restore();
-        },
-    };
-    if (methodName !== undefined) mock.methodName = methodName;
-    Object.defineProperty(mockFunction, "mock", {
-        configurable: true,
-        value: mock,
-    });
-    activeMocks.push(mock);
-    return mockFunction;
-}
-
-function assertMockTarget(target, methodName, kind) {
-    if (target === null || (typeof target !== "object" && typeof target !== "function")) {
-        throw new TypeError("target must be an object");
-    }
-    if (typeof methodName !== "string" || methodName.length === 0) {
-        throw new TypeError("methodName must be a non-empty string");
-    }
-    if (kind === "method" && typeof target[methodName] !== "function") {
-        throw new TypeError(
-            "The argument 'methodName' must be a method. Received " + typeof target[methodName]
-        );
-    }
-}
-
-const mock = {
-    fn(original, implementation) {
-        if (implementation === undefined && typeof original !== "function") {
-            implementation = original;
-            original = undefined;
-        }
-        return makeMockFunction(original, implementation);
-    },
-
-    method(target, methodName, implementation) {
-        assertMockTarget(target, methodName, "method");
-        const original = target[methodName];
-        const fn = implementation === undefined ? original : implementation;
-        const mockFn = makeMockFunction(original, fn, methodName, () => {
-            target[methodName] = original;
-        });
-        target[methodName] = mockFn;
-        return mockFn;
-    },
-
-    getter(target, propertyName, implementation) {
-        assertMockTarget(target, propertyName, "getter");
-        const descriptor = Object.getOwnPropertyDescriptor(target, propertyName);
-        const original = descriptor && descriptor.get ? descriptor.get : undefined;
-        const getter = makeMockFunction(original, implementation, propertyName, () => {
-            if (descriptor) Object.defineProperty(target, propertyName, descriptor);
-            else delete target[propertyName];
-        });
-        Object.defineProperty(target, propertyName, {
-            configurable: true,
-            enumerable: descriptor ? descriptor.enumerable : true,
-            get: getter,
-            set: descriptor && descriptor.set ? descriptor.set : undefined,
-        });
-        return getter;
-    },
-
-    setter(target, propertyName, implementation) {
-        assertMockTarget(target, propertyName, "setter");
-        const descriptor = Object.getOwnPropertyDescriptor(target, propertyName);
-        const original = descriptor && descriptor.set ? descriptor.set : undefined;
-        const setter = makeMockFunction(original, implementation, propertyName, () => {
-            if (descriptor) Object.defineProperty(target, propertyName, descriptor);
-            else delete target[propertyName];
-        });
-        Object.defineProperty(target, propertyName, {
-            configurable: true,
-            enumerable: descriptor ? descriptor.enumerable : true,
-            get: descriptor && descriptor.get ? descriptor.get : undefined,
-            set: setter,
-        });
-        return setter;
-    },
-
-    property(target, propertyName, value) {
-        assertMockTarget(target, propertyName, "property");
-        let current = value;
-        const descriptor = Object.getOwnPropertyDescriptor(target, propertyName);
-        const getter = makeMockFunction(descriptor && descriptor.get, () => current, propertyName);
-        const setter = makeMockFunction(
-            descriptor && descriptor.set,
-            (next) => {
-                current = next;
-            },
-            propertyName
-        );
-        Object.defineProperty(target, propertyName, {
-            configurable: true,
-            enumerable: descriptor ? descriptor.enumerable : true,
-            get: getter,
-            set: setter,
-        });
-        const restore = () => {
-            if (descriptor) Object.defineProperty(target, propertyName, descriptor);
-            else delete target[propertyName];
-        };
-        getter.mock.restore = restore;
-        return getter;
-    },
-
-    reset() {
-        for (const item of activeMocks.splice(0).reverse()) {
-            try {
-                item.restore();
-            } catch (_) {
-                // Restoring one mock must not block the others.
-            }
-        }
-        mockTimers.disable();
-    },
-
-    restoreAll() {
-        this.reset();
-    },
-
-    timers: null,
-};
-
-const mockTimers = {
-    _active: false,
-    _now: 0,
-    _nextId: 1,
-    _queue: [],
-    _originals: null,
-
-    enable() {
-        if (this._active) return;
-        this._active = true;
-        this._now = Date.now();
-        this._nextId = 1;
-        this._queue = [];
-        this._originals = {
-            setTimeout: globalThis.setTimeout,
-            clearTimeout: globalThis.clearTimeout,
-            setInterval: globalThis.setInterval,
-            clearInterval: globalThis.clearInterval,
-            setImmediate: globalThis.setImmediate,
-            clearImmediate: globalThis.clearImmediate,
-            DateNow: Date.now,
-        };
-        const schedule = (callback, delay, args, repeat) => {
-            if (typeof callback !== "function") {
-                throw new TypeError("callback must be a function");
-            }
-            const id = this._nextId++;
-            let ms = Number(delay);
-            if (!Number.isFinite(ms) || ms < 0) ms = 0;
-            this._queue.push({ id, at: this._now + ms, delay: ms, args, repeat, callback });
-            return id;
-        };
-        globalThis.setTimeout = (callback, delay, ...args) =>
-            schedule(callback, delay, args, false);
-        globalThis.setInterval = (callback, delay, ...args) =>
-            schedule(callback, delay, args, true);
-        globalThis.setImmediate = (callback, ...args) => schedule(callback, 0, args, false);
-        const clear = (id) => {
-            const index = this._queue.findIndex((timer) => timer.id === Number(id));
-            if (index !== -1) this._queue.splice(index, 1);
-        };
-        globalThis.clearTimeout = clear;
-        globalThis.clearInterval = clear;
-        globalThis.clearImmediate = clear;
-        Date.now = () => this._now;
-    },
-
-    disable() {
-        if (!this._active) return;
-        this._active = false;
-        const originals = this._originals;
-        if (!originals) return;
-        globalThis.setTimeout = originals.setTimeout;
-        globalThis.clearTimeout = originals.clearTimeout;
-        globalThis.setInterval = originals.setInterval;
-        globalThis.clearInterval = originals.clearInterval;
-        globalThis.setImmediate = originals.setImmediate;
-        globalThis.clearImmediate = originals.clearImmediate;
-        Date.now = originals.DateNow;
-        this._originals = null;
-        this._queue = [];
-    },
-
-    reset() {
-        this._queue = [];
-        this.disable();
-    },
-
-    tick(ms) {
-        if (!this._active) return;
-        const advance = Math.max(0, Number(ms) || 0);
-        const target = this._now + advance;
-        for (;;) {
-            this._queue.sort((left, right) => left.at - right.at || left.id - right.id);
-            const timer = this._queue[0];
-            if (!timer || timer.at > target) break;
-            this._queue.shift();
-            this._now = timer.at;
-            if (timer.repeat) {
-                timer.at = this._now + (timer.delay || 0);
-                this._queue.push(timer);
-            }
-            timer.callback(...timer.args);
-        }
-        this._now = target;
-    },
-
-    runAll() {
-        if (!this._active) return;
-        for (;;) {
-            this._queue.sort((left, right) => left.at - right.at || left.id - right.id);
-            const timer = this._queue[0];
-            if (!timer) break;
-            this.tick(Math.max(0, timer.at - this._now));
-            if (this._queue.indexOf(timer) !== -1 && timer.repeat) {
-                // A repeating timer never drains; run one turn and stop.
-                break;
-            }
-        }
-    },
-};
-
-mock.timers = mockTimers;
+const mock = createMock();
 
 // ---------------------------------------------------------------------------
 // Snapshots (test.snapshot)
@@ -1261,7 +1302,7 @@ function snapshotKey(context) {
 }
 
 function assertSnapshot(value) {
-    const context = activeContext;
+    const context = getTestContext();
     const path = snapshotFilePath();
     const entries = readSnapshotFile(path);
     const key = snapshotKey(context);
@@ -1305,10 +1346,13 @@ function assertSnapshot(value) {
     }
 }
 
-function assertFileSnapshot(value, file) {
+function assertFileSnapshot(value, file, serializers) {
     const fs = snapshotFs();
-    const serialized = serializeSnapshot(value);
+    const serialized = serializers
+        ? serializers.reduce((v, fn) => fn(v), value)
+        : serializeSnapshot(value);
     if (isSnapshotUpdateMode()) {
+        fs.mkdirSync(getBuiltin("path").dirname(file), { recursive: true });
         fs.writeFileSync(file, serialized);
         return;
     }
@@ -1344,11 +1388,15 @@ function assertFileSnapshot(value, file) {
 assert.snapshot = function snapshot(value) {
     return assertSnapshot(value);
 };
-assert.fileSnapshot = function fileSnapshot(value, file) {
-    if (typeof file !== "string" || file.length === 0) {
-        throw new TypeError("file must be a non-empty string");
+assert.fileSnapshot = function fileSnapshot(value, file, options = {}) {
+    validateString(file, "path");
+    validateObject(options, "options");
+    const { serializers } = options;
+    if (serializers !== undefined) {
+        validateArray(serializers, "options.serializers");
+        serializers.forEach((fn, i) => validateFunction(fn, "options.serializers[" + i + "]"));
     }
-    return assertFileSnapshot(value, file);
+    return assertFileSnapshot(value, file, serializers);
 };
 
 const snapshot = {
@@ -1371,105 +1419,233 @@ const snapshot = {
 // ---------------------------------------------------------------------------
 
 const reporters = [];
+if (!defaults.local && defaults.reporter && defaults.reporter !== "tap" && !childChannel) {
+    const stream = new (getBuiltin("stream").Readable)({ objectMode: true, read() {} });
+    reporters.push(stream);
+    const output = stream.compose(getBuiltin("node:test/reporters")[defaults.reporter]);
+    const dest = defaults.destination;
+    if (dest && dest !== "stdout" && dest !== "stderr") {
+        const file = getBuiltin("fs").createWriteStream(dest);
+        if (defaults.forceExit) file.once("finish", () => process.exit(process.exitCode ?? 0));
+        output.pipe(file);
+    } else {
+        const target = dest === "stderr" ? process.stderr : process.stdout;
+        if (defaults.forceExit)
+            output.once("end", () => target.write("", () => process.exit(process.exitCode ?? 0)));
+        output.pipe(target, { end: false });
+    }
+}
 
 function reporterEvent(type, data) {
-    const event = { type, data };
-    for (const reporter of reporters) {
-        try {
-            reporter.push(event);
-            if (typeof reporter.emit === "function") reporter.emit(type, event);
-        } catch (_) {
-            // A consumer that has already ended must not break the runner.
+    const stream = sessions.getStore()?.stream;
+    if (stream) {
+        const { entryFile, ...local } = data;
+        if (type === "test:pass" || type === "test:fail") {
+            if (data.details?.type === "suite") sessions.getStore().suites++;
+            if (!data.nesting) sessions.getStore().top++;
         }
+        return push(stream, type, local);
     }
+    if (childChannel) sendEvent(type, data);
+    for (const reporter of reporters) push(reporter, type, data);
 }
-
-// Each explicit file owns a fresh runtime. Its exit status is the file result.
-async function runFiles(stream, files, spawn, cwd) {
-    let passed = 0;
-    const emit = (type, data) => {
-        stream.push({ type, data });
-        stream.emit(type, data);
+async function runLocal(stream, files, options, config) {
+    const path = getBuiltin("path");
+    const cwd = path.resolve(options.cwd ?? process.cwd());
+    const suite = createSuite(null, "", {});
+    const session = {
+        manual: true,
+        suite,
+        stream,
+        settings: config,
+        results: [],
+        ready: [],
+        suites: 0,
+        top: 0,
     };
-    for (const file of files) {
-        if (stream.destroyed) return;
-        const data = { file, name: file, nesting: 0 };
-        emit("test:enqueue", data);
-        const startedAt = now();
-        const error = await new Promise((resolve) => {
-            const child = spawn(nativeChild.execPath(), ["--test", "--", file], {
-                cwd,
-                env: { ...process.env, NODE_TEST_CONTEXT: "child-v8" },
-            });
-            const cancel = () => child.kill();
-            stream.once("close", cancel);
-            for (const key of ["stdout", "stderr"]) {
-                child[key]?.on("data", (chunk) =>
-                    emit("test:" + key, { file, message: chunk.toString() })
-                );
+    config.only = options.only ?? true;
+    if (defaults.local) {
+        for (const key of ["before", "after", "beforeEach", "afterEach", "children"])
+            suite[key].push(...root[key].splice(0));
+        for (const child of suite.children) child.parent = suite;
+    }
+    const started = now();
+    await sessions.run(session, async () => {
+        for (const hook of suite.before.splice(0)) await invokeHook(hook, []);
+        for (const name of files) {
+            const file = path.resolve(cwd, name);
+            session.file = file;
+            try {
+                const load = async () => {
+                    loading = session;
+                    try {
+                        if (file.endsWith(".cjs") || (file.endsWith(".js") && !isModule(file)))
+                            getBuiltin("module").createRequire(file)(file);
+                        else await runtime.importMain(file, {});
+                    } finally {
+                        loading = undefined;
+                    }
+                };
+                const prior = importQueue;
+                let release;
+                importQueue = new Promise((resolve) => {
+                    release = resolve;
+                });
+                try {
+                    await prior;
+                    await load();
+                } finally {
+                    release();
+                }
+                await Promise.all(session.ready.splice(0));
+            } catch (cause) {
+                const item = { name, kind: "test", parent: suite };
+                definition(item, file);
+                item.file = file;
+                const data = info(item, null, 0);
+                reporterEvent("test:enqueue", data);
+                data.details = { type: "test", error: cause, passed: false };
+                reporterEvent("test:fail", data);
+                session.results.push(makeResult(name, "failed", [], [cause], 0));
             }
-            child.once("error", resolve);
-            child.once("close", (code, signal) => {
-                stream.removeListener("close", cancel);
-                resolve(
-                    code === 0
-                        ? undefined
-                        : Object.assign(new Error("test file failed: " + file), {
-                              code: "ERR_TEST_FAILURE",
-                              exitCode: code,
-                              signal,
-                          })
-                );
+        }
+        await runSuite(suite, []);
+        const failed = session.results.filter((result) => result.status === "failed").length;
+        const passed = session.results.filter((result) => result.status === "passed").length;
+        reporterEvent("test:plan", { count: session.top, nesting: 0 });
+        const counts = {
+            tests: session.results.length,
+            suites: session.suites,
+            pass: passed,
+            fail: failed,
+            cancelled: 0,
+            skipped: session.results.filter((r) => r.status === "skipped").length,
+            todo: session.results.filter((r) => r.status === "todo").length,
+        };
+        const duration_ms = now() - started;
+        for (const [name, value] of Object.entries({ ...counts, duration_ms }))
+            reporterEvent("test:diagnostic", {
+                level: "info",
+                nesting: 0,
+                message: name + " " + value,
             });
+        reporterEvent("test:summary", {
+            success: !failed,
+            counts: { ...counts, passed, failed },
+            duration_ms,
         });
-        if (stream.destroyed) return;
-        if (!error) passed++;
-        emit(error ? "test:fail" : "test:pass", {
-            ...data,
-            details: { error, duration_ms: now() - startedAt },
-        });
-    }
-    emit("test:summary", {
-        success: passed === files.length,
-        counts: { tests: files.length, passed, failed: files.length - passed },
     });
-    stream.push(null);
 }
-
+function discover(cwd, inside = false) {
+    const files = [];
+    const path = getBuiltin("path");
+    for (const entry of getBuiltin("fs")
+        .readdirSync(cwd, { withFileTypes: true })
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+        const file = path.join(cwd, entry.name);
+        if (entry.isDirectory() && ![".git", "node_modules", "target", "deps"].includes(entry.name))
+            files.push(...discover(file, inside || /^(?:test|tests)$/.test(entry.name)));
+        if (
+            entry.isFile() &&
+            /\.[cm]?js$/.test(entry.name) &&
+            (inside || /^(?:test(?:-|\.)|.*[._-]test\.|.*\.spec\.)/.test(entry.name))
+        )
+            files.push(file);
+    }
+    return files;
+}
 function run(options) {
-    if (options !== undefined && (options === null || typeof options !== "object")) {
-        throw new TypeError("options must be an object");
-    }
-    let Readable = null;
-    try {
-        const streamModule = getBuiltin("node:stream");
-        Readable = streamModule && streamModule.Readable;
-    } catch (_) {
-        Readable = null;
-    }
-    if (typeof Readable !== "function") {
-        throw new Error("node:stream is required by test.run()");
-    }
-    const stream = new Readable({
-        objectMode: true,
-        read() {},
+    if (options !== undefined) validateObject(options, "options");
+    options ??= {};
+    validateRun(options);
+    const config = settings({
+        ...defaults,
+        ...options,
+        testTagFilters: options.testTagFilters ?? defaults.tags,
     });
-    if (options?.files !== undefined) {
+    const { Readable } = getBuiltin("stream");
+    class TestsStream extends Readable {
+        constructor() {
+            super({ objectMode: true });
+        }
+        _read() {}
+    }
+    const stream = new TestsStream();
+    if (options.globPatterns) {
+        const fs = getBuiltin("fs");
+        const files = new Set();
+        for (const pattern of options.globPatterns)
+            for (const name of fs.globSync(pattern, { cwd: options.cwd })) files.add(name);
+        options = { ...options, files: [...files] };
+    }
+    if (options.files === undefined && options.cwd !== undefined) {
+        let files;
+        try {
+            files = discover(options.cwd);
+        } catch (error) {
+            if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+            files = [];
+        }
+        options = { ...options, files };
+    }
+    if (options.files !== undefined) {
         if (!nativeChild)
             throw Object.assign(new Error("File runs require async-io"), {
                 code: "ERR_NANOJS_UNSUPPORTED",
             });
-        if (!Array.isArray(options.files) || options.files.some((f) => typeof f !== "string"))
-            throw invalidArgType("files", "an array of strings", options.files);
-        if (process.env.NODE_TEST_CONTEXT === "child-v8")
-            throw Object.assign(new Error("Nested file runs are unsupported"), {
-                code: "ERR_TEST_FAILURE",
-            });
-        const { spawn } = getBuiltin("child_process");
-        const files = options.files.slice();
-        queueMicrotask(() =>
-            runFiles(stream, files, spawn, options.cwd).catch((error) => stream.destroy(error))
+        if (process.env.NODE_TEST_CONTEXT === "child-v8") {
+            process.emitWarning(
+                "node:test run() is being called recursively within a test file. Skipping running files."
+            );
+            stream.push(null);
+            return stream;
+        }
+        const shard = options.shard;
+        const files = ordered(
+            shard
+                ? options.files.filter((_, i) => i % shard.total === shard.index - 1)
+                : options.files,
+            config.seed
         );
+        const execute = options.isolation === "none" ? runLocal : runFiles;
+        process.nextTick(async () => {
+            try {
+                if (options.signal?.aborted) {
+                    stream.push(null);
+                    return;
+                }
+                if (options.coverage)
+                    process.emitWarning(
+                        "coverage could not be collected: the V8 inspector is unavailable"
+                    );
+                let hooks;
+                if (options.globalSetupPath) {
+                    const file = getBuiltin("path").resolve(
+                        options.cwd ?? process.cwd(),
+                        options.globalSetupPath
+                    );
+                    const ns = await runtime.importMain(file, {});
+                    hooks = ns.default ?? ns;
+                    await hooks.globalSetup?.();
+                }
+                try {
+                    if (config.seed !== undefined)
+                        push(stream, "test:diagnostic", {
+                            nesting: 0,
+                            level: "info",
+                            message: "Randomized test order seed: " + config.seed,
+                        });
+                    if (options.setup) await options.setup(stream);
+                    await execute(stream, files, options, config);
+                    config.rerun?.save();
+                } finally {
+                    await hooks?.globalTeardown?.();
+                }
+                stream.push(null);
+            } catch (error) {
+                stream.destroy(error);
+            }
+        });
         return stream;
     }
     if (finished) {

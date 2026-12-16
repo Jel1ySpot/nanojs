@@ -2,6 +2,27 @@ use super::common::*;
 use std::process::Command;
 
 #[test]
+fn certificate_subject_policy() {
+    let dir = TempDir::new("x509-policy");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const {X509Certificate}=require('node:crypto');
+const assert=require('node:assert/strict');
+const cert=new X509Certificate(require('fs').readFileSync(process.argv[2]));
+assert.equal(cert.checkHost('nanojs Test CA'),'nanojs Test CA');
+assert.equal(cert.checkHost('nanojs Test CA',{subject:'never'}),undefined);
+assert.throws(()=>cert.checkHost('a',{subject:'unknown'}),{code:'ERR_INVALID_ARG_VALUE'});
+assert.throws(()=>cert.checkHost('a',{wildcards:1}),{code:'ERR_INVALID_ARG_TYPE'});
+assert.throws(()=>cert.checkIP('127.0.0.1\0.example'),{code:'ERR_INVALID_ARG_VALUE'});
+"#,
+    );
+    let ca = dir.write("ca.pem", include_str!("../fixtures/tls/ca.pem"));
+    let out = run_with(&entry, &[ca.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
 fn node_fixture_https() {
     let dir = TempDir::new("node-https");
     let entry = dir.write("entry.mjs", include_str!("../fixtures/node-https.mjs"));
@@ -136,6 +157,192 @@ fn node_fixture_http2_tls() {
 }
 
 #[test]
+fn tls_wraps_existing_transport_and_selects_sni() {
+    let dir = TempDir::new("tls-wrapped");
+    let entry=dir.write("entry.mjs",r#"
+import tls from 'node:tls';import net from 'node:net';import {readFileSync} from 'node:fs';import {once} from 'node:events';import assert from 'node:assert/strict';
+const read=name=>readFileSync(process.argv[2]+'/'+name);
+const options={cert:read('localhost.pem'),key:read('localhost.key')};
+const server=tls.createServer({ALPNProtocols:['http/1.1']},s=>{assert.equal(s.servername,'localhost');assert.equal(s.alpnProtocol,'http/1.1');assert.equal(s.getCertificate().subject.CN,'localhost');s.end('wrapped');});
+server.addContext('LOCALHOST',options);
+server.listen(0,'127.0.0.1');await once(server,'listening');const raw=net.connect(server.address().port,'127.0.0.1');
+const client=tls.connect({socket:raw,servername:'localhost',ca:read('ca.pem'),ALPNProtocols:['http/1.1']});
+let body='';client.on('data',chunk=>body+=chunk);await once(client,'close');assert.equal(body,'wrapped');assert(client.authorized);await new Promise(r=>server.close(r));
+"#);
+    let out = run_with(
+        &entry,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls")],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+#[test]
+fn nested_tls_routes_ciphertext_to_the_inner_socket() {
+    let dir = TempDir::new("tls-nested");
+    let entry=dir.write("nested.mjs",r#"
+import tls from 'node:tls';import {once} from 'node:events';import {readFileSync} from 'node:fs';import assert from 'node:assert/strict';
+const read=name=>readFileSync(process.argv[2]+'/'+name);
+const options={cert:read('localhost.pem'),key:read('localhost.key')};
+const nested=tls.createServer(options,s=>s.end('inside'));
+const server=tls.createServer(options,s=>s.on('data',chunk=>{assert.equal(String(chunk),'start');nested.emit('connection',s);}));
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const config={ca:read('ca.pem'),servername:'localhost'};
+const transport=tls.connect({...config,host:'127.0.0.1',port:server.address().port});await once(transport,'secureConnect');transport.write('start');
+const inner=tls.connect({...config,socket:transport});const [data]=await once(inner,'data');assert.equal(String(data),'inside');inner.destroy();transport.destroy();server.close();
+"#);
+    let out = run_with(
+        &entry,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls")],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+#[test]
+fn tls_client_certificate_policy() {
+    let dir = TempDir::new("tls-client-auth");
+    let entry=dir.write("entry.mjs",r#"
+import tls from 'node:tls';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
+const read=name=>readFileSync(process.argv[2]+'/'+name);
+const cert=read('localhost.pem'),key=read('localhost.key'),ca=read('ca.pem');
+const ctx=tls.createSecureContext({ca,cert,key});
+assert.throws(()=>ctx.context.setOptions.call({},0),/Illegal invocation/);
+assert.throws(()=>tls.createSecureContext({crl:'invalid'}),/Failed to parse CRL/);
+for(const rejectUnauthorized of [false,true]){
+ const server=tls.Server({cert,key,ca,requestCert:true,rejectUnauthorized});
+ server.listen(0,'127.0.0.1');server.unref();await once(server,'listening');
+ for(const send of [false,true]){
+ const accepted=once(server,rejectUnauthorized?'tlsClientError':'secureConnection');
+ const client=tls.connect({host:'127.0.0.1',servername:'localhost',port:server.address().port,ca,secureContext:send?ctx:undefined});
+ const closed=new Promise(resolve=>client.once('close',resolve));if(rejectUnauthorized)client.on('error',e=>assert(e.code));else client.once('secureConnect',()=>client.end());
+ const [peer]=await accepted;
+ if(rejectUnauthorized)assert(peer instanceof Error);
+ else{assert.equal(peer.authorized,false);assert(peer.authorizationError);assert.equal(!!peer.getPeerX509Certificate(),send);if(send)assert.deepEqual(peer.getPeerCertificate().raw,peer.getPeerX509Certificate().raw);peer.end();}
+ await closed;
+ }
+ await new Promise(r=>server.close(r));
+}
+"#);
+    let output = run_with(
+        &entry,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls")],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+#[test]
+fn tls_sessions_respect_authentication_and_server_identity() {
+    let dir = TempDir::new("tls-session");
+    let entry = dir.write("entry.mjs",r#"
+import {readFileSync} from 'node:fs';
+import tls from 'node:tls';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const read = name => readFileSync(process.argv[2] + '/' + name);
+const server = tls.createServer({cert:read('localhost.pem'),key:read('localhost.key')},s=>s.resume());
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const options={host:'127.0.0.1',port:server.address().port,servername:'wrong.example',ca:read('ca.pem')};
+const first=tls.connect({...options,rejectUnauthorized:false});
+first.resume();
+const [session]=await once(first,'session');
+assert.equal(first.authorized,false);
+first.end();
+const strict=tls.connect({...options,session});
+assert.equal((await once(strict,'error'))[0].code, 'ERR_TLS_CERT_ALTNAME_INVALID');
+const trusted=tls.connect({...options,servername:'localhost',session});
+trusted.resume();
+await once(trusted,'secureConnect');
+assert.equal(trusted.isSessionReused(),false);
+assert.equal(trusted.authorized,true);
+trusted.end();
+server.close();
+"#);
+    let output = run_with(
+        &entry,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls")],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn tls_options_psk_and_certificate_metadata() {
+    let dir = TempDir::new("tls-psk");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import tls from 'node:tls';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { translatePeerCertificate } from 'node:_tls_common';
+assert.throws(() => tls.createSecureContext({ciphers: ':'}), {code: 'ERR_INVALID_ARG_VALUE'});
+const cert = translatePeerCertificate({infoAccess:'__proto__:one\n__proto__:two\n'});
+assert.equal(Object.getPrototypeOf(cert.infoAccess), null);
+assert.deepEqual(cert.infoAccess.__proto__, ['one','two']);
+const ciphers = 'PSK+HIGH:TLS_AES_128_GCM_SHA256';
+const psk = Buffer.alloc(32, 5);
+const server = tls.createServer({ciphers,pskCallback(socket,id) {
+    assert(socket instanceof tls.TLSSocket);
+    return id === 'user' ? psk : null;
+}}, socket => socket.end('accepted'));
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+for (const maxVersion of ['TLSv1.2','TLSv1.3']) {
+    const client = tls.connect({host:'127.0.0.1',port:server.address().port,ciphers,maxVersion,
+        checkServerIdentity() {},pskCallback: () => ({identity:'user',psk})});
+    const closed = once(client,'close');
+    const [chunk] = await once(client,'data');
+    assert.equal(chunk.toString(), 'accepted');
+    assert.equal(client.authorized,true);
+    await closed;
+}
+server.close();
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn https_connection_close_flushes_both_tls_writers() {
+    let dir = TempDir::new("https-close");
+    let entry = dir.write(
+        "close.mjs",
+        r#"
+import https from 'node:https';
+import net from 'node:net';
+import {readFileSync} from 'node:fs';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const read=name=>readFileSync(process.argv[2]+'/'+name);
+const server=https.createServer({key:read('localhost.key'),cert:read('localhost.pem')},(req,res)=>{
+    req.socket.once('finish',()=>process.stdout.write('server\n'));
+    res.end('complete');
+});
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const socket=net.connect(server.address().port,'127.0.0.1');
+const req=https.get({socket,agent:false,servername:'localhost',ca:read('ca.pem')});
+req.on('socket',client=>client.once('finish',()=>process.stdout.write('client\n')));
+const [response]=await once(req,'response');
+let body='';
+response.on('data',chunk=>body+=chunk);
+await once(response,'end');
+assert.equal(body,'complete');
+await new Promise(resolve=>server.close(resolve));
+"#,
+    );
+    let out = run_with(
+        &entry,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls")],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let output = stdout(&out);
+    let mut events = output.lines().collect::<Vec<_>>();
+    events.sort_unstable();
+    assert_eq!(events, ["client", "server"]);
+}
+
+#[test]
 fn tls_server_write_only_connection_observes_peer_close() {
     let dir = TempDir::new("tls-write-only");
     let entry = dir.write("entry.mjs", r#"
@@ -157,4 +364,35 @@ await new Promise(resolve => server.close(resolve));
     );
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "ready");
+}
+
+#[test]
+fn tls_rejected_identity_preserves_final_write_order() {
+    let dir = TempDir::new("tls-final-write");
+    let entry = dir.write("entry.mjs", r#"
+import tls from 'node:tls';
+import {readFileSync} from 'node:fs';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const read = file => readFileSync(process.argv[2] + '/' + file);
+for (const version of ['TLSv1.2','TLSv1.3']) {
+    const server = tls.createServer({cert:read('localhost.pem'),key:read('localhost.key'),minVersion:version,maxVersion:version}, socket => socket.end('ready'));
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    const opts = {host:'127.0.0.1', port:server.address().port, ca:read('ca.pem')};
+    const failed = tls.connect({...opts,servername:'wrong.example'});
+    assert.equal((await once(failed,'error'))[0].code,'ERR_TLS_CERT_ALTNAME_INVALID');
+    const trusted = tls.connect({...opts,servername:'localhost'});
+    let data = '';
+    trusted.on('data', chunk => data += chunk);
+    await once(trusted,'end');
+    assert.equal(data,'ready');
+    await new Promise(resolve => server.close(resolve));
+}
+"#);
+    let out = run_with(
+        &entry,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls")],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
 }

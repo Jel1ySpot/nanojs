@@ -7,7 +7,7 @@ import {
     doesNotThrow,
     rejects,
     doesNotReject,
-    ifError,
+    unwantedError,
     match,
     doesNotMatch,
 } from "./assert/exceptions.js";
@@ -32,14 +32,35 @@ function fail(message) {
     throw failure(this, undefined, undefined, "fail", message ?? "Failed", message == null);
 }
 
+// Preserve the upstream throw site shown in uncaught assertion diagnostics.
+// prettier-ignore
+function innerFail(obj) {
+  if (obj.message instanceof Error) throw obj.message;
+  throw new AssertionError(obj);
+}
+
+function ifError(value) {
+    if (value == null) return;
+    const newErr = unwantedError(this, value, ifError);
+    throw newErr;
+}
+
 function binary(name, operator, compare, negate = false) {
-    return {
+    const check = {
         [name](actual, expected, message) {
             if (arguments.length < 2) throw missingArgs("actual", "expected");
             if (compare(actual, expected, this?.[settings]?.skipPrototype) === negate)
-                throw failure(this, actual, expected, operator, message);
+                innerFail({
+                    actual,
+                    expected,
+                    operator,
+                    message,
+                    stackStartFn: check,
+                    diff: this?.[settings]?.diff,
+                });
         },
     }[name];
+    return check;
 }
 const loose = (a, b) => a == b || (Number.isNaN(a) && Number.isNaN(b));
 const strictDeep = (a, b, skip) => internal.deepEqual(a, b, true, skip);

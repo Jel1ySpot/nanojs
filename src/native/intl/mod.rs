@@ -5,6 +5,14 @@ use rquickjs::Ctx;
 #[cfg_attr(not(feature = "icu4x"), path = "icu4c/mod.rs")]
 mod backend;
 
+#[cfg(all(feature = "node", not(feature = "icu4x")))]
+pub(crate) use backend::versions;
+
+#[cfg(all(feature = "node", not(feature = "icu4x")))]
+pub(super) fn configure_data(options: &crate::engine::Startup) {
+    backend::configure_data(options);
+}
+
 #[rquickjs::function]
 fn intl_call(
     ctx: Ctx<'_>,

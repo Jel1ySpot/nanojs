@@ -6,10 +6,12 @@
 
 可通过 `node:events` 或 `events` 导入。默认导出本身是可调用的 `EventEmitter`。
 
+`error` 事件無人處理時，致命錯誤訊息會分別列出錯誤建立時的堆疊與事件發出位置。`catch` 區塊或 `uncaughtException` 監聽器收到原始錯誤，堆疊不會附加事件發出位置。
+
 ### 函数
 
 - `once(emitterOrTarget, name, options?: { signal?: AbortSignal }): Promise<unknown[]>`
-- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>`（支持 `signal` 与 `close`）
+- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>` （支援 `signal`、`close`、`highWaterMark` 和 `lowWaterMark`）
 - `getEventListeners(emitterOrTarget, name): Function[]`
 - `listenerCount(emitterOrTarget, eventName): number`
 - `getMaxListeners(emitterOrTarget): number`
@@ -42,11 +44,14 @@
 
 支持 `node:util`、`util`、`node:util/types`、`util/types`（`util.types === require("node:util/types")`）。
 
+`sys` 與 `node:sys` 共用 `util` 的預設匯出，首次載入時會發出棄用警告 `DEP0025`。
+
 ### 函数（`node:util`）
 
 - **格式化与检查**：`format(format, ...param)`、`formatWithOptions(options, format, ...param)`、`inspect(object, options?)`、`styleText(format, text)`、`stripVTControlCharacters(str)`、`diff(actual, expected)`、`toUSVString(str)`
 - **异步与包装**：`promisify(fn)`、`callbackify(fn)`、`deprecate(fn, msg, code?)`、`debuglog(section, callback?)`、`debug(section)`、`inherits(ctor, superCtor)`、`aborted(signal, resource)`、`markPromiseAsHandled(promise)`
 - **解析与错误**：`parseArgs(config?)`、`parseEnv(content)`、`getSystemErrorName(err)`、`getSystemErrorMap()`、`getSystemErrorMessage(err)`、`convertProcessSignalToExitCode(signal)`、`getCallSites(frameCount?, { sourceMap }?)`、`setTraceSigInt(enable)`
+- `parseArgs()` 省略 `args` 時會使用目前指令碼的引數。行內求值從 `process.argv[1]` 開始，檔案則從 `process.argv[2]` 開始。支援短選項群組、`multiple`、具型別的預設值、`tokens` 與布林旗標的 `allowNegative`。
 - **相等性与限流**：`isDeepStrictEqual(val1, val2)`、`isPartialDeepStrictEqual(actual, expected)`、`isArray(object)`、`transferableAbortController()`、`transferableAbortSignal(signal)`，以及（需 `async-io`）`debounce(fn, delay)`、`throttle(fn, delay)`
 
 ### 函数（`node:util/types`）
@@ -56,7 +61,7 @@
 ### 类与接口
 
 - **`TextEncoder`**、**`TextDecoder`**：与 Web 全局共享
-- **`MIMEType`**、**`MIMEParams`**：WHATWG MIME 解析器与参数表
+- **`MIMEType`**、**`MIMEParams`**：WHATWG MIME 解析器與參數表。`MIMEType.parse(input)` 遇到無效 MIME 語法時會傳回 `null`。
 
 ```ts
 interface InspectOptions {

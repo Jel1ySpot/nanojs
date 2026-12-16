@@ -27,7 +27,8 @@ clearImmediate(handle);
 await scheduler.wait(20);
 assert.equal(count,1);
 assert.equal(handle._destroyed,true);
-const controller=new AbortController();
+import {transferableAbortController} from 'node:util';
+const controller=transferableAbortController();
 const waiting=scheduler.wait(60000,{signal:controller.signal});
 controller.abort('stop');
 await assert.rejects(waiting,{code:'ABORT_ERR',cause:'stop'});
@@ -138,7 +139,7 @@ fn entry_rejection_after_last_callback_is_fatal() {
     );
     assert!(message.contains("    at "), "stderr: {message}");
     assert_eq!(
-        message.matches("intentional timer probe").count(),
+        message.matches("Error: intentional timer probe").count(),
         1,
         "stderr: {message}"
     );
@@ -166,7 +167,7 @@ fn entry_rejection_after_last_callback_is_fatal() {
         );
         assert!(message.contains("    at "), "stderr: {message}");
         assert_eq!(
-            message.matches("intentional fs probe").count(),
+            message.matches("Error: intentional fs probe").count(),
             1,
             "stderr: {message}"
         );

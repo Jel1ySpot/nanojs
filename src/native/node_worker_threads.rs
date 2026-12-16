@@ -3,8 +3,7 @@
 //! Every `Worker` owns an operating-system thread. That thread constructs its
 //! own `rquickjs::Runtime`/`Context` through [`crate::engine::Engine`] and runs
 //! its own event loop, so JavaScript values never cross a thread boundary.
-//! The only values that cross are owned strings (the JSON wire format), port
-//! ids, and `async_channel` endpoints; all are `Send`.
+//! Only owned payloads and transferable resources cross the thread boundary.
 //!
 //! # Lifecycle
 //!
@@ -24,17 +23,21 @@
 //!   is stopped by QuickJS's interrupt handler.
 //! * Dropping the registry terminates and joins this engine’s workers.
 //!
-//! # Data model
-//!
-//! The native layer is deliberately JSON-agnostic: JavaScript performs the
-//! validation and encoding, and only strings are transported. See
-//! `src/js/node/worker_threads.js` for the supported serialization subset.
 
+mod control;
+mod locks;
+mod message;
+pub(crate) mod metrics;
+mod stdio;
 use super::handle::{CancelToken, HandleTable};
+use message::Payload;
+use message::SharedValue;
+use rquickjs::IntoJs;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -52,10 +55,12 @@ use crate::engine::{Engine, EngineOptions, Format};
 type Receipt = Sender<(Option<String>, Option<String>)>;
 #[derive(Default)]
 struct WorkerGroup {
+    unmanaged: super::fs::handles::FileOwner,
     workers: AtomicU64,
     ports: AtomicU64,
     channels: AtomicU64,
     tokens: AtomicU64,
+    locks: Mutex<locks::Table>,
     broadcasts: Mutex<Vec<BroadcastEndpoint>>,
     routes: Mutex<HashMap<u64, Sender<ThreadMessage>>>,
     receipts: Mutex<HashMap<u64, Receipt>>,
@@ -69,13 +74,14 @@ fn next(counter: &AtomicU64) -> u64 {
 struct BroadcastEndpoint {
     id: u64,
     name: String,
-    tx: Sender<String>,
+    tx: Sender<Payload>,
 }
 
 /// Per-thread inbox used by `postMessageToThread`.
 struct ThreadMessage {
+    transfers: Vec<(u64, Transfer)>,
     source: u64,
-    data: String,
+    data: Payload,
     token: u64,
 }
 
@@ -92,22 +98,25 @@ impl Drop for PendingAck {
 
 /// Worker-to-parent notifications, in wire order.
 enum WorkerEvent {
+    Dependency(String),
+    Output(bool, Vec<u8>),
+    Thrown(String),
     Online,
-    Ports(Vec<(u64, PortEndpoint)>),
-    Message(String),
+    Ports(Vec<(u64, Transfer)>),
+    Message(Payload),
     Error(String),
     Exit(i32),
 }
 
 /// Parent-to-worker commands, in wire order.
 enum WorkerCommand {
-    Ports(Vec<(u64, PortEndpoint)>),
-    Message(String),
+    Ports(Vec<(u64, Transfer)>),
+    Message(Payload),
 }
 
 enum PortEvent {
-    Ports(Vec<(u64, PortEndpoint)>),
-    Message(String),
+    Ports(Vec<(u64, Transfer)>),
+    Message(Payload),
     Close,
 }
 
@@ -116,14 +125,23 @@ enum PortEvent {
 /// `tx` carries messages to the peer; `rx` carries messages from the peer.
 /// `cancel` stops the local receive task without touching the peer.
 struct PortEndpoint {
+    peer: u64,
     id: u64,
     tx: Sender<PortEvent>,
     rx: Receiver<PortEvent>,
     cancel: CancelToken,
 }
 
-/// Per-worker state owned by the thread that created the worker.
+enum Transfer {
+    File(std::fs::File),
+    Port(PortEndpoint),
+    #[cfg(unix)]
+    Network(super::node_net::bound::Moved),
+}
 struct WorkerState {
+    clock: metrics::SharedClock,
+    control: Sender<control::Request>,
+    stdin: Option<Sender<Vec<u8>>>,
     command_tx: Sender<WorkerCommand>,
     events: Receiver<WorkerEvent>,
     terminate_tx: Sender<()>,
@@ -132,14 +150,30 @@ struct WorkerState {
     wait_task: Option<u64>,
 }
 
+#[derive(Default)]
+struct StartupTransfers {
+    files: Vec<std::fs::File>,
+    shared: Vec<SharedValue>,
+    ports: Vec<(u64, Transfer)>,
+}
+
 /// Per-thread state for a worker that receives messages from the parent.
 #[derive(Clone)]
 struct WorkerContext {
+    clock: metrics::SharedClock,
+    control: Receiver<control::Request>,
+    shared_env: Option<Arc<Mutex<HashMap<String, String>>>>,
+    stdin: Option<Receiver<Vec<u8>>>,
+    eval: bool,
+    track_fds: bool,
+    inbox: Receiver<ThreadMessage>,
+    process_env: HashMap<String, String>,
     group: Arc<WorkerGroup>,
-    environment: HashMap<String, String>,
+    environment: HashMap<String, Payload>,
     id: u64,
     name: Option<String>,
     worker_data: Option<String>,
+    transfers: Arc<Mutex<StartupTransfers>>,
     command_rx: Receiver<WorkerCommand>,
     event_tx: Sender<WorkerEvent>,
     terminate: Arc<AtomicBool>,
@@ -156,7 +190,7 @@ struct PortSlot {
 
 /// One local `BroadcastChannel` endpoint registered in the current thread.
 struct BroadcastSlot {
-    rx: Receiver<String>,
+    rx: Receiver<Payload>,
     cancel: CancelToken,
     wait_task: Option<u64>,
 }
@@ -168,15 +202,16 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for WorkerContext {
 
 #[derive(Default)]
 struct Workers {
+    shared_env: OnceCell<Arc<Mutex<HashMap<String, String>>>>,
     group: OnceCell<Arc<WorkerGroup>>,
-    environment: RefCell<HashMap<String, String>>,
+    environment: RefCell<HashMap<String, Payload>>,
     route: RefCell<Option<Sender<ThreadMessage>>>,
     workers: RefCell<HandleTable<WorkerState>>,
     ports: RefCell<HandleTable<PortSlot>>,
     broadcasts_local: RefCell<HandleTable<BroadcastSlot>>,
     thread_inbox: RefCell<Option<Receiver<ThreadMessage>>>,
-    transfer_stage: RefCell<Vec<(u64, PortEndpoint)>>,
-    received_ports: RefCell<HandleTable<PortEndpoint>>,
+    transfer_stage: RefCell<Vec<(u64, Transfer)>>,
+    received_ports: RefCell<HandleTable<Transfer>>,
     worker_context: RefCell<Option<WorkerContext>>,
     parent_wait_task: Cell<u64>,
 }
@@ -205,7 +240,7 @@ fn throw_code<'js>(
 fn event_value<'js>(
     ctx: &Ctx<'js>,
     kind: &'static str,
-    data: Option<String>,
+    data: Option<Payload>,
     message: Option<String>,
     code: Option<i32>,
 ) -> Result<Value<'js>> {
@@ -225,6 +260,21 @@ fn event_value<'js>(
 
 fn worker_event_delivery(worker_id: u64, event: WorkerEvent) -> TaskDelivery {
     match event {
+        WorkerEvent::Output(stderr, bytes) => TaskDelivery::resolve(move |ctx| {
+            let object = Object::new(ctx.clone())?;
+            object.set("type", if stderr { "stderr" } else { "stdout" })?;
+            object.set(
+                "bytes",
+                rquickjs::TypedArray::<u8>::new(ctx.clone(), bytes)?,
+            )?;
+            Ok(object.into_value())
+        }),
+        WorkerEvent::Dependency(file) => {
+            TaskDelivery::resolve(move |ctx| event_value(ctx, "dependency", None, Some(file), None))
+        }
+        WorkerEvent::Thrown(error) => {
+            TaskDelivery::resolve(move |ctx| event_value(ctx, "thrown", None, Some(error), None))
+        }
         WorkerEvent::Online => {
             TaskDelivery::resolve(|ctx| event_value(ctx, "online", None, None, None))
         }
@@ -268,7 +318,7 @@ fn port_event_delivery(event: PortEvent) -> TaskDelivery {
     }
 }
 
-fn store_ports(owner: &Workers, ports: Vec<(u64, PortEndpoint)>) {
+fn store_ports(owner: &Workers, ports: Vec<(u64, Transfer)>) {
     if ports.is_empty() {
         return;
     }
@@ -291,6 +341,12 @@ impl Drop for Workers {
             }
         }
         let group = self.group().clone();
+        let owner = self
+            .worker_context
+            .get_mut()
+            .as_ref()
+            .map_or(0, |info| info.id);
+        group.locks.lock().unwrap().disconnect(owner);
         let local_broadcasts = self.broadcasts_local.get_mut();
         if let Ok(mut broadcasts) = group.broadcasts.lock() {
             broadcasts.retain(|endpoint| !local_broadcasts.contains_key(&endpoint.id));
@@ -313,6 +369,17 @@ impl Drop for Workers {
     }
 }
 
+pub(crate) fn process_env(ctx: &Ctx) -> Option<HashMap<String, String>> {
+    ctx.userdata::<WorkerContext>()
+        .map(|v| v.process_env.clone())
+}
+pub(crate) fn unmanaged_files(ctx: &Ctx) -> Arc<()> {
+    super::state::<Workers>(ctx).group().unmanaged.0.clone()
+}
+pub(crate) fn eval_script(ctx: &Ctx) -> bool {
+    ctx.userdata::<WorkerContext>()
+        .is_some_and(|info| info.eval)
+}
 pub(crate) fn is_worker(ctx: &Ctx) -> bool {
     ctx.userdata::<WorkerContext>().is_some()
 }
@@ -330,20 +397,44 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         owner.environment.replace(info.environment.clone());
     }
     let current_id = context.as_ref().map(|info| info.id).unwrap_or(0);
-    let (thread_tx, thread_rx) = unbounded::<ThreadMessage>();
-    if let Ok(mut routes) = owner.group().routes.lock() {
-        super::state::<Workers>(ctx)
-            .route
-            .replace(Some(thread_tx.clone()));
-        routes.insert(current_id, thread_tx);
-    }
-    *super::state::<Workers>(ctx).thread_inbox.borrow_mut() = Some(thread_rx);
+    let thread_rx = if let Some(info) = &context {
+        info.inbox.clone()
+    } else {
+        let (thread_tx, thread_rx) = unbounded::<ThreadMessage>();
+        if let Ok(mut routes) = owner.group().routes.lock() {
+            super::state::<Workers>(ctx)
+                .route
+                .replace(Some(thread_tx.clone()));
+            routes.insert(current_id, thread_tx);
+        }
+        thread_rx
+    };
+    *owner.thread_inbox.borrow_mut() = Some(thread_rx);
 
     let bridge = Object::new(ctx.clone())?;
+    locks::install(&bridge)?;
     bridge.set("worker_mode", context.is_some())?;
+    if let Some(heap) = super::shared(ctx)?.worker_heap.get() {
+        bridge.set("heapLimitMb", heap.megabytes())?;
+    }
 
     if let Some(info) = &context {
         bridge.set("worker_thread_id", info.id as f64)?;
+        bridge.set("eval", info.eval)?;
+        bridge.set("trackFds", info.track_fds)?;
+        if let Some(env) = &info.shared_env {
+            owner
+                .shared_env
+                .set(env.clone())
+                .map_err(|_| Exception::throw_internal(ctx, "Environment already installed"))?;
+            bridge.set("shareEnv", true)?;
+        }
+        bridge.set("hasStdin", info.stdin.is_some())?;
+        super::shared(ctx)?.event_loop.borrow_mut().worker_clock = Some(info.clock.clone());
+        bridge.set("readControl", control::js_read_control)?;
+        bridge.set("readStdin", stdio::js_read_stdin)?;
+        bridge.set("output", stdio::js_output)?;
+        bridge.set("reportError", stdio::js_report_error)?;
         match &info.name {
             Some(name) => bridge.set("worker_name", name.clone())?,
             None => bridge.set("worker_name", Value::new_null(ctx.clone()))?,
@@ -353,6 +444,19 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
             None => bridge.set("worker_data", Value::new_null(ctx.clone()))?,
         }
 
+        let transfers =
+            std::mem::take(&mut *info.transfers.lock().unwrap_or_else(|e| e.into_inner()));
+        store_ports(&owner, transfers.ports);
+        let files = Array::new(ctx.clone())?;
+        for (index, file) in transfers.files.into_iter().enumerate() {
+            files.set(index, super::fs::handles::register(ctx, "", file)?)?;
+        }
+        bridge.set("workerFiles", files)?;
+        let shared = Array::new(ctx.clone())?;
+        for (index, buffer) in transfers.shared.into_iter().enumerate() {
+            shared.set(index, buffer.attach(ctx)?)?;
+        }
+        bridge.set("workerBuffers", shared)?;
         super::node_vm::set_worker_interrupt(ctx, info.terminate.clone());
 
         // Wake a worker blocked in its event loop. The task is unreferenced so
@@ -368,6 +472,12 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
             })?;
         }
     }
+    bridge.set("writeStdin", stdio::js_write_stdin)?;
+    bridge.set("workerStats", metrics::js_stats)?;
+    bridge.set("control", control::js_control)?;
+    bridge.set("envGet", js_env_get)?;
+    bridge.set("envKeys", js_env_keys)?;
+    bridge.set("envSet", js_env_set)?;
     bridge.set("createWorker", js_create_worker)?;
     bridge.set("postWorker", js_post_worker)?;
     bridge.set("nextWorkerEvent", js_next_worker_event)?;
@@ -380,6 +490,14 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     bridge.set("detachPort", js_detach_port)?;
     bridge.set("resetPortWait", js_reset_port_wait)?;
     bridge.set("takePort", js_take_port)?;
+    bridge.set("stageFiles", message::js_stage_files)?;
+    bridge.set("takeFile", message::js_take_file)?;
+    bridge.set("discardTransfers", js_discard_transfers)?;
+    #[cfg(unix)]
+    {
+        bridge.set("moveNetwork", js_move_network)?;
+        bridge.set("takeNetwork", js_take_network)?;
+    }
     bridge.set("setPortRef", js_set_port_ref)?;
     bridge.set("parentPost", js_parent_post)?;
     bridge.set("nextParentEvent", js_next_parent_event)?;
@@ -486,20 +604,129 @@ fn create_worker<'js>(
     name: Option<String>,
     argv: Vec<String>,
     eval: Option<bool>,
+    descriptors: Vec<u32>,
+    buffers: Vec<Value<'js>>,
+    process_env: HashMap<String, String>,
+    flags: Option<Vec<String>>,
+    stdin: bool,
+    module_source: Option<String>,
+    share_env: bool,
+    format_error: Option<String>,
+    track_fds: bool,
+    memory_mb: Option<u32>,
 ) -> Result<f64> {
-    let (entry, source) = if eval == Some(true) {
+    let (mut entry, source) = if let Some(code) = module_source {
+        (PathBuf::from("[worker data].mjs"), Some(code))
+    } else if eval == Some(true) {
         (PathBuf::from("[worker eval]"), Some(filename))
     } else {
         (resolve_worker_path(&ctx, &filename)?, None)
     };
 
-    let program = std::env::args()
-        .next()
-        .unwrap_or_else(|| "nanojs".to_string());
+    let program = super::shared(&ctx)?.argv[0].clone();
 
     let owner = super::state::<Workers>(&ctx);
     let group = owner.group().clone();
     let environment = owner.environment.borrow().clone();
+    let mut startup = ctx
+        .userdata::<crate::engine::Startup>()
+        .map(|s| (*s).clone())
+        .unwrap_or_default();
+    startup.inline_builtins = false;
+    startup.inline_args.clear();
+    startup.inline_source = None;
+    startup.internal_loader = false;
+    startup.abort_on_uncaught_exception = false;
+    startup.preserve_symlinks |= process_env
+        .get("NODE_PRESERVE_SYMLINKS")
+        .is_some_and(|v| v == "1");
+    if let Some(options) = process_env.get("NODE_OPTIONS") {
+        for option in options.split_ascii_whitespace() {
+            match option {
+                "--trace-exit" => startup.trace_exit = true,
+                "--trace-warnings" => startup.trace_warnings = true,
+                "--no-warnings" => startup.no_warnings = true,
+                "--enable-source-maps" => startup.enable_source_maps = true,
+                _ => {}
+            }
+        }
+    }
+    let mut snapshots = 0;
+    if let Some(flags) = flags {
+        startup.require.clear();
+        startup.import.clear();
+        startup.frozen_intrinsics = false;
+        #[cfg(feature = "wasm")]
+        {
+            startup.wasi_preview1 = false;
+        }
+        startup.system_ca = None;
+        startup.openssl_ca = false;
+        let mut flags = flags.into_iter();
+        while let Some(flag) = flags.next() {
+            match flag.as_str() {
+                _ if flag.starts_with("--heapsnapshot-near-heap-limit=") => {
+                    snapshots = flag.split_once('=').unwrap().1.parse::<u32>().ok()
+                        .filter(|_| memory_mb.is_some()).ok_or_else(|| throw_code(&ctx,
+                            "ERR_WORKER_INVALID_EXEC_ARGV", "Near-limit snapshots require a worker heap limit and a non-negative count"))?;
+                }
+                "--frozen-intrinsics" => startup.frozen_intrinsics = true,
+                #[cfg(feature = "wasm")]
+                "--experimental-wasi-unstable-preview1" => startup.wasi_preview1 = true,
+                "--input-type=module" if eval == Some(true) => {
+                    entry = PathBuf::from("[worker eval].mjs")
+                }
+                "--input-type=commonjs" if eval == Some(true) => {
+                    entry = PathBuf::from("[worker eval]")
+                }
+                "--no-warnings" => startup.no_warnings = true,
+                "--trace-warnings" => startup.trace_warnings = true,
+                "--trace-exit" => startup.trace_exit = true,
+                "--preserve-symlinks" => startup.preserve_symlinks = true,
+                "--no-experimental-require-module" => startup.no_require_module = true,
+                "--no-addons" => startup.no_addons = true,
+                "--enable-source-maps" => startup.enable_source_maps = true,
+                "--import" | "--require" | "-r" => {
+                    let Some(name) = flags.next() else {
+                        return Err(throw_code(
+                            &ctx,
+                            "ERR_WORKER_INVALID_EXEC_ARGV",
+                            format!("Missing argument for {flag}"),
+                        ));
+                    };
+                    if flag == "--import" {
+                        startup.import.push(name);
+                    } else {
+                        startup.require.push(name);
+                    }
+                }
+                _ if flag.starts_with("--disable-warning=") => startup
+                    .disable_warning
+                    .push(flag["--disable-warning=".len()..].into()),
+                "--disable-proto=throw" | "--disable-proto=delete" => {
+                    startup.disable_proto = Some(flag["--disable-proto=".len()..].to_owned())
+                }
+                "--use-system-ca" => startup.system_ca = Some(true),
+                "--no-use-system-ca" => startup.system_ca = Some(false),
+                "--use-openssl-ca" => startup.openssl_ca = true,
+                "--use-bundled-ca" => startup.openssl_ca = false,
+                _ => {
+                    return Err(throw_code(
+                        &ctx,
+                        "ERR_WORKER_INVALID_EXEC_ARGV",
+                        format!("Initiated Worker with invalid execArgv flags: {flag}"),
+                    ))
+                }
+            }
+        }
+    }
+    if startup.system_ca.is_none() {
+        startup.system_ca = Some(
+            process_env
+                .get("NODE_USE_SYSTEM_CA")
+                .is_some_and(|s| s == "1"),
+        );
+    }
     let id = next(&group.workers);
     let (command_tx, command_rx) = unbounded::<WorkerCommand>();
     let (event_tx, event_rx) = unbounded::<WorkerEvent>();
@@ -507,6 +734,41 @@ fn create_worker<'js>(
     let (parent_cancel_tx, parent_cancel_rx) = bounded::<()>(1);
     let terminate = Arc::new(AtomicBool::new(false));
 
+    let transfers = StartupTransfers {
+        files: descriptors
+            .into_iter()
+            .map(|fd| {
+                super::fs::handles::duplicate(fd)
+                    .map_err(|_| Exception::throw_type(&ctx, "Invalid file descriptor"))
+            })
+            .collect::<Result<_>>()?,
+        shared: buffers
+            .into_iter()
+            .map(|value| SharedValue::capture(&ctx, value))
+            .collect::<Result<_>>()?,
+        ports: std::mem::take(&mut *owner.transfer_stage.borrow_mut()),
+    };
+    let shared_env = share_env.then(|| {
+        owner
+            .shared_env
+            .get_or_init(|| Arc::new(Mutex::new(process_env.clone())))
+            .clone()
+    });
+    let (stdin_tx, stdin_rx) = if stdin {
+        let (tx, rx) = unbounded();
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
+    let (route, inbox) = unbounded();
+    group
+        .routes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, route);
+    let clock = metrics::SharedClock::default();
+    let thread_clock = clock.clone();
+    let (control, control_rx) = unbounded();
     let thread_terminate = terminate.clone();
     let thread_name = format!("nanojs-worker-{id}");
     let command_rx_for_thread = command_rx.clone();
@@ -515,7 +777,15 @@ fn create_worker<'js>(
         .name(thread_name)
         .spawn(move || {
             worker_main(
-                group,
+                group.clone(),
+                track_fds, memory_mb, snapshots, thread_clock,
+                control_rx,
+                format_error,
+                shared_env,
+                stdin_rx,
+                inbox,
+                process_env,
+                startup,
                 environment,
                 id,
                 entry,
@@ -523,6 +793,7 @@ fn create_worker<'js>(
                 program,
                 argv,
                 worker_data,
+                transfers,
                 name,
                 command_rx_for_thread,
                 event_tx_for_thread,
@@ -531,24 +802,31 @@ fn create_worker<'js>(
                 parent_cancel_rx,
                 thread_terminate,
             );
+            group
+                .routes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
         })
         .map_err(|error| {
-            throw_code(
-                &ctx,
-                "ERR_WORKER_INIT_FAILED",
-                format!("cannot start worker thread: {error}"),
-            )
-        })?;
+            owner.group().routes.lock().unwrap_or_else(|e|e.into_inner()).remove(&id);
+            let failure=serde_json::json!({"type":"error","name":"Error","code":"ERR_WORKER_INIT_FAILED","message":format!("cannot start worker thread: {error}")});
+            let _=event_tx.try_send(WorkerEvent::Thrown(failure.to_string()));
+            let _=event_tx.try_send(WorkerEvent::Exit(1));
+        }).ok();
 
     {
         super::state::<Workers>(&ctx).workers.borrow_mut().insert(
             id,
             WorkerState {
+                clock,
+                control,
+                stdin: stdin_tx,
                 command_tx,
                 events: event_rx,
                 terminate_tx,
                 terminate,
-                join: Some(handle),
+                join: handle,
                 wait_task: None,
             },
         );
@@ -559,13 +837,25 @@ fn create_worker<'js>(
 #[allow(clippy::too_many_arguments)]
 fn worker_main(
     group: Arc<WorkerGroup>,
-    environment: HashMap<String, String>,
+    track_fds: bool,
+    memory_mb: Option<u32>,
+    snapshots: u32,
+    clock: metrics::SharedClock,
+    control: Receiver<control::Request>,
+    format_error: Option<String>,
+    shared_env: Option<Arc<Mutex<HashMap<String, String>>>>,
+    stdin: Option<Receiver<Vec<u8>>>,
+    inbox: Receiver<ThreadMessage>,
+    process_env: HashMap<String, String>,
+    startup: crate::engine::Startup,
+    environment: HashMap<String, Payload>,
     id: u64,
     entry: PathBuf,
     source: Option<String>,
     program: String,
     argv: Vec<String>,
     worker_data: Option<String>,
+    transfers: StartupTransfers,
     name: Option<String>,
     command_rx: Receiver<WorkerCommand>,
     event_tx: Sender<WorkerEvent>,
@@ -575,11 +865,20 @@ fn worker_main(
     terminate: Arc<AtomicBool>,
 ) {
     let context = WorkerContext {
+        track_fds,
+        clock,
+        control,
+        shared_env,
+        stdin,
+        eval: source.is_some() && format_for(&entry) == Format::Cjs,
+        inbox,
         group,
+        process_env,
         environment,
         id,
         name,
         worker_data,
+        transfers: Arc::new(Mutex::new(transfers)),
         command_rx,
         event_tx: event_tx.clone(),
         terminate: terminate.clone(),
@@ -593,7 +892,16 @@ fn worker_main(
     // still produces online -> error -> exit.
     let _ = event_tx.send_blocking(WorkerEvent::Online);
 
+    let exhausted = Rc::new(Cell::new(false));
     let result = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(message) = format_error {
+            let error = serde_json::json!({"type":"error","name":"RangeError","code":"ERR_UNKNOWN_MODULE_FORMAT","message":message});
+            let _ = event_tx.try_send(WorkerEvent::Thrown(error.to_string()));
+            return Ok(1);
+        }
+        if source.is_none() && !entry.exists() {
+            return Err(format!("Cannot find module '{}'", entry.display()));
+        }
         let format = format_for(&entry);
         let options = EngineOptions {
             entry,
@@ -609,7 +917,12 @@ fn worker_main(
             None => Engine::new(options),
         }
         .map_err(|error| error.message().to_string())?;
+        if let Some(mb) = memory_mb {
+            engine.limit_worker_heap(mb, snapshots, exhausted.clone())?;
+        }
         engine
+            .with_userdata(startup)
+            .map_err(|e| e.to_string())?
             .with_userdata(context)
             .map_err(|error| error.message().to_string())?
             .run()
@@ -618,27 +931,33 @@ fn worker_main(
     }));
 
     let terminated = terminate.load(Ordering::SeqCst);
-    let exit_code = match result {
-        Ok(Ok(code)) => {
-            if terminated {
+    let exit_code = if exhausted.get() && !terminated {
+        let failure = serde_json::json!({"type":"error", "name":"Error", "code":"ERR_WORKER_OUT_OF_MEMORY", "message":"Worker terminated due to reaching memory limit: JS heap out of memory"});
+        let _ = event_tx.send_blocking(WorkerEvent::Thrown(failure.to_string()));
+        1
+    } else {
+        match result {
+            Ok(Ok(code)) => {
+                if terminated {
+                    1
+                } else {
+                    code
+                }
+            }
+            Ok(Err(message)) => {
+                if !terminated {
+                    let _ = event_tx.send_blocking(WorkerEvent::Error(message));
+                }
                 1
-            } else {
-                code
             }
-        }
-        Ok(Err(message)) => {
-            if !terminated {
-                let _ = event_tx.send_blocking(WorkerEvent::Error(message));
+            Err(_) => {
+                if !terminated {
+                    let _ = event_tx.send_blocking(WorkerEvent::Error(
+                        "worker thread panicked while running JavaScript".to_string(),
+                    ));
+                }
+                1
             }
-            1
-        }
-        Err(_) => {
-            if !terminated {
-                let _ = event_tx.send_blocking(WorkerEvent::Error(
-                    "worker thread panicked while running JavaScript".to_string(),
-                ));
-            }
-            1
         }
     };
     let _ = event_tx.send_blocking(WorkerEvent::Exit(exit_code));
@@ -649,7 +968,7 @@ fn worker_main(
 // ---------------------------------------------------------------------------
 
 #[rquickjs::function]
-fn post_worker<'js>(ctx: Ctx<'js>, worker_id: f64, data: String) -> Result<()> {
+fn post_worker<'js>(ctx: Ctx<'js>, worker_id: f64, data: Payload) -> Result<()> {
     let ports = std::mem::take(&mut *super::state::<Workers>(&ctx).transfer_stage.borrow_mut());
     let sender = {
         super::state::<Workers>(&ctx)
@@ -752,15 +1071,19 @@ fn set_worker_ref<'js>(ctx: Ctx<'js>, worker_id: f64, refed: bool) -> Result<()>
 fn port_pair(group: &WorkerGroup) -> (PortEndpoint, PortEndpoint) {
     let (a_tx, a_rx) = unbounded::<PortEvent>();
     let (b_tx, b_rx) = unbounded::<PortEvent>();
+    let a = next(&group.ports);
+    let b = next(&group.ports);
     (
         PortEndpoint {
-            id: next(&group.ports),
+            id: a,
+            peer: b,
             tx: a_tx,
             rx: b_rx,
             cancel: CancelToken::new(),
         },
         PortEndpoint {
-            id: next(&group.ports),
+            id: b,
+            peer: a,
             tx: b_tx,
             rx: a_rx,
             cancel: CancelToken::new(),
@@ -807,16 +1130,24 @@ fn port_endpoint<'js>(ctx: &Ctx<'js>, port_id: u64) -> Result<(Receiver<PortEven
 }
 
 #[rquickjs::function]
-fn post_port<'js>(ctx: Ctx<'js>, port_id: f64, data: String) -> Result<()> {
+fn discard_transfers(ctx: Ctx<'_>) {
+    super::state::<Workers>(&ctx)
+        .transfer_stage
+        .borrow_mut()
+        .clear();
+}
+
+#[rquickjs::function]
+fn post_port<'js>(ctx: Ctx<'js>, port_id: f64, data: Payload) -> Result<bool> {
     let sender = {
         super::state::<Workers>(&ctx)
             .ports
             .borrow()
             .get(&(port_id as u64))
             .and_then(|entry| entry.endpoint.as_ref())
-            .map(|endpoint| endpoint.tx.clone())
+            .map(|endpoint| (endpoint.tx.clone(), endpoint.peer))
     };
-    let Some(sender) = sender else {
+    let Some((sender, peer)) = sender else {
         return Err(throw_code(
             &ctx,
             "ERR_INVALID_STATE",
@@ -824,12 +1155,15 @@ fn post_port<'js>(ctx: Ctx<'js>, port_id: f64, data: String) -> Result<()> {
         ));
     };
     let ports = std::mem::take(&mut *super::state::<Workers>(&ctx).transfer_stage.borrow_mut());
+    if ports.iter().any(|(id, _)| *id == peer) {
+        return Ok(false);
+    }
     if !ports.is_empty() {
         let _ = sender.try_send(PortEvent::Ports(ports));
     }
     // A closed peer is not an error for postMessage.
     let _ = sender.try_send(PortEvent::Message(data));
-    Ok(())
+    Ok(true)
 }
 
 #[rquickjs::function]
@@ -919,10 +1253,34 @@ fn detach_port<'js>(ctx: Ctx<'js>, port_id: f64, pump_active: bool) -> Result<f6
     super::state::<Workers>(&ctx)
         .transfer_stage
         .borrow_mut()
-        .push((id, endpoint));
+        .push((id, Transfer::Port(endpoint)));
     Ok(id as f64)
 }
 
+#[cfg(unix)]
+#[rquickjs::function]
+fn move_network(ctx: Ctx<'_>, kind: String, handle: u64) -> Result<u64> {
+    let owner = super::state::<Workers>(&ctx);
+    let token = next(&owner.group().ports);
+    let moved = super::node_net::bound::take_handle(&ctx, &kind, handle)?;
+    owner
+        .transfer_stage
+        .borrow_mut()
+        .push((token, Transfer::Network(moved)));
+    Ok(token)
+}
+#[cfg(unix)]
+#[rquickjs::function]
+fn take_network<'js>(ctx: Ctx<'js>, token: u64) -> Result<Object<'js>> {
+    let Some(Transfer::Network(moved)) = super::state::<Workers>(&ctx)
+        .received_ports
+        .borrow_mut()
+        .remove(&token)
+    else {
+        return Err(Exception::throw_type(&ctx, "missing transferred socket"));
+    };
+    super::node_net::bound::received(&ctx, moved)
+}
 #[rquickjs::function]
 fn take_port<'js>(ctx: Ctx<'js>, port_id: f64) -> Result<f64> {
     let endpoint = super::state::<Workers>(&ctx)
@@ -936,6 +1294,9 @@ fn take_port<'js>(ctx: Ctx<'js>, port_id: f64) -> Result<f64> {
                 "The transferred MessagePort was not delivered",
             )
         })?;
+    let Transfer::Port(endpoint) = endpoint else {
+        return Err(Exception::throw_type(&ctx, "expected a MessagePort"));
+    };
     let id = endpoint.id;
     {
         super::state::<Workers>(&ctx).ports.borrow_mut().insert(
@@ -971,10 +1332,7 @@ fn set_port_ref<'js>(ctx: Ctx<'js>, port_id: f64, refed: bool) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 fn worker_context_event_sender<'js>(ctx: &Ctx<'js>) -> Result<Sender<WorkerEvent>> {
-    super::state::<Workers>(&ctx)
-        .worker_context
-        .borrow()
-        .as_ref()
+    ctx.userdata::<WorkerContext>()
         .map(|info| info.event_tx.clone())
         .ok_or_else(|| {
             throw_code(
@@ -986,7 +1344,13 @@ fn worker_context_event_sender<'js>(ctx: &Ctx<'js>) -> Result<Sender<WorkerEvent
 }
 
 #[rquickjs::function]
-fn parent_post<'js>(ctx: Ctx<'js>, data: String) -> Result<()> {
+pub(super) fn report_dependency(ctx: Ctx<'_>, file: String) -> Result<()> {
+    let sender = worker_context_event_sender(&ctx)?;
+    let _ = sender.try_send(WorkerEvent::Dependency(file));
+    Ok(())
+}
+#[rquickjs::function]
+fn parent_post<'js>(ctx: Ctx<'js>, data: Payload) -> Result<()> {
     let ports = std::mem::take(&mut *super::state::<Workers>(&ctx).transfer_stage.borrow_mut());
     let sender = worker_context_event_sender(&ctx)?;
     if !ports.is_empty() {
@@ -1059,7 +1423,7 @@ fn set_parent_ref<'js>(ctx: Ctx<'js>, refed: bool) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 #[rquickjs::function]
-fn try_receive_port(ctx: Ctx<'_>, port_id: f64) -> Result<Option<String>> {
+fn try_receive_port(ctx: Ctx<'_>, port_id: f64) -> Result<Option<Payload>> {
     let owner = super::state::<Workers>(&ctx);
     let receiver = {
         super::state::<Workers>(&ctx)
@@ -1082,7 +1446,7 @@ fn try_receive_port(ctx: Ctx<'_>, port_id: f64) -> Result<Option<String>> {
 }
 
 #[rquickjs::function]
-fn try_receive_parent(ctx: Ctx<'_>) -> Result<Option<String>> {
+fn try_receive_parent(ctx: Ctx<'_>) -> Result<Option<Payload>> {
     let owner = super::state::<Workers>(&ctx);
     let receiver = super::state::<Workers>(&ctx)
         .worker_context
@@ -1102,7 +1466,43 @@ fn try_receive_parent(ctx: Ctx<'_>) -> Result<Option<String>> {
 }
 
 #[rquickjs::function]
-fn set_environment_data(ctx: Ctx<'_>, key: String, data: Option<String>) {
+fn env_get(ctx: Ctx<'_>, key: String) -> Option<String> {
+    let owner = super::state::<Workers>(&ctx);
+    let env = owner
+        .shared_env
+        .get()?
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    env.get(&key).cloned()
+}
+#[rquickjs::function]
+fn env_keys(ctx: Ctx<'_>) -> Vec<String> {
+    let owner = super::state::<Workers>(&ctx);
+    let env = owner
+        .shared_env
+        .get()
+        .unwrap()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    env.keys().cloned().collect()
+}
+#[rquickjs::function]
+fn env_set(ctx: Ctx<'_>, key: String, value: Option<String>) {
+    let owner = super::state::<Workers>(&ctx);
+    let mut env = owner
+        .shared_env
+        .get()
+        .unwrap()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(value) = value {
+        env.insert(key, value);
+    } else {
+        env.remove(&key);
+    }
+}
+#[rquickjs::function]
+fn set_environment_data(ctx: Ctx<'_>, key: String, data: Option<Payload>) {
     let owner = super::state::<Workers>(&ctx);
     let mut env = owner.environment.borrow_mut();
     match data {
@@ -1116,7 +1516,7 @@ fn set_environment_data(ctx: Ctx<'_>, key: String, data: Option<String>) {
 }
 
 #[rquickjs::function]
-fn get_environment_data(ctx: Ctx<'_>, key: String) -> Option<String> {
+fn get_environment_data(ctx: Ctx<'_>, key: String) -> Option<Payload> {
     super::state::<Workers>(&ctx)
         .environment
         .borrow()
@@ -1132,7 +1532,7 @@ fn broadcast_close_delivery() -> TaskDelivery {
 fn create_broadcast<'js>(ctx: Ctx<'js>, name: String) -> Result<f64> {
     let owner = super::state::<Workers>(&ctx);
     let id = next(&owner.group().channels);
-    let (tx, rx) = unbounded::<String>();
+    let (tx, rx) = unbounded::<Payload>();
     if let Ok(mut broadcasts) = owner.group().broadcasts.lock() {
         broadcasts.push(BroadcastEndpoint {
             id,
@@ -1163,7 +1563,7 @@ fn create_broadcast<'js>(ctx: Ctx<'js>, name: String) -> Result<f64> {
 }
 
 #[rquickjs::function]
-fn post_broadcast(ctx: Ctx<'_>, id: f64, data: String) {
+fn post_broadcast(ctx: Ctx<'_>, id: f64, data: Payload) {
     let owner = super::state::<Workers>(&ctx);
     let Ok(mut broadcasts) = owner.group().broadcasts.lock() else {
         return;
@@ -1205,9 +1605,7 @@ fn next_broadcast_event<'js>(
     .ok_or_else(|| throw_code(&ctx, "ERR_INVALID_STATE", "The BroadcastChannel is closed"))?;
     let (promise, task_id) = super::promise::spawn_tracked(&ctx, refed, async move {
         match select(Box::pin(receiver.recv()), Box::pin(cancel.recv())).await {
-            Either::Left((Ok(data), _)) => TaskDelivery::resolve(move |ctx| {
-                Ok(rquickjs::String::from_str(ctx.clone(), &data)?.into_value())
-            }),
+            Either::Left((Ok(data), _)) => TaskDelivery::resolve(move |ctx| data.into_js(&ctx)),
             Either::Left((Err(_), _)) | Either::Right((_, _)) => broadcast_close_delivery(),
         }
     })?;
@@ -1255,7 +1653,7 @@ fn set_broadcast_ref<'js>(ctx: Ctx<'js>, id: f64, refed: bool) -> Result<()> {
 }
 
 #[rquickjs::function]
-fn try_receive_broadcast(ctx: Ctx<'_>, id: f64) -> Option<String> {
+fn try_receive_broadcast(ctx: Ctx<'_>, id: f64) -> Option<Payload> {
     {
         let state = super::state::<Workers>(&ctx);
         let entries = state.broadcasts_local.borrow();
@@ -1293,6 +1691,7 @@ fn next_thread_message<'js>(ctx: Ctx<'js>, refed: bool) -> Result<rquickjs::Prom
     super::promise::spawn_promise(&ctx, refed, async move {
         match receiver.recv().await {
             Ok(message) => TaskDelivery::resolve(move |ctx| {
+                store_ports(&super::state::<Workers>(&ctx), message.transfers);
                 let output = Object::new(ctx.clone())?;
                 output.set("source", message.source as f64)?;
                 output.set("data", message.data)?;
@@ -1327,7 +1726,7 @@ fn finish_thread_message(ctx: Ctx<'_>, token: f64, code: Option<String>, message
 fn post_thread_message<'js>(
     ctx: Ctx<'js>,
     target: f64,
-    data: String,
+    data: Payload,
     timeout_ms: f64,
 ) -> Result<rquickjs::Promise<'js>> {
     if !target.is_finite() || target < 0.0 || target.fract() != 0.0 {
@@ -1337,6 +1736,7 @@ fn post_thread_message<'js>(
             "threadId must be a non-negative integer",
         ));
     }
+    let transfers = std::mem::take(&mut *super::state::<Workers>(&ctx).transfer_stage.borrow_mut());
     let source = current_thread_id(&ctx);
     let target = target as u64;
     if source == target {
@@ -1367,6 +1767,7 @@ fn post_thread_message<'js>(
     let pending = PendingAck(token, group);
     if route
         .try_send(ThreadMessage {
+            transfers,
             source,
             data,
             token,
@@ -1433,7 +1834,6 @@ fn post_thread_message<'js>(
     })
 }
 
-#[cfg(feature = "wasm")]
 pub(crate) fn terminating(ctx: &Ctx) -> bool {
     {
         ctx.userdata::<WorkerContext>()

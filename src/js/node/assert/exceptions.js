@@ -1,6 +1,6 @@
 import { codedError, describeReceived, invalidArgType, invalidArgValue } from "../errors.js";
 import { validateFunction } from "../validators.js";
-import { internal } from "../util.js";
+import { internal, types } from "../util.js";
 import { failure } from "./assertion_error.js";
 
 const none = Symbol("no exception");
@@ -22,7 +22,7 @@ function validateProperties(receiver, error, expected, message, operator) {
             const value = error[key],
                 test = expected[key];
             if (key in error) left[key] = value;
-            if (typeof value === "string" && test instanceof RegExp && test.test(value))
+            if (typeof value === "string" && types.isRegExp(test) && test.test(value))
                 right[key] = value;
             else {
                 right[key] = test;
@@ -60,7 +60,7 @@ function check(receiver, operator, error, expected, message) {
         message = expected;
         expected = undefined;
     }
-    if (expected != null && typeof expected !== "function" && !(expected instanceof RegExp)) {
+    if (expected != null && typeof expected !== "function" && !types.isRegExp(expected)) {
         if (negative) throw invalidArgType("expected", ["function", "RegExp"], expected);
         if (typeof expected !== "object")
             throw invalidArgType("error", ["function", "Error", "RegExp", "Object"], expected);
@@ -78,7 +78,7 @@ function check(receiver, operator, error, expected, message) {
         );
     }
     let mismatch;
-    if (expected instanceof RegExp) {
+    if (types.isRegExp(expected)) {
         if (!expected.test(String(error)))
             mismatch = `The input did not match the regular expression ${expected}. Input:\n\n${internal.inspect(String(error))}\n`;
     } else if (typeof expected === "function") {
@@ -168,30 +168,31 @@ export async function doesNotReject(promiseFn, expected, message) {
     check(this, "doesNotReject", await rejection(promiseFn), expected, message);
 }
 
-export function ifError(value) {
-    if (value == null) return;
-    let detail =
+export function unwantedError(receiver, value, stackStartFn) {
+    const detail =
         typeof value.message === "string"
             ? value.message || value.constructor?.name || ""
             : internal.inspect(value);
     const error = failure(
-        this,
+        receiver,
         value,
         null,
         "ifError",
-        `ifError got unwanted exception: ${detail}`
+        `ifError got unwanted exception: ${detail}`,
+        false,
+        stackStartFn
     );
-    if (typeof value.stack === "string") {
+    if (typeof value.stack === "string" && typeof error.stack === "string") {
         const original = value.stack.split("\n").filter((line) => line.startsWith("    at "));
         const frames = error.stack.trimEnd().split("\n");
         while (original.length && frames.includes(original.at(-1))) original.pop();
         if (original.length) error.stack = frames.concat(original).join("\n");
     }
-    throw error;
+    return error;
 }
 
 function testPattern(receiver, string, regexp, message, negative) {
-    if (!(regexp instanceof RegExp)) throw invalidArgType("regexp", "RegExp", regexp);
+    if (!types.isRegExp(regexp)) throw invalidArgType("regexp", "RegExp", regexp);
     if (typeof string === "string" && regexp.test(string) !== negative) return;
     const phrase = negative ? "was expected to not match" : "did not match";
     const detail =

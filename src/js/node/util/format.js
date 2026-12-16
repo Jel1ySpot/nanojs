@@ -1,3 +1,5 @@
+import { displayError } from "../stack_trace.js";
+import { getSourceMapsSupport } from "../module/source_map_cache.js";
 import { validateObject } from "../validators.js";
 export function formatters(inspect) {
     function numeric(value, options) {
@@ -11,7 +13,7 @@ export function formatters(inspect) {
     }
     function formatValue(value, options) {
         if (typeof value === "string") return value;
-        if (Error.isError(value) && typeof value.stack === "string") return value.stack;
+        if (Error.isError(value) && typeof value.stack === "string") return displayError(value);
         return inspect(value, options);
     }
 
@@ -25,6 +27,10 @@ export function formatters(inspect) {
     }
 
     function formatTemplate(options, template, args) {
+        if (!args.length && Error.isError(template) && !getSourceMapsSupport().enabled) {
+            const stack = template.stack;
+            if (typeof stack === "string") return stack;
+        }
         if (typeof template !== "string") {
             const values = [template, ...args];
             return values.map((value) => formatValue(value, options)).join(" ");

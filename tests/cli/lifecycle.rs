@@ -1,6 +1,56 @@
 use super::common::*;
 
 #[test]
+#[cfg(target_os = "linux")]
+fn abstract_unix_http_round_trip() {
+    run_node_fixture(
+        "abstract",
+        r#"
+import http from 'node:http';import {once} from 'node:events';import assert from 'node:assert/strict';
+const path='\0nanojs-http-'+process.pid;
+const server=http.createServer((req,res)=>res.end('ok'));
+assert.throws(()=>server.listen({path,writableAll:true}),{code:'ERR_INVALID_ARG_VALUE'});
+server.listen(path);await once(server,'listening');assert.equal(server.address(),path);
+const [response]=await once(http.get({socketPath:path}),'response');
+assert.equal(response.statusCode,200);response.resume();await once(response,'end');server.close();
+"#,
+    );
+}
+
+#[test]
+fn oversized_http2_response_resets_stream() {
+    run_node_fixture(
+        "h2-large",
+        r#"
+import h2 from 'node:http2';import {once} from 'node:events';import assert from 'node:assert/strict';
+const server=h2.createServer((req,res)=>{res.setHeader('large','x'.repeat(65535));res.end()});
+server.listen(0);await once(server,'listening');const client=h2.connect('http://localhost:'+server.address().port);
+const req=client.request();req.end();const [error]=await once(req,'error');
+assert.equal(error.code,'ERR_HTTP2_STREAM_ERROR');assert.equal(req.rstCode,h2.constants.NGHTTP2_FRAME_SIZE_ERROR);client.close();server.close();
+"#,
+    );
+}
+
+#[test]
+fn listener_can_rebind_from_close_with_an_accept_pending() {
+    run_node_fixture(
+        "rebind",
+        r#"
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+const server=createServer().listen(0,'127.0.0.1');
+await once(server,'listening');
+const port=server.address().port;
+await new Promise(resolve=>setImmediate(resolve));
+await new Promise((resolve,reject)=>server.close(()=>{
+    const next=createServer().once('error',reject);
+    next.listen(port,'127.0.0.1',()=>next.close(resolve));
+}));
+"#,
+    );
+}
+
+#[test]
 fn node_runtime_interop_and_lifecycle() {
     let dir = TempDir::new("interop");
     dir.write("helper.js", "const answer=42; module.exports = {answer};");

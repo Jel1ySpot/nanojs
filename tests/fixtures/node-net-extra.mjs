@@ -84,8 +84,11 @@ async function keepAliveAndNoDelayTest() {
     client.destroy();
     await eventOnce(client, "close");
 
+    // Reuse the source port without colliding with the previous TCP tuple in TIME_WAIT.
+    const other = createServer((socket) => socket.resume());
+    await listen(other, 0, "127.0.0.1");
     const rebound = createConnection({
-        port: server.address().port,
+        port: other.address().port,
         host: "127.0.0.1",
         localPort: chosenLocalPort,
     });
@@ -93,6 +96,7 @@ async function keepAliveAndNoDelayTest() {
     assertEqual(rebound.localPort, chosenLocalPort, "localPort without localAddress");
     assertEqual(rebound.localAddress, "127.0.0.1", "wildcard bind reports the selected source address");
     rebound.destroy();
+    await close(other);
     await close(server);
 }
 
@@ -205,10 +209,9 @@ async function addressFamilyTest() {
         family: 6,
     });
     client.on("data", () => {});
-    const closed = new Promise((resolve) => client.once("close", resolve));
-    const failed = eventOnce(client, "error");
-    const [[error]] = await Promise.all([failed, closed]);
-    assertEqual(error.code, "EAI_ADDRFAMILY", "family filter error code");
+    await eventOnce(client, "connect");
+    assertEqual(client.remoteFamily, "IPv4", "numeric addresses bypass DNS family selection");
+    client.destroy();
     await close(server);
 }
 

@@ -347,10 +347,10 @@ check(getSourceMapsSupport().enabled && getSourceMapsSupport().generatedCode,
     "setSourceMapsSupport flags");
 setSourceMapsSupport(false);
 
-const compileCache = enableCompileCache();
-check(compileCache.status === constants.compileCacheStatus.FAILED, "enableCompileCache status");
+const compileCache = enableCompileCache(path.join(import.meta.dirname, "cache"));
+check(compileCache.status === constants.compileCacheStatus.ENABLED, "enableCompileCache status");
 check(flushCompileCache() === undefined, "flushCompileCache");
-check(getCompileCacheDir() === undefined, "getCompileCacheDir");
+check(path.dirname(getCompileCacheDir()) === compileCache.directory, "getCompileCacheDir");
 
 check(stripTypeScriptTypes("const x: number = 1;") === "const x         = 1;",
     "stripTypeScriptTypes annotation");

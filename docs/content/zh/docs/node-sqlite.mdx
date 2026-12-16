@@ -29,6 +29,7 @@ db.close();
 | --- | --- |
 | `readOnly` | 以只读方式打开已有数据库 |
 | `timeout` | 数据库忙时的等待时间，单位为毫秒 |
+| `limits` | 每個連線的限制，例如 `{ column: 100 }`。執行期間可透過 `db.limits.column` 調整。 |
 | `open` | 设为 `false` 时可稍后调用 `db.open()` |
 | `enableForeignKeyConstraints` | 启用外键约束，默认 `true` |
 | `defensive` | 启用 SQLite 防御模式，默认 `true` |
@@ -49,7 +50,7 @@ console.log(rows.length);
 
 默认接受带前缀和不带前缀的键。通过 `setAllowBareNamedParameters()` 和 `setAllowUnknownNamedParameters()` 调整匹配规则。
 
-参数支持 `null`、`number`、`bigint`、`string`、`Uint8Array`、`Buffer`、`ArrayBuffer` 和 `boolean`（存为 `0` 或 `1`）。传入 `undefined` 会抛出异常。
+参数支持 `null`、`number`、`bigint`、`string`、`ArrayBufferView`、`ArrayBuffer`、`SharedArrayBuffer` 和 `boolean`（存为 `0` 或 `1`）。传入 `undefined` 会抛出异常。
 
 ## 语句与结果
 
@@ -120,4 +121,4 @@ SQLite 错误包含 `code`、`errcode` 和 `errstr`。自定义函数抛出的�
 | `ERR_OUT_OF_RANGE` | 整数越界 |
 | `ERR_LOAD_SQLITE_EXTENSION` | 扩展加载失败 |
 
-暂不支持 `StatementSync.expandedSQL`、`database.limits` 和惰性流式游标。构建会话支持需要 `libclang`，Nix 开发环境已包含该工具。
+尚未支援 `StatementSync.expandedSQL` 和串流游標。編譯工作階段支援需要 `libclang`，Nix 開發環境已包含此工具。

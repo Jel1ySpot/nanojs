@@ -45,6 +45,7 @@ type SupportedValuesKey =
 
 ## 后端数据与 Test262 结果
 
+- `Date.prototype.toString()` 與 `toTimeString()` 使用預設語系顯示時區名稱。在主執行緒變更 `process.env.TZ` 會更新時區。
 - 默认构建通过 C++ 桥接加载系统 ICU4C 75+ 动态库。
 - 启用 `icu4x` 或 `full` 特性（预构建发布版默认）时，内嵌 Rust ICU4X 2.4 数据、CLDR 48 补充模式与 `jiff` 时区数据库。
 - `Intl.supportedValuesOf` 暴露 16 种历法、307 种货币、78 种数字系统、445 个时区、45 个单位，以及 9 种排序规则（ICU4X）或 11 种排序规则（ICU4C 78.3）。

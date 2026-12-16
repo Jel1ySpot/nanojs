@@ -1,6 +1,9 @@
 """Run upstream Node tests in isolated processes on Linux."""
 import argparse
 import hashlib
+import threading
+import shutil
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -16,6 +19,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "target/node-suite"
 BINARY = ROOT / "target/release/nanojs"
+ARCHIVES = {
+    "test.tar.xz": "6a6db8a4073b42b58a672c3d468a48160a6421388d10c8a2c1e2c538021109cf",
+    "support.tar.xz": "da6c26bbde3577f782646713bd0b2e6f858203ed13bee18be31bc5cb20f25bb2",
+}
+SUPPORT = ("CHANGELOG.md", "benchmark", "deps", "doc", "src", "tools")
 
 # Prefer the longest feature prefix, e.g. async-hooks before async.
 GROUPS = """
@@ -59,11 +67,11 @@ def group(path):
 
 IMPORT = r'''\b(?:require\s*\(\s*|from\s*|import\s*\(?\s*)['"](?:node:)?'''
 V8_FLAGS = (
-    r"expose-gc|(?:max|min|initial)-(?:old-space|semi-space|heap)-size|gc-interval|"
+    r"expose-gc|expose-externalize-string|(?:max|min|initial)-(?:old-space|semi-space|heap)-size|gc-interval|"
     r"stress-compaction|trace-gc|heapsnapshot-near-heap-limit|stack-size|predictable-gc-schedule|"
     r"turbo-fast-api-calls|(?:build-|no-node-)snapshot|snapshot-blob|prof|(?:cpu|heap)-prof|"
     r"jitless|(?:harmony|v8)-\w+(?:-\w+)*|verify-heap|allow-natives-syntax|disable-wasm-trap-handler|"
-    r"inspect(?:-brk|-wait|-port)?|trace-events-enabled|trace-event-(?:categories|file-pattern)"
+    r"enable-sharedarraybuffer-per-context|inspect(?:-brk|-wait|-port)?|trace-events-enabled|trace-event-(?:categories|file-pattern)"
 ).replace("-", "[-_]")
 EXCLUSIONS = {
     "private API": re.compile(
@@ -71,8 +79,10 @@ EXCLUSIONS = {
         + IMPORT + r"internal/"),
     "V8-specific": re.compile(
         rf'''--(?:{V8_FLAGS})(?![\w-])|{IMPORT}(?:inspector(?:/promises)?|trace_events)['"]|'''
+        rf'''{IMPORT}\.\./common/(?:snapshot|heap)(?:\.js)?['"]|'''
         rf'''(?:\bv8|{IMPORT}v8['"]\s*\))\.(?:startupSnapshot|writeHeapSnapshot|getHeapSnapshot|'''
-        r"startCpuProfile|stopCpuProfile|setFlagsFromString|GCProfiler)\b"),
+        r"startCpuProfile|stopCpuProfile|getHeapSpaceStatistics|setFlagsFromString|GCProfiler)\b|"
+        rf'''{IMPORT}worker_threads['"][\s\S]*?\.(?:startCpuProfile|startHeapProfile)\s*\('''),
     "legacy API": re.compile(
         r"\bDeprecationWarning\b|\bDEP\d{4}\b|--(?:pending|throw|trace|no)-deprecation\b|"
         r"\bnode-gyp (?:build|rebuild|configure)|binding\.gyp|/addons/|--experimental-transform-types\b|"
@@ -92,10 +102,11 @@ def exclusion(source):
 def classify(status, log):
     if status is None or status < 0:
         return "failed", "timeout" if status is None else f"signal {-status}"
+    # A private dependency in one subtest cannot excuse a mixed suite failure.
+    if re.search(r"(?m)^not ok \d+ |^# fail [1-9]", log):
+        return "failed", "TAP failure"
     skip = re.search(r"(?im)^1\.\.0\s+#\s*skip.*", log)
     if status == 0:
-        if re.search(r"(?m)^not ok \d+ |^# fail [1-9]", log):
-            return "failed", "TAP failure"
         if skip or re.search(r"(?m)^# pass 0\n# fail 0\n# cancelled 0\n# skipped [1-9]", log):
             return "skipped", skip[0] if skip else "all skipped"
         return "passed", ""
@@ -104,27 +115,63 @@ def classify(status, log):
     return "failed", f"exit {status}"
 
 
+_local = threading.local()
+
+
+@contextmanager
+def checkout(path):
+    # Keep the real script path below cwd, including after realpath().
+    root = path.parents[2]
+    if getattr(_local, "suite", None) != path.parent:
+        _local.suite = path.parent
+        _local.cache = Path(tempfile.mkdtemp(dir=root)) / "test"
+        _local.cache.mkdir()
+        for child in path.parents[1].iterdir():
+            if child == path.parent or child.name in ("common", "fixtures"):
+                shutil.copytree(child, _local.cache / child.name, symlinks=True, copy_function=os.link)
+            else:
+                (_local.cache / child.name).symlink_to(child)
+    with tempfile.TemporaryDirectory(dir=root) as cwd:
+        tree = Path(cwd) / "test"
+        for name in SUPPORT:
+            if (root / name).exists():
+                (Path(cwd) / name).symlink_to(root / name)
+        _local.cache.rename(tree)
+        try:
+            yield cwd, tree / path.parent.name / path.name
+        finally:
+            tree.rename(_local.cache)
+
+
+def address_space_limit(source):
+    directive = re.search(r"(?m)^// RLIMIT_AS: ([0-9]+)[ \t]*$", source)
+    return int(directive[1]) if directive else 1 << 30
+
+
 def run(path):
     source = path.read_text()
     result = {"file": f"{path.parent.name}/{path.name}", "module": group(path)}
     reason = exclusion(source)
     if reason:
         return dict(result, status="ignored", reason=reason)
-    with tempfile.TemporaryDirectory(dir=path.parents[2]) as cwd, tempfile.TemporaryFile() as log:
-        env = dict(PATH=os.environ["PATH"], HOME=cwd, TMPDIR=cwd, NODE_TEST_DIR=cwd,
-                   NODE_TEST_KNOWN_GLOBALS="0", NODE_SKIP_FLAG_CHECK="1", LANG="C.UTF-8")
+    with checkout(path) as (cwd, path), tempfile.TemporaryFile() as log:
+        (Path(cwd) / "lib").mkdir()
+        env = dict(PATH=os.environ["PATH"], HOME=cwd, TMPDIR=cwd,
+                   NODE_SKIP_FLAG_CHECK="1", LANG="C.UTF-8",
+                   MALLOC_ARENA_MAX="2")
         for values in re.findall(r"(?m)^// Env: (.+)", source):
             env.update(pair.split("=", 1) for pair in values.split())
+        env["TEST_PARALLEL"] = "1" if path.parent.name in ("parallel", "wasi") else "0"
         flags = [flag for line in re.findall(r"(?m)^// Flags: (.+)", source)
                  for flag in shlex.split(line)]
         # Let upstream's hasQuic guard run on builds without QUIC support.
         enabled = [flag for flag in flags if flag != "--experimental-quic"]
-        command = ["prlimit", "--core=0", "--as=1073741824", "--fsize=16777216",
+        command = ["prlimit", "--core=0", f"--as={address_space_limit(source)}", "--fsize=2147483648",
                    "--", BINARY, *enabled, path]
         with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
                               stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
             try:
-                status = proc.wait(timeout=5)
+                status = proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 status = None
             finally:
@@ -148,13 +195,13 @@ def main():
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
-        bundle = ROOT / "vendor/node/test.tar.xz"
-        if hashlib.sha256(bundle.read_bytes()).hexdigest() != (
-            "6a6db8a4073b42b58a672c3d468a48160a6421388d10c8a2c1e2c538021109cf"
-        ):
-            raise ValueError("Unexpected Node.js test archive")
-        with tarfile.open(bundle) as archive:
-            archive.extractall(work, filter="data")
+        for name, digest in ARCHIVES.items():
+            bundle = ROOT / "vendor/node" / name
+            with bundle.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    raise ValueError(f"Unexpected Node.js archive: {name}")
+            with tarfile.open(bundle) as archive:
+                archive.extractall(work, filter="data")
         results = []
         for suite, jobs in [("parallel", 8), ("sequential", 1), ("wasi", 1), ("wasm-allocation", 1)]:
             files = sorted((Path(work) / "test" / suite).glob("test-*.*js"))

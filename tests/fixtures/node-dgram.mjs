@@ -149,7 +149,7 @@ async function validationTest() {
     assertThrowsCode(() => new Socket(), "ERR_SOCKET_BAD_TYPE", "Socket requires a type");
     assertThrowsCode(
         () => createSocket({ type: "udp4", recvBufferSize: -1 }),
-        "ERR_SOCKET_BAD_BUFFER_SIZE",
+        "ERR_OUT_OF_RANGE",
         "negative receive buffer",
     );
 

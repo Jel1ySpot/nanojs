@@ -2,20 +2,32 @@
 
 Module loading hooks, isolated QuickJS contexts, heap snapshots and structured serialization, async context propagation, performance instrumentation, and diagnostic channels. All modules on this page require the `node` feature.
 
+## `node:sea`
+
+`isSea()` returns `false` for nanojs and its NJSAP2 packages. Node SEA asset methods (`getAsset`, `getRawAsset`, `getAssetAsBlob` and `getAssetKeys`) validate arguments and throw `ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION`.
+
 ## `node:module`
 
 Import via `node:module` or `module`.
 
 ### Functions
 
-- `createRequire(filename: string | URL): NodeRequire`
+- `createRequire(filename: string | URL): NodeRequire` accepts absolute paths and file URLs. Invalid arguments throw `ERR_INVALID_ARG_VALUE`.
+- CommonJS and ES modules search ancestor `node_modules` directories, respecting package `main` and explicit `exports` subpaths with `require` or `import` conditions. CommonJS also uses `NODE_PATH` and global search paths. Use `require.resolve(id, { paths })` for custom lookup roots and `require.extensions` for custom CommonJS handlers.
+- `--no-addons` omits the `node-addons` export condition.
+- `--experimental-package-map FILE` reads local package URLs and dependency IDs from a JSON `packages` object. The closest enclosing package selects dependency versions. Relative URLs are based on the map file. Local `#` imports and wildcard export paths use package metadata.
+- `--preserve-symlinks` or `NODE_PRESERVE_SYMLINKS=1` keeps dependency paths through symbolic links. `--no-experimental-require-module` makes `require()` of `.mjs` files throw `ERR_REQUIRE_ESM`.
 - `isBuiltin(moduleName: string): boolean`
 - `syncBuiltinESMExports(): void`
 - `registerHooks(options: RegisterHooksOptions): { deregister(): void }` (sync CJS resolve/load hooks)
+- With `async-io`, `--loader=MODULE` (alias `--experimental-loader`) runs ESM `initialize`, `resolve` and file `load` hooks in a separate QuickJS thread. Resolution hooks can return a file URL and a load hook can provide JavaScript module source. Hooks run in reverse registration order and must call the next hook or set `shortCircuit: true`.
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
 - `findPackageJSON(specifier, base?)`, `findSourceMap(path, error?)`
-- `getSourceMapsSupport()`, `setSourceMapsSupport(enabled, options?)`
-- `enableCompileCache(cacheDir?)`, `flushCompileCache()`, `getCompileCacheDir()`
+- `getSourceMapsSupport()`, `setSourceMapsSupport(enabled, options?)`. Enable source maps before loading CommonJS or ES modules to use original file positions in JavaScript stacks.
+- `eval()` honors `//# sourceURL=` as a display name. Set `generatedCode: true` to map generated scripts with a source URL and `nodeModules: true` to map dependencies under `node_modules`.
+- `enableCompileCache(directory?)` also accepts `{ directory, portable }`. The cache stores per-function buffer sizes to preallocate compiler memory for unchanged CommonJS and ES modules. QuickJS always compiles the source; disk profiles contain no executable bytecode. The default directory is `node-compile-cache` under the system temporary directory.
+- `NODE_COMPILE_CACHE=DIR` enables caching before preloads. `NODE_COMPILE_CACHE_PORTABLE=1` uses paths relative to the cache, so a project and its cache can move together. The `portable` option overrides this setting. `NODE_DISABLE_COMPILE_CACHE=1` returns `DISABLED`. Missing read or write permission returns `FAILED`.
+- `getCompileCacheDir()` returns the active versioned directory or `undefined`. `flushCompileCache()` persists pending profiles before shutdown, for example before starting a child process. Revoking directory access discards pending profiles.
 - `runMain(main?)`, `register` (async off-thread hooks unsupported)
 
 ### Classes & Interfaces
@@ -31,37 +43,59 @@ Import via `node:module` or `module`.
 
 ## `node:vm`
 
+`--experimental-shadow-realm` exposes `ShadowRealm`. `evaluate()` shares realm globals across calls. `importValue()` loads file URLs and relative or absolute paths in a separate ES module graph. Values crossing the boundary must be primitives or functions. Use this API with trusted code.
+
 Import via `node:vm` or `vm`. Creates real isolated QuickJS contexts on the shared runtime.
 
 ### Functions
 
-- `createContext(contextObject?, options?): Context`
+- `createContext(contextObject?, options?): Context` keeps sandbox accessors, symbols and later writes live. Set `codeGeneration.strings` or `codeGeneration.wasm` to `false` to disable string evaluation or WebAssembly compilation in the realm.
+- `microtaskMode: "afterEvaluate"` drains realm jobs before script evaluation returns, within the execution timeout. Dynamic import callbacks receive the specifier, referrer, attributes and import phase. Enable them with `--experimental-vm-modules` or select `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` for the main loader.
 - `isContext(object: object): boolean`
 - `runInContext(code: string, contextifiedObject: Context, options?): unknown`
 - `runInNewContext(code: string, contextObject?, options?): unknown`
 - `runInThisContext(code: string, options?): unknown`
 - `compileFunction(code: string, params?, options?): Function`
 - `createScript(code: string, options?): Script`
+On Unix with async I/O, `breakOnSigint: true` interrupts a running script without invoking the process signal listeners. Detailed memory estimates count direct context and module allocations; the upper bound includes shared runtime allocations.
+
 - `measureMemory(options?): Promise<{ total: { jsMemoryEstimate: number; jsMemoryRange: [number, number] } }>`
 
 ### Classes & Interfaces
 
 - **`Script`**: `new Script(code, options?)`, `runInContext`, `runInNewContext`, `runInThisContext` (supports `filename`, `lineOffset`, `columnOffset`, interrupt-based `timeout`)
 - **`SourceTextModule`**: `new SourceTextModule(code, options?)`, `dependencySpecifiers`, `identifier`, `context`, `status`, `namespace`, `link(linker)`, `evaluate(options?)`
+  - `moduleRequests`, `linkRequests(dependencies)`, `instantiate()`, `hasTopLevelAwait()`, `hasAsyncGraph()` and `initializeImportMeta(meta, module)` support explicit module graphs and metadata initialization.
+  - `--js-source-phase-imports` enables `import source` requests in VM module graphs. Linking a source request to a JavaScript module raises `ERR_SOURCE_PHASE_NOT_DEFINED`.
+  - `Script` and `SourceTextModule` expose `createCachedData()`. VM cached data is checked against freshly compiled QuickJS output. The runtime executes the supplied source, never caller-provided bytecode.
+- **`SyntheticModule`**: `new SyntheticModule(exportNames, evaluateCallback, options?)` creates a linked module. `setExport(name, value)` updates live bindings. Both module types extend `vm.Module`.
 
 ### Variables
 
 - `constants: { DONT_CONTEXTIFY: symbol; USE_MAIN_CONTEXT_DEFAULT_LOADER: symbol }`
 
+## `node:inspector`
+
+`inspector` and `inspector/promises` expose local QuickJS `Session` objects. Use `connect()`, `post(method, params)` and `disconnect()`. With `--permission`, connecting requires `--allow-inspector`. `Runtime.evaluate` runs trusted code in the current global context and supports `awaitPromise`, `returnByValue` and `objectGroup`. Use `Runtime.getProperties` to inspect descriptors, `Runtime.releaseObject` or `Runtime.releaseObjectGroup` to release handles and `Runtime.getHeapUsage` for QuickJS allocation counts.
+
+`Runtime.enable` subscribes to `inspector.console` messages. `Network` and `DOMStorage` accept manually published events. Remote debugging, cross-thread connections, V8 profiling and breakpoints are unavailable. `process.features.inspector` remains `false` for the V8 backend. Unsupported protocol methods return `ERR_INSPECTOR_COMMAND`.
+
 ## `node:v8`
+
+`--expose-gc` exposes QuickJS cycle collection via `gc()` and `gc({ execution: "async" })`. On Unix with `async-io`, `--heapsnapshot-signal=SIGUSR2` writes a snapshot for each delivered signal. `--diagnostic-dir=DIR` selects the directory for generated filenames. Snapshots accept string paths, Buffers and file URLs. The QuickJS graph excludes V8-specific internals and numeric value nodes; requesting either raises `ERR_NANOJS_UNSUPPORTED`. C++ heap statistics accept `brief` or `detailed` (default); QuickJS has no managed C++ heap.
+
+When QuickJS has no allocator limit, `getHeapStatistics().heap_size_limit` estimates the memory budget from physical RAM, cgroup limits and the process address-space limit. The raw allocator limit remains available as `quickjs.mallocLimit`.
 
 Import via `node:v8` or `v8`. Built on [`njs.heap`](../njs/#njsheap).
 
+Calling `Serializer` or `Deserializer` without `new` throws a `TypeError` with code `ERR_CONSTRUCT_CALL_REQUIRED`.
+
 ### Functions
 
-- **Heap & snapshots**: `getHeapStatistics()`, `getHeapSpaceStatistics()`, `getHeapSnapshot(): Readable`, `writeHeapSnapshot(filename?): string`, `getHeapCodeStatistics()`, `getCppHeapStatistics()`, `cachedDataVersionTag(): number`, `isStringOneByteRepresentation(content: string): boolean`
+- **Heap & snapshots**: `getHeapStatistics()`, `getHeapSpaceStatistics()`, `getHeapSnapshot(options?): Readable`, `writeHeapSnapshot(filename?, options?): string | Buffer`, `getHeapCodeStatistics()`, `getCppHeapStatistics(type?)`, `cachedDataVersionTag(): number`, `isStringOneByteRepresentation(content: string): boolean`
 - **Serialization**: `serialize(value: unknown): Buffer`, `deserialize(buffer: ArrayBufferView): unknown`
-- **Stubs & controls**: `setFlagsFromString(flags)`, `startCpuProfile()`, `takeCoverage()`, `stopCoverage()`, `queryObjects()` / `setHeapSnapshotNearHeapLimit()` (throw `ERR_NANOJS_UNSUPPORTED`)
+- **Heap queries**: `queryObjects(constructor, { format })` counts live objects whose prototype chain contains the constructor's prototype. Choose `"summary"` for shallow descriptions, or `"count"` (default). Queries collect cycles first and skip proxies. `GCProfiler` supports disposal.
+- **Controls**: `setFlagsFromString(flags)`, `startCpuProfile()`, `takeCoverage()`, `stopCoverage()`. In workers with a heap limit, `setHeapSnapshotNearHeapLimit(count)` or `execArgv: ["--heapsnapshot-near-heap-limit=1"]` requests snapshots at event-loop checkpoints as live allocations grow. A single allocation can exceed the limit before the next checkpoint. The API throws `ERR_NANOJS_UNSUPPORTED` without a worker heap limit.
 
 ### Classes & Interfaces
 
@@ -78,6 +112,10 @@ Import via `node:v8` or `v8`. Built on [`njs.heap`](../njs/#njsheap).
 
 Import via `node:async_hooks` or `async_hooks`. Lazily installs QuickJS `JS_SetPromiseHook`.
 
+Resources created with a `destroy` hook enabled notify it when collected. Pass `{ requireManualDestroy: true }` to manage cleanup with `emitDestroy()` alone. `--expose-internals` makes `internal/async_context_frame` available for inspecting and exchanging the current storage frame. With `--no-async-context-frame`, frame access is disabled and `AsyncLocalStorage` uses hook-based propagation.
+
+`--expose-internals` also enables `internal/errors` with `AbortError`, `aggregateTwoErrors(inner, outer)` and the error constructors used by streams. Aggregation keeps the outer error's code and lists the outer error first.
+
 ### Functions
 
 - `createHook(callbacks: HookCallbacks): AsyncHook`
@@ -87,7 +125,7 @@ Import via `node:async_hooks` or `async_hooks`. Lazily installs QuickJS `JS_SetP
 
 ### Classes & Interfaces
 
-- **`AsyncLocalStorage<T>`**: `run(store, callback, ...args)`, `enterWith(store)`, `exit(callback, ...args)`, `getStore(): T | undefined`, `disable()`, static `snapshot()`, `bind(fn)`
+- **`AsyncLocalStorage<T>`**: `run(store, callback, ...args)`, `enterWith(store)`, `exit(callback, ...args)`, `getStore(): T | undefined`, `withScope(store)` (dispose to restore the previous value), `disable()`, static `snapshot()`, `bind(fn)`
 - **`AsyncResource`**: `new AsyncResource(type, options?)`, `runInAsyncScope(fn, thisArg?, ...args)`, `emitDestroy()`, `asyncId()`, `triggerAsyncId()`, `bind(fn, thisArg?)`, static `bind(fn, type?, thisArg?)`
 
 ```ts
@@ -111,15 +149,19 @@ Import via `node:perf_hooks` or `perf_hooks`.
 ### Functions
 
 - `createHistogram(options?): RecordableHistogram`
-- `createSlidingWindowHistogram(options?): RecordableHistogram`
+- `createSlidingWindowHistogram(options): SlidingWindowHistogram`
 - `importHistogram(data: ArrayBufferView)` (Node CBOR layout)
 - `monitorEventLoopDelay(options?: { resolution?: number }): IntervalHistogram`
 - `eventLoopUtilization(utilization1?, utilization2?): EventLoopUtilization`
-- `timerify(fn, options?)`
+- `timerify(fn, { histogram }?)` records synchronous calls, constructors and settled promises in nanoseconds.
+
+The global `performance` shares the Node singleton. Workers share the process time origin; event loop counters are per thread. Histograms support `snapshot()`, `diff(previous)`, `resetCount` and asynchronous `qrde(options?)`. A reset between snapshots invalidates the difference.
 
 ### Classes & Interfaces
 
 - **`Performance`**, **`PerformanceEntry`**, **`PerformanceMark`**, **`PerformanceMeasure`**, **`PerformanceResourceTiming`**, **`PerformanceObserver`**, **`PerformanceObserverEntryList`**
+
+Observe `http2` entries with `PerformanceObserver` to measure session frame counts, stream timing and transferred bytes.
 
 ### Variables
 
@@ -129,6 +171,8 @@ Import via `node:perf_hooks` or `perf_hooks`.
 ## `node:diagnostics_channel`
 
 Import via `node:diagnostics_channel` or `diagnostics_channel`.
+
+Built-in publishers cover `module.require` and `module.import` tracing, HTTP requests and responses, HTTP/2 stream events, TCP sockets and listen operations, UDP sockets, workers, Web Locks and child process creation and spawning.
 
 ### Functions
 

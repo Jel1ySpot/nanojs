@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
 use rquickjs::{Ctx, Exception, Function, Result, Value};
 
@@ -14,8 +14,59 @@ use crate::engine::event_loop::TaskDelivery;
 use async_channel::{Receiver, Sender};
 use std::sync::{LazyLock, Mutex};
 
+static IN_TRANSIT: AtomicUsize = AtomicUsize::new(0);
 static PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
 
+static INTERRUPT_WATCHERS: AtomicUsize = AtomicUsize::new(0);
+static INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) struct InterruptWatch(usize);
+impl InterruptWatch {
+    pub(super) fn install(ctx: &Ctx) -> Result<Self> {
+        let mut subscriptions = SUBSCRIPTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        if let std::collections::hash_map::Entry::Vacant(entry) = subscriptions.entry(libc::SIGINT)
+        {
+            let previous = unsafe {
+                libc::signal(
+                    libc::SIGINT,
+                    handle_signal as *const () as libc::sighandler_t,
+                )
+            };
+            if previous == libc::SIG_ERR {
+                return Err(Exception::throw_internal(
+                    ctx,
+                    "cannot install SIGINT handler",
+                ));
+            }
+            entry.insert(Subscription {
+                previous,
+                listeners: Vec::new(),
+            });
+        }
+        let count = INTERRUPTS.load(Ordering::SeqCst);
+        INTERRUPT_WATCHERS.fetch_add(1, Ordering::SeqCst);
+        Ok(Self(count))
+    }
+    pub(super) fn interrupted(&self) -> bool {
+        INTERRUPTS.load(Ordering::SeqCst) != self.0
+    }
+}
+impl Drop for InterruptWatch {
+    fn drop(&mut self) {
+        let mut subscriptions = SUBSCRIPTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        if INTERRUPT_WATCHERS.fetch_sub(1, Ordering::SeqCst) == 1
+            && subscriptions
+                .get(&libc::SIGINT)
+                .is_some_and(|s| s.listeners.is_empty())
+        {
+            if let Some(sub) = subscriptions.remove(&libc::SIGINT) {
+                unsafe {
+                    libc::signal(libc::SIGINT, sub.previous);
+                }
+            }
+        }
+    }
+}
 struct Subscription {
     previous: libc::sighandler_t,
     listeners: Vec<Sender<i32>>,
@@ -42,7 +93,9 @@ impl SignalState {
         let mut subscriptions = SUBSCRIPTIONS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sub) = subscriptions.get_mut(&signal) {
             sub.listeners.retain(|other| !tx.same_channel(other));
-            if sub.listeners.is_empty() {
+            if sub.listeners.is_empty()
+                && (signal != libc::SIGINT || INTERRUPT_WATCHERS.load(Ordering::SeqCst) == 0)
+            {
                 unsafe {
                     libc::signal(signal, sub.previous);
                 }
@@ -60,6 +113,10 @@ impl Drop for SignalState {
 }
 
 extern "C" fn handle_signal(signal: libc::c_int) {
+    if signal == libc::SIGINT && INTERRUPT_WATCHERS.load(Ordering::SeqCst) > 0 {
+        INTERRUPTS.fetch_add(1, Ordering::SeqCst);
+        return;
+    }
     let fd = PIPE_WRITE.load(Ordering::Relaxed);
     if fd < 0 || signal <= 0 || signal > u8::MAX as libc::c_int {
         return;
@@ -67,8 +124,9 @@ extern "C" fn handle_signal(signal: libc::c_int) {
     let byte = [signal as u8];
     // `write` into a non-blocking pipe is async-signal-safe. A full pipe means
     // a pending wakeup already exists, which is sufficient.
-    unsafe {
-        libc::write(fd, byte.as_ptr().cast(), 1);
+    IN_TRANSIT.fetch_add(1, Ordering::Release);
+    if unsafe { libc::write(fd, byte.as_ptr().cast(), 1) } != 1 {
+        IN_TRANSIT.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -101,6 +159,7 @@ fn ensure_pipe() -> std::io::Result<()> {
                         let _ = listener.try_send(signal);
                     }
                 }
+                IN_TRANSIT.fetch_sub(1, Ordering::Release);
             }
         })?;
     use std::os::fd::IntoRawFd;
@@ -171,6 +230,15 @@ pub fn unwatch(ctx: Ctx<'_>, name: String) -> Result<()> {
     Ok(())
 }
 
+// Only signals already received by the process can extend an active loop turn.
+pub(crate) fn pending(ctx: &Ctx) -> bool {
+    let state = super::state::<RefCell<SignalState>>(ctx);
+    let state = state.borrow();
+    !state.watched.is_empty()
+        && (IN_TRANSIT.load(Ordering::Acquire) > 0
+            || state.inbox.as_ref().is_some_and(|(_, rx)| !rx.is_empty()))
+}
+
 fn update_pump(ctx: &Ctx) -> Result<()> {
     let registry = super::state::<RefCell<SignalState>>(ctx);
     let receiver;
@@ -201,7 +269,7 @@ fn update_pump(ctx: &Ctx) -> Result<()> {
                 .and_then(signal_name)
             {
                 if let Some(callback) = super::hook(ctx, "signal")? {
-                    callback.call::<_, ()>((name,))?;
+                    callback.call::<_, ()>((name, signal))?;
                 }
             }
             Ok(Value::new_undefined(ctx.clone()))

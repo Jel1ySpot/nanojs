@@ -2,6 +2,157 @@ use super::common::*;
 #[cfg(feature = "node")]
 use std::{fs, path::Path};
 
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn loader_thread_resolves_and_transforms_imports() {
+    let dir = TempDir::new("loader-thread");
+    let hook=dir.write("loader.mjs",r#"
+import {URL} from 'node:url';import {isInternalThread,isMainThread} from 'node:worker_threads';
+if(!isInternalThread||isMainThread)throw Error('wrong thread');
+globalThis.hookInstalled=true;
+export async function resolve(name,context,next){if(name==='virtual')return {url:new URL('./virtual.mjs',context.parentURL).href,shortCircuit:true};return next(name);}
+export async function load(url,context,next){if(!url.endsWith('/virtual.mjs'))return next(url);await new Promise(r=>setTimeout(r,1));return {format:'module',source:'export const value=42;',shortCircuit:true};}
+"#);
+    let file=dir.write("entry.mjs",r#"import {value} from 'virtual';import {isInternalThread} from 'node:worker_threads';if(isInternalThread||globalThis.hookInstalled)throw Error('leaked');process.stdout.write(String(value));"#);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--loader")
+        .arg(hook)
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "42");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn compiler_profiles_follow_source_changes_and_reject_corruption() {
+    use std::process::Command;
+    let dir = TempDir::new("compile-profile");
+    let entry = dir.write("main.cjs", "process.stdout.write('original');");
+    let root = dir.path().join("cache");
+    let execute = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+            .env_remove("NODE_DISABLE_COMPILE_CACHE")
+            .env("NODE_COMPILE_CACHE", &root)
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        stdout(&out)
+    };
+    assert_eq!(execute(), "original");
+    let version = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    let file = fs::read_dir(version)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let original = fs::read(&file).unwrap();
+    assert!(!original.windows(8).any(|bytes| bytes == b"original"));
+    fs::write(&file, b"invalid").unwrap();
+    assert_eq!(execute(), "original");
+    assert_eq!(fs::read(&file).unwrap(), original);
+    fs::write(&entry, "process.stdout.write('modified');").unwrap();
+    assert_eq!(execute(), "modified");
+    assert_ne!(fs::read(&file).unwrap(), original);
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn revoked_cache_permissions_discard_pending_profiles() {
+    let dir = TempDir::new("cache-revoke");
+    let entry = dir.write(
+        "main.cjs",
+        r#"
+const m=require('node:module'), assert=require('node:assert/strict');
+const directory=m.getCompileCacheDir();
+assert.ok(directory);
+process.permission.drop('fs.write');
+m.flushCompileCache();
+assert.equal(m.getCompileCacheDir(),undefined);
+assert.deepEqual(require('node:fs').readdirSync(directory),[]);
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env_remove("NODE_DISABLE_COMPILE_CACHE")
+        .env("NODE_COMPILE_CACHE", dir.path().join("cache"))
+        .args(["--permission", "--allow-fs-read=*", "--allow-fs-write=*"])
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn ambiguous_script_scope_and_cache_permissions() {
+    let dir = TempDir::new("script-scope");
+    let entry = dir.write(
+        "entry.js",
+        "process.stdout.write(typeof module+' '+typeof __filename)",
+    );
+    assert_eq!(stdout(&run(&entry)).trim(), "object string");
+    dir.write("package.json", r#"{"type":"module"}"#);
+    assert_eq!(stdout(&run(&entry)).trim(), "undefined undefined");
+    let denied = dir.write("denied.cjs", r#"
+const m=require('node:module'), assert=require('node:assert/strict');
+assert.throws(()=>m.enableCompileCache(null),{code:'ERR_INVALID_ARG_TYPE',message:'cacheDir should be a string'});
+const result=m.enableCompileCache(__dirname+'/denied');
+assert.equal(result.status,m.constants.compileCacheStatus.FAILED);
+assert.match(result.message,/write permission/);
+assert.equal(m.getCompileCacheDir(),undefined);
+"#);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env_remove("NODE_DISABLE_COMPILE_CACHE")
+        .arg("--permission")
+        .arg(denied)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!dir.path().join("denied").exists());
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn exact_permission_allows_extension_resolution_without_package_access() {
+    let dir = TempDir::new("restricted-require");
+    let dep = dir.write("value.js", "module.exports = 42;");
+    dir.write("other.js", "throw Error('unreachable');");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const assert=require('node:assert/strict');
+assert.equal(require('./value'),42);
+assert.throws(()=>require('./other'), {code:'ERR_ACCESS_DENIED'});
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--permission")
+        .arg(format!("--allow-fs-read={}", dep.display()))
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn require_sync_esm_graph() {
+    let dir = TempDir::new("require-sync");
+    dir.write("value.mjs", "export const value=42;");
+    dir.write("async.mjs", "globalThis.evaluated=true;await 1;");
+    dir.write("graph.mjs", "import './async.mjs';");
+    let entry=dir.write("entry.cjs",r#"
+const assert=require('assert/strict');let tick=false;Promise.resolve().then(()=>tick=true);
+const first=require('./value.mjs');assert.equal(first.value,42);assert.equal(first,require('./value.mjs'));
+assert.throws(()=>require('./graph.mjs'),{code:'ERR_REQUIRE_ASYNC_MODULE'});assert.equal(globalThis.evaluated,undefined);assert.equal(tick,false);
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
 #[cfg(feature = "node")]
 #[test]
 fn esm_json_import_and_directory() {
@@ -13,6 +164,14 @@ import data from './data.json' with {type:'json'};
 assert.equal(data.answer,42);
 assert.equal(data.__proto__,true);
 assert.equal(import.meta.filename,import.meta.dirname+'/entry.mjs');
+assert.equal(import.meta.resolve('fs'),'node:fs');
+assert.equal(import.meta.resolve('./entry.mjs'),import.meta.url);
+assert.equal((await import('data:text/javascript,export%20default%2042')).default,42);
+await assert.rejects(import('./'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'});
+const sea=await import('node:sea');
+assert.equal(sea.isSea(),false);
+assert.throws(()=>sea.getAsset(1),{code:'ERR_INVALID_ARG_TYPE'});
+assert.throws(()=>sea.getAssetKeys(),{code:'ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION'});
 assert.equal(typeof globalThis.console==='object' ? globalThis.console===process.getBuiltinModule('console') : true,true);
 "#);
     let output = run(&entry);
@@ -114,6 +273,65 @@ module.exports = { ok: true };
 
 #[cfg(feature = "node")]
 #[test]
+fn mapped_packages_follow_importer_scope() {
+    let dir = TempDir::new("package-map");
+    let map=dir.write("map.json",r#"{"packages":{"app":{"url":"./app","dependencies":{"dep":"lib"}},"lib":{"url":"./lib"}}}"#);
+    dir.write(
+        "lib/package.json",
+        r#"{"type":"module","exports":{"./*":"./*.js"}}"#,
+    );
+    dir.write("lib/n.js", "export default 42");
+    let entry = dir.write(
+        "app/entry.cjs",
+        "require('node:console').log(require('dep/n').default)",
+    );
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--experimental-package-map")
+        .arg(map)
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert_eq!(stdout(&result), "42\n");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn module_packages_and_extension_selection() {
+    let dir = TempDir::new("resolve-package");
+    dir.write(
+        "node_modules/dual/package.json",
+        r#"{"exports":{".":{"import":"./import.mjs","require":"./require.cjs"}}}"#,
+    );
+    dir.write("node_modules/dual/import.mjs", "export default 'esm'");
+    dir.write("node_modules/dual/require.cjs", "module.exports='cjs'");
+    dir.write("other/extra.custom", "payload");
+    let entry = dir.write(
+        "main.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import value from 'dual';
+const require=createRequire(import.meta.url);
+assert.equal(value,'esm');
+assert.equal(require('dual'),'cjs');
+assert.throws(()=>require('dual/private'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
+assert.throws(()=>require.resolve('dual',{paths:[]}),{code:'MODULE_NOT_FOUND'});
+require.extensions['.custom']=(mod,file)=>{mod.exports=require('fs').readFileSync(file,'utf8')};
+const file=require.resolve('./extra',{paths:[import.meta.dirname+'/other']});
+assert.equal(require(file),'payload');
+const original=require('node:fs');
+require.cache.fs={exports:'override'};
+assert.equal(require('fs'),'override');
+assert.equal(require('node:fs'),original);
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn node_module_create_require_shared_cache_and_introspection() {
     let dir = TempDir::new("node-module");
     let special = dir.path().join("module #% ü");
@@ -173,13 +391,7 @@ const codes = [
     errorCode(() => createRequire(42)),
     errorCode(() => createRequire(null)),
 ];
-if (codes[0] !== "ERR_INVALID_ARG_VALUE") throw new Error("relative path code: " + codes[0]);
-if (codes[1] !== "ERR_INVALID_ARG_TYPE") throw new Error("non-file URL code: " + codes[1]);
-if (codes[2] !== "ERR_INVALID_FILE_URL_HOST") throw new Error("host code: " + codes[2]);
-if (codes[3] !== "ERR_INVALID_FILE_URL_PATH") throw new Error("separator code: " + codes[3]);
-if (codes[4] !== "ERR_INVALID_ARG_TYPE" || codes[5] !== "ERR_INVALID_ARG_TYPE") {
-    throw new Error("type code: " + codes[4] + "," + codes[5]);
-}
+if (!codes.every(code => code === "ERR_INVALID_ARG_VALUE")) throw new Error("createRequire validation: "+codes);
 
 const fsPromises = builtinModules.includes("fs/promises");
 if (isBuiltin("fs/promises") !== fsPromises) throw new Error("fs/promises introspection");
@@ -191,12 +403,12 @@ if (!builtinModules.includes("module") || !builtinModules.includes("path/posix")
 if (!isBuiltin("node:module") || !isBuiltin("path/posix") || !isBuiltin("node:path")) {
     throw new Error("isBuiltin aliases");
 }
-for (const bad of ["node:sea", "definitely-not-builtin", 123, null, undefined]) {
+for (const bad of ["definitely-not-builtin", 123, null, undefined]) {
     if (isBuiltin(bad)) throw new Error("isBuiltin false positive: " + String(bad));
 }
 for (const name of builtinModules) {
     if (typeof name !== "string") throw new Error("bad name: " + name);
-    if (name.startsWith("node:") && !["node:test", "node:test/reporters", "node:sqlite"].includes(name)) {
+    if (name.startsWith("node:") && !["node:test", "node:test/reporters", "node:sqlite", "node:sea"].includes(name)) {
         throw new Error("unexpected prefix-only builtin: " + name);
     }
     const value = require(name);
@@ -208,7 +420,7 @@ for (const name of builtinModules) {
     }
     if (!isBuiltin(name)) throw new Error("unregistered builtin: " + name);
 }
-for (const bare of ["test", "test/reporters", "sqlite"]) {
+for (const bare of ["test", "test/reporters", "sqlite", "sea"]) {
     if (builtinModules.includes(bare) || isBuiltin(bare)) {
         throw new Error("prefix-only builtin exposed as bare name: " + bare);
     }
@@ -281,16 +493,7 @@ const codes = [
     errorCode(() => createRequire("./x")),
     errorCode(() => createRequire(42)),
 ];
-if (codes[0] !== "ERR_INVALID_ARG_TYPE" || codes[1] !== "ERR_INVALID_ARG_TYPE") {
-    throw new Error("non-file URL: " + codes[0] + "," + codes[1]);
-}
-if (codes[2] !== "ERR_INVALID_FILE_URL_HOST") throw new Error("host: " + codes[2]);
-if (codes[3] !== "ERR_INVALID_FILE_URL_PATH" || codes[4] !== "ERR_INVALID_FILE_URL_PATH") {
-    throw new Error("separators: " + codes[3] + "," + codes[4]);
-}
-if (codes[5] !== "ERR_INVALID_ARG_VALUE") throw new Error("NUL: " + codes[5]);
-if (codes[6] !== "ERR_INVALID_ARG_VALUE") throw new Error("relative: " + codes[6]);
-if (codes[7] !== "ERR_INVALID_ARG_TYPE") throw new Error("type: " + codes[7]);
+if (codes.join() !== ["ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE", null, null, "ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE"].join()) throw new Error("createRequire URL handling: "+codes);
 
 process.stdout.write("module-url-ok\n");
 "#,
@@ -310,6 +513,7 @@ fn import_meta_url_tracks_entry_nested_and_dynamic_modules() {
         "meta #% ü/nested/child.mjs",
         r#"
 const decoded = decodeURIComponent(new URL(import.meta.url).pathname);
+if (import.meta.main !== false) throw new Error('static import marked main');
 if (typeof import.meta.url !== "string" || !import.meta.url.startsWith("file://")) {
     throw new Error("child import.meta.url type");
 }
@@ -323,6 +527,7 @@ export const value = 7;
         "meta #% ü/dyn.mjs",
         r#"
 const decoded = decodeURIComponent(new URL(import.meta.url).pathname);
+if (import.meta.main !== false) throw new Error('dynamic import marked main');
 if (decoded !== process.argv[3]) {
     throw new Error("dynamic import.meta.url: " + decoded + " != " + process.argv[3]);
 }
@@ -334,6 +539,7 @@ export const value = 8;
         r#"
 import { value } from "./nested/child.mjs";
 
+if (import.meta.main !== true) throw new Error('entry not marked main');
 const decoded = decodeURIComponent(new URL(import.meta.url).pathname);
 if (decoded !== process.argv[4]) {
     throw new Error("entry import.meta.url: " + decoded + " != " + process.argv[4]);

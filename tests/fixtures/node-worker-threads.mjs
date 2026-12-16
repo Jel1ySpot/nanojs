@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const isNanojs = process.release && process.release.name === "nanojs";
+const isNanojs = typeof process.versions.nanojs === "string";
 
 function fail(message) {
     throw new Error(message);
@@ -232,13 +232,13 @@ try {
 
     if (isNanojs) {
         assertThrows(() => basic.postMessage(() => {}), "function payload");
-        assertThrows(() => basic.postMessage({ value: undefined }), "undefined property");
-        assertThrows(() => basic.postMessage({ value: NaN }), "NaN property");
-        const circular = {};
-        circular.self = circular;
-        assertThrows(() => basic.postMessage(circular), "circular payload");
-        assertThrows(() => basic.postMessage(new Date()), "Date payload");
-        assertThrows(() => basic.postMessage(new Uint8Array([1, 2])), "typed array payload");
+        const graph = { value: undefined, missing: NaN, date: new Date(0), bytes: new Uint8Array([1, 2]) };
+        graph.self = graph;
+        basic.postMessage({ kind: "echo", value: graph });
+        const { value } = await nextBasic();
+        assert(value.self === value && Object.hasOwn(value, "value") && value.value === undefined, "cyclic worker graph");
+        assert(Number.isNaN(value.missing) && value.date.getTime() === 0, "worker scalar values");
+        assert(value.bytes instanceof Uint8Array && value.bytes[1] === 2, "worker typed array");
         assertThrows(() => basic.postMessage({}, "not-a-list"), "invalid transferList");
         basic.postMessage({ kind: "echo", value: "still-alive" });
         const alive = await nextBasic();
@@ -389,7 +389,7 @@ if (workerData.action === "terminate") setInterval(() => {}, 1000);
     const waitingExitArgs = await waitingExit;
     equal(waitingExitArgs[0], 1, "terminated idle worker exit code");
     const again = await waiting.terminate();
-    if (isNanojs) equal(again, 1, "terminate after exit reuses the code");
+    equal(again, undefined, "terminate after exit resolves without a code");
 
     // ------------------------------------------------------------------
     // MessageChannel inside the main thread

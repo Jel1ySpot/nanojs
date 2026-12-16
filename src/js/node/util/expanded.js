@@ -1,3 +1,4 @@
+import registry from "njs:native/registry";
 const identifier = /^[A-Za-z_$][\w$]*$/;
 const isIndex = (key) =>
     typeof key === "string" && String(key >>> 0) === key && key !== "4294967295";
@@ -12,7 +13,17 @@ export function expanded(value, options, inspect) {
                 .map((line) => inspect(line, { ...options, compact: true }))
                 .join(" +\n" + "  ".repeat(depth + 1));
         }
-        if (item === null || typeof item !== "object") {
+        if (registry.isProxy(item) && !options.showProxy) {
+            let target;
+            try {
+                target = registry.proxyField(item, false);
+            } catch (error) {
+                if (error instanceof TypeError) return "<Revoked Proxy>";
+                throw error;
+            }
+            return format(target, depth);
+        }
+        if (item === null || typeof item !== "object" || registry.isProxy(item)) {
             return inspect(item, { ...options, compact: true });
         }
         if (active.has(item)) {

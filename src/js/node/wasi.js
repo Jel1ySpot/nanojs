@@ -1,3 +1,4 @@
+import { check as checkPermission } from "./permission.js";
 import { createWasi, isMemory } from "../wasm.js";
 import { invalidArgType, outOfRange } from "./errors.js";
 
@@ -35,6 +36,7 @@ class WASI {
     #exit = {};
     #code = 0;
     constructor(options = {}) {
+        checkPermission("wasi");
         const {
             version,
             args = [],

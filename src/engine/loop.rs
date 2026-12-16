@@ -4,20 +4,18 @@
 //!
 //! 1. Drain next ticks and the QuickJS FIFO job queue, then report outstanding
 //!    rejections. The ESM driver finishes its initial microtasks before this.
-//! 2. Resolve every I/O/completion notification that is immediately ready.
+//! 2. Deliver a bounded batch of ready I/O, yielding to queued immediates.
 //! 3. Run the immediates that were queued at the start of this check phase,
 //!    ordered by creation id.
-//! 4. Fire timers whose deadline has elapsed, ordered by `(deadline, id)`.
+//! 4. Dispatch socket close callbacks, then fire timers whose deadline has elapsed, ordered by `(deadline, id)`.
 //! 5. Drain jobs after every JS callback before dispatching the next callback.
 //! 6. Wait for one I/O completion or the nearest timer with
 //!    `async_io::block_on`.
 //!
-//! The immediate map provides the check phase. Nanojs does not expose a close
-//! callback phase. Exit is automatic when no referenced timers or I/O tasks
-//! remain. A bare pending Promise does not keep the loop alive.
+//! Referenced timers, pending closes and I/O keep the loop alive.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -117,11 +115,14 @@ impl Default for EldState {
 
 #[allow(dead_code)]
 pub struct EventLoop {
+    #[cfg(feature = "node")]
+    pub(crate) worker_clock: Option<crate::native::node_worker_threads::metrics::SharedClock>,
     timers: BTreeMap<u64, TimerRecord>,
     timer_heap: BinaryHeap<Reverse<(Instant, u64, u64)>>,
     // `setImmediate` lives in the check phase: always ready, ordered by id,
     // and never conflated with a zero-delay timeout.
     immediates: BTreeMap<u64, TimerRecord>,
+    closing: VecDeque<JsCallback>,
     next_timer_id: u64,
     tasks: FuturesUnordered<TaskFuture>,
     task_callbacks: HashMap<u64, (JsCallback, JsCallback)>,
@@ -150,9 +151,12 @@ impl Default for EventLoop {
 impl EventLoop {
     pub fn new() -> Self {
         Self {
+            #[cfg(feature = "node")]
+            worker_clock: None,
             timers: BTreeMap::new(),
             timer_heap: BinaryHeap::new(),
             immediates: BTreeMap::new(),
+            closing: VecDeque::new(),
             next_timer_id: 1,
             tasks: FuturesUnordered::new(),
             task_callbacks: HashMap::new(),
@@ -171,6 +175,7 @@ impl EventLoop {
         self.timers.clear();
         self.timer_heap.clear();
         self.immediates.clear();
+        self.closing.clear();
         self.task_callbacks.clear();
         self.task_refs.clear();
         self.tasks = FuturesUnordered::new();
@@ -185,7 +190,17 @@ impl EventLoop {
     /// Mark the beginning of the event-loop lifetime. Called once by
     /// `event_loop::run` before the first iteration.
     pub fn begin_run(&mut self) {
+        if self.loop_start.is_some() && self.loop_exit.is_none() {
+            return;
+        }
         self.loop_start = Some(Instant::now());
+        #[cfg(feature = "node")]
+        if let Some(clock) = &self.worker_clock {
+            let mut clock = clock.lock().unwrap_or_else(|e| e.into_inner());
+            clock.start = self.loop_start;
+            clock.idle = Duration::ZERO;
+            clock.waiting = None;
+        }
         self.loop_idle = Duration::ZERO;
         self.loop_exit = None;
         self.loop_count = 0;
@@ -202,8 +217,18 @@ impl EventLoop {
     /// Add time spent blocked waiting for I/O or a timer.
     pub fn add_idle(&mut self, idle: Duration) {
         self.loop_idle += idle;
+        #[cfg(feature = "node")]
+        if let Some(clock) = &self.worker_clock {
+            let mut clock = clock.lock().unwrap_or_else(|e| e.into_inner());
+            clock.idle = self.loop_idle;
+            clock.waiting = None;
+        }
     }
 
+    #[cfg(feature = "node")]
+    pub fn start_timestamp(&self) -> f64 {
+        self.loop_start.map(super::clock::timestamp).unwrap_or(-1.0)
+    }
     pub fn loop_stats(&self) -> LoopStats {
         let Some(start) = self.loop_start else {
             return LoopStats::default();
@@ -520,8 +545,12 @@ impl EventLoop {
         self.task_callbacks.remove(&id)
     }
 
+    #[cfg(feature = "node")]
+    pub(crate) fn queue_close<'js>(&mut self, ctx: &Ctx<'js>, callback: Function<'js>) {
+        self.closing.push_back(Persistent::save(ctx, callback));
+    }
     pub(super) fn has_work(&mut self) -> bool {
-        self.has_ref_task() || self.has_ref_timer()
+        !self.closing.is_empty() || self.has_ref_task() || self.has_ref_timer()
     }
 
     /// True when pending tasks exist only to observe handles the user has
@@ -540,7 +569,7 @@ enum WaitEvent {
 
 async fn wait_for_event(shared: &Rc<Shared>) -> WaitEvent {
     let mut state = shared.event_loop.borrow_mut();
-    if state.has_immediate() || state.only_unref_tasks() {
+    if !state.closing.is_empty() || state.has_immediate() || state.only_unref_tasks() {
         return WaitEvent::Idle;
     }
     if state.tasks.is_empty() {
@@ -568,11 +597,15 @@ async fn wait_for_event(shared: &Rc<Shared>) -> WaitEvent {
     }
 }
 
-fn pending_without_work(shared: &Shared) -> EngineError {
-    EngineError::new(format!(
+fn pending_without_work(_ctx: &Ctx, shared: &Shared) -> Result<i32, EngineError> {
+    #[cfg(feature = "node")]
+    if crate::native::node_worker_threads::is_worker(_ctx) {
+        return Ok(13);
+    }
+    Err(EngineError::new(format!(
         "top-level await is still pending, but no timers, I/O operations, or Promise jobs remain (entry: {})",
         shared.entry_display
-    ))
+    )))
 }
 
 /// Drive the module promise to completion, then drain timers and I/O until
@@ -588,7 +621,7 @@ pub(super) fn drive(
     preload: bool,
 ) -> Result<i32, EngineError> {
     shared.event_loop.borrow_mut().begin_run();
-    let result = async_io::block_on(async {
+    let mut driver = std::pin::pin!(async {
         loop {
             {
                 let mut event_loop = shared.event_loop.borrow_mut();
@@ -601,7 +634,14 @@ pub(super) fn drive(
                 EntryCheckpoint::Pending | EntryCheckpoint::Resolved => {}
             }
 
-            if !shared.event_loop.borrow_mut().has_work() && entry.state() == PromiseState::Resolved
+            #[cfg(all(feature = "node", unix))]
+            let delivering_signals =
+                shared.event_loop.borrow().loop_count > 1 && crate::native::signals::pending(ctx);
+            #[cfg(not(all(feature = "node", unix)))]
+            let delivering_signals = false;
+            if !delivering_signals
+                && !shared.event_loop.borrow_mut().has_work()
+                && entry.state() == PromiseState::Resolved
             {
                 if let Some(code) = emit_natural_exit(ctx, shared, entry)? {
                     return Ok(code);
@@ -609,8 +649,9 @@ pub(super) fn drive(
                 continue;
             }
 
-            // Phase 2: ready I/O/completion notifications.
-            loop {
+            // Bound the ready batch so chained completions cannot starve check and timers.
+            let ready_budget = shared.event_loop.borrow().tasks.len();
+            for _ in 0..ready_budget {
                 let ready = {
                     let mut event_loop = shared.event_loop.borrow_mut();
                     event_loop.poll_ready().await
@@ -666,6 +707,26 @@ pub(super) fn drive(
                 }
             }
 
+            let closing = shared.event_loop.borrow().closing.len();
+            for _ in 0..closing {
+                let callback = shared
+                    .event_loop
+                    .borrow_mut()
+                    .closing
+                    .pop_front()
+                    .unwrap()
+                    .restore(ctx)
+                    .map_err(js_error)?;
+                if let Err(error) = callback.call::<_, ()>(()) {
+                    if shared.exiting.get() {
+                        return Ok(shared.exit_code.get());
+                    }
+                    super::jobs::uncaught(ctx, error)?;
+                }
+                if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+                    return Ok(shared.exit_code.get());
+                }
+            }
             // Phase 4: due timers in stable (deadline, id) order. The cutoff
             // is fixed for this round, and each callback is dispatched one at
             // a time so cancellation from an earlier callback takes effect.
@@ -717,8 +778,13 @@ pub(super) fn drive(
                 event_loop.has_work()
             };
             if !has_work {
+                #[cfg(all(feature = "node", unix))]
+                if crate::native::signals::pending(ctx) {
+                    std::thread::yield_now();
+                    continue;
+                }
                 return match status {
-                    EntryCheckpoint::Pending => Err(pending_without_work(shared)),
+                    EntryCheckpoint::Pending => pending_without_work(ctx, shared),
                     EntryCheckpoint::Resolved | EntryCheckpoint::Exited => {
                         if let Some(code) = emit_natural_exit(ctx, shared, entry)? {
                             return Ok(code);
@@ -729,6 +795,10 @@ pub(super) fn drive(
             }
 
             let idle_started = Instant::now();
+            #[cfg(feature = "node")]
+            if let Some(clock) = &shared.event_loop.borrow().worker_clock {
+                clock.lock().unwrap_or_else(|e| e.into_inner()).waiting = Some(idle_started);
+            }
             let event = wait_for_event(shared).await;
             shared
                 .event_loop
@@ -767,7 +837,7 @@ pub(super) fn drive(
                     };
                     if !has_work {
                         match status {
-                            EntryCheckpoint::Pending => return Err(pending_without_work(shared)),
+                            EntryCheckpoint::Pending => return pending_without_work(ctx, shared),
                             EntryCheckpoint::Resolved | EntryCheckpoint::Exited => {
                                 if let Some(code) = emit_natural_exit(ctx, shared, entry)? {
                                     return Ok(code);
@@ -780,6 +850,9 @@ pub(super) fn drive(
             }
         }
     });
+    // A synchronous entry can finish even when no reactor descriptors remain.
+    let result = futures_lite::future::block_on(poll_once(driver.as_mut()))
+        .unwrap_or_else(|| async_io::block_on(driver));
     shared.event_loop.borrow_mut().finish_run();
     result
 }

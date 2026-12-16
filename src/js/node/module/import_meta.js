@@ -1,0 +1,56 @@
+import runtime from "njs:native/runtime";
+import { path } from "../../core.js";
+import { isBuiltin } from "../../registry.js";
+import { codedError } from "../errors.js";
+import url from "../url.js";
+import { resolveRequest, findPath } from "./resolution.js";
+import codec from "../../codec.js";
+
+runtime.setHook("runModule", function runModule(meta, evaluate) {
+    meta.main = true;
+    runtime.mainURL = meta.url;
+    return evaluate();
+});
+
+runtime.setHook("metaResolver", (filename) => {
+    let parent;
+    return function resolve(specifier) {
+        const text = String(specifier);
+        if (isBuiltin(text)) return text.startsWith("node:") ? text : "node:" + text;
+        if (/^(?:\.{1,2}(?:\/|$)|\/|[a-z][a-z0-9+.-]*:)/i.test(text))
+            return new url.URL(text, (parent ??= url.pathToFileURL(filename).href)).href;
+        return url.pathToFileURL(resolveRequest(text, path.dirname(filename), undefined, true))
+            .href;
+    };
+});
+runtime.setHook("missingImport", (name, base) => {
+    throw codedError(
+        "ERR_MODULE_NOT_FOUND",
+        "Cannot find module '" + name + "' imported from " + base
+    );
+});
+runtime.setHook("directoryImport", (directory, base) => {
+    const file = findPath(directory + "/", []);
+    let message =
+        "Directory import " +
+        directory +
+        " is not supported resolving ES modules imported from " +
+        base;
+    if (file) message += '\nDid you mean to import "' + file + '"?';
+    throw codedError("ERR_UNSUPPORTED_DIR_IMPORT", message);
+});
+runtime.setHook("dataModule", (name) => {
+    const comma = name.indexOf(",");
+    if (comma < 0) throw codedError("ERR_INVALID_URL", "Invalid URL", TypeError);
+    const fields = name.slice(5, comma).toLowerCase().split(";");
+    if (!["text/javascript", "application/javascript"].includes(fields[0]))
+        throw codedError(
+            "ERR_UNKNOWN_MODULE_FORMAT",
+            "Unsupported data URL media type: " + fields[0],
+            TypeError
+        );
+    const source = decodeURIComponent(name.slice(comma + 1).split("#", 1)[0]);
+    return fields.at(-1) === "base64"
+        ? codec.decodeBytes(codec.base64ToBytes(source, /[-_]/.test(source)), "utf8")
+        : source;
+});

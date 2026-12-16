@@ -1,7 +1,13 @@
 //! Engine construction, bootstrap, and entry execution.
 
 pub mod bytecode;
+#[cfg(any(feature = "node", feature = "winter-tc"))]
+pub(crate) mod clock;
 pub(crate) mod commonjs;
+#[cfg(feature = "node")]
+mod diagnostic;
+#[cfg(feature = "node")]
+pub mod dotenv;
 #[cfg(feature = "async-io")]
 #[path = "loop.rs"]
 pub(crate) mod event_loop;
@@ -12,12 +18,18 @@ pub(crate) mod internal;
 pub(crate) mod intl;
 mod jobs;
 pub mod loader;
+#[cfg(all(feature = "node", feature = "async-io"))]
+mod loader_thread;
 mod packages;
 mod specifier;
 #[cfg(feature = "node")]
 mod startup;
+#[cfg(all(feature = "node", feature = "async-io"))]
+pub(crate) mod worker_heap;
 #[cfg(feature = "node")]
 pub use startup::Startup;
+#[cfg(feature = "node")]
+pub(crate) const NODE_COMPATIBILITY_VERSION: &str = "24.24.0";
 #[cfg(all(test, feature = "node", feature = "async-io"))]
 mod tests;
 #[cfg(feature = "wasm")]
@@ -58,13 +70,26 @@ pub struct RunOutcome {
 #[derive(Debug)]
 pub struct EngineError {
     message: String,
+    diagnostic: bool,
 }
 
 impl EngineError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            diagnostic: false,
         }
+    }
+
+    fn diagnostic(message: String) -> Self {
+        Self {
+            message,
+            diagnostic: true,
+        }
+    }
+
+    pub fn is_diagnostic(&self) -> bool {
+        self.diagnostic
     }
 
     pub fn message(&self) -> &str {
@@ -87,18 +112,26 @@ pub(crate) struct NextTick {
     pub args: Vec<Persistent<Value<'static>>>,
 }
 
-/// One rejected promise that has not been handled yet.
+/// A rejected promise, or a late handler notification when the reason is absent.
 pub(crate) struct UnhandledRejection {
-    pub reason: Persistent<Value<'static>>,
+    pub reason: Option<Persistent<Value<'static>>>,
     pub promise: Persistent<Value<'static>>,
+    #[cfg(feature = "node")]
+    pub handled_stack: Option<Persistent<Value<'static>>>,
 }
 
 /// State shared by the engine, native bridges, and the event loop.
 pub(crate) struct Shared {
+    #[cfg(feature = "node")]
+    pub milestones: clock::Milestones,
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    loader: std::cell::OnceCell<loader_thread::LoaderThread>,
     #[cfg(all(feature = "wasm", not(feature = "async-io")))]
     compilations: RefCell<VecDeque<wasm::Pending>>,
     #[cfg(feature = "std-api")]
     pub files: crate::native::fs::handles::FileOwner,
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    pub worker_heap: std::cell::OnceCell<worker_heap::Budget>,
     pub entry_display: String,
     pub argv: Vec<String>,
     pub exit_code: Cell<i32>,
@@ -122,8 +155,14 @@ impl Shared {
         Self {
             #[cfg(feature = "std-api")]
             files: Default::default(),
+            #[cfg(feature = "node")]
+            milestones: Default::default(),
+            #[cfg(all(feature = "node", feature = "async-io"))]
+            loader: Default::default(),
             #[cfg(all(feature = "wasm", not(feature = "async-io")))]
             compilations: Default::default(),
+            #[cfg(all(feature = "node", feature = "async-io"))]
+            worker_heap: Default::default(),
             entry_display,
             argv,
             exit_code: Cell::new(0),
@@ -145,12 +184,26 @@ impl Shared {
 /// constructed the engine.
 pub struct Engine {
     source: Option<String>,
+    #[cfg(feature = "node")]
+    check_package_type: bool,
     options: EngineOptions,
     // Drop order matters: JS-owning context before the runtime, and the shared
     // state (which may retain Persistent callbacks) is explicitly cleared.
     shared: Option<Rc<Shared>>,
     context: Option<Context>,
     runtime: Option<Runtime>,
+}
+
+fn entry_directory() -> Result<PathBuf, EngineError> {
+    let cwd = std::env::current_dir();
+    #[cfg(feature = "node")]
+    if matches!(&cwd,Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+        let mut executable =
+            std::env::current_exe().map_err(|e| EngineError::new(e.to_string()))?;
+        executable.pop();
+        return Ok(executable);
+    }
+    cwd.map_err(|e| EngineError::new(e.to_string()))
 }
 
 impl Engine {
@@ -180,7 +233,12 @@ impl Engine {
     /// inline source, a file keeps its canonical filename in argv.
     pub fn detect_entry_format(mut self) -> Result<Self, EngineError> {
         let source = self.entry_source()?;
-        self.options.format = if is_commonjs(&source) {
+        let analysis = crate::cjs_exports::scan(&source);
+        #[cfg(feature = "node")]
+        {
+            self.check_package_type = !analysis.module_syntax && !analysis.common;
+        }
+        self.options.format = if analysis.common {
             Format::Cjs
         } else {
             Format::Esm
@@ -191,15 +249,23 @@ impl Engine {
 
     /// Run source supplied by the caller with a virtual filename relative to cwd.
     pub fn from_source(mut options: EngineOptions, source: String) -> Result<Self, EngineError> {
-        options.entry = std::env::current_dir()
-            .map_err(|e| EngineError::new(e.to_string()))?
-            .join(&options.entry);
+        if options.entry.is_relative() {
+            options.entry = entry_directory()?.join(&options.entry);
+        }
         Self::initialize(options, Some(source))
     }
 
     fn initialize(options: EngineOptions, source: Option<String>) -> Result<Self, EngineError> {
         let entry = &options.entry;
+        #[cfg(any(feature = "node", feature = "winter-tc"))]
+        clock::initialize();
+        #[cfg(feature = "node")]
+        let node_start = clock::now();
         let runtime = Runtime::new().map_err(js_error)?;
+        #[cfg(feature = "node")]
+        let engine_start = clock::now();
+        #[cfg(all(feature = "node", target_os = "linux"))]
+        configure_stack(&runtime);
         runtime.set_loader(loader::NanoResolver, loader::NanoLoader);
 
         let unhandled: Rc<RefCell<Vec<UnhandledRejection>>> = Rc::new(RefCell::new(Vec::new()));
@@ -209,11 +275,39 @@ impl Engine {
                 let promise = Persistent::save(&ctx, promise);
                 let mut list = tracker.borrow_mut();
                 if handled {
-                    list.retain(|item| item.promise != promise);
+                    if let Some(index) = list.iter().position(|item| item.promise == promise) {
+                        list.remove(index);
+                    } else if cfg!(feature = "node") {
+                        list.push(UnhandledRejection {
+                            promise,
+                            reason: None,
+                            #[cfg(feature = "node")]
+                            handled_stack: ctx
+                                .userdata::<Startup>()
+                                .filter(|s| s.trace_warnings)
+                                .map(|_| {
+                                    extern "C" {
+                                        fn njs_rejection_stack(
+                                            ctx: *mut rquickjs_sys::JSContext,
+                                        ) -> rquickjs_sys::JSValue;
+                                    }
+                                    // SAFETY: capture on the owning thread; the hook returns an owned value.
+                                    let stack = unsafe {
+                                        Value::from_raw(
+                                            ctx.clone(),
+                                            njs_rejection_stack(ctx.as_raw().as_ptr()),
+                                        )
+                                    };
+                                    Persistent::save(&ctx, stack)
+                                }),
+                        });
+                    }
                 } else if !list.iter().any(|item| item.promise == promise) {
                     list.push(UnhandledRejection {
-                        reason: Persistent::save(&ctx, reason),
+                        reason: Some(Persistent::save(&ctx, reason)),
                         promise,
+                        #[cfg(feature = "node")]
+                        handled_stack: None,
                     });
                 }
             },
@@ -223,6 +317,12 @@ impl Engine {
 
         let entry_display = entry.to_string_lossy().into_owned();
         let mut shared = Shared::new(&options, entry_display, unhandled);
+        #[cfg(feature = "node")]
+        {
+            shared.milestones.node_start = node_start;
+            shared.milestones.engine_start = engine_start;
+            shared.milestones.environment = clock::now();
+        }
         if source.is_some() {
             shared.argv.remove(1);
         }
@@ -230,6 +330,8 @@ impl Engine {
 
         Ok(Self {
             source,
+            #[cfg(feature = "node")]
+            check_package_type: false,
             options,
             shared: Some(shared),
             context: Some(context),
@@ -294,7 +396,14 @@ impl Engine {
             .take()
             .ok_or_else(|| EngineError::new("engine has no context"))?;
 
-        let result = context.with(|ctx| self.run_in_context(&ctx, &shared, bytes, output));
+        let result = context.with(|ctx| {
+            let result = self.run_in_context(&ctx, &shared, bytes, output);
+            #[cfg(all(feature = "node", feature = "async-io"))]
+            if let Some(budget) = shared.worker_heap.get() {
+                budget.finish(&ctx)?;
+            }
+            result
+        });
 
         #[cfg(all(feature = "wasm", not(feature = "async-io")))]
         shared.compilations.borrow_mut().clear();
@@ -313,7 +422,7 @@ impl Engine {
     }
 
     fn run_in_context(
-        &self,
+        &mut self,
         ctx: &Ctx,
         shared: &Rc<Shared>,
         bytes: Option<&[u8]>,
@@ -322,10 +431,45 @@ impl Engine {
         crate::native::install(ctx, shared).map_err(|error| caught(ctx, error))?;
         bootstrap(ctx).map_err(|error| caught(ctx, error))?;
         #[cfg(feature = "node")]
+        if self.check_package_type {
+            if let Some(is_module) =
+                crate::native::hook(ctx, "entryIsModule").map_err(|e| caught(ctx, e))?
+            {
+                if !is_module
+                    .call::<_, bool>((shared.entry_display.as_str(),))
+                    .map_err(|e| caught(ctx, e))?
+                {
+                    self.options.format = Format::Cjs;
+                }
+            }
+        }
+        #[cfg(feature = "node")]
+        shared.milestones.bootstrap.set(clock::now());
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        if crate::native::node_worker_threads::is_worker(ctx) {
+            shared.event_loop.borrow_mut().begin_run();
+        }
+        #[cfg(feature = "node")]
         if let Some(startup) = ctx.userdata::<Startup>() {
             startup.preload(ctx, shared)?;
             if shared.exiting.get() {
                 return Ok(shared.exit_code.get());
+            }
+        }
+        #[cfg(feature = "node")]
+        if bytes.is_none()
+            && output.is_none()
+            && ctx
+                .userdata::<Startup>()
+                .is_some_and(|s| !s.require.is_empty() || !s.import.is_empty())
+        {
+            if let Some(run) = crate::native::hook(ctx, "runMain").map_err(|e| caught(ctx, e))? {
+                if run
+                    .call::<_, bool>((shared.entry_display.as_str(),))
+                    .map_err(|e| caught(ctx, e))?
+                {
+                    return self.finish_entry(ctx, shared, ctx.eval("Promise.resolve()"));
+                }
             }
         }
         if let Some(output) = output {
@@ -387,6 +531,11 @@ impl Engine {
                 if shared.exiting.get() {
                     return Ok(shared.exit_code.get());
                 }
+                #[cfg(all(feature = "node", feature = "async-io"))]
+                if crate::native::node_worker_threads::is_worker(ctx) {
+                    jobs::uncaught(ctx, error)?;
+                    return Ok(shared.exit_code.get());
+                }
                 return Err(caught(ctx, error));
             }
         };
@@ -407,6 +556,22 @@ impl Engine {
             .to_string();
         let filename = self.options.entry.to_string_lossy().into_owned();
 
+        let promise: Promise = ctx
+            .eval("Promise.resolve()")
+            .map_err(|error| caught(ctx, error))?;
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        if crate::native::node_worker_threads::eval_script(ctx) {
+            let mut options = rquickjs::context::EvalOptions::default();
+            options.strict = false;
+            options.filename = Some("[worker eval]".into());
+            if let Err(error) = ctx.eval_with_options::<Value, _>(source, options) {
+                if shared.exiting.get() {
+                    return Ok(shared.exit_code.get());
+                }
+                jobs::uncaught(ctx, error)?;
+            }
+            return self.drive_entry(ctx, shared, &promise);
+        }
         let execute: Function = internal::import(ctx, "core.js")
             .and_then(|ns| ns.get("cjsExecuteEntry"))
             .map_err(|error| caught(ctx, error))?;
@@ -417,9 +582,6 @@ impl Engine {
             jobs::uncaught(ctx, error)?;
         }
 
-        let promise: Promise = ctx
-            .eval("Promise.resolve()")
-            .map_err(|error| caught(ctx, error))?;
         self.drive_entry(ctx, shared, &promise)
     }
 
@@ -438,6 +600,31 @@ impl Engine {
         #[cfg(not(feature = "async-io"))]
         {
             run_without_event_loop(ctx, shared, promise)
+        }
+    }
+}
+
+#[cfg(all(feature = "node", target_os = "linux"))]
+fn configure_stack(runtime: &Runtime) {
+    const RESERVED: usize = 1024 * 1024;
+    const MAX_JS_STACK: usize = 8 * 1024 * 1024;
+    // Leave headroom for Rust callbacks and smaller worker thread stacks.
+    unsafe {
+        let mut attr = std::mem::MaybeUninit::uninit();
+        if libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()) != 0 {
+            return;
+        }
+        let mut attr = attr.assume_init();
+        let mut base = std::ptr::null_mut();
+        let mut size = 0;
+        let rc = libc::pthread_attr_getstack(&attr, &mut base, &mut size);
+        libc::pthread_attr_destroy(&mut attr);
+        if rc == 0 {
+            let here = std::ptr::addr_of!(size) as usize;
+            let available = here.saturating_sub(base as usize).min(size);
+            if available > 2 * RESERVED {
+                runtime.set_max_stack_size((available - RESERVED).min(MAX_JS_STACK));
+            }
         }
     }
 }
@@ -501,7 +688,19 @@ fn run_without_event_loop(
 
 pub(crate) fn caught(ctx: &Ctx, error: JsError) -> EngineError {
     match CaughtError::from_error(ctx, error) {
-        CaughtError::Exception(exception) => EngineError::new(exception.to_string()),
+        CaughtError::Exception(exception) => {
+            let mut description = exception.to_string();
+            if let Ok(name) = exception.as_object().get::<_, String>("name") {
+                if !name.is_empty() && name != "Error" && description.starts_with("Error:") {
+                    description.replace_range(..5, &name);
+                }
+            }
+            #[cfg(feature = "node")]
+            if description.contains("(njs:internal/node/") {
+                description = description.replace("(njs:internal/node/", "(node:internal/");
+            }
+            EngineError::new(description)
+        }
         CaughtError::Value(value) => EngineError::new(format_thrown(ctx, value)),
         CaughtError::Error(error) => EngineError::new(error.to_string()),
     }
@@ -509,6 +708,14 @@ pub(crate) fn caught(ctx: &Ctx, error: JsError) -> EngineError {
 
 pub(crate) fn js_error(error: JsError) -> EngineError {
     EngineError::new(error.to_string())
+}
+
+#[cfg(feature = "node")]
+pub(crate) fn after_ticks(ctx: Ctx) -> rquickjs::Result<Option<String>> {
+    let shared = crate::native::shared(&ctx)?;
+    Ok(jobs::drain_microtasks(&ctx, &shared)
+        .err()
+        .map(|error| error.to_string()))
 }
 
 /// Execute one QuickJS job without silently swallowing its exception.
@@ -536,6 +743,11 @@ pub(crate) fn execute_pending_job(ctx: &Ctx) -> Result<bool, EngineError> {
             )));
         }
         let value = ctx.catch();
+        if crate::native::shared(ctx).map_err(js_error)?.exiting.get()
+            || jobs::dispatch_uncaught(ctx, &value)?
+        {
+            return Ok(true);
+        }
         return Err(EngineError::new(format!(
             "Uncaught exception in a Promise job:\n{}",
             format_thrown(ctx, value)
@@ -568,6 +780,13 @@ pub(crate) fn format_thrown(ctx: &Ctx, value: Value) -> String {
                     };
                     if has_message {
                         return stack;
+                    }
+                    if value.is_error() && stack.trim_start().starts_with("at ") {
+                        if let Ok(name) = object.get::<_, String>("name") {
+                            if !name.is_empty() {
+                                return format!("{name}: {message}\n{stack}");
+                            }
+                        }
                     }
                     return format!("{message}\n{stack}");
                 }

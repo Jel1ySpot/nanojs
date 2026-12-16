@@ -23,7 +23,7 @@ NANOJS_BYTECODE=1 cargo test             # 在 Debug 构建中测试字节码加
 NANOJS_BYTECODE=0 cargo build --release  # 在 Release 构建中嵌入源码
 ```
 
-编译后的内部函数会剥离源码文本（`Function.prototype.toString()` 返回 `[native code]`），同时保留行号与虚拟文件名用于堆栈追踪。用户源码入口始终经由源码加载器执行；`.njc` 入口则直接反序列化来自匹配引擎版本的预编译字节码。
+編譯後的 Node 內建模組入口會保留函式原始碼供 `Function.prototype.toString()` 使用。其他內部模組會移除原始碼文字，保留行號與虛擬檔名供堆疊追蹤使用。使用者的原始碼入口一律透過原始碼載入器執行；`.njc` 入口則反序列化來自相符引擎建置的預編譯位元組碼。
 
 ## 二进制格式
 
@@ -54,7 +54,7 @@ NANOJS_BYTECODE=0 cargo build --release  # 在 Release 构建中嵌入源码
 ### ESM 与 CommonJS
 
 - **ESM 解析**：相对与绝对说明符解析为规范路径——优先匹配精确路径，其次依次尝试 `.mjs`、`.js`、`.cjs`；目录则尝试 `index.mjs`、`index.js`、`index.cjs`。动态 `import()` 复用同一解析器与 QuickJS 模块缓存。启用 `node` 特性时，文件模块通过 `import.meta.url` 暴露百分号编码的 `file:` URL。
-- **CommonJS**：CJS 入口与 `.cjs` 文件在 `src/engine/commonjs.rs` 包装器中执行，提供 `exports`、`require`、`module`、`__filename` 与 `__dirname`。相对 `require` 按 realpath 缓存，确保符号链接与 ESM 导入共享同一导出对象；循环引用返回已填充的部分 `exports`，`.json` 直接解析，ESM 导入 CJS 时以 `module.exports` 作为 `default` 并静态提取具名导出。启用 `node` 特性时，不含静态 ESM 语法的 `.js` 文件会自动检测 CJS 语法并按 CommonJS 加载。
+- **CommonJS**：CJS 入口与 `.cjs` 文件在 `src/engine/commonjs.rs` 包装器中执行，提供 `exports`、`require`、`module`、`__filename` 与 `__dirname`。相对 `require` 按 realpath 缓存，确保符号链接与 ESM 导入共享同一导出对象；循环引用返回已填充的部分 `exports`，`.json` 直接解析，ESM 导入 CJS 时以 `module.exports` 作为 `default` 并静态提取具名导出。启用 `node` 特性时，不含静态 ESM 语法的 `.js` 文件会自动检测 CJS 语法并按 CommonJS 加载。 `require()` 可載入同步的 `.mjs` 模組；若相依模組含頂層 `await`，會在執行前拋出 `ERR_REQUIRE_ASYNC_MODULE`。
 
 ### 统一内置模块注册表
 

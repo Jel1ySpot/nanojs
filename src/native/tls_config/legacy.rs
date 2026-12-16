@@ -12,6 +12,90 @@ pub(super) fn is_self_issued(cert: &CertificateDer<'_>) -> bool {
         .is_ok_and(|c| c.tbs_certificate.issuer == c.tbs_certificate.subject)
 }
 
+// A byte-for-byte pinned root is trusted directly. The handshake still proves
+// possession of its key, and OpenSSL checks validity and server purpose.
+pub(super) fn verify_pinned(
+    leaf: &CertificateDer<'_>,
+    now: UnixTime,
+    host: Option<&ServerName<'_>>,
+) -> Result<(), Error> {
+    use openssl::{
+        stack::Stack,
+        x509::{
+            store::X509StoreBuilder, verify::X509VerifyParam, X509PurposeId, X509StoreContext, X509,
+        },
+    };
+    let err = |_| malformed();
+    let cert = X509::from_der(leaf.as_ref()).map_err(err)?;
+    let mut params = X509VerifyParam::new().map_err(err)?;
+    params.set_time(now.as_secs() as _);
+    params.set_purpose(X509PurposeId::SSL_SERVER).map_err(err)?;
+    if let Some(name) = host {
+        match name {
+            ServerName::DnsName(n) => {
+                let exact_cn = cert.subject_alt_names().is_none()
+                    && cert
+                        .subject_name()
+                        .entries_by_nid(openssl::nid::Nid::COMMONNAME)
+                        .filter_map(|entry| entry.data().to_string().ok())
+                        .any(|cn| cn.eq_ignore_ascii_case(n.as_ref()));
+                if !exact_cn {
+                    params.set_host(n.as_ref()).map_err(err)?;
+                }
+            }
+            ServerName::IpAddress(ip) => params.set_ip((*ip).into()).map_err(err)?,
+            _ => return Err(CertificateError::NotValidForName.into()),
+        }
+    }
+    let mut store = X509StoreBuilder::new().map_err(err)?;
+    store.set_param(&params).map_err(err)?;
+    store.add_cert(cert.clone()).map_err(err)?;
+    let mut ctx = X509StoreContext::new().map_err(err)?;
+    let chain = Stack::<X509>::new().map_err(err)?;
+    let (ok, code) = ctx
+        .init(&store.build(), &cert, &chain, |c| {
+            Ok((c.verify_cert()?, c.error().as_raw()))
+        })
+        .map_err(err)?;
+    if ok {
+        return Ok(());
+    }
+    Err(match code {
+        openssl_sys::X509_V_ERR_CERT_HAS_EXPIRED => CertificateError::Expired,
+        openssl_sys::X509_V_ERR_CERT_NOT_YET_VALID => CertificateError::NotValidYet,
+        openssl_sys::X509_V_ERR_HOSTNAME_MISMATCH | openssl_sys::X509_V_ERR_IP_ADDRESS_MISMATCH => {
+            CertificateError::NotValidForName
+        }
+        _ => CertificateError::ApplicationVerificationFailure,
+    }
+    .into())
+}
+pub(super) fn common_name_matches(leaf: &CertificateDer<'_>, host: &ServerName<'_>) -> bool {
+    let ServerName::DnsName(host) = host else {
+        return false;
+    };
+    let Ok(cert) = Certificate::from_der(leaf.as_ref()) else {
+        return false;
+    };
+    if cert
+        .tbs_certificate
+        .extensions
+        .iter()
+        .flatten()
+        .any(|ext| ext.extn_id == x509_cert::der::asn1::ObjectIdentifier::new_unwrap("2.5.29.17"))
+    {
+        return false;
+    }
+    let Ok(cert) = openssl::x509::X509::from_der(leaf.as_ref()) else {
+        return false;
+    };
+    let matched = cert
+        .subject_name()
+        .entries_by_nid(openssl::nid::Nid::COMMONNAME)
+        .filter_map(|e| e.data().to_string().ok())
+        .any(|cn| cn.eq_ignore_ascii_case(host.as_ref()));
+    matched
+}
 fn malformed() -> Error {
     CertificateError::BadEncoding.into()
 }

@@ -7,7 +7,7 @@ use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rquickjs::{Array, Ctx, Exception, Object, Result, TypedArray, Value};
+use rquickjs::{object::Property, Array, Ctx, Exception, Object, Result, TypedArray, Value};
 
 use super::copy_typed_bytes;
 
@@ -26,9 +26,22 @@ pub(crate) struct SysError {
 impl SysError {
     pub(crate) fn io(syscall: &'static str, path: &str, error: io::Error) -> Self {
         let raw_errno = error.raw_os_error();
+        let mut message = match raw_errno {
+            Some(17) => "file already exists".to_owned(),
+            Some(21) => "illegal operation on a directory".to_owned(),
+            _ => error.to_string(),
+        };
+        if raw_errno.is_some() {
+            if let Some(end) = message.rfind(" (os error ") {
+                message.truncate(end);
+            }
+            if let Some(first) = message.get_mut(..1) {
+                first.make_ascii_lowercase();
+            }
+        }
         Self {
             code: error_code(&error),
-            message: error.to_string(),
+            message,
             path: path.to_string(),
             syscall,
             raw_errno,
@@ -61,6 +74,8 @@ impl SysError {
         };
         let exception = Exception::from_message(ctx.clone(), &detail)?;
         let object = exception.as_object();
+        object.remove("message")?;
+        object.prop("message", Property::from(detail).writable().configurable())?;
         object.set("code", self.code)?;
         if !self.path.is_empty() {
             object.set("path", self.path.as_str())?;
@@ -144,7 +159,9 @@ fn error_code(error: &io::Error) -> &'static str {
             24 => "EMFILE",
             28 => "ENOSPC",
             30 => "EROFS",
+            27 => "EFBIG",
             32 => "EPIPE",
+            75 => "EOVERFLOW",
             36 => "ENAMETOOLONG",
             38 => "ENOSYS",
             39 => "ENOTEMPTY",
@@ -295,7 +312,7 @@ fn system_time_ms(time: io::Result<SystemTime>) -> f64 {
     match time {
         Ok(time) => match time.duration_since(UNIX_EPOCH) {
             Ok(duration) => duration.as_secs_f64() * 1000.0,
-            Err(_) => 0.0,
+            Err(error) => -error.duration().as_secs_f64() * 1000.0,
         },
         Err(_) => 0.0,
     }
@@ -303,21 +320,46 @@ fn system_time_ms(time: io::Result<SystemTime>) -> f64 {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DirEntryData {
-    pub name: String,
+    pub name: std::ffi::OsString,
     pub kind: &'static str,
 }
 
 impl DirEntryData {
     pub(crate) fn to_object<'js>(&self, ctx: &Ctx<'js>) -> Result<Object<'js>> {
         let object = Object::new(ctx.clone())?;
-        object.set("name", self.name.as_str())?;
+        object.set("name", self.name.to_string_lossy().as_ref())?;
+        #[cfg(unix)]
+        if self.name.to_str().is_none() {
+            use std::os::unix::ffi::OsStrExt;
+            object.set(
+                "rawName",
+                TypedArray::new_copy(ctx.clone(), self.name.as_bytes())?,
+            )?;
+        }
         object.set("kind", self.kind)?;
         Ok(object)
     }
 }
 
 pub(crate) fn read_file(path: &str) -> std::result::Result<Vec<u8>, SysError> {
-    fs::read(path).map_err(|error| SysError::io("open", path, error))
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(|error| SysError::io("open", path, error))?;
+    let size = file
+        .metadata()
+        .map_err(|error| SysError::io("fstat", path, error))?
+        .len();
+    if size > i32::MAX as u64 {
+        return Err(SysError::new(
+            "ERR_FS_FILE_TOO_LARGE",
+            "File size exceeds 2 GiB",
+            path,
+            "read",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.read_to_end(&mut bytes)
+        .map_err(|error| SysError::io("read", path, error))?;
+    Ok(bytes)
 }
 
 pub(crate) fn read_text_file(path: &str) -> std::result::Result<String, SysError> {
@@ -362,7 +404,7 @@ pub(crate) fn readdir(path: &str) -> std::result::Result<Vec<DirEntryData>, SysE
             "other"
         };
         result.push(DirEntryData {
-            name: entry.file_name().to_string_lossy().into_owned(),
+            name: entry.file_name(),
             kind,
         });
     }
@@ -370,11 +412,51 @@ pub(crate) fn readdir(path: &str) -> std::result::Result<Vec<DirEntryData>, SysE
     Ok(result)
 }
 
-pub(crate) fn mkdir(path: &str, recursive: bool) -> std::result::Result<(), SysError> {
-    if recursive {
-        fs::create_dir_all(path).map_err(|error| SysError::io("mkdir", path, error))
-    } else {
-        fs::create_dir(path).map_err(|error| SysError::io("mkdir", path, error))
+pub(crate) fn mkdir(
+    path: &str,
+    recursive: bool,
+    mode: u32,
+) -> std::result::Result<Option<String>, SysError> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(mode & 0o7777);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let target = std::path::Path::new(path);
+    if !recursive || path.is_empty() {
+        return builder
+            .create(target)
+            .map(|_| None)
+            .map_err(|error| SysError::io("mkdir", path, error));
+    }
+    let mut missing = Vec::new();
+    let mut cursor = target;
+    let mut descending = false;
+    let mut created = None;
+    loop {
+        match builder.create(cursor) {
+            Ok(()) => {
+                created.get_or_insert_with(|| cursor.to_string_lossy().into_owned());
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && cursor.is_dir() => {}
+            Err(error) if !descending && error.kind() == io::ErrorKind::NotFound => {
+                if let Some(parent) = cursor.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    missing.push(cursor);
+                    cursor = parent;
+                    continue;
+                }
+                return Err(SysError::io("mkdir", path, error));
+            }
+            Err(error) => return Err(SysError::io("mkdir", path, error)),
+        }
+        let Some(child) = missing.pop() else {
+            return Ok(created);
+        };
+        descending = true;
+        cursor = child;
     }
 }
 
@@ -419,9 +501,14 @@ pub(crate) fn remove(
     };
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
         if recursive {
-            fs::remove_dir_all(path).map_err(|error| SysError::io("rmdir", path, error))
+            fs::remove_dir_all(path).map_err(|error| SysError::io("rm", path, error))
         } else {
-            fs::remove_dir(path).map_err(|error| SysError::io("rmdir", path, error))
+            Err(SysError::new(
+                "ERR_FS_EISDIR",
+                "Path is a directory",
+                path,
+                "rm",
+            ))
         }
     } else {
         fs::remove_file(path).map_err(|error| SysError::io("unlink", path, error))
@@ -524,9 +611,32 @@ pub(crate) fn stat(path: &str, follow: bool) -> std::result::Result<StatData, Sy
 }
 
 pub(crate) fn realpath(path: &str) -> std::result::Result<String, SysError> {
-    fs::canonicalize(path)
-        .map(|path| path.to_string_lossy().into_owned())
-        .map_err(|error| SysError::io("realpath", path, error))
+    match fs::canonicalize(path) {
+        Ok(path) => Ok(path.to_string_lossy().into_owned()),
+        Err(error) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileTypeExt;
+                if fs::metadata(path)
+                    .is_ok_and(|m| m.file_type().is_fifo() || m.file_type().is_socket())
+                {
+                    let mut current = std::path::PathBuf::from(path);
+                    while let Ok(link) = fs::read_link(&current) {
+                        let parent = current.parent().unwrap_or(std::path::Path::new("."));
+                        current = if link.is_absolute() {
+                            link
+                        } else {
+                            fs::canonicalize(parent)
+                                .map_err(|e| SysError::io("realpath", path, e))?
+                                .join(link)
+                        };
+                    }
+                    return Ok(current.to_string_lossy().into_owned());
+                }
+            }
+            Err(SysError::io("realpath", path, error))
+        }
+    }
 }
 
 pub(crate) fn access(path: &str) -> std::result::Result<(), SysError> {
@@ -878,8 +988,19 @@ pub fn readdir_sync<'js>(ctx: Ctx<'js>, path: String) -> Result<Array<'js>> {
 }
 
 #[rquickjs::function]
-pub fn mkdir_sync(ctx: Ctx<'_>, path: String, recursive: bool) -> Result<()> {
-    mkdir(&path, recursive).map_err(|error| throw(&ctx, error))
+pub fn mkdir_sync<'js>(
+    ctx: Ctx<'js>,
+    path: String,
+    recursive: bool,
+    mode: rquickjs::function::Opt<u32>,
+) -> Result<Value<'js>> {
+    use rquickjs::IntoJs;
+    let created =
+        mkdir(&path, recursive, mode.0.unwrap_or(0o777)).map_err(|error| throw(&ctx, error))?;
+    match created {
+        Some(path) if mode.0.is_some() => path.into_js(&ctx),
+        _ => Ok(Value::new_undefined(ctx)),
+    }
 }
 
 #[rquickjs::function]

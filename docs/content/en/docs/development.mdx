@@ -80,6 +80,8 @@ NANOJS_BYTECODE=1 cargo test
 
 The [Node.js test report](../node-suite/) runs every JavaScript file in Node.js v24.24.0's `test/parallel`, `test/sequential`, `test/wasi`, and `test/wasm-allocation` from the [vendored archive](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node).
 
+`support.tar.xz` supplies benchmark scripts, tools, release metadata, bundled npm and documentation from the same upstream release. Both archives are SHA-256 checked before extraction.
+
 Run it on a disposable Linux x64 environment with Python 3.12+, `util-linux`, and a release binary (tests spawn processes, bind sockets, and write temporary files):
 
 ```sh
@@ -102,8 +104,9 @@ Filtered runs print JSON and exit nonzero on failure without overwriting `target
 
 ### Harness details
 
-- Spawns a fresh nanojs process per test file (up to 8 in parallel, then the remaining suites one file at a time) with a 5-second timeout, 1 GiB address-space cap, and 16 MiB output cap per file. Timeouts, signals, and unsupported required CLI flags count as failures.
-- Runs each file directly with the runtime’s global `structuredClone`. The runner sets `NODE_TEST_KNOWN_GLOBALS=0` for nanojs globals and `NODE_SKIP_FLAG_CHECK=1` to keep flag handling in the runner. It applies the declared environment variables and CLI flags, leaving `--experimental-quic` off so upstream can skip on builds without QUIC. A file requiring that missing flag cannot count as passed.
+- As in Node’s `tools/test.py`, `TEST_PARALLEL` is `1` in `parallel` and `wasi`, and `0` elsewhere. Tests can use it to avoid concurrent access to a shared fixture.
+- Spawns a fresh nanojs process per test file (up to 8 in parallel, then the remaining suites one file at a time) with a 30-second timeout, 1 GiB default address-space cap (overridden by upstream `// RLIMIT_AS:` in bytes), and 2 GiB file-size limit to allow sparse file boundary tests. Timeouts, signals, and unsupported required CLI flags count as failures.
+- Runs each file directly with the runtime’s global `structuredClone`. Upstream checks for leaked globals remain enabled. Tests use the checkout’s own `test/` root for temporary paths. The runner sets `NODE_SKIP_FLAG_CHECK=1` to handle flags directly. It applies the declared environment variables and CLI flags, leaving `--experimental-quic` off so upstream can skip on builds without QUIC. A file requiring that missing flag cannot count as passed.
 - `tests/node-suite/run.py` excludes private APIs, V8-specific features and legacy APIs (including deprecations and `node-gyp` addons). Upstream skips are counted separately. Error-message, error-code and missing-exception mismatches count as failures.
 - On CI (Ubuntu 26.04), the workflow runs on runtime/engine/suite changes using the runner's Rust toolchain and apt packages:
 
@@ -145,7 +148,7 @@ Requirements: Rust 1.89+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU
 | --- | --- |
 | SQLite binding generation fails | Install `libclang` and set `LIBCLANG_PATH` to the directory containing `libclang.so` / `libclang.dylib`. |
 
-TLS uses rustls.
+Node TLS, HTTPS and HTTP/2 use OpenSSL. Fetch uses rustls.
 
 ## Intl backends
 

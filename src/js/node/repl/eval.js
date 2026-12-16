@@ -15,10 +15,13 @@ export function writer(value) {
     return util.inspect(value, writer.options);
 }
 writer.options = { ...util.inspect.defaultOptions, showProxy: true };
+Object.defineProperty(util.inspect, "replDefaults", { value: writer.options, configurable: true });
 
 function expression(code) {
     const trimmed = code.trim();
-    return /^\{|^function\s*\(/.test(trimmed) ? "(" + trimmed + ")" : code;
+    return (/^\{/.test(trimmed) && !trimmed.includes(";")) || /^function\s*\(/.test(trimmed)
+        ? "(" + trimmed + ")"
+        : code;
 }
 
 export function isValidSyntax(code) {
@@ -43,19 +46,42 @@ export function evaluate(code, context, filename, callback) {
     let source = expression(code);
     const asyncExpression = /\bawait\b/.test(code) && !/\basync\b/.test(code);
     if (asyncExpression) source = "(async () => (" + source.trim().replace(/;$/, "") + "))()";
-    if (this.replMode === REPL_MODE_STRICT) source = '"use strict";\n' + source;
+    if (this.replMode === REPL_MODE_STRICT) source = '"use strict"; void 0;\n' + source;
     let result;
     try {
-        const script = new vm.Script(source, { filename });
-        result = this.useGlobal ? script.runInThisContext() : script.runInContext(context);
+        let script;
+        const prepare = Error.prepareStackTrace;
+        try {
+            if (prepare) Error.prepareStackTrace = undefined;
+            script = new vm.Script(source, {
+                filename,
+                importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+            });
+        } finally {
+            if (prepare) Error.prepareStackTrace = prepare;
+        }
+        const options = { breakOnSigint: this.breakEvalOnSigint, displayErrors: false };
+        result = this.useGlobal
+            ? script.runInThisContext(options)
+            : script.runInContext(context, options);
+        for (const match of code.matchAll(
+            /(?:^|[;\n])\s*(?:const|let|var|function|class)\s+([a-zA-Z_$][\w$]*)/g
+        ))
+            this._bindings.add(match[1]);
     } catch (error) {
         if (
-            error.name === "SyntaxError" &&
-            /(?:unexpected end|unexpected token in expression: ''|expecting ['"]?[})\]]|unterminated)/i.test(
-                error.message
-            )
+            error?.name === "SyntaxError" &&
+            (/(?:unexpected end|expecting ['"]?[})\]]|unterminated)/i.test(error.message) ||
+                (error.message === "Invalid or unexpected token" && /\\\r?\n$/.test(code)) ||
+                (error.message === "invalid property name" && /[{,]\s*$/.test(code)) ||
+                (error.message === "missing formal parameter" && /[(,]\s*$/.test(code)))
         )
             return callback(new Recoverable(error));
+        if (error == null) {
+            this._showError(error);
+            this.clearBufferedCommand();
+            return this.displayPrompt();
+        }
         return callback(error);
     }
     if (asyncExpression) result.then((value) => callback(null, value), callback);

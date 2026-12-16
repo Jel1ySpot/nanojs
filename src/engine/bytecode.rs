@@ -21,7 +21,10 @@ pub fn compile(source: &str, format: Format) -> Result<Vec<u8>, EngineError> {
     let (mut input, flags) = match format {
         // Vendored NJS_EVAL_FLAG_SKIP_MODULE_RESOLVE, also used by vm.SourceTextModule.
         Format::Esm => (source.to_owned(), qjs::JS_EVAL_TYPE_MODULE | (1 << 30)),
-        Format::Cjs => (super::commonjs::wrap(source), qjs::JS_EVAL_TYPE_GLOBAL),
+        Format::Cjs => (
+            super::commonjs::wrap(source),
+            qjs::JS_EVAL_TYPE_GLOBAL | super::commonjs::WRAPPED_SCRIPT,
+        ),
     };
     input.push('\0');
     context.with(|ctx| {
@@ -94,9 +97,9 @@ pub(super) unsafe fn evaluate<'js>(
         let meta = Value::from_raw(ctx.clone(), meta);
         let url = crate::node_url::from_file_path(std::path::Path::new(name))
             .map_err(|e| Exception::throw_message(ctx, e.message()))?;
-        meta.as_object()
-            .ok_or(rquickjs::Error::Unknown)?
-            .set("url", url)?;
+        let meta = meta.as_object().ok_or(rquickjs::Error::Unknown)?;
+        meta.set("url", url)?;
+        meta.set("main", true)?;
     }
     // JS_EvalFunction consumes the duplicate even on exception.
     let result = qjs::JS_EvalFunction(raw, qjs::JS_DupValue(raw, obj.as_raw()));
@@ -107,11 +110,12 @@ pub(super) unsafe fn evaluate<'js>(
     match format {
         Format::Esm => value.get(),
         Format::Cjs => {
-            let wrapper: Function = value.get()?;
+            let wrapper = super::commonjs::mark_wrapper(value.get()?);
             let execute: Function =
                 super::internal::import(ctx, "core.js")?.get("cjsExecuteEntry")?;
+            let promise = ctx.eval("Promise.resolve()")?;
             execute.call::<_, Value>((wrapper, name, true))?;
-            ctx.eval("Promise.resolve()")
+            Ok(promise)
         }
     }
 }

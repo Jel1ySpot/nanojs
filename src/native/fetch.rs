@@ -417,6 +417,17 @@ fn build_client_config(
         (None, Some(_)) => return Err("fetch client private key requires a certificate".into()),
         (None, None) => None,
     };
+    #[cfg(feature = "node")]
+    if credentials.is_none() {
+        let (config, _) = super::tls_config::make_client(
+            roots,
+            rustls::DEFAULT_VERSIONS,
+            true,
+            false,
+            Vec::new(),
+        );
+        return Ok(Arc::new(config));
+    }
     let config = super::tls_config::client(roots, rustls::DEFAULT_VERSIONS, credentials)
         .map_err(|error| format!("invalid client credentials: {error}"))?;
     Ok(Arc::new(config))
@@ -469,6 +480,8 @@ struct FetchError {
 
 #[derive(Debug, Clone, Copy)]
 enum FetchErrorKind {
+    #[cfg(feature = "node")]
+    Tls(&'static str),
     Aborted,
     Network,
     Protocol,
@@ -495,6 +508,10 @@ impl FetchError {
         let exception = Exception::from_message(ctx.clone(), &self.message)?;
         let object = exception.as_object();
         object.set("name", name)?;
+        #[cfg(feature = "node")]
+        if let FetchErrorKind::Tls(code) = self.kind {
+            object.set("code", code)?;
+        }
         Ok(object.clone().into_value())
     }
 }
@@ -1060,7 +1077,7 @@ fn decode_body(encoding: Encoding, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
             }
         }
         Encoding::Brotli => {
-            let mut decoder = brotli::Decompressor::new(bytes, 4096);
+            let mut decoder = brotlic::DecompressorReader::new(bytes);
             decoder.by_ref().take(limit).read_to_end(&mut output)?;
         }
         Encoding::Zstd => {
@@ -1110,6 +1127,16 @@ async fn send_request(
             })?;
         let connector = futures_rustls::TlsConnector::from(client.clone());
         let stream = connector.connect(server_name, tcp).await.map_err(|error| {
+            #[cfg(feature = "node")]
+            if let Some(tls) = error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<rustls::Error>())
+            {
+                return FetchError::new(
+                    FetchErrorKind::Tls(super::tls_config::tls_error_code(tls)),
+                    format!("TLS handshake failed: {error}"),
+                );
+            }
             FetchError::new(
                 FetchErrorKind::Network,
                 format!("TLS handshake failed: {error}"),
@@ -1276,7 +1303,12 @@ async fn send_request(
             Framing::Eof
         };
         let body_reader = BodyReader::new(reader, framing, encoding);
+        let has_content_type = response.header("content-type").is_some();
         response.set_body(Body::from_reader(body_reader, None));
+        // http-types assigns a default MIME type to reader bodies.
+        if !has_content_type {
+            response.remove_header("content-type");
+        }
     }
 
     Ok(response)

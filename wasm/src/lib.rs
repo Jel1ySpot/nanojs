@@ -2,6 +2,8 @@
 //! store. JS owns the callbacks and can collect the entire group together.
 
 mod memory;
+mod shared;
+mod threaded;
 use rquickjs::{
     class::{Trace, Tracer},
     function::{FromParam, ParamRequirement, ParamsAccessor},
@@ -55,6 +57,8 @@ macro_rules! native_class {
 native_class!(Compiled);
 native_class!(Pause);
 pub mod compiler;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+mod reservation;
 #[cfg(feature = "wasi")]
 pub mod wasi;
 
@@ -118,19 +122,22 @@ fn type_name(t: ValType) -> &'static str {
         ValType::V128 => "v128",
     }
 }
-fn validate<'js>(ctx: Ctx<'js>, data: TypedArray<'js, u8>) -> Result<bool> {
+fn validate<'js>(ctx: Ctx<'js>, data: TypedArray<'js, u8>, shared: bool) -> Result<bool> {
     // Validation only borrows the bytes and makes no JS calls.
     let bytes =
         unsafe { data.as_bytes() }.ok_or_else(|| Exception::throw_type(&ctx, "Detached buffer"))?;
-    Ok(Module::validate(&ENGINE, bytes).is_ok())
+    Ok(Module::validate(&ENGINE, bytes).is_ok()
+        || (shared
+            && (shared::MemoryModule::parse(bytes).is_some()
+                || threaded::Threaded::compile(bytes).is_some())))
 }
 fn compile<'js>(ctx: Ctx<'js>, bytes: TypedArray<'js, u8>) -> Result<Object<'js>> {
     // No JS calls while accessing the backing store.
     let bytes = unsafe { bytes.as_bytes() }
         .ok_or_else(|| Exception::throw_type(&ctx, "Detached buffer"))?;
-    let module = Module::new(&ENGINE, bytes).map_err(|e| error(&ctx, e))?;
-    let exports = export_indices(bytes).map_err(|e| error(&ctx, e))?;
-    describe_module(ctx, module, exports)
+    compiler::Plan::compile(Module::new(&ENGINE, bytes), bytes)
+        .map_err(|e| error(&ctx, e))?
+        .describe(ctx)
 }
 fn export_indices(bytes: &[u8]) -> wasmparser::Result<Vec<(String, u32)>> {
     // wasmi exposes exports in map order. Preserve declaration order and
@@ -651,6 +658,8 @@ pub fn bindings<'js>(
     obj.set("validate", Function::new(ctx.clone(), validate)?)?;
     obj.set("compile", Function::new(ctx.clone(), compile)?)?;
     obj.set("buffer", Function::new(ctx.clone(), memory::buffer)?)?;
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    obj.set("reserve", Function::new(ctx.clone(), reservation::reserve)?)?;
     obj.set(
         "standalone",
         Function::new(ctx.clone(), memory::standalone)?,

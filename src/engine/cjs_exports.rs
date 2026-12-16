@@ -2,6 +2,7 @@
 //! ESM linking. Only ASCII identifiers may enter the generated export list.
 pub struct Analysis<'a> {
     pub common: bool,
+    pub module_syntax: bool,
     pub names: std::collections::BTreeSet<&'a str>,
     pub reexports: Vec<&'a str>,
 }
@@ -26,6 +27,25 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
                     i += 1;
                 }
                 i += 2;
+            }
+            b'/' if matches!(
+                tokens.last(),
+                None | Some(&("=" | "(" | "{" | "[" | "," | ":" | "return" | "!" | ";" | "?"))
+            ) =>
+            {
+                let mut class = false;
+                while let Some(&c) = bytes.get(i) {
+                    i += 1;
+                    match c {
+                        b'\\' => i += 1,
+                        b'[' => class = true,
+                        b']' => class = false,
+                        b'/' if !class => break,
+                        b'\n' | b'\r' => break,
+                        _ => {}
+                    }
+                }
+                tokens.push(&source[start..i.min(bytes.len())]);
             }
             b'\'' | b'"' | b'`' => {
                 while i < bytes.len() {
@@ -55,6 +75,7 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
     let mut names = std::collections::BTreeSet::new();
     let mut common = false;
     let mut esm = false;
+    let mut top_level_await = false;
     let mut add = |name: &'a str| {
         if name != "default"
             && name
@@ -93,6 +114,7 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
             }
             "}" => in_function = blocks.pop().unwrap_or(false),
             "return" if !in_function && rest.get(1) != Some(&":") => common = true,
+            "await" if !in_function && rest.get(1) != Some(&":") => top_level_await = true,
             "export" if blocks.is_empty() => esm = true,
             "import"
                 if matches!(rest, ["import", ".", "meta", ..])
@@ -147,6 +169,7 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
     }
     Analysis {
         common: common && !esm,
+        module_syntax: esm || top_level_await,
         names,
         reexports,
     }
@@ -183,6 +206,7 @@ mod tests {
         assert_eq!(result.reexports, ["./base"]);
         assert!(!scan("export default require('./base')").common);
         assert!(scan("if (ok()) { return; }").common);
+        assert!(scan(r"const r = /export [a-z]+\/import/; require('x');").common);
         assert!(!scan("function f() { if (ok) { return 1; } }").common);
         assert!(!scan("const o = {return: 1, f(){return 1}};").common);
         assert!(!scan("const f = () => {return import.meta.url}; require('x');").common);

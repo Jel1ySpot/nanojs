@@ -2,6 +2,8 @@
 
 Built-in TAP 13 test runner with subtests, lifecycle hooks, mocks, virtual timers, and snapshots. Ships with the `node` feature and requires the `node:` prefix.
 
+For callback tests, use `(t, done) => { ... }`. Call `done()` on success or `done(error)` on failure. Use either a callback or a returned Promise.
+
 ## Quick start
 
 Save as `monitor.test.mjs` and run it directly:
@@ -85,16 +87,21 @@ nanojs monitor.test.mjs
 
 `nanojs --test` scans the current directory recursively. To select files and directories, use a command such as `nanojs --test monitor.test.mjs tests/`. Explicit files can have any name ending in `.js`, `.mjs` or `.cjs`. Discovery sorts directory entries by name and skips symlinks and subdirectories named `node_modules`, `.git`, `target` or `deps`.
 
-Under `test` and `tests`, all files with these extensions qualify. Elsewhere the filename stem must be `test`, start with `test-`, or end in `.test`, `-test`, `_test` or `.spec`. The runner deduplicates canonical paths and runs each file sequentially in a fresh engine. It detects CommonJS syntax in `.js` files unless you specify a format with `--format`. If a file fails, the runner continues and returns a nonzero exit code. Put `--test-update-snapshots` before the first path to update snapshots.
+Under `test` and `tests`, all files with these extensions qualify. Elsewhere the filename stem must be `test`, start with `test-`, or end in `.test`, `-test`, `_test` or `.spec`. The runner deduplicates canonical paths and uses a fresh engine per file by default. It detects CommonJS syntax in `.js` files unless you specify a format with `--format`. If a file fails, the runner continues and returns a nonzero exit code. Put `--test-update-snapshots` before the first path to update snapshots.
 
 ## Programmatic runs
 
 - Importing `node:test` has no side effects until a test, suite, or hook is registered.
-- `run()` returns a `Readable` stream emitting `test:pass`, `test:fail`, `test:skip`, `test:todo`, and `test:summary` events.
-- With `async-io`, `run({ files: ["case.cjs", "monitor.test.mjs"] })` spawns a separate nanojs process per file sequentially and streams file-level enqueue, stdout/stderr, pass/fail, and summary events.
+- `run()` returns an object-mode `Readable`. Listen for `test:start`, `test:complete`, `test:pass`, `test:fail`, `test:log` and `test:summary`. Skips and todos are flags on results.
+- With `async-io`, `run({ files })` forwards per-test events from isolated child processes. Use `isolation: "none"` to load files in the calling runtime.
 
 ## Options & scope
 
 - Signatures: `test(fn)`, `test(options, fn)`, and `test(name, options, fn)` (`options.name` and `options.fn` take precedence).
 - Supports numeric `plan`, positive finite `timeout`, and external `signal` cancellation. Pending tests left open when the event loop drains fail with exit code `1`.
-- Suites execute serially. Watch mode, code coverage, sharding, named reporters, and nested `run({ files })` calls are not included.
+- Use `--test-randomize` to shuffle files and sibling tests. Replay the reported seed with `--test-random-seed=42` or `run({ files, randomSeed: 42 })`. Seeds range from 0 through 4294967295. Test paths accept glob patterns.
+- Use `--test-rerun-failures=FILE` or `run({ files, rerunFailuresFilePath: FILE })` to retry failures. The JSON history preserves passed tests and their durations by source location and occurrence. `t.attempt` starts at zero. Remove the history when changing test definitions. Randomization and retries are mutually exclusive.
+- Errors thrown by timers after a test or hook finishes report the originating name and location and set a nonzero exit code.
+- Mock accessors with `mock.method(obj, name, { getter: true })` or `{ setter: true }`. When Web globals are enabled, virtual timers also control `AbortSignal.timeout`.
+- Set suite `concurrency` to a positive integer or `true` for unlimited concurrency. Use `--test-concurrency` for files, `--test-timeout` for individual tests and `--test-reporter` for `tap`, `spec`, `dot`, `junit` or `lcov`. Filter by `--test-only`, `--test-name-pattern`, `--test-skip-pattern` or `--experimental-test-tag-filter`. Tags are lowercase and inherited. Use `run({ files, shard: { index: 1, total: 2 } })` for every other file, starting at the first. On Linux with `async-io`, `--watch --test` repeats discovery on changes, keeping global setup active until shutdown. V8 coverage remains unavailable.
+- `--test-global-setup=FILE` loads optional `globalSetup` and `globalTeardown` functions around the selected files. With `async-io`, pair each `--test-reporter` with a `--test-reporter-destination` (file, `stdout` or `stderr`). A single reporter defaults to stdout. Reporters can be built-ins, module paths or package names. `--test-force-exit` exits after reporting.

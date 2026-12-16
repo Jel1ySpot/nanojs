@@ -87,6 +87,25 @@ fn deserialize<'js>(ctx: Ctx<'js>, data: TypedArray<'js, u8>) -> Result<Value<'j
 }
 
 #[rquickjs::function]
+fn query_objects<'js>(ctx: Ctx<'js>, prototype: Value<'js>, summary: bool) -> Result<Value<'js>> {
+    extern "C" {
+        fn njs_query_objects(
+            ctx: *mut qjs::JSContext,
+            prototype: qjs::JSValue,
+            summary: bool,
+        ) -> qjs::JSValue;
+    }
+    // The query owns its result and never calls JS while enumerating the heap.
+    unsafe {
+        let result = njs_query_objects(ctx.as_raw().as_ptr(), prototype.as_raw(), summary);
+        if qjs::JS_IsException(result) {
+            return Err(rquickjs::Error::Exception);
+        }
+        Ok(Value::from_raw(ctx, result))
+    }
+}
+
+#[rquickjs::function]
 fn wire_version() -> u32 {
     WIRE_VERSION as u32
 }
@@ -113,10 +132,54 @@ fn cached_data_version_tag() -> u32 {
     hash
 }
 
+#[rquickjs::function]
+fn near_limit(ctx: Ctx<'_>, count: u32) -> Result<bool> {
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    if let Some(budget) = super::shared(&ctx)?.worker_heap.get() {
+        budget.enable(count);
+        return Ok(true);
+    }
+    let _ = (ctx, count);
+    Ok(false)
+}
+
+#[rquickjs::function]
+fn memory_budget() -> f64 {
+    let physical = super::process::totalmem();
+    let cgroup = super::process::constrained_memory();
+    let mut budget = if physical > 0.0 {
+        physical.min(cgroup)
+    } else {
+        0.0
+    };
+    #[cfg(unix)]
+    {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit writes into a valid rlimit structure.
+        if unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut limit) } == 0
+            && limit.rlim_cur != libc::RLIM_INFINITY
+        {
+            let ceiling = limit.rlim_cur as f64;
+            budget = if budget > 0.0 {
+                budget.min(ceiling)
+            } else {
+                ceiling
+            };
+        }
+    }
+    budget
+}
+
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let v8 = rquickjs::Object::new(ctx.clone())?;
+    v8.set("nearLimit", js_near_limit)?;
+    v8.set("memoryBudget", js_memory_budget)?;
     v8.set("serialize", js_serialize)?;
     v8.set("deserialize", js_deserialize)?;
+    v8.set("queryObjects", js_query_objects)?;
     v8.set("wireVersion", js_wire_version)?;
     v8.set("cachedDataVersionTag", js_cached_data_version_tag)?;
     Ok(v8)

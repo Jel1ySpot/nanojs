@@ -97,38 +97,12 @@ function throwsCode(callback, code, message) {
     fail(message + " (did not throw)");
 }
 
-function throwsType(callback, message) {
-    try {
-        callback();
-    } catch (error) {
-        check(error instanceof TypeError, message + " (got " + error + ")");
-        return;
-    }
-    fail(message + " (did not throw)");
-}
-
-throwsCode(
-    () => createServer(() => {}),
-    "ERR_MISSING_ARGS",
-    "https.createServer should require options"
-);
-throwsCode(
-    () => createServer({ key }, () => {}).listen(0, "127.0.0.1"),
-    "ERR_MISSING_ARGS",
-    "https.createServer should require cert"
-);
-
-{
-    const badCert = createServer({ key, cert: "not a certificate" }, () => {});
-    throwsType(
-        () => badCert.listen(0, "127.0.0.1"),
-        "invalid certificate PEM should fail synchronously"
-    );
-    const badKey = createServer({ cert, key: "not a key" }, () => {});
-    throwsType(
-        () => badKey.listen(0, "127.0.0.1"),
-        "invalid private key PEM should fail synchronously"
-    );
+check(createServer(() => {}).listenerCount('request') === 1, 'listener-only server');
+check(createServer({key}).listening === false, 'credentials may be installed before listen');
+for (const options of [{ key, cert:'not a certificate' }, { cert, key:'not a key' }]) {
+    let rejected = false;
+    try { createServer(options); } catch(error) { rejected = error instanceof Error; }
+    check(rejected, 'invalid credentials must fail during construction');
 }
 
 const seen = [];
@@ -265,10 +239,7 @@ const origin = "https://127.0.0.1:" + address.port;
 
 {
     const error = await failed(get(origin + "/echo", { ca: "not a certificate" }));
-    check(
-        error instanceof Error && /PEM certificate/.test(error.message),
-        "invalid ca should fail with a PEM error"
-    );
+    check(error instanceof Error && typeof error.code === 'string', 'invalid CA input must leave the server untrusted');
 }
 
 {

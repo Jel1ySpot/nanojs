@@ -1,6 +1,6 @@
 # `node:http2`
 
-Multiplexed HTTP/2 client and server powered by `nghttp2` and `rustls`. Included in default builds (requires `node` and `async-io`).
+Multiplexed HTTP/2 client and server powered by `nghttp2` and OpenSSL. Included in default builds (requires `node` and `async-io`).
 
 ## Cleartext server (h2c)
 
@@ -64,17 +64,17 @@ const server = createSecureServer({
 });
 ```
 
-Both ends negotiate `h2` via ALPN. Clients verify against Mozilla roots by default; pass `ca` (PEM string, Buffer, view, or array) to supply custom trust roots and `servername` for SNI and hostname verification.
+Both ends negotiate `h2` via ALPN. Use `ca` for custom trust roots and `servername` for SNI and hostname verification, as in `node:tls`.
 
 - Clients verify certificates by default. `rejectUnauthorized: false` permits untrusted servers.
-- Custom TLS contexts, client certificates/mTLS, PFX, passphrases, TLS version pins, custom ciphers/curves/DH, `allowHTTP1`, and encrypted server keys throw `ERR_NANOJS_UNSUPPORTED`.
+- Set `allowHTTP1: true` on a secure server to accept HTTP/1.1 clients on the same port.
 
 ## Lifecycle & shutdown
 
 | Goal | Method |
 | --- | --- |
 | Cancel a stream | `stream.close(code)` or `stream.destroy()` |
-| Close a session gracefully | `session.close()` or `session.goaway()` |
+| Close a session gracefully | `session.close()` or `session.goaway(code, lastStreamID, opaqueData)` sends a GOAWAY frame.
 | Tear down a session immediately | `session.destroy()` |
 | Stop accepting connections | `server.close(callback)` |
 | Close idle or all connections | `server.closeIdleConnections()` / `server.closeAllConnections()` |
@@ -83,9 +83,9 @@ Both ends negotiate `h2` via ALPN. Clients verify against Mozilla roots by defau
 
 ## Memory & flow control
 
-- Drain every response stream, even if you discard the body. `pause()` halts JS delivery while the transport continues acknowledging frames; call `resume()` to drain.
+- Drain response bodies with `resume()` when discarding data. Pausing a stream limits its receive window without blocking other streams.
 - Bound concurrent writes and payload sizes in application code, as outgoing byte queues and pending native events have no global byte cap.
-- Header blocks are capped at 64 KiB and 256 header pairs; native polls deliver up to 64 events per batch.
+- Header blocks are capped at 64 KiB and 256 header pairs.
 
 ## Settings and stream control
 
@@ -94,11 +94,12 @@ Both ends negotiate `h2` via ALPN. Clients verify against Mozilla roots by defau
 - `session.ping([payload,] callback)` accepts eight bytes and calls back with the error, round-trip time in milliseconds and echoed payload. Inspect `session.state` and `stream.state` for snapshots. Use `setLocalWindowSize()` to adjust the session receive window.
 - With `{ waitForTrailers: true }`, call `sendTrailers(headers)` on `wantTrailers`. Servers can send informational responses with `additionalHeaders()` and push resources with `pushStream()` when `pushAllowed` is true.
 - `respondWithFile(path, headers, options)` and `respondWithFD(fd, headers, options)` support `offset` and `length` for regular files. Callers retain ownership of supplied file descriptors.
+- `maxSessionMemory` sets a per-session memory budget in megabytes. Buffered data can pause reads, and excess header lists can trigger stream resets. `session.origin(...urls)` advertises origins over TLS. Clients limit the set with `maxOriginSetSize` (default 128).
 
-`performServerHandshake()` on existing sockets throws `ERR_NANOJS_UNSUPPORTED`. `CONNECT`, WebSockets over `CONNECT`, stream priority, padding and custom `createConnection` remain unsupported.
+Use `performServerHandshake(socket, options)` and `connect(authority, { createConnection })` with existing duplex streams. A socket can belong to only one session. For a CONNECT tunnel, supply `:authority` and omit `:scheme` and `:path`.
 
 ## Implementation notes
 
-Built on vendored `nghttp2` (`libnghttp2-sys`) for framing, HPACK, and flow control, `rustls` for TLS, and `async-net` for sockets. `src/js/node/http2.js` communicates with `src/native/node_http2.rs` via integer handles, copying bytes out of `nghttp2` before awaiting socket writes and queuing owned events onto the JS thread.
+The native `nghttp2` codec handles framing, HPACK and flow control. The JavaScript session manages transport backpressure and dispatches events after the native callbacks return.
 
 Run `cargo test --test cli node_fixture_http2` to test both h2c and TLS fixtures.

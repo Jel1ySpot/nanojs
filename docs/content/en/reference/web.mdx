@@ -18,7 +18,7 @@ With `winter-tc` or `node` plus `async-io`, `new MessageChannel()` creates a pai
 
 ### Classes & Interfaces
 
-- **`Headers`**: `append`, `delete`, `get`, `getSetCookie`, `has`, `set`, `entries`, `keys`, `values`, `forEach`, `[Symbol.iterator]`
+- **`Headers`**: `append`, `delete`, `get`, `getSetCookie`, `has`, `set`, `entries`, `keys`, `values`, `forEach`, `[Symbol.iterator]` Iteration sorts names and combines repeated fields, preserving separate `set-cookie` values.
 - **`Request`**: `url`, `method`, `headers`, `body`, `bodyUsed`, `signal`, `redirect`, `clone()`, `text()`, `json()`, `arrayBuffer()`, `bytes()`, `blob()`, `formData()`
 - **`Response`**: `status`, `statusText`, `ok`, `url`, `redirected`, `type`, `headers`, `body`, `bodyUsed`, `clone()`, `text()`, `json()`, `arrayBuffer()`, `bytes()`, `blob()`, `formData()`, static `Response.json()`, `Response.redirect()`, `Response.error()`
 
@@ -61,7 +61,7 @@ Capabilities & scope:
 - **`EventTarget`**: `addEventListener(type, listener, options?)`, `removeEventListener(type, listener, options?)`, `dispatchEvent(event)` (supports `once`, `passive`, `signal`)
 - **`AbortController`**: `signal`, `abort(reason?)`
 - **`AbortSignal`**: `aborted`, `reason`, `onabort`, `throwIfAborted()`, static `AbortSignal.abort(reason?)`, `AbortSignal.timeout(ms)`, `AbortSignal.any(signals)`
-- **`DOMException`**: `name`, `message`, `code`
+- **`DOMException`**: `name`, `message`, `code`. Pass `{ name, cause }` as the second argument to retain an error cause. Invalid Base64 input raises `InvalidCharacterError`.
 
 ### Variables
 
@@ -105,10 +105,10 @@ Capabilities & scope:
 
 ## WebCrypto (`globalThis.crypto`)
 
-Mounted by `node` (shared with `node:crypto.webcrypto`).
+Available with `node` or `winter-tc`. Node builds share `node:crypto.webcrypto` and add TurboSHAKE, KT128/KT256, SHA-3, cSHAKE without customization, KMAC, AES-CBC/CTR/GCM/KW/OCB, ChaCha20-Poly1305, symmetric `wrapKey` and `unwrapKey`, HKDF, PBKDF2, Argon2 and ECDH on P-256 and P-384. Use `SubtleCrypto.supports(operation, algorithm, lengthOrAlgorithm?)` to check support.
 
 ### Variables & Interfaces
 
 - **`crypto`**: `subtle` (`SubtleCrypto`), `getRandomValues(typedArray)`, `randomUUID()`
-- **`CryptoKey`**: `type`, `extractable`, `algorithm`, `usages`
-- **`SubtleCrypto`**: `digest`, `generateKey`, `importKey`, `exportKey`, `sign`, `verify`, `encrypt`, `decrypt`, `deriveBits`, `deriveKey` (SHA-1/256/384/512, HMAC, AES-GCM, ECDSA/ECDH P-256/P-384, Ed25519)
+- **`CryptoKey`**: `type`, `extractable`, `algorithm`, `usages`. Structured cloning preserves key material and permissions. Changing the public metadata leaves the internal key unchanged.
+- **`SubtleCrypto`**: `digest`, `generateKey`, `importKey`, `exportKey`, `sign`, `verify`, `encrypt`, `decrypt`, `deriveBits`, `deriveKey` (SHA-1/256/384/512, HMAC, AES-GCM, ECDSA P-256/P-384/P-521, Ed25519, Ed448, X25519, X448, RSA-PSS, RSASSA-PKCS1-v1_5, RSA-OAEP, MLKEM768-P256, MLKEM768-X25519, MLKEM1024-P384, ML-DSA, ML-KEM)

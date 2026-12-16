@@ -68,9 +68,12 @@ export function primaryServers(roundRobin) {
         return ["EPIPE", "ECONNRESET", "ENOTCONN", "ERR_IPC_CHANNEL_CLOSED"].includes(error.code);
     }
 
-    async function listen(worker, { request, host, port, index, backlog, udp, ipv6Only }) {
-        const key = JSON.stringify([host, port, index, udp?.[0]]);
-        if (port === -1) {
+    async function listen(
+        worker,
+        { request, host, port, fd, index, backlog, udp, ipv6Only, settings }
+    ) {
+        const key = JSON.stringify([host, port, fd, index, udp?.[0]]);
+        if (port === -1 && !host.startsWith("\0")) {
             const relative = path.relative(process.cwd(), host);
             if (relative.length < host.length) host = relative;
         }
@@ -80,19 +83,23 @@ export function primaryServers(roundRobin) {
             return;
         }
         if (!group) {
-            group = { members: new Map() };
+            group = { members: new Map(), settings };
             if (udp) {
                 group.id = dgram._create(...udp);
                 group.close = dgram._close;
                 group.binding = dgram._bind(group.id, host, port, 0);
-            } else if (roundRobin) {
+            } else if (roundRobin || fd !== undefined) {
                 const server = getBuiltin("net").createServer();
                 clusterIO.dispatch.set(server, (id) => distribute(group, id));
                 group.close = () => server.close();
                 group.binding = new Promise((resolve, reject) => {
                     server.once("error", reject);
                     server.listen(
-                        port === -1 ? { path: host, backlog } : { host, port, backlog, ipv6Only },
+                        fd !== undefined
+                            ? { fd, backlog }
+                            : port === -1
+                              ? { path: host, backlog }
+                              : { host, port, backlog, ipv6Only },
                         () => {
                             server.removeListener("error", reject);
                             resolve(server.address());
@@ -128,7 +135,12 @@ export function primaryServers(roundRobin) {
         if (group.members.get(worker) !== request) return;
         sendControl(
             worker.process,
-            { act: "bound", request, ...(typeof info === "string" ? {} : info) },
+            {
+                act: "bound",
+                request,
+                settings: settings && group.settings,
+                ...(typeof info === "string" ? {} : info),
+            },
             (error) => {
                 if (!error) return;
                 remove(worker, request);
@@ -136,7 +148,7 @@ export function primaryServers(roundRobin) {
             },
             udp
                 ? { id: group.id, kind: "udp" }
-                : roundRobin
+                : roundRobin || fd !== undefined
                   ? undefined
                   : { id: group.id, kind: "listener" }
         );
@@ -144,15 +156,30 @@ export function primaryServers(roundRobin) {
     return { listen, remove, acknowledge };
 }
 
-export function workerServers(worker) {
+export function workerServers(worker, cluster) {
     const servers = new Map();
+    const pending = new Map();
     const endpoints = new Map();
     let nextRequest = 1;
 
     clusterIO.listen = (server, host, port, options, udp) => {
         if (options?.exclusive || options?.reusePort || !process.connected) return 0;
+        let request;
+        cluster._getServer(server, { ...options, address: host, port, udp }, (error, id) => {
+            if (error) {
+                if (!server._closed)
+                    throw Object.assign(new Error("bind failed"), { errno: error });
+                return;
+            }
+            request = id;
+        });
+        return request;
+    };
+    cluster._getServer = (server, options, callback) =>
+        callback(null, register(server, options.address, options.port, options, options.udp));
+    function register(server, host, port, options, udp) {
         const request = nextRequest++;
-        const key = JSON.stringify([host, port, udp?.[0]]);
+        const key = JSON.stringify([host, port, options?.fd, udp?.[0]]);
         let endpoint = endpoints.get(key);
         if (!endpoint) {
             endpoint = { count: 0, next: 0 };
@@ -160,6 +187,7 @@ export function workerServers(worker) {
         }
         endpoint.count++;
         servers.set(request, server);
+        pending.set(request, release);
         function listening() {
             server.removeListener(EventEmitter.errorMonitor, close);
             worker.state = "listening";
@@ -184,8 +212,11 @@ export function workerServers(worker) {
             server.removeListener("listening", listening);
             server.removeListener("close", close);
             server.removeListener(EventEmitter.errorMonitor, close);
-            if (--endpoint.count === 0) endpoints.delete(key);
             native.close(request);
+            if (!pending.has(request)) release();
+        }
+        function release() {
+            if (--endpoint.count === 0) endpoints.delete(key);
             sendControl(process, { act: "close", request });
         }
         server.once("listening", listening);
@@ -194,7 +225,9 @@ export function workerServers(worker) {
         sendControl(process, {
             act: "listen",
             request,
-            host: port === -1 ? path.resolve(host) : host,
+            settings: clusterIO.settings.get(server)?.get(),
+            host: port === -1 && !host.startsWith("\0") ? path.resolve(host) : host,
+            fd: options?.fd,
             port,
             index: port === 0 ? endpoint.next++ : 0,
             udp,
@@ -202,13 +235,25 @@ export function workerServers(worker) {
             backlog: typeof options?.backlog === "number" ? options.backlog : 0,
         });
         return request;
-    };
+    }
 
     return {
         receive(message) {
+            if (message.act === "bound") {
+                const release = pending.get(message.request);
+                pending.delete(message.request);
+                const server = servers.get(message.request);
+                if (!server) release?.();
+                else if (message.settings) clusterIO.settings.get(server)?.set(message.settings);
+                delete message.settings;
+                process.emit("internalMessage", { ...message, cmd: "NODE_CLUSTER" });
+            }
             if (message.act === "connection") {
                 const server = servers.get(message.request);
-                const accepted = !!server && !(server._connections?.size >= server.maxConnections);
+                const accepted =
+                    !!server &&
+                    (server.dropMaxConnection ||
+                        !(server._connections?.size >= server.maxConnections));
                 sendControl(process, { act: "ack", request: message.request, accepted });
                 if (!accepted) return native.decline();
             }

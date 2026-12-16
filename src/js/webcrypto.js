@@ -1,19 +1,49 @@
+import { supports } from "./webcrypto/supports.js";
+import {
+    isAsymmetric,
+    usageFor,
+    generateAsymmetric,
+    importAsymmetric,
+    convertAsymmetric,
+    exportAsymmetric,
+    signature as asymmetricSignature,
+    oaep,
+} from "./webcrypto/asymmetric.js";
+import {
+    isCipher,
+    cipherLabel,
+    cipherLength,
+    crypt as symmetricCrypt,
+} from "./webcrypto/symmetric.js";
+import { seedPkcs8 } from "./webcrypto/pqc.js";
+import {
+    hybrid,
+    hybridPublic,
+    hybridPair,
+    hybridKem,
+    importHybrid,
+    exportHybrid,
+} from "./webcrypto/hybrid.js";
+import { coordinate } from "./webcrypto/jwk.js";
+import runtime from "njs:native/runtime";
 import bridge from "njs:native/webcrypto";
 import codec from "./codec.js";
+import { bufferView, resizable } from "./byte_views.js";
 import webPlatform, { cryptoKeyStates as keyStates } from "./web_platform.js";
-// The native bridge owns key material and every cryptographic operation; this
-// file owns WebCrypto argument normalization, CryptoKey state, usages, and
-// DOMException error names.
-
-const DOMExceptionClass = webPlatform.DOMException;
-
-function webError(name, message) {
-    return new DOMExceptionClass(message, name);
-}
-
-function typeError(message) {
-    return new TypeError(message);
-}
+import {
+    normalizeDigest,
+    normalizedName,
+    copyBytes,
+    typeError,
+    webError,
+    uint,
+    isKmac,
+    isKdf,
+    kdfName,
+    mac,
+    kmacLength,
+} from "./webcrypto/algorithms.js";
+import { derive } from "./webcrypto/derive.js";
 
 // Native key parsers report their own error codes; WebCrypto import failures
 // are DataError unless the caller supplied the wrong JavaScript type.
@@ -22,7 +52,7 @@ function importHandle(action, label) {
         return action();
     } catch (error) {
         if (error instanceof TypeError) throw error;
-        throw webError("DataError", "Invalid " + label + " key data");
+        throw webError("DataError", "Invalid keyData");
     }
 }
 
@@ -30,35 +60,8 @@ function importHandle(action, label) {
 // BufferSource and base64url helpers
 // ---------------------------------------------------------------------------
 
-function toView(value) {
-    if (value instanceof ArrayBuffer) return new Uint8Array(value);
-    if (ArrayBuffer.isView(value)) {
-        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    }
-    return null;
-}
-
-function copyBytes(value, name) {
-    const view = toView(value);
-    if (view === null) {
-        throw typeError(
-            'The "' + name + '" argument must be an instance of ArrayBuffer or ArrayBufferView'
-        );
-    }
-    return new Uint8Array(view);
-}
-
 function toArrayBuffer(bytes) {
-    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-}
-
-function bytesEqual(left, right) {
-    if (left.byteLength !== right.byteLength) return false;
-    let difference = 0;
-    for (let index = 0; index < left.byteLength; index += 1) {
-        difference |= left[index] ^ right[index];
-    }
-    return difference === 0;
+    return new Uint8Array(bytes).buffer;
 }
 
 function base64url(bytes) {
@@ -80,14 +83,8 @@ function fromBase64url(text, name) {
 // Algorithm normalization
 // ---------------------------------------------------------------------------
 
-const DIGESTS = {
-    "SHA-1": { key: "sha1", label: "SHA-1", blockBits: 512 },
-    "SHA-256": { key: "sha256", label: "SHA-256", blockBits: 512 },
-    "SHA-384": { key: "sha384", label: "SHA-384", blockBits: 1024 },
-    "SHA-512": { key: "sha512", label: "SHA-512", blockBits: 1024 },
-};
-
 const CURVES = {
+    "P-521": { label: "P-521", native: "p521", nativeName: "secp521r1", coordinate: 66 },
     "P-256": { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
     PRIME256V1: { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
     SECP256R1: { label: "P-256", native: "p256", nativeName: "prime256v1", coordinate: 32 },
@@ -95,30 +92,9 @@ const CURVES = {
     SECP384R1: { label: "P-384", native: "p384", nativeName: "secp384r1", coordinate: 48 },
 };
 
-function algorithmName(algorithm) {
-    if (typeof algorithm === "string") return algorithm;
-    if (algorithm !== null && typeof algorithm === "object" && typeof algorithm.name === "string") {
-        return algorithm.name;
-    }
-    throw typeError("Failed to normalize algorithm: passed algorithm has no name");
-}
-
-function normalizedName(algorithm) {
-    return algorithmName(algorithm).toUpperCase().replace(/[_\s]/g, "-");
-}
-
-function normalizeDigest(algorithm) {
-    const name = normalizedName(algorithm);
-    const digest = DIGESTS[name];
-    if (!digest) {
-        throw webError("NotSupportedError", "Unrecognized algorithm name");
-    }
-    return digest;
-}
-
 function normalizeHash(algorithm) {
     if (algorithm === undefined || algorithm === null) {
-        throw typeError("The algorithm hash parameter is required");
+        throw typeError("The algorithm hash parameter is required", "ERR_MISSING_OPTION");
     }
     return normalizeDigest(algorithm);
 }
@@ -134,17 +110,14 @@ function normalizeCurve(namedCurve) {
     return curve;
 }
 
-function normalizeHmacOperation(algorithm) {
-    if (normalizedName(algorithm) !== "HMAC") {
-        throw webError("InvalidAccessError", "Unrecognized algorithm name");
-    }
-    return { name: "HMAC" };
-}
-
 function normalizeHmac(algorithm, forGeneration) {
     if (normalizedName(algorithm) !== "HMAC") {
         throw webError("NotSupportedError", "Unrecognized algorithm name");
     }
+    const length =
+        forGeneration && algorithm.length !== undefined
+            ? uint(algorithm.length, "length")
+            : undefined;
     const hash = normalizeHash(algorithm.hash);
     const result = {
         name: "HMAC",
@@ -152,8 +125,7 @@ function normalizeHmac(algorithm, forGeneration) {
         hashKey: hash.key,
         blockBits: hash.blockBits,
     };
-    if (forGeneration && algorithm.length !== undefined) {
-        const length = algorithm.length;
+    if (length !== undefined) {
         if (typeof length !== "number" || !Number.isInteger(length)) {
             throw typeError("HmacKeyGenParams.length must be an integer");
         }
@@ -163,29 +135,6 @@ function normalizeHmac(algorithm, forGeneration) {
         result.length = length;
     }
     return result;
-}
-
-function normalizeAesGcm(algorithm, forGeneration) {
-    if (normalizedName(algorithm) !== "AES-GCM") {
-        throw webError("NotSupportedError", "Unrecognized algorithm name");
-    }
-    if (!forGeneration) return { name: "AES-GCM" };
-    const length = algorithm.length;
-    if (length === undefined) {
-        throw typeError(
-            "Failed to normalize algorithm: passed algorithm cannot be converted to 'AesKeyGenParams' because 'length' is required in 'AesKeyGenParams'."
-        );
-    }
-    if (typeof length !== "number" || !Number.isInteger(length)) {
-        throw typeError("AesKeyGenParams.length must be an integer");
-    }
-    if (length === 192) {
-        throw webError("NotSupportedError", "AES-192-GCM is not supported by this build");
-    }
-    if (length !== 128 && length !== 256) {
-        throw webError("OperationError", "Invalid AES key length");
-    }
-    return { name: "AES-GCM", length };
 }
 
 function normalizeEcdsa(algorithm) {
@@ -245,17 +194,57 @@ function validateUsages(usages, allowed, label) {
         }
         if (output.indexOf(usage) === -1) output.push(usage);
     }
-    return output;
+    return allowed.filter((usage) => output.includes(usage));
 }
 
 function validateAsymmetricUsages(usages, type, label) {
-    const allowed = type === "private" ? ["sign"] : ["verify"];
+    if (isAsymmetric(label.toUpperCase()))
+        return validateUsages(usages, usageFor(label.toUpperCase(), type), label);
+    const allowed =
+        label === "ECDH"
+            ? type === "private"
+                ? ["deriveKey", "deriveBits"]
+                : []
+            : type === "private"
+              ? ["sign"]
+              : ["verify"];
     return validateUsages(usages, allowed, label);
 }
 
+const keyViews = new WeakMap();
+function receiver(value, name) {
+    if (value !== (name === "Crypto" ? crypto : subtle))
+        throw typeError('Value of "this" must be of type ' + name, "ERR_INVALID_THIS");
+}
+function slots(value) {
+    const state = keyStates.get(value);
+    if (!state) throw typeError('Value of "this" must be of type CryptoKey', "ERR_INVALID_THIS");
+    return state;
+}
+function keyView(value) {
+    const state = slots(value);
+    let view = keyViews.get(value);
+    if (!view) {
+        const algorithm = { ...state.algorithm };
+        if (algorithm.hash) algorithm.hash = { ...algorithm.hash };
+        if (algorithm.publicExponent)
+            algorithm.publicExponent = new Uint8Array(algorithm.publicExponent);
+        view = { algorithm, usages: [...state.usages] };
+        keyViews.set(value, view);
+    }
+    return view;
+}
 class CryptoKey {
+    [Symbol.for("nodejs.util.inspect.custom")](depth, options, inspect) {
+        const { type, extractable, algorithm, usages } = slots(this);
+        if (!inspect) {
+            if (!bridge.cipherCreate) return "[object CryptoKey]";
+            inspect = runtime.load("node/util.js").default.inspect;
+        }
+        return "CryptoKey " + inspect({ type, extractable, algorithm, usages }, options);
+    }
     constructor() {
-        throw typeError("Illegal constructor");
+        throw typeError("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR");
     }
 }
 
@@ -263,25 +252,25 @@ Object.defineProperties(CryptoKey.prototype, {
     type: {
         configurable: true,
         get() {
-            return keyState(this).type;
+            return slots(this).type;
         },
     },
     extractable: {
         configurable: true,
         get() {
-            return keyState(this).extractable;
+            return slots(this).extractable;
         },
     },
     algorithm: {
         configurable: true,
         get() {
-            return keyState(this).algorithm;
+            return keyView(this).algorithm;
         },
     },
     usages: {
         configurable: true,
         get() {
-            return keyState(this).usages;
+            return keyView(this).usages;
         },
     },
     [Symbol.toStringTag]: {
@@ -300,37 +289,227 @@ function makeCryptoKey(state) {
     const key = Object.create(CryptoKey.prototype);
     Object.freeze(state.usages);
     keyStates.set(key, state);
-    return Object.freeze(key);
+    return key;
 }
 
 // ---------------------------------------------------------------------------
 // SubtleCrypto
 // ---------------------------------------------------------------------------
 
+function cipherKey(name, raw, extractable, usages, algorithm) {
+    const allowed = validateUsages(
+        usages,
+        name === "AES-KW"
+            ? ["wrapKey", "unwrapKey"]
+            : ["encrypt", "decrypt", "wrapKey", "unwrapKey"],
+        name
+    );
+    const bits = raw ? raw.length * 8 : cipherLength(name, algorithm);
+    if (name === "CHACHA20-POLY1305" ? bits !== 256 : ![128, 192, 256].includes(bits))
+        throw webError("DataError", "Invalid key length");
+    if (!bridge.cipherCreate && bits === 192)
+        throw webError("NotSupportedError", "Unsupported key length");
+    if (!allowed.length)
+        throw webError(
+            "SyntaxError",
+            raw
+                ? "Usages cannot be empty when importing a secret key."
+                : "Usages cannot be empty when creating a key."
+        );
+    const metadata = { name: cipherLabel(name) };
+    if (name !== "CHACHA20-POLY1305") metadata.length = bits;
+    return makeCryptoKey({
+        type: "secret",
+        algorithm: freezeAlgorithm(metadata),
+        extractable,
+        raw: raw ?? bridge.randomBytes(bits / 8),
+        handle: null,
+        usages: allowed,
+    });
+}
+function secretKey(algorithm, raw, extractable, usages) {
+    const name = normalizedName(algorithm);
+    const kdf = isKdf(name);
+    const allowed = validateUsages(
+        usages,
+        kdf ? ["deriveKey", "deriveBits"] : ["sign", "verify"],
+        name
+    );
+    if (kdf && extractable) throw webError("SyntaxError", name + " keys are not extractable");
+    const metadata = { name: kdf ? kdfName(name) : name };
+    if (isKmac(name)) {
+        metadata.length = kmacLength(algorithm, raw.byteLength * 8);
+        if (metadata.length !== raw.byteLength * 8)
+            throw webError("DataError", "Invalid key length");
+    }
+    if (!allowed.length)
+        throw webError("SyntaxError", "Usages cannot be empty when creating a key.");
+    return makeCryptoKey({
+        type: "secret",
+        extractable,
+        algorithm: freezeAlgorithm(metadata),
+        usages: allowed,
+        raw,
+        handle: null,
+    });
+}
+function crypt(operation, algorithm, state, data) {
+    return (state.algorithm.name === "RSA-OAEP" ? oaep : symmetricCrypt)(
+        operation,
+        algorithm,
+        state,
+        data
+    );
+}
+function kem(usage, algorithm, key, ciphertext) {
+    const state = keyState(key),
+        name = normalizedName(algorithm);
+    if (!hybrid(name) && (!name.startsWith("ML-KEM-") || !isAsymmetric(name)))
+        throw webError("NotSupportedError", "Unrecognized algorithm name");
+    if (state.algorithm.name !== name)
+        throw webError("InvalidAccessError", "Key algorithm mismatch");
+    if (!state.usages.includes(usage))
+        throw webError("InvalidAccessError", "Unable to use this key to " + usage);
+    const data = usage.startsWith("decapsulate") ? copyBytes(ciphertext, "ciphertext") : null;
+    try {
+        if (hybrid(name)) return hybridKem(state, data);
+        if (data) return state.handle.decapsulate(data).buffer;
+        const result = state.handle.encapsulate();
+        return { ciphertext: result.ciphertext.buffer, sharedKey: result.sharedKey.buffer };
+    } catch (err) {
+        throw webError("OperationError", err.message);
+    }
+}
 class SubtleCrypto {
+    static supports(operation, algorithm, length) {
+        if (arguments.length < 2) throw typeError("2 arguments required", "ERR_MISSING_ARGS");
+        if (typeof length === "number" || typeof length === "symbol") uint(length, "length");
+        try {
+            return supports(operation, algorithm, length);
+        } catch (error) {
+            if (error instanceof TypeError || error instanceof webPlatform.DOMException)
+                return false;
+            throw error;
+        }
+    }
+    async getPublicKey(key, usages) {
+        const state = keyState(key);
+        if (state.type !== "private")
+            throw webError("InvalidAccessError", "Expected a private key");
+        if (hybrid(state.algorithm.name))
+            return makeCryptoKey({
+                ...hybridPublic(state),
+                extractable: true,
+                usages: validateUsages(
+                    usages,
+                    usageFor(state.algorithm.name, "public"),
+                    state.algorithm.name
+                ),
+            });
+        return makeCryptoKey({
+            type: "public",
+            extractable: true,
+            algorithm: state.algorithm,
+            usages: validateAsymmetricUsages(usages, "public", state.algorithm.name),
+            handle: bridge.publicFromPrivate(state.handle),
+            raw: null,
+        });
+    }
+
     constructor() {
-        throw typeError("Illegal constructor");
+        throw typeError("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR");
     }
 
     async digest(algorithm, data) {
-        const digest = normalizeDigest(algorithm);
         const bytes = copyBytes(data, "data");
-        return toArrayBuffer(bridge.digest(digest.key, bytes));
+        const digest = normalizeDigest(algorithm, true);
+        if (digest.domain !== undefined)
+            return bridge.xof(
+                digest.label,
+                bytes,
+                digest.output,
+                digest.domain,
+                digest.customization
+            ).buffer;
+        if (!bridge.hashCreate) return bridge.digest(digest.key, bytes).buffer;
+        const hash = bridge.hashCreate(digest.key, digest.output);
+        hash.update(bytes);
+        return hash.digest().buffer;
     }
 
     async generateKey(algorithm, extractable, keyUsages) {
         const name = normalizedName(algorithm);
         const extractableFlag = Boolean(extractable);
         const usages = checkUsages(keyUsages);
+        if (hybrid(name)) {
+            const priv = usageFor(name, "private"),
+                pub = usageFor(name, "public");
+            const allowed = validateUsages(usages, [...pub, ...priv], name);
+            const privateUsages = allowed.filter((u) => priv.includes(u));
+            if (!privateUsages.length)
+                throw webError("SyntaxError", "Usages cannot be empty when creating a key.");
+            const pair = hybridPair(name);
+            return {
+                publicKey: makeCryptoKey({
+                    ...pair.public,
+                    extractable: true,
+                    usages: allowed.filter((u) => pub.includes(u)),
+                }),
+                privateKey: makeCryptoKey({
+                    ...pair.secret,
+                    extractable: extractableFlag,
+                    usages: privateUsages,
+                }),
+            };
+        }
+        if (isAsymmetric(name)) {
+            const priv = usageFor(name, "private"),
+                pub = usageFor(name, "public");
+            const allowed = validateUsages(usages, [...priv, ...pub], name);
+            const pair = await generateAsymmetric(name, algorithm);
+            const privateUsages = allowed.filter((usage) => priv.includes(usage));
+            if (!privateUsages.length)
+                throw webError("SyntaxError", "Usages cannot be empty when creating a key.");
+            const metadata = freezeAlgorithm(pair.algorithm);
+            return {
+                privateKey: makeCryptoKey({
+                    type: "private",
+                    algorithm: metadata,
+                    extractable: extractableFlag,
+                    handle: pair.handle,
+                    raw: null,
+                    usages: privateUsages,
+                }),
+                publicKey: makeCryptoKey({
+                    type: "public",
+                    algorithm: metadata,
+                    extractable: true,
+                    handle: bridge.publicFromPrivate(pair.handle),
+                    raw: null,
+                    usages: allowed.filter((usage) => pub.includes(usage)),
+                }),
+            };
+        }
+        if (isCipher(name)) return cipherKey(name, null, extractableFlag, usages, algorithm);
+        if (isKmac(name)) {
+            const length = kmacLength(algorithm, Number(name.slice(4)));
+            return secretKey(algorithm, bridge.randomBytes(length / 8), extractableFlag, usages);
+        }
         switch (name) {
             case "HMAC": {
-                const params = normalizeHmac(algorithm, true);
                 const nusages = validateUsages(usages, ["sign", "verify"], "HMAC");
+                const params = normalizeHmac(algorithm, true);
+                if (params.length === undefined && params.hash.name.startsWith("SHA3-"))
+                    throw webError(
+                        "NotSupportedError",
+                        "Explicit algorithm length member is required"
+                    );
                 if (nusages.length === 0) {
                     throw webError("SyntaxError", "Usages cannot be empty when creating a key.");
                 }
                 const bits = params.length === undefined ? params.blockBits : params.length;
-                const raw = new Uint8Array(bridge.randomBytes(Math.ceil(bits / 8)));
+                const raw = bridge.randomBytes(Math.ceil(bits / 8));
+                if (bits % 8) raw[raw.length - 1] &= 255 << (8 - (bits % 8));
                 return makeCryptoKey({
                     type: "secret",
                     extractable: extractableFlag,
@@ -344,34 +523,23 @@ class SubtleCrypto {
                     handle: null,
                 });
             }
-            case "AES-GCM": {
-                const params = normalizeAesGcm(algorithm, true);
-                const nusages = validateUsages(usages, ["encrypt", "decrypt"], "AES-GCM");
-                if (nusages.length === 0) {
-                    throw webError("SyntaxError", "Usages cannot be empty when creating a key.");
-                }
-                const raw = new Uint8Array(bridge.randomBytes(params.length / 8));
-                return makeCryptoKey({
-                    type: "secret",
-                    extractable: extractableFlag,
-                    algorithm: freezeAlgorithm({ name: "AES-GCM", length: params.length }),
-                    usages: nusages,
-                    raw,
-                    handle: null,
-                });
-            }
+            case "ECDH":
             case "ECDSA": {
-                const params = normalizeEcdsa(algorithm);
-                validateUsages(usages, ["sign", "verify"], "ECDSA");
-                const privateUsages = usages.filter((usage) => usage === "sign");
-                const publicUsages = usages.filter((usage) => usage === "verify");
+                const allowed = validateUsages(
+                    usages,
+                    name === "ECDH" ? ["deriveKey", "deriveBits"] : ["sign", "verify"],
+                    name
+                );
+                const params = { curve: normalizeCurve(algorithm.namedCurve) };
+                const privateUsages = allowed.filter((usage) => usage !== "verify");
+                const publicUsages = allowed.filter((usage) => usage === "verify");
                 const handle = bridge.generatePrivateKey(params.curve.native);
                 return {
                     privateKey: makeCryptoKey({
                         type: "private",
                         extractable: extractableFlag,
                         algorithm: freezeAlgorithm({
-                            name: "ECDSA",
+                            name,
                             namedCurve: params.curve.label,
                         }),
                         usages: privateUsages,
@@ -380,9 +548,9 @@ class SubtleCrypto {
                     }),
                     publicKey: makeCryptoKey({
                         type: "public",
-                        extractable: extractableFlag,
+                        extractable: true,
                         algorithm: freezeAlgorithm({
-                            name: "ECDSA",
+                            name,
                             namedCurve: params.curve.label,
                         }),
                         usages: publicUsages,
@@ -393,9 +561,9 @@ class SubtleCrypto {
             }
             case "ED25519": {
                 normalizeEd25519(algorithm);
-                validateUsages(usages, ["sign", "verify"], "Ed25519");
-                const privateUsages = usages.filter((usage) => usage === "sign");
-                const publicUsages = usages.filter((usage) => usage === "verify");
+                const allowed = validateUsages(usages, ["sign", "verify"], "Ed25519");
+                const privateUsages = allowed.filter((usage) => usage === "sign"),
+                    publicUsages = allowed.filter((usage) => usage === "verify");
                 const handle = bridge.generatePrivateKey("ed25519");
                 return {
                     privateKey: makeCryptoKey({
@@ -408,7 +576,7 @@ class SubtleCrypto {
                     }),
                     publicKey: makeCryptoKey({
                         type: "public",
-                        extractable: extractableFlag,
+                        extractable: true,
                         algorithm: freezeAlgorithm({ name: "Ed25519" }),
                         usages: publicUsages,
                         raw: null,
@@ -422,16 +590,215 @@ class SubtleCrypto {
     }
 
     async importKey(format, keyData, algorithm, extractable, keyUsages) {
+        if (arguments.length < 5) throw typeError("5 arguments required", "ERR_MISSING_ARGS");
+        let formatName = String(format);
+        if (
+            ![
+                "jwk",
+                "spki",
+                "pkcs8",
+                "raw",
+                "raw-private",
+                "raw-secret",
+                "raw-public",
+                "raw-seed",
+            ].includes(formatName)
+        )
+            throw typeError(
+                "'" + formatName + "' is not a valid enum value of type KeyFormat",
+                "ERR_INVALID_ARG_VALUE"
+            );
+        if (keyData !== null && typeof keyData !== "object") throw typeError("Invalid key data");
         const name = normalizedName(algorithm);
-        const formatName = String(format).toLowerCase();
+        const binary = ArrayBuffer.isView(keyData) || keyData instanceof ArrayBuffer;
+        if (!binary && keyData != null && typeof keyData === "object") {
+            const jwk = {};
+            for (const property of [
+                "alg",
+                "pub",
+                "priv",
+                "crv",
+                "d",
+                "dp",
+                "dq",
+                "e",
+                "ext",
+                "k",
+                "key_ops",
+                "kty",
+                "n",
+                "oth",
+                "p",
+                "q",
+                "qi",
+                "use",
+                "x",
+                "y",
+            ]) {
+                const member = keyData[property];
+                if (member !== undefined) jwk[property] = member;
+            }
+            keyData = jwk;
+        }
+        if (
+            !hybrid(name) &&
+            !isAsymmetric(name) &&
+            !["HMAC", "ED25519", "ECDSA", "ECDH"].includes(name) &&
+            !isCipher(name) &&
+            !isKdf(name) &&
+            !isKmac(name)
+        )
+            throw webError("NotSupportedError", "Unrecognized algorithm name");
+        if (formatName === "raw" && isKmac(name))
+            throw webError("NotSupportedError", "Unable to import " + name + " using raw format");
+        if (hybrid(name)) {
+            const imported = importHybrid(name, formatName, keyData);
+            const type =
+                formatName === "raw-seed" || (formatName === "jwk" && keyData.priv !== undefined)
+                    ? "private"
+                    : "public";
+            const usages = validateUsages(keyUsages, usageFor(name, type), name);
+            if (type === "private" && !usages.length)
+                throw webError(
+                    "SyntaxError",
+                    "Usages cannot be empty when importing a private key."
+                );
+            if (formatName === "jwk") {
+                const ops = keyData.key_ops;
+                if (ops !== undefined) {
+                    if (new Set(ops).size !== ops.length)
+                        throw webError("DataError", "Duplicate key operation");
+                    if (usages.some((u) => !ops.includes(u)))
+                        throw webError("DataError", "Key operations and usage mismatch");
+                }
+                if (keyData.ext === false && extractable)
+                    throw webError("DataError", 'JWK "ext" Parameter and extractable mismatch');
+            }
+            return makeCryptoKey({
+                ...imported,
+                extractable: !!extractable,
+                usages,
+            });
+        }
+        if (formatName === "jwk") {
+            if (binary) throw typeError("Expected a JSON Web Key");
+            if (!keyData?.kty) throw webError("DataError", "Invalid keyData");
+            if (isAsymmetric(name) || ["ED25519", "ECDSA", "ECDH"].includes(name))
+                validateAsymmetricUsages(
+                    keyUsages,
+                    keyData.d !== undefined || keyData.priv !== undefined ? "private" : "public",
+                    name
+                );
+            if (["ECDSA", "ECDH", "ED25519"].includes(name)) {
+                if (!keyData.x || !keyData.crv || (name !== "ED25519" && !keyData.y))
+                    throw webError("DataError", "Invalid keyData");
+                const expected = name === "ED25519" ? "Ed25519" : algorithm.namedCurve;
+                if (keyData.crv !== expected)
+                    throw webError(
+                        "DataError",
+                        name === "ED25519"
+                            ? 'JWK "crv" Parameter and algorithm name mismatch'
+                            : 'JWK "crv" does not match the requested algorithm'
+                    );
+                if (keyData.use !== undefined && keyData.use !== (name === "ECDH" ? "enc" : "sig"))
+                    throw webError("DataError", 'Invalid JWK "use" Parameter');
+                if (
+                    keyData.alg !== undefined &&
+                    ((name === "ED25519" && !["EdDSA", "Ed25519"].includes(keyData.alg)) ||
+                        (name === "ECDSA" &&
+                            keyData.alg !==
+                                { "P-256": "ES256", "P-384": "ES384", "P-521": "ES512" }[expected]))
+                )
+                    throw webError("DataError", 'JWK "alg" does not match the requested algorithm');
+            }
+            const ops = keyData.key_ops;
+            if (Array.isArray(ops) && new Set(ops).size !== ops.length)
+                throw webError("DataError", "Duplicate key operation");
+            if (
+                ops !== undefined &&
+                (!Array.isArray(ops) || keyUsages.some((usage) => !ops.includes(usage)))
+            )
+                throw webError("DataError", "Key operations and usage mismatch");
+            if (keyData.ext === false && extractable)
+                throw webError("DataError", 'JWK "ext" Parameter and extractable mismatch');
+        }
+        if (
+            (formatName === "raw-secret" &&
+                !isAsymmetric(name) &&
+                !["ECDSA", "ECDH", "ED25519", "ED448", "X25519", "X448"].includes(name)) ||
+            (formatName === "raw-public" &&
+                ["ECDSA", "ECDH", "ED25519", "ED448", "X25519", "X448"].includes(name))
+        )
+            formatName = "raw";
+        if (isAsymmetric(name)) {
+            const result = importAsymmetric(name, algorithm, formatName, keyData);
+            const usages = validateAsymmetricUsages(keyUsages, result.type, name);
+            if (!usages.length && result.type === "private")
+                throw webError(
+                    "SyntaxError",
+                    "Usages cannot be empty when importing a private key."
+                );
+            return makeCryptoKey({
+                ...result,
+                algorithm: freezeAlgorithm(result.algorithm),
+                raw: null,
+                extractable: !!extractable,
+                usages,
+            });
+        }
+        if (isCipher(name)) {
+            let raw;
+            if (formatName === "raw") raw = copyBytes(keyData, "keyData");
+            else if (formatName === "jwk") {
+                if (keyData.kty !== "oct")
+                    throw webError("DataError", 'Invalid JWK "kty" Parameter');
+                if (typeof keyData.k !== "string") throw webError("DataError", "Invalid keyData");
+                if (keyData.use !== undefined && keyData.use !== "enc")
+                    throw webError("DataError", 'Invalid JWK "use" Parameter');
+                raw = fromBase64url(keyData.k, "k");
+                const expected =
+                    name === "CHACHA20-POLY1305" ? "C20P" : "A" + raw.length * 8 + name.slice(4);
+                if (keyData.alg !== undefined && keyData.alg !== expected)
+                    throw webError("DataError", 'JWK "alg" does not match the requested algorithm');
+            } else
+                throw webError(
+                    "NotSupportedError",
+                    "Unable to import " + cipherLabel(name) + " using " + formatName + " format"
+                );
+            return cipherKey(name, raw, !!extractable, keyUsages);
+        }
+        if (isKdf(name) || isKmac(name)) {
+            let raw;
+            if (formatName === "raw") raw = copyBytes(keyData, "keyData");
+            else if (isKmac(name) && formatName === "jwk" && keyData.kty === "oct") {
+                if (keyData.alg !== undefined && keyData.alg !== "K" + name.slice(4))
+                    throw webError("DataError", 'JWK "alg" does not match the requested algorithm');
+                raw = fromBase64url(keyData.k, "k");
+            } else
+                throw webError(
+                    "NotSupportedError",
+                    "Unable to import " + kdfName(name) + " using " + formatName + " format"
+                );
+            if (!keyUsages.length)
+                throw webError(
+                    "SyntaxError",
+                    "Usages cannot be empty when importing a secret key."
+                );
+            return secretKey(algorithm, raw, !!extractable, keyUsages);
+        }
         const extractableFlag = Boolean(extractable);
         const usages = checkUsages(keyUsages);
         switch (name) {
             case "HMAC": {
+                if (algorithm.length === 0)
+                    throw webError("DataError", "HmacImportParams.length cannot be 0");
                 const params = normalizeHmac(algorithm, true);
                 const nusages = validateUsages(usages, ["sign", "verify"], "HMAC");
                 if (nusages.length === 0) {
-                    throw webError("SyntaxError", "Usages cannot be empty when creating a key.");
+                    throw webError(
+                        "SyntaxError",
+                        "Usages cannot be empty when importing a secret key."
+                    );
                 }
                 let raw;
                 if (formatName === "raw") {
@@ -440,68 +807,54 @@ class SubtleCrypto {
                     if (!keyData || keyData.kty !== "oct") {
                         throw webError("DataError", "Invalid JWK key type");
                     }
-                    raw = new Uint8Array(fromBase64url(keyData.k, "k"));
+                    if (
+                        keyData.alg !== undefined &&
+                        !params.hash.name.startsWith("SHA3-") &&
+                        keyData.alg !== hmacJwkAlgorithm(params.hash.name)
+                    )
+                        throw webError(
+                            "DataError",
+                            'JWK "alg" does not match the requested algorithm'
+                        );
+                    raw = fromBase64url(keyData.k, "k");
                 } else {
-                    throw webError("NotSupportedError", "Unsupported import format for HMAC");
+                    throw webError(
+                        "NotSupportedError",
+                        "Unable to import HMAC using " + formatName + " format"
+                    );
                 }
+                const bits = params.length ?? raw.length * 8;
+                if (bits === 0 || Math.ceil(bits / 8) !== raw.length)
+                    throw webError("DataError", "Invalid key length");
+                if (bits % 8) raw[raw.length - 1] &= 255 << (8 - (bits % 8));
                 return makeCryptoKey({
                     type: "secret",
                     extractable: extractableFlag,
                     algorithm: freezeAlgorithm({
                         name: "HMAC",
                         hash: { name: params.hash.name },
-                        length: raw.byteLength * 8,
+                        length: bits,
                     }),
                     usages: nusages,
                     raw: new Uint8Array(raw),
                     handle: null,
                 });
             }
-            case "AES-GCM": {
-                normalizeAesGcm(algorithm, false);
-                const nusages = validateUsages(usages, ["encrypt", "decrypt"], "AES-GCM");
-                if (nusages.length === 0) {
-                    throw webError("SyntaxError", "Usages cannot be empty when creating a key.");
-                }
-                let raw;
-                if (formatName === "raw") {
-                    raw = copyBytes(keyData, "keyData");
-                } else if (formatName === "jwk") {
-                    if (!keyData || keyData.kty !== "oct") {
-                        throw webError("DataError", "Invalid JWK key type");
-                    }
-                    raw = new Uint8Array(fromBase64url(keyData.k, "k"));
-                } else {
-                    throw webError("NotSupportedError", "Unsupported import format for AES-GCM");
-                }
-                const bits = raw.byteLength * 8;
-                if (bits === 192) {
-                    throw webError(
-                        "NotSupportedError",
-                        "AES-192-GCM is not supported by this build"
-                    );
-                }
-                if (bits !== 128 && bits !== 256) {
-                    throw webError("DataError", "Invalid AES key length");
-                }
-                return makeCryptoKey({
-                    type: "secret",
-                    extractable: extractableFlag,
-                    algorithm: freezeAlgorithm({ name: "AES-GCM", length: bits }),
-                    usages: nusages,
-                    raw: new Uint8Array(raw),
-                    handle: null,
-                });
-            }
+            case "ECDH":
             case "ECDSA": {
-                const params = normalizeEcdsa(algorithm);
+                const params = { curve: normalizeCurve(algorithm.namedCurve) };
                 const type =
                     formatName === "pkcs8"
                         ? "private"
                         : formatName === "jwk" && keyData && keyData.d !== undefined
                           ? "private"
                           : "public";
-                const nusages = validateAsymmetricUsages(usages, type, "ECDSA");
+                const nusages = validateAsymmetricUsages(usages, type, name);
+                if (type === "private" && !nusages.length)
+                    throw webError(
+                        "SyntaxError",
+                        "Usages cannot be empty when importing a private key."
+                    );
                 let handle;
                 let raw = null;
                 if (formatName === "spki") {
@@ -523,7 +876,10 @@ class SubtleCrypto {
                     }
                     handle = imported.handle;
                 } else {
-                    throw webError("NotSupportedError", "Unsupported import format for ECDSA");
+                    throw webError(
+                        "NotSupportedError",
+                        "Unable to import " + name + " using " + formatName + " format"
+                    );
                 }
                 const curve = keyCurve(handle);
                 if (curve !== params.curve.nativeName) {
@@ -535,7 +891,7 @@ class SubtleCrypto {
                 return makeCryptoKey({
                     type,
                     extractable: extractableFlag,
-                    algorithm: freezeAlgorithm({ name: "ECDSA", namedCurve: params.curve.label }),
+                    algorithm: freezeAlgorithm({ name, namedCurve: params.curve.label }),
                     usages: nusages,
                     raw,
                     handle,
@@ -550,6 +906,11 @@ class SubtleCrypto {
                           ? "private"
                           : "public";
                 const nusages = validateAsymmetricUsages(usages, type, "Ed25519");
+                if (type === "private" && !nusages.length)
+                    throw webError(
+                        "SyntaxError",
+                        "Usages cannot be empty when importing a private key."
+                    );
                 let handle;
                 let raw = null;
                 if (formatName === "spki") {
@@ -568,10 +929,13 @@ class SubtleCrypto {
                     }
                     handle = imported.handle;
                 } else {
-                    throw webError("NotSupportedError", "Unsupported import format for Ed25519");
+                    throw webError(
+                        "NotSupportedError",
+                        "Unable to import Ed25519 using " + formatName + " format"
+                    );
                 }
                 if (handle.details().kind !== "ed25519") {
-                    throw webError("DataError", "The imported key is not an Ed25519 key");
+                    throw webError("DataError", "Invalid key type");
                 }
                 return makeCryptoKey({
                     type,
@@ -592,9 +956,51 @@ class SubtleCrypto {
         if (!state.extractable) {
             throw webError("InvalidAccessError", "key is not extractable");
         }
-        const formatName = String(format).toLowerCase();
+        const kind = String(format).toLowerCase();
+        if (hybrid(state.algorithm.name)) return exportHybrid(state, kind);
+        if (
+            state.type === "private" &&
+            (["spki", "raw-public"].includes(kind) ||
+                (kind === "raw" && !state.algorithm.name.startsWith("ML-")))
+        )
+            throw webError("InvalidAccessError", "Key must be a public key");
+        if (state.type === "public" && kind === "pkcs8")
+            throw webError("InvalidAccessError", "Key must be a private key");
+        const formatName = kind === "raw-" + state.type ? "raw" : kind;
         const name = state.algorithm.name;
-        if (name === "HMAC" || name === "AES-GCM") {
+        if (name.startsWith("ML-")) {
+            if (kind === "pkcs8" && state.type === "private") {
+                try {
+                    return seedPkcs8(name.toLowerCase(), state.handle.seed()).buffer;
+                } catch (cause) {
+                    const error = webError(
+                        "OperationError",
+                        "The operation failed for an operation-specific reason"
+                    );
+                    cause.message = "Failed to get raw seed";
+                    error.cause = cause;
+                    throw error;
+                }
+            }
+            if (kind === "raw-seed" && state.type === "public")
+                throw webError("InvalidAccessError", "Key must be a private key");
+            if (kind === "raw-seed" && state.type === "private") {
+                try {
+                    return state.handle.seed().buffer;
+                } catch (error) {
+                    throw webError("OperationError", error.message);
+                }
+            }
+            if (
+                kind === "raw" ||
+                (kind.startsWith("raw-") && !(kind === "raw-public" && state.type === "public"))
+            )
+                throw webError(
+                    "NotSupportedError",
+                    "Unable to export " + name + " " + state.type + " key using " + kind + " format"
+                );
+        }
+        if (name === "HMAC" || isCipher(name.toUpperCase()) || isKmac(name)) {
             if (formatName === "raw") {
                 return toArrayBuffer(state.raw);
             }
@@ -603,7 +1009,14 @@ class SubtleCrypto {
             }
             throw webError("NotSupportedError", "Unsupported export format for " + name);
         }
-        if (name === "ECDSA" || name === "Ed25519") {
+        if (isAsymmetric(name.toUpperCase()) && formatName === "jwk")
+            return exportAsymmetric(state);
+        if (
+            isAsymmetric(name.toUpperCase()) ||
+            name === "ECDSA" ||
+            name === "ECDH" ||
+            name === "Ed25519"
+        ) {
             if (state.type === "private") {
                 if (formatName === "pkcs8") {
                     return toArrayBuffer(state.handle.exportPkcs8());
@@ -632,22 +1045,25 @@ class SubtleCrypto {
 
     async sign(algorithm, key, data) {
         const state = keyState(key);
+        if (normalizedName(algorithm) !== state.algorithm.name.toUpperCase())
+            throw webError("InvalidAccessError", "Key algorithm mismatch");
         if (state.usages.indexOf("sign") === -1) {
             throw webError("InvalidAccessError", "Unable to use this key to sign");
         }
         const bytes = copyBytes(data, "data");
-        if (state.algorithm.name === "HMAC") {
-            normalizeHmacOperation(algorithm);
-            return toArrayBuffer(
-                bridge.hmacSign(digestKeyOf(state.algorithm.hash.name), state.raw, bytes)
-            );
-        }
+        if (isAsymmetric(state.algorithm.name.toUpperCase()))
+            return asymmetricSignature(algorithm, state, bytes);
+        if (isKmac(state.algorithm.name) || (state.algorithm.name === "HMAC" && bridge.macCreate))
+            return mac(algorithm, state, bytes).buffer;
+        if (state.algorithm.name === "HMAC")
+            return bridge.hmacSign(normalizeDigest(state.algorithm.hash).key, state.raw, bytes)
+                .buffer;
         if (state.algorithm.name === "ECDSA") {
             const digest = normalizeEcdsaUsageAlgorithm(algorithm);
             if (state.type !== "private") {
                 throw webError("InvalidAccessError", "Unable to use this key to sign");
             }
-            ensureEcdsaSignCombination(state, digest);
+
             return toArrayBuffer(state.handle.sign(digest.key, bytes, "ieee-p1363"));
         }
         if (state.algorithm.name === "Ed25519") {
@@ -662,20 +1078,29 @@ class SubtleCrypto {
 
     async verify(algorithm, key, signature, data) {
         const state = keyState(key);
+        if (normalizedName(algorithm) !== state.algorithm.name.toUpperCase())
+            throw webError("InvalidAccessError", "Key algorithm mismatch");
         if (state.usages.indexOf("verify") === -1) {
             throw webError("InvalidAccessError", "Unable to use this key to verify");
         }
         const signatureBytes = copyBytes(signature, "signature");
         const bytes = copyBytes(data, "data");
-        if (state.algorithm.name === "HMAC") {
-            normalizeHmacOperation(algorithm);
+        if (isAsymmetric(state.algorithm.name.toUpperCase()))
+            return asymmetricSignature(algorithm, state, bytes, signatureBytes);
+        if (isKmac(state.algorithm.name) || (state.algorithm.name === "HMAC" && bridge.macCreate)) {
+            const expected = mac(algorithm, state, bytes);
+            return (
+                signatureBytes.length === expected.length &&
+                bridge.timingSafeEqual(expected, signatureBytes)
+            );
+        }
+        if (state.algorithm.name === "HMAC")
             return bridge.hmacVerify(
-                digestKeyOf(state.algorithm.hash.name),
+                normalizeDigest(state.algorithm.hash).key,
                 state.raw,
                 bytes,
                 signatureBytes
             );
-        }
         if (state.algorithm.name === "ECDSA") {
             const digest = normalizeEcdsaUsageAlgorithm(algorithm);
             if (state.type !== "public") {
@@ -700,83 +1125,86 @@ class SubtleCrypto {
         throw webError("InvalidAccessError", "Unrecognized algorithm name");
     }
 
+    async encapsulateBits(algorithm, key) {
+        return kem("encapsulateBits", algorithm, key);
+    }
+    async decapsulateBits(algorithm, key, ciphertext) {
+        return kem("decapsulateBits", algorithm, key, ciphertext);
+    }
+    async encapsulateKey(algorithm, key, target, extractable, usages) {
+        const { sharedKey, ciphertext } = kem("encapsulateKey", algorithm, key);
+        return {
+            sharedKey: await importDerived.call(
+                subtle,
+                "raw-secret",
+                sharedKey,
+                target,
+                extractable,
+                usages
+            ),
+            ciphertext,
+        };
+    }
+    async decapsulateKey(algorithm, key, ciphertext, target, extractable, usages) {
+        const raw = kem("decapsulateKey", algorithm, key, ciphertext);
+        return importDerived.call(subtle, "raw-secret", raw, target, extractable, usages);
+    }
     async encrypt(algorithm, key, data) {
-        const state = keyState(key);
-        if (state.usages.indexOf("encrypt") === -1) {
-            throw webError("InvalidAccessError", "Unable to use this key to encrypt");
-        }
-        if (state.algorithm.name !== "AES-GCM") {
-            throw webError("InvalidAccessError", "Unrecognized algorithm name");
-        }
-        const params = normalizeAesGcmParameters(algorithm);
-        const plaintext = copyBytes(data, "data");
-        const result = bridge.aesGcmSeal(
-            state.algorithm.length === 128 ? "aes-128-gcm" : "aes-256-gcm",
-            state.raw,
-            params.iv,
-            params.aad,
-            plaintext
-        );
-        const ciphertext = new Uint8Array(result.ciphertext);
-        const tag = new Uint8Array(result.tag);
-        const output = new Uint8Array(ciphertext.byteLength + tag.byteLength);
-        output.set(ciphertext, 0);
-        output.set(tag, ciphertext.byteLength);
-        return toArrayBuffer(output);
+        return crypt("encrypt", algorithm, keyState(key), data);
     }
-
     async decrypt(algorithm, key, data) {
-        const state = keyState(key);
-        if (state.usages.indexOf("decrypt") === -1) {
-            throw webError("InvalidAccessError", "Unable to use this key to decrypt");
+        return crypt("decrypt", algorithm, keyState(key), data);
+    }
+    async wrapKey(format, key, wrappingKey, algorithm) {
+        const state = keyState(wrappingKey);
+        if (normalizedName(algorithm) !== state.algorithm.name.toUpperCase())
+            throw webError("InvalidAccessError", "Key algorithm mismatch");
+        if (!state.usages.includes("wrapKey"))
+            throw webError("InvalidAccessError", "Unable to use this key to wrapKey");
+        let data = await exportWrapped.call(subtle, format, key);
+        if (format === "jwk") {
+            let text = JSON.stringify(data);
+            if (normalizedName(algorithm) === "AES-KW")
+                text = text.padEnd(Math.ceil(text.length / 8) * 8, " ");
+            data = codec.encodeString(text, "utf8");
         }
-        if (state.algorithm.name !== "AES-GCM") {
-            throw webError("InvalidAccessError", "Unrecognized algorithm name");
+        return crypt("wrapKey", algorithm, state, data);
+    }
+    async unwrapKey(format, data, unwrappingKey, algorithm, target, extractable, usages) {
+        let bytes = crypt("unwrapKey", algorithm, keyState(unwrappingKey), data);
+        if (format === "jwk") {
+            try {
+                bytes = JSON.parse(codec.decodeBytes(new Uint8Array(bytes), "utf8"));
+            } catch (error) {
+                throw webError("DataError", "Invalid wrapped JWK");
+            }
         }
-        const params = normalizeAesGcmParameters(algorithm);
-        const input = copyBytes(data, "data");
-        if (input.byteLength < 16) {
-            throw webError(
-                "OperationError",
-                "The AES-GCM input is shorter than the authentication tag"
-            );
-        }
-        const ciphertext = input.subarray(0, input.byteLength - 16);
-        const tag = input.subarray(input.byteLength - 16);
-        try {
-            return toArrayBuffer(
-                bridge.aesGcmOpen(
-                    state.algorithm.length === 128 ? "aes-128-gcm" : "aes-256-gcm",
-                    state.raw,
-                    params.iv,
-                    params.aad,
-                    ciphertext,
-                    tag
-                )
-            );
-        } catch (error) {
-            throw webError(
-                "OperationError",
-                "The operation failed for an operation-specific reason"
-            );
-        }
+        return importDerived.call(subtle, format, bytes, target, extractable, usages);
     }
-
-    async wrapKey() {
-        throw webError("NotSupportedError", "wrapKey is not implemented by this build");
+    async deriveKey(algorithm, key, target, extractable, usages) {
+        const raw = await derive(algorithm, keyState(key), "deriveKey", target);
+        return importDerived.call(subtle, "raw-secret", raw, target, extractable, usages);
     }
-
-    async unwrapKey() {
-        throw webError("NotSupportedError", "unwrapKey is not implemented by this build");
+    async deriveBits(algorithm, key, length) {
+        return derive(algorithm, keyState(key), "deriveBits", length);
     }
-
-    async deriveKey() {
-        throw webError("NotSupportedError", "deriveKey is not implemented by this build");
-    }
-
-    async deriveBits() {
-        throw webError("NotSupportedError", "deriveBits is not implemented by this build");
-    }
+}
+const exportWrapped = SubtleCrypto.prototype.exportKey;
+const importDerived = SubtleCrypto.prototype.importKey;
+for (const name of Object.getOwnPropertyNames(SubtleCrypto.prototype)) {
+    if (name === "constructor") continue;
+    const method = SubtleCrypto.prototype[name];
+    const wrapper = {
+        [name](...args) {
+            if (this !== subtle)
+                return Promise.reject(
+                    typeError('Value of "this" must be of type SubtleCrypto', "ERR_INVALID_THIS")
+                );
+            return Reflect.apply(method, this, args);
+        },
+    }[name];
+    Object.defineProperty(wrapper, "length", { value: method.length });
+    SubtleCrypto.prototype[name] = wrapper;
 }
 
 Object.defineProperty(SubtleCrypto.prototype, Symbol.toStringTag, {
@@ -784,55 +1212,16 @@ Object.defineProperty(SubtleCrypto.prototype, Symbol.toStringTag, {
     value: "SubtleCrypto",
 });
 
-const subtle = Object.freeze(Object.create(SubtleCrypto.prototype));
-
-function normalizeAesGcmParameters(algorithm) {
-    if (normalizedName(algorithm) !== "AES-GCM") {
-        throw webError("InvalidAccessError", "Unrecognized algorithm name");
-    }
-    const iv = copyBytes(algorithm.iv, "iv");
-    if (iv.byteLength !== 12) {
-        throw webError(
-            "NotSupportedError",
-            "This build implements AES-GCM with 12-byte initialization vectors only"
-        );
-    }
-    const tagLength = algorithm.tagLength === undefined ? 128 : algorithm.tagLength;
-    if (tagLength !== 128) {
-        throw webError(
-            "NotSupportedError",
-            "This build implements AES-GCM with 128-bit authentication tags only"
-        );
-    }
-    const aad =
-        algorithm.additionalData === undefined
-            ? new Uint8Array(0)
-            : copyBytes(algorithm.additionalData, "additionalData");
-    return { iv, aad };
-}
-
-function digestKeyOf(label) {
-    const digest = DIGESTS[label];
-    return digest ? digest.key : null;
-}
+const subtle = Object.create(SubtleCrypto.prototype);
 
 function curveCoordinate(label) {
-    return label === "P-384" ? 48 : 32;
-}
-
-function ensureEcdsaSignCombination(state, digest) {
-    if (state.algorithm.namedCurve === "P-256" && digest.key !== "sha256") {
-        throw webError("NotSupportedError", "ECDSA P-256 signing is implemented for SHA-256 only");
-    }
-    if (state.algorithm.namedCurve === "P-384" && digest.key !== "sha384") {
-        throw webError("NotSupportedError", "ECDSA P-384 signing is implemented for SHA-384 only");
-    }
+    return CURVES[label].coordinate;
 }
 
 function keyCurve(handle) {
     const details = handle.details();
     if (!details || typeof details.namedCurve !== "string") {
-        throw webError("DataError", "The imported key is not an elliptic curve key");
+        throw webError("DataError", "Invalid key type");
     }
     return details.namedCurve;
 }
@@ -844,9 +1233,11 @@ function importEcJwk(jwk, curve) {
     if (jwk.crv !== curve.label) {
         throw webError("DataError", "The JWK curve does not match the algorithm");
     }
-    const x = new Uint8Array(fromBase64url(jwk.x, "x"));
-    const y = new Uint8Array(fromBase64url(jwk.y, "y"));
-    if (x.byteLength !== curve.coordinate || y.byteLength !== curve.coordinate) {
+    let x, y;
+    try {
+        x = coordinate(fromBase64url(jwk.x, "x"), curve.coordinate);
+        y = coordinate(fromBase64url(jwk.y, "y"), curve.coordinate);
+    } catch (error) {
         throw webError("DataError", "The JWK coordinates have the wrong length");
     }
     const point = new Uint8Array(1 + curve.coordinate * 2);
@@ -897,17 +1288,23 @@ function secretJwk(state) {
     const name = state.algorithm.name;
     if (name === "HMAC") {
         return {
-            key_ops: state.usages,
+            key_ops: [...state.usages],
             ext: true,
-            alg: hmacJwkAlgorithm(state.algorithm.hash.name),
+            ...(state.algorithm.hash.name.startsWith("SHA3")
+                ? {}
+                : { alg: hmacJwkAlgorithm(state.algorithm.hash.name) }),
             kty: "oct",
             k: base64url(state.raw),
         };
     }
     return {
-        key_ops: state.usages,
+        key_ops: [...state.usages],
         ext: true,
-        alg: "A" + state.algorithm.length + "GCM",
+        alg: isKmac(name)
+            ? "K" + name.slice(4)
+            : name === "ChaCha20-Poly1305"
+              ? "C20P"
+              : "A" + state.algorithm.length + name.slice(4),
         kty: "oct",
         k: base64url(state.raw),
     };
@@ -931,7 +1328,7 @@ function hmacJwkAlgorithm(label) {
 function asymmetricJwk(state) {
     const jwk = state.handle.jwk();
     const output = {
-        key_ops: state.usages,
+        key_ops: [...state.usages],
         ext: true,
     };
     if (state.algorithm.name === "Ed25519") {
@@ -970,14 +1367,21 @@ const HEX = "0123456789abcdef";
 
 class Crypto {
     constructor() {
-        throw typeError("Illegal constructor");
+        throw typeError("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR");
     }
 
     get subtle() {
+        receiver(this, "Crypto");
         return subtle;
     }
 
     getRandomValues(array) {
+        receiver(this, "Crypto");
+        if (!ArrayBuffer.isView(array))
+            throw typeError("The data argument must be an ArrayBufferView");
+        const bytes = bufferView(array);
+        if (bytes.buffer instanceof SharedArrayBuffer || resizable(bytes.buffer))
+            throw typeError("Expected a fixed, non-shared ArrayBuffer");
         let valid = false;
         for (const constructor of INTEGER_VIEWS) {
             if (array instanceof constructor) {
@@ -991,16 +1395,15 @@ class Crypto {
                 "The data argument must be an integer-type TypedArray"
             );
         }
-        if (array.byteLength > 65536) {
+        if (bytes.byteLength > 65536) {
             throw webError("QuotaExceededError", "The requested length exceeds 65,536 bytes");
         }
-        if (array.byteLength > 0) {
-            bridge.randomFill(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
-        }
+        if (bytes.byteLength) bridge.randomFill(bytes);
         return array;
     }
 
     randomUUID() {
+        receiver(this, "Crypto");
         const bytes = new Uint8Array(bridge.randomBytes(16));
         bytes[6] = (bytes[6] & 0x0f) | 0x40;
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -1018,7 +1421,7 @@ Object.defineProperty(Crypto.prototype, Symbol.toStringTag, {
     value: "Crypto",
 });
 
-const crypto = Object.freeze(Object.create(Crypto.prototype));
+const crypto = Object.create(Crypto.prototype);
 
 export function cryptoKeyStateOf(value) {
     const state = keyStates.get(value);
@@ -1040,6 +1443,8 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
     if (type === "secret") {
         if (raw === null) throw typeError("The key material is missing");
         const name = normalizedName(algorithm);
+        if (isKdf(name) || isKmac(name))
+            return secretKey(algorithm, raw, extractableFlag, checkedUsages);
         if (name === "HMAC") {
             const params = normalizeHmac(algorithm, false);
             const allowed = validateUsages(checkedUsages, ["sign", "verify"], "HMAC");
@@ -1056,27 +1461,7 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
                 handle: null,
             });
         }
-        if (name === "AES-GCM") {
-            normalizeAesGcm(algorithm, false);
-            if (raw.byteLength !== 16 && raw.byteLength !== 32) {
-                throw webError(
-                    "NotSupportedError",
-                    "This build implements AES-GCM with 128-bit and 256-bit keys only"
-                );
-            }
-            const allowed = validateUsages(checkedUsages, ["encrypt", "decrypt"], "AES-GCM");
-            return makeCryptoKey({
-                type: "secret",
-                extractable: extractableFlag,
-                algorithm: freezeAlgorithm({
-                    name: "AES-GCM",
-                    length: raw.byteLength * 8,
-                }),
-                usages: allowed,
-                raw,
-                handle: null,
-            });
-        }
+        if (isCipher(name)) return cipherKey(name, raw, extractableFlag, checkedUsages);
         throw webError("NotSupportedError", "Unsupported secret key algorithm");
     }
     if (handle === null || handle === undefined) {
@@ -1084,6 +1469,16 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
     }
     const details = handle.details();
     const kind = details && details.kind;
+    const requested = normalizedName(algorithm);
+    if (isAsymmetric(requested))
+        return makeCryptoKey({
+            type,
+            handle,
+            algorithm: freezeAlgorithm(convertAsymmetric(requested, algorithm, handle)),
+            raw: null,
+            extractable: extractableFlag,
+            usages: validateAsymmetricUsages(checkedUsages, type, requested),
+        });
     if (kind === "ed25519") {
         normalizeEd25519(algorithm);
         if (type === "private") {
@@ -1139,4 +1534,48 @@ export function cryptoKeyFromHandle(descriptor, algorithm, extractable, usages) 
     );
 }
 
+export function encodeCryptoKey(key) {
+    const { type, algorithm, extractable, usages, raw, handle } = slots(key);
+    const data =
+        type === "secret" || hybrid(algorithm.name)
+            ? raw
+            : type === "private"
+              ? handle.exportPkcs8()
+              : handle.exportSpki();
+    return {
+        type,
+        algorithm: algorithm.publicExponent
+            ? { ...algorithm, publicExponent: [...algorithm.publicExponent] }
+            : algorithm,
+        extractable,
+        usages,
+        data: base64url(data),
+    };
+}
+export function decodeCryptoKey(record) {
+    const { type, algorithm, extractable, usages, data } = record;
+    if (algorithm.publicExponent)
+        algorithm.publicExponent = new Uint8Array(algorithm.publicExponent);
+    const bytes = fromBase64url(data, "data");
+    if (hybrid(algorithm.name))
+        return makeCryptoKey({
+            ...importHybrid(algorithm.name, type === "private" ? "raw-seed" : "raw-public", bytes),
+            extractable,
+            usages,
+        });
+    const handle =
+        type === "secret"
+            ? null
+            : type === "private"
+              ? bridge.privateFromPkcs8(bytes)
+              : bridge.publicFromSpki(bytes);
+    return makeCryptoKey({
+        type,
+        algorithm: freezeAlgorithm(algorithm),
+        extractable,
+        usages,
+        raw: type === "secret" ? bytes : null,
+        handle,
+    });
+}
 export { crypto, Crypto, SubtleCrypto, CryptoKey };

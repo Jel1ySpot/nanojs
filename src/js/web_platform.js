@@ -184,10 +184,15 @@ class EventTarget {
                     this.removeEventListener(event.type, record.callback, record.capture);
                 }
                 event._inPassive = record.passive;
-                if (typeof record.callback === "function") {
-                    record.callback.call(this, event);
-                } else {
-                    record.callback.handleEvent(event);
+                try {
+                    if (typeof record.callback === "function")
+                        Reflect.apply(record.callback, this, [event]);
+                    else record.callback.handleEvent(event);
+                } catch (error) {
+                    if (!runtime.node) throw error;
+                    process.nextTick(() => {
+                        throw error;
+                    });
                 }
                 event._inPassive = false;
             }
@@ -231,12 +236,13 @@ const DOM_EXCEPTION_CODES = {
 
 class DOMException extends Error {
     constructor(message = "", name = "Error") {
-        super(String(message));
-        this.name = String(name);
+        const options = name !== null && typeof name === "object" ? name : undefined;
+        super(`${message}`, options);
+        this.name = String(options ? options.name : name);
     }
 
     get code() {
-        return DOM_EXCEPTION_CODES[this.name] || 0;
+        return Object.hasOwn(DOM_EXCEPTION_CODES, this.name) ? DOM_EXCEPTION_CODES[this.name] : 0;
     }
 }
 
@@ -248,6 +254,7 @@ function timeoutError(message = "The operation was aborted due to timeout") {
     return new DOMException(message, "TimeoutError");
 }
 
+const dependents = new WeakMap();
 class AbortSignal extends EventTarget {
     constructor() {
         super();
@@ -287,23 +294,31 @@ class AbortSignal extends EventTarget {
     static timeout(milliseconds) {
         const controller = new AbortController();
         const delay = Number(milliseconds);
-        setTimeout(() => controller.abort(timeoutError()), delay);
+        setTimeout(() => controller.abort(timeoutError()), delay)?.unref?.();
         return controller.signal;
     }
 
     static any(signals) {
-        const controller = new AbortController();
+        const invalid = (message) =>
+            Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_TYPE" });
+        if (typeof signals?.[Symbol.iterator] !== "function")
+            throw invalid("signals cannot be converted to sequence.");
+        const sources = new Set();
+        let index = 0;
         for (const signal of signals) {
-            if (!(signal instanceof AbortSignal)) {
-                throw new TypeError("AbortSignal.any expects AbortSignal instances");
-            }
-            if (signal.aborted) {
-                controller.abort(signal.reason);
-                break;
-            }
-            signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+            if (!(signal instanceof AbortSignal))
+                throw invalid("signals[" + index + "] is not of type AbortSignal.");
+            sources.add(signal);
+            index++;
         }
-        return controller.signal;
+        for (const signal of sources) if (signal.aborted) return AbortSignal.abort(signal.reason);
+        const result = new AbortSignal();
+        for (const signal of sources) {
+            let list = dependents.get(signal);
+            if (!list) dependents.set(signal, (list = []));
+            list.push(new WeakRef(result));
+        }
+        return result;
     }
 }
 
@@ -316,7 +331,18 @@ class AbortController {
         if (this.signal._aborted) return;
         this.signal._aborted = true;
         this.signal._reason = reason === undefined ? abortError() : reason;
-        this.signal.dispatchEvent(new Event("abort"));
+        const queue = [this.signal];
+        for (const source of queue) {
+            for (const ref of dependents.get(source) ?? []) {
+                const target = ref.deref();
+                if (!target || target.aborted) continue;
+                target._aborted = true;
+                target._reason = this.signal.reason;
+                queue.push(target);
+            }
+            dependents.delete(source);
+        }
+        for (const target of queue) target.dispatchEvent(new Event("abort"));
     }
 }
 
@@ -338,5 +364,5 @@ export function isCryptoKey(value) {
 defineGlobal("DOMException", DOMException);
 lazyGlobal("structuredClone", () => runtime.load("structured_clone.js").structuredClone, true);
 for (const name of ["Crypto", "CryptoKey", "SubtleCrypto", "crypto"]) {
-    lazyGlobal(name, () => runtime.load("webcrypto.js")[name]);
+    lazyGlobal(name, () => runtime.load("webcrypto.js")[name], runtime.node && name === "crypto");
 }

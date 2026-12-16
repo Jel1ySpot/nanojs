@@ -2,6 +2,30 @@ use super::common::*;
 #[cfg(unix)]
 use std::{fs, process::Command};
 
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn file_blob_slices_detect_mutation() {
+    let dir = TempDir::new("file-blob");
+    dir.write("data", "abcdef");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {openAsBlob,writeFileSync} from 'node:fs';
+import {Blob} from 'node:buffer';
+const path=import.meta.dirname+'/data';
+const blob=await openAsBlob(path);
+const joined=new Blob(['start',blob.slice(1,5),'end']);
+assert.equal(await joined.text(),'startbcdeend');
+writeFileSync(path,'different');
+await assert.rejects(joined.slice(4,7).text(),{name:'NotReadableError'});
+await assert.rejects(blob.stream().getReader().read(),{name:'NotReadableError'});
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
 #[cfg(all(feature = "node", unix))]
 #[test]
 fn fs_read_sync_reads_and_reports_eagain_for_raw_descriptors() {
@@ -81,6 +105,67 @@ try {
 
 #[cfg(all(feature = "node", feature = "async-io"))]
 #[test]
+fn node_fs_directory_queue_and_watch_options() {
+    let dir = TempDir::new("directory-queue");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {URL} from 'node:url';
+const root = new URL('./tree/',import.meta.url);
+const missing=await fs.promises.access(new URL('./absent',root)).catch(e=>e);
+assert.equal(missing.code,'ENOENT');
+assert.equal(Object.keys(missing).includes('message'),false);
+assert.equal(await fs.promises.stat(new URL('./absent',root),{throwIfNoEntry:false}),undefined);
+assert.equal(await fs.promises.lstat(new URL('./absent',root),{throwIfNoEntry:false}),undefined);
+fs.mkdirSync(new URL('child/',root),{recursive:true});
+fs.writeFileSync(new URL('child/entry',root),'value');
+assert.deepEqual(fs.readdirSync(root,{recursive:true}),['child','child/entry']);
+const handle=await fs.promises.opendir(root,{recursive:true});
+const reading=handle.read();
+assert.throws(()=>handle.readSync(),{code:'ERR_DIR_CONCURRENT_OPERATION'});
+assert.equal((await reading).name,'child');
+assert.equal((await handle.read()).name,'entry');
+await handle.close();
+await assert.rejects(handle.read(),{code:'ERR_DIR_CLOSED'});
+if(fs.watch)assert.throws(()=>fs.watch(root,{ignore:['']}),{code:'ERR_INVALID_ARG_VALUE'});
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn node_fs_overloads_and_copy_guards() {
+    let dir = TempDir::new("fs-overloads");
+    let entry=dir.write("entry.mjs",r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {promisify} from 'node:util';
+import {URL} from 'node:url';
+const src=new URL('./src',import.meta.url);
+const dest=new URL('./dest',import.meta.url);
+fs.writeFileSync(src,'abc');
+const fd=fs.openSync(src,'r');
+const {bytesRead,buffer}=await promisify(fs.read)(fd,{length:1});
+assert.equal(bytesRead,1);assert.equal(buffer[0],97);
+assert.equal(fs.readFileSync(fd,'utf8'),'bc');
+assert.throws(()=>fs.readSync(fd,Buffer.alloc(1),0,1,2n**63n),{code:'ERR_OUT_OF_RANGE'});
+fs.closeSync(fd);
+assert.throws(()=>fs.statSync('a\0b'),{code:'ERR_INVALID_ARG_VALUE'});
+assert.throws(()=>fs.readFile(src,'bad',()=>{}),{code:'ERR_INVALID_ARG_VALUE'});
+fs.cpSync(src,dest);
+await assert.rejects(fs.promises.cp(src,dest,{force:false,errorOnExist:true}),{code:'ERR_FS_CP_EEXIST'});
+assert.equal(fs.readFileSync(dest,'utf8'),'abc');
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
 fn node_fs_buffer_path_and_async_operations() {
     let dir = TempDir::new("node-fs");
     let target = dir.path().join("work");
@@ -137,6 +222,26 @@ process.stdout.write("node-ok\n");
     let output = run(&entry);
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "node-ok");
+}
+
+#[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+#[test]
+fn watch_mode_restarts_after_dependency_change() {
+    let dir = TempDir::new("watch-mode");
+    dir.write("dep.cjs", "module.exports=1");
+    dir.write(
+        "app.cjs",
+        "require('node:console').log(require('./dep.cjs'))",
+    );
+    let script=dir.write("check.mjs",r#"
+import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';import {once} from 'node:events';import assert from 'node:assert/strict';
+const child=spawn(process.execPath,['--watch','app.cjs'],{cwd:import.meta.dirname});
+let output='';const timer=setTimeout(()=>child.kill(),5000);let changed=false;
+child.stdout.on('data',data=>{output+=data;if(!changed&&output.includes('Completed running')){changed=true;writeFileSync(import.meta.dirname+'/dep.cjs','module.exports=2');}if(output.includes('\n2\n'))child.kill();});
+await once(child,'close');clearTimeout(timer);assert.match(output,/^1\n.*Completed running[\s\S]*Restarting.*\n2\n/);
+"#);
+    let out = run(&script);
+    assert!(out.status.success(), "{}", stderr(&out));
 }
 
 #[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
@@ -268,4 +373,29 @@ assert.equal(h4.fd, -1);
     );
     let output = run(&entry);
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn transferred_descriptor_zero_closes_on_failed_delivery() {
+    run_node_fixture(
+        "transfer-stdin-slot",
+        r#"
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import {MessageChannel,moveMessagePortToContext} from 'node:worker_threads';
+fs.closeSync(0);
+const handle=await fs.promises.open(process.argv[1]);
+assert.equal(handle.fd,0);
+const {port1,port2}=new MessageChannel();
+const moved=moveMessagePortToContext(port2,vm.createContext());
+const error=new Promise(resolve=>moved.onmessageerror=resolve);
+moved.start();
+port1.postMessage(handle,[handle]);
+assert.equal((await error).data.code,'ERR_MESSAGE_TARGET_CONTEXT_UNAVAILABLE');
+assert.throws(()=>fs.fstatSync(0),{code:'EBADF'});
+port1.close();
+"#,
+    );
 }

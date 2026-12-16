@@ -6,7 +6,7 @@ mod legacy;
 #[cfg(feature = "node")]
 mod verify;
 #[cfg(feature = "node")]
-pub use verify::{node_client, tls_error_code, Authorization};
+pub use verify::{make_client, tls_error_code};
 
 type Cert = CertificateDer<'static>;
 type Key = PrivateKeyDer<'static>;
@@ -39,26 +39,4 @@ pub fn client(
         Some((certs, key)) => builder.with_client_auth_cert(certs, key),
         None => Ok(builder.with_no_client_auth()),
     }
-}
-#[cfg(feature = "node")]
-pub fn server(
-    certs: Vec<Cert>,
-    key: Key,
-    versions: &[&'static SupportedProtocolVersion],
-) -> Result<rustls::ServerConfig, rustls::Error> {
-    use rustls::sign::{CertifiedKey, SingleCertAndKey};
-    let builder =
-        rustls::ServerConfig::builder_with_protocol_versions(versions).with_no_client_auth();
-    let signing_key = builder
-        .crypto_provider()
-        .key_provider
-        .load_private_key(key)?;
-    let certified = CertifiedKey::new(certs, signing_key);
-    if let Err(error) = certified.keys_match() {
-        let spki = legacy::public_key(certified.end_entity_cert()?).map_err(|_| error)?;
-        if certified.key.public_key().as_ref() != Some(&spki) {
-            return Err(rustls::InconsistentKeys::KeyMismatch.into());
-        }
-    }
-    Ok(builder.with_cert_resolver(std::sync::Arc::new(SingleCertAndKey::from(certified))))
 }

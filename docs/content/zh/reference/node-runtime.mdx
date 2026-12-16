@@ -61,19 +61,27 @@ interface TimerOptions {
 - `execSync(command, options?): Buffer | string`
 - `execFile(file, args?, options?, callback?): ChildProcess`
 - `execFileSync(file, args?, options?): Buffer | string`
-- `fork(modulePath, args?, options?): ChildProcess`（支持 JSON 或高级 IPC）
+- `fork(modulePath, args?, options?): ChildProcess` — `options.execArgv` 在模組路徑前傳入執行環境參數。（支持 JSON 或高级 IPC）
 
 ### 类与接口
+
+`spawnSync`、`execFileSync` 和 `execSync` 預設以 Buffer 輸出，指定編碼即可取得字串。`exec` 和 `execFile` 預設使用 UTF-8。透過 `promisify` 呼叫可取得 `.child`，完成時回傳 `{ stdout, stderr }`。`timeout` 和 `signal` 使用 `killSignal`（預設 `SIGTERM`），中止錯誤保留原因。
 
 - **`ChildProcess`**（继承 `EventEmitter`）：`pid`、`stdin`、`stdout`、`stderr`、`stdio`、`connected`、`killed`、`exitCode`、`signalCode`、`spawnargs`、`spawnfile`、`kill(signal?)`、`send(message, socket?, options?, callback?)`、`disconnect()`、`ref()`、`unref()`
 
 ```ts
 interface SpawnOptions {
+  argv0?: string;
+  uid?: number;
+  gid?: number;
+  killSignal?: string | number;
+  maxBuffer?: number;
+  encoding?: string | null;
   cwd?: string | URL;
   env?: Record<string, string | undefined>;
   serialization?: "json" | "advanced";
   detached?: boolean;
-  stdio?: "pipe" | "inherit" | "ignore" | Array<unknown>;
+  stdio?: "pipe" | "overlapped" | "inherit" | "ignore" | Array<unknown>;
   shell?: boolean | string;
   signal?: AbortSignal;
   timeout?: number;
@@ -82,9 +90,11 @@ interface SpawnOptions {
 
 在 Unix 上，`fork()` 将参数值转换为字符串，并打开 IPC 通道。子进程注册 `message` 或 `disconnect` 监听器期间，通道会保持事件循环运行。`process.disconnect()` 停止接受新消息，待队列中的消息发送完毕后触发 `disconnect`。
 
-默认使用 `serialization: "json"`。`"advanced"` 使用 nanojs 的对象序列化格式，可保留循环引用、BigInt 和类型化数组。编码后的每帧上限为 4 MiB。父子进程均可通过 `send(message, socket, { keepOpen: true }, callback)` 传递已连接的 `net.Socket`，省略 `keepOpen` 时发送方移交套接字。其他句柄类型会触发 `ERR_INVALID_HANDLE_TYPE`。
+IPC 預設採用 JSON（編碼後每個訊框上限 4 MiB）。`serialization: "advanced"` 使用 nanojs 物件格式（編碼後每個訊框上限 16 MiB），保留循環參照、BigInt 和型別陣列。Unix 上可傳送已連線的 TCP 通訊端、TCP 伺服器、已繫結的 TCP 通訊端或 UDP 通訊端。傳送已連線的通訊端時會移交所有權，除非指定 `keepOpen: true`。
 
-在 Unix 上，`spawn()` 和 `fork()` 支持 `detached: true` 创建独立会话。将 `stdio[3]` 设为 `"ipc"`，后续项设为 `"pipe"` 即可创建额外的双向管道。子进程通过 `new net.Socket({ fd: 4 })` 打开第一个额外管道。
+在 Unix 上，`spawn()` 和 `fork()` 支持 `detached: true` 创建独立会话。将 `stdio[3]` 设为 `"ipc"`，后续项设为 `"pipe"` 即可创建额外的双向管道。子进程通过 `new net.Socket({ fd: 4 })` 打开第一个额外管道。 啟用 IPC 的子行程可透過另一個 `stdio` 項目繼承 TCP 監聽通訊端，陣列索引就是子行程的檔案描述符。
+
+`spawn`、`spawnSync` 與 `fork` 的前三個 `stdio` 項目可使用已開啟的檔案描述元。啟動後關閉父處理程序的描述元，不會關閉子處理程序的副本。
 
 ## `node:cluster`
 
@@ -113,13 +123,15 @@ if (cluster.isPrimary) {
 
 可通过 `node:worker_threads` 或 `worker_threads` 导入。需 `node` + `async-io`。每个 `Worker` 在独立操作系统线程上运行隔离的 QuickJS 实例。
 
+工作執行緒透過 `process.cwd()` 取得主執行緒變更後的工作目錄。在工作執行緒呼叫 `process.chdir()` 會拋出 `ERR_WORKER_UNSUPPORTED_OPERATION`。`--debug-arraybuffer-allocations` 會檢查每個執行環境結束時是否已釋放所有追蹤中的 ArrayBuffer 和 SharedArrayBuffer 物件。
+
 ### 函数
 
 - `getEnvironmentData(key)` / `setEnvironmentData(key, value)`
 - `markAsUncloneable(object)` / `markAsUntransferable(object)` / `isMarkedAsUntransferable(object)`
 - `receiveMessageOnPort(port): { message: unknown } | undefined`
 - `postMessageToThread(threadId, value, transferList?, timeout?)`
-- `moveMessagePortToContext`（占位）
+- `moveMessagePortToContext(port, sandbox)` 將通訊埠移至 `vm.createContext()` 建立的執行環境。請在目標環境使用 `onmessage`、`onmessageerror` 和 `start()`。
 
 ### 类与接口
 
@@ -127,7 +139,7 @@ if (cluster.isPrimary) {
 - **`MessageChannel`**：`{ port1: MessagePort; port2: MessagePort }`
 - **`MessagePort`**：`postMessage`、`start`、`close`、`ref`、`unref`
 
-全局 `MessageChannel` 和 `MessagePort` 与模块导出共用构造函数。使用 `new MessageChannel()` 创建一对端口。省略 `new` 调用 `MessageChannel()` 会触发 `ERR_CONSTRUCT_CALL_REQUIRED`。直接调用或构造 `MessagePort` 会触发 `ERR_CONSTRUCT_CALL_INVALID`。通道端口的 `.on('message', listener)` 接收克隆后的值，`onmessage` 和 `addEventListener` 接收 `MessageEvent`。通道端口可转移 ArrayBuffer 和其他端口。Worker 和父端口消息沿用支持端口转移的 JSON 子集。
+全局 `MessageChannel` 和 `MessagePort` 与模块导出共用构造函数。使用 `new MessageChannel()` 创建一对端口。省略 `new` 调用 `MessageChannel()` 会触发 `ERR_CONSTRUCT_CALL_REQUIRED`。直接调用或构造 `MessagePort` 会触发 `ERR_CONSTRUCT_CALL_INVALID`。通道端口的 `.on('message', listener)` 接收克隆后的值，`onmessage` 和 `addEventListener` 接收 `MessageEvent`。通訊埠可轉移 ArrayBuffer、其他通訊埠，以及透過 `util.transferableAbortSignal()` 或 `util.transferableAbortController()` 標記的訊號。傳送端仍可使用訊號，取消操作會以非同步方式傳遞。Worker 和父端口訊息也會保留循環參照、日期和型別陣列。在 Unix 上，可用轉移清單移交尚未使用的 TCP `BoundSocket`、沒有使用中連線的 TCP 伺服器或剛建立且尚未讀寫的 TCP 連線。
 - **`BroadcastChannel`**：跨线程广播频道（`name`、`postMessage`、`close`、`ref`、`unref`）
 
 ```ts
@@ -135,8 +147,15 @@ interface WorkerOptions {
   argv?: string[];
   eval?: boolean;
   workerData?: unknown;
+  trackUnmanagedFds?: boolean;
+  stdin?: boolean;
+  stdout?: boolean;
+  stderr?: boolean;
+  env?: Record<string, string> | typeof SHARE_ENV;
+  execArgv?: string[];
+  resourceLimits?: { maxOldGenerationSizeMb?: number };
   name?: string;
-  transferList?: MessagePort[];
+  transferList?: Array<MessagePort | FileHandle | ArrayBuffer | AbortSignal>;
 }
 ```
 
@@ -145,11 +164,20 @@ interface WorkerOptions {
 - `isMainThread: boolean`
 - `parentPort: MessagePort | null`
 - `workerData: unknown`
+
+Worker 啟動資料、連接埠與跨執行緒訊息會保留物件圖和固定長度的共用記憶體。使用 `transferList` 可移轉閒置的檔案控制代碼、陣列緩衝區和連接埠。廣播也會保留物件圖和共用記憶體。
+
+傳入 JavaScript `data:` URL 物件即可執行 ES 模組。設定 `stdin` 可透過管線輸入資料。設定 `stdout` 或 `stderr` 可直接讀取該串流，停止轉送至父執行緒。輸出送達後才會觸發結束事件。傳入 `SHARE_ENV` 可與父執行緒共用環境變數，其餘環境則使用副本。Worker 的 `execArgv` 接受預載模組、警告控制、原始碼對應與憑證來源選項，包括 `--use-system-ca` 和 `--no-use-system-ca`。
+
+工作執行緒預設會在結束時關閉自行開啟的檔案描述元。設定 `trackUnmanagedFds: false` 可保留描述元，改由父執行緒關閉。
+
+使用 `worker.performance.eventLoopUtilization()` 讀取事件迴圈即時統計。`worker.cpuUsage()`、`worker.getHeapStatistics()` 與 `worker.getHeapSnapshot()` 會在工作執行緒處理事件迴圈時執行。堆積資料反映 QuickJS 的狀態。執行緒結束後，請求會以 `ERR_WORKER_NOT_RUNNING` 拒絕。
+
 - `threadId: number`
 - `threadName: string`
 - `SHARE_ENV: symbol`
-- `resourceLimits: object`
-- `locks: { request(name, optionsOrCallback, callback?): Promise<unknown>; query(): Promise<object> }`
+- `resourceLimits: object` — `maxOldGenerationSizeMb` 以 MiB 限制 Worker 的 QuickJS 配置器，範圍涵蓋整個 JS 堆積與啟動成本。耗盡額度時會發出 `ERR_WORKER_OUT_OF_MEMORY` 並以狀態碼 1 結束。不支援 V8 分代、程式碼範圍與堆疊設定。
+- `locks: { request(name, optionsOrCallback, callback?): Promise<unknown>; query(): Promise<object> }`（也可透過 `navigator.locks` 使用）。主執行緒與其工作執行緒共用鎖定佇列。可取消等待中的請求；終止工作執行緒會釋放它持有的鎖。
 
 ## `node:readline` 与 `node:readline/promises`
 
@@ -159,6 +187,9 @@ interface WorkerOptions {
 
 - `createInterface(inputOrOptions, output?, completer?, terminal?): Interface`
 - `emitKeypressEvents(stream, iface?)`
+
+同一個介面的非同步迭代器共用一個行佇列。待讀行數超過 1024 行時暫停輸入，佇列清空後恢復。
+
 - `cursorTo(stream, x, y?, callback?)`、`moveCursor(stream, dx, dy, callback?)`、`clearLine(stream, dir, callback?)`、`clearScreenDown(stream, callback?)`
 
 ### 类与接口

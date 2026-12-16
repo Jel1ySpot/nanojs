@@ -1,12 +1,14 @@
 # `http`、`https`、`http2`
 
-HTTP/1.1、HTTPS（`rustls`）与 HTTP/2（`nghttp2` + `rustls`）客户端与服务端模块。本页所有模块均需 `node` + `async-io`。
+HTTP/1.1、HTTPS（OpenSSL）与 HTTP/2（`nghttp2` + OpenSSL）客户端与服务端模块。本页所有模块均需 `node` + `async-io`。
 
 [HTTP/2 使用指南与示例](../../docs/http2/)
 
 ## `node:http`
 
-可通过 `node:http` 或 `http` 导入。
+可透過 `node:http` 或 `http` 匯入。
+
+舊版介面 `_http_common` 和 `node:_http_common` 提供 `HTTPParser`、`parsers.alloc()` 與 `freeParser()`。使用 `HTTPParser.REQUEST` 或 `HTTPParser.RESPONSE` 和資源物件初始化剖析器，將緩衝區傳給 `execute()`，最後呼叫 `finish()`。此介面使用 HTTP/1 剖析器與 JavaScript 串流，支援嚴格、放寬標頭值及不安全剖析模式，不支援個別 llhttp 寬鬆選項或原生串流控制代碼。
 
 在 Unix 上，明文 HTTP/1.1 服务可通过 `server.listen(path, callback)` 监听 Unix 域套接字，`server.address()` 返回路径字符串。客户端可调用 `http.get({ socketPath: path, path: "/" }, callback)`。Unix 套接字的本地和远端 IP 地址均为 `undefined`。
 
@@ -30,7 +32,8 @@ HTTP/1.1、HTTPS（`rustls`）与 HTTP/2（`nghttp2` + `rustls`）客户端与�
 - **`IncomingMessage`** 继承 `Readable`，提供 `httpVersion`、`headers`、`rawHeaders`、`headersDistinct`、`trailers`、`rawTrailers`、`trailersDistinct`、`method`、`url`、`statusCode`、`statusMessage`、`socket`、`connection`、`signal` 和 `complete`。
 - **`ServerResponse`** 继承 `OutgoingMessage`，支持 `writeHead`、`writeContinue`、`writeProcessing`、`writeEarlyHints`、`write`、`end` 和 `assignSocket`。
 - **`Agent`** 按目标管理连接池，提供 `sockets`、`freeSockets`、`requests`、`totalSocketCount`、`maxSockets`、`maxTotalSockets`、`keepAlive` 和 `destroy()`。
-- **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`**
+- **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`** 與 Node 全域建構函式相同。用戶端支援 `ws:`、`wss:`、子通訊協定、分段訊息、ping/pong 與關閉框架。接收訊息上限為 64 MiB。
+- 搭配 `node` 與 `winter-tc` 時，加入 `--experimental-eventsource` 即可使用 `new EventSource(url, { withCredentials })`。用戶端支援 UTF-8 事件串流、自訂事件、重試間隔和 `Last-Event-ID`。`close()` 會取消讀取與重連。
 
 ```ts
 interface RequestOptions {
@@ -43,6 +46,10 @@ interface RequestOptions {
   headers?: Record<string, string | string[] | number>;
   highWaterMark?: number;
   joinDuplicateHeaders?: boolean;
+  maxHeaderSize?: number;
+  insecureHTTPParser?: boolean;
+  setDefaultHeaders?: boolean;
+  setHost?: boolean;
   uniqueHeaders?: string[];
   auth?: string;
   agent?: Agent | boolean;
@@ -60,7 +67,7 @@ interface RequestOptions {
 
 支持 URL Basic 鉴权、重复请求头、分块响应解码、keep-alive 连接池、`AbortSignal`、`timeout` 以及明文 HTTP `Connection: upgrade` 移交 `net.Socket`。
 
-HTTP/1.1 分块传输支持请求和响应尾部标头。标头发送后修改会抛出 `ERR_HTTP_HEADERS_SENT`。运行时会缓冲消息体。服务端可通过 `flushHeaders()` 提前发送响应头，带正文的客户端请求在 `end()` 时发送。客户端在收到完整响应后才依次触发信息响应和最终响应事件。升级前的套接字由原生 HTTP 层管理。
+HTTP/1.1 分塊傳輸可在 `end()` 前逐塊讀取本文，並於讀取結束時取得尾端標頭。固定長度的本文也會透過同一個通訊端串流傳送。伺服器可使用 `flushHeaders()` 提早傳送標頭。傳送後修改標頭會擲出 `ERR_HTTP_HEADERS_SENT`。使用 `--max-http-header-size` 設定預設標頭上限。`--insecure-http-parser` 可接受舊式標頭值。
 
 明文 HTTP 支持通过 `connect` 事件接管 `CONNECT` 隧道。服务端的 `shouldUpgradeCallback(request)` 可决定升级请求是否进入 `upgrade` 事件。普通请求的标头数量超过正数 `server.maxHeadersCount` 时，明文服务端通过 `clientError` 报告 `HPE_HEADER_OVERFLOW`。未注册监听器时返回 431。
 
@@ -70,7 +77,7 @@ HTTP/1.1 分块传输支持请求和响应尾部标头。标头发送后修改�
 
 ### 函数
 
-- `createServer(options: HttpsServerOptions, requestListener?): Server`
+- `createServer(options?: HttpsServerOptions, requestListener?): Server`
 - `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
 - `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
 
@@ -81,11 +88,16 @@ HTTP/1.1 分块传输支持请求和响应尾部标头。标头发送后修改�
 
 ```ts
 interface HttpsServerOptions {
-  key: string | Buffer | Array<string | Buffer>;
-  cert: string | Buffer | Array<string | Buffer>;
+  key?: string | Buffer | Array<string | Buffer>;
+  cert?: string | Buffer | Array<string | Buffer>;
+  pfx?: Buffer;
+  passphrase?: string;
 }
 
 interface HttpsRequestOptions extends RequestOptions {
+  socket?: net.Socket;
+  cert?: string | Buffer | Array<string | Buffer>;
+  key?: string | Buffer;
   ca?: string | Buffer | Array<string | Buffer>;
   servername?: string;
 }
@@ -95,11 +107,13 @@ interface HttpsRequestOptions extends RequestOptions {
 
 - `globalAgent: Agent`
 
-`rejectUnauthorized: false` 允許連線至未受信任的 HTTPS 伺服器。用戶端憑證、雙向 TLS 與 HTTPS `upgrade` 會拋出 `ERR_NOT_SUPPORTED`。
+`rejectUnauthorized: false` 允許連線至未受信任的 HTTPS 伺服器。可透過已連線的 TCP `socket` 在 CONNECT 通道中傳送 HTTPS，並以 `cert` 和 `key` 提供 PEM 用戶端憑證與金鑰。伺服器支援 OpenSSL `ciphers`、`minVersion` 和 `maxVersion`。HTTPS 透過 `node:tls` 通訊端處理用戶端憑證、工作階段重用與連線升級。
 
 ## `node:http2`
 
-可通过 `node:http2` 或 `http2` 导入。基于内置 `nghttp2` 与 `rustls` 实现。
+透過 `session.request(headers, { signal })` 傳入 AbortSignal 可用 `NGHTTP2_CANCEL` 取消串流。串流會發出錯誤碼為 `ABORT_ERR` 的 `AbortError`。
+
+可通过 `node:http2` 或 `http2` 导入。基于内置 `nghttp2` 与 OpenSSL 实现。
 
 ```js
 import { createServer } from "node:http2";
@@ -120,7 +134,7 @@ server.listen(8082, "127.0.0.1");
 - `getDefaultSettings(): Http2Settings`
 - `getPackedSettings(settings?): Buffer`
 - `getUnpackedSettings(buf, options?): Http2Settings`
-- `performServerHandshake(socket, options?)` 抛出 `ERR_NANOJS_UNSUPPORTED`
+- `performServerHandshake(socket, options?)` 在既有雙工串流上建立伺服器工作階段。用戶端可用 `createConnection` 提供傳輸串流。
 
 ### 类与接口
 
@@ -132,8 +146,10 @@ server.listen(8082, "127.0.0.1");
 
 ```ts
 interface SecureServerOptions {
-  key: string | Buffer | Array<string | Buffer>;
-  cert: string | Buffer | Array<string | Buffer>;
+  allowHTTP1?: boolean;
+  http1Options?: object;
+  key?: string | Buffer | Array<string | Buffer>;
+  cert?: string | Buffer | Array<string | Buffer>;
 }
 
 interface Http2Settings {
@@ -152,7 +168,7 @@ interface Http2Settings {
 ### 变量
 
 - `constants: Record<string, number | string>`（HTTP/2 状态码、错误码、伪头部与帧标志）
-- `sensitiveHeaders: symbol`
+- `sensitiveHeaders: symbol` 指定採用 HPACK 永不索引編碼的標頭名稱。
 
 標頭區塊上限為 64 KiB、256 組標頭。`rejectUnauthorized: false` 允許連線至未受信任的 HTTP/2 伺服器。
 

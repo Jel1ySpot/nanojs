@@ -1,9 +1,27 @@
-import { codedError } from "../errors.js";
+import { codedError, invalidArgValue } from "../errors.js";
 import { validateObject, validateOneOf } from "../validators.js";
 
+export function earlyHints(hints) {
+    validateObject(hints, "hints");
+    if (hints.link == null) return;
+    const links = Array.isArray(hints.link) ? hints.link : [hints.link];
+    if (!links.length) return;
+    for (const link of links)
+        if (
+            typeof link !== "string" ||
+            !/^<[^<>\r\n]*>(?:;\s*[^;=\s]+(?:=(?:"[^"\r\n]*"|[^;\s]+))?)*$/.test(link)
+        )
+            throw invalidArgValue(
+                "hints",
+                link,
+                'must be an array or string of format "</styles.css>; rel=preload; as=style"'
+            );
+    const { link, ...others } = hints;
+    return { Link: links.join(", "), ...others };
+}
 export const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 export const INVALID_HEADER_CHARS = /[^\t\x20-\x7e\x80-\xff]/;
-const RELAXED_INVALID_CHARS = /[\x00\r\n\u0100-\uffff]/;
+export const RELAXED_INVALID_CHARS = /[\x00\r\n\u0100-\uffff]/;
 
 export function isValidHeaderName(name) {
     return typeof name === "string" && TOKEN.test(name);

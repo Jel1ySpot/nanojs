@@ -13,17 +13,106 @@ type Cert = CertificateDer<'static>;
 #[derive(Default)]
 pub(super) struct Authorities {
     extra: Vec<Cert>,
+    bundled: Option<Vec<String>>,
+    system: Vec<Cert>,
+    openssl_only: bool,
     replacement: Option<(RootCertStore, Vec<Cert>)>,
     generation: u64,
 }
 
 impl Authorities {
-    pub(super) fn new() -> Self {
+    pub(super) fn defaults(&self) -> impl Iterator<Item = &Cert> {
+        let bundled = if self.openssl_only {
+            &[][..]
+        } else {
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        };
+        bundled.iter().chain(&self.system).chain(&self.extra)
+    }
+    pub(super) fn certificates(&self) -> Box<dyn Iterator<Item = &Cert> + '_> {
+        match &self.replacement {
+            Some((_, certs)) => Box::new(certs.iter()),
+            None => Box::new(self.defaults()),
+        }
+    }
+    pub(super) fn new(ctx: &Ctx) -> Self {
         let mut store = Self::default();
-        if let Some(bytes) =
-            std::env::var_os("NODE_EXTRA_CA_CERTS").and_then(|p| std::fs::read(p).ok())
-        {
-            store.extra = parse(&bytes).1;
+        let options = ctx.userdata::<crate::engine::Startup>();
+        store.openssl_only = options.as_ref().is_some_and(|o| o.openssl_ca);
+        let system = options
+            .as_ref()
+            .and_then(|o| o.system_ca)
+            .unwrap_or_else(|| std::env::var_os("NODE_USE_SYSTEM_CA").is_some_and(|v| v == "1"));
+        let path = match options.as_ref() {
+            Some(options) => options.env("NODE_EXTRA_CA_CERTS"),
+            None => std::env::var_os("NODE_EXTRA_CA_CERTS"),
+        }
+        .filter(|p| !p.is_empty());
+        if options.as_ref().is_some_and(|o| o.bundled_ca) {
+            let debug = std::env::var("NODE_DEBUG_NATIVE")
+                .is_ok_and(|v| v.split(',').any(|s| s == "crypto"));
+            let (bundled, extra, system_certs) = std::thread::scope(|scope| {
+                let bundled = scope.spawn(move || {
+                    if debug {
+                        eprintln!("Started loading bundled root certificates off-thread");
+                    }
+                    webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                        .iter()
+                        .map(pem)
+                        .collect::<Vec<_>>()
+                });
+                let extra = path.map(|p| {
+                    scope.spawn(move || {
+                        if debug {
+                            eprintln!("Started loading extra root certificates off-thread");
+                        }
+                        std::fs::read(&p)
+                            .map(|data| parse(&data).1)
+                            .unwrap_or_else(|e| {
+                                eprintln!(
+                                    "Warning: Ignoring extra certs from {}, load failed: {e}",
+                                    p.to_string_lossy()
+                                );
+                                Vec::new()
+                            })
+                    })
+                });
+                let system = system.then(|| {
+                    scope.spawn(move || {
+                        if debug {
+                            eprintln!("Started loading system root certificates off-thread");
+                        }
+                        rustls_native_certs::load_native_certs().certs
+                    })
+                });
+                (
+                    bundled.join().unwrap(),
+                    extra.map(|t| t.join().unwrap()).unwrap_or_default(),
+                    system.map(|t| t.join().unwrap()).unwrap_or_default(),
+                )
+            });
+            store.bundled = Some(bundled);
+            store.extra = extra;
+            store.system = system_certs;
+            return store;
+        }
+        if system || store.openssl_only {
+            store.system = rustls_native_certs::load_native_certs().certs;
+        }
+        if let Some(path) = path {
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    store.extra = parse(&bytes).1;
+                    if store.extra.is_empty() && !bytes.is_empty() {
+                        eprintln!("Warning: Ignoring extra certs from {}, load failed: invalid certificate",path.to_string_lossy());
+                    }
+                }
+                Err(error) => eprintln!(
+                    "Warning: Ignoring extra certs from {}, load failed: {}",
+                    path.to_string_lossy(),
+                    error
+                ),
+            }
         }
         store
     }
@@ -59,7 +148,7 @@ fn pem(cert: &Cert) -> String {
         result.push_str(std::str::from_utf8(line).unwrap());
         result.push('\n');
     }
-    result.push_str("-----END CERTIFICATE-----\n");
+    result.push_str("-----END CERTIFICATE-----");
     result
 }
 
@@ -78,21 +167,42 @@ pub fn ca_certificates(ctx: Ctx<'_>, kind: String) -> Vec<String> {
         let state = state.borrow();
         let ca = &state.ca;
         match kind.as_str() {
-            "extra" => ca.extra.iter().map(pem).collect(),
-            "bundled" => bundled.iter().map(pem).collect(),
+            "extra" => ca.extra.iter().map(|c| pem(c) + "\n").collect(),
+            "bundled" => ca
+                .bundled
+                .clone()
+                .unwrap_or_else(|| bundled.iter().map(pem).collect()),
             _ => match &ca.replacement {
                 Some((_, certs)) => certs.iter().map(pem).collect(),
-                None => bundled.iter().chain(&ca.extra).map(pem).collect(),
+                None => ca
+                    .defaults()
+                    .map(|cert| {
+                        if ca.extra.contains(cert) {
+                            pem(cert) + "\n"
+                        } else {
+                            pem(cert)
+                        }
+                    })
+                    .collect(),
             },
         }
     }
 }
 
 #[rquickjs::function]
-pub fn replace_certificates(ctx: Ctx<'_>, list: Vec<String>) -> bool {
+pub fn replace_certificates(ctx: Ctx<'_>, list: Vec<String>) -> Result<bool> {
+    for pem in &list {
+        if pem.contains("-----BEGIN CERTIFICATE-----")
+            && openssl::x509::X509::stack_from_pem(pem.as_bytes()).is_err()
+        {
+            let error = rquickjs::Exception::from_message(ctx, "PEM routines::ASN1 lib")?;
+            error.as_object().set("code", "ERR_OSSL_PEM_ASN1_LIB")?;
+            return Err(error.throw());
+        }
+    }
     let (roots, certs) = parse(list.join("\n").as_bytes());
     if !list.is_empty() && certs.is_empty() {
-        return false;
+        return Ok(false);
     }
     let state = state::<RefCell<State>>(&ctx);
     {
@@ -102,11 +212,12 @@ pub fn replace_certificates(ctx: Ctx<'_>, list: Vec<String>) -> bool {
     }
     #[cfg(feature = "winter-tc")]
     super::super::fetch::clear_client_config(&ctx);
-    true
+    Ok(true)
 }
 
-pub(crate) fn generation(ctx: &Ctx) -> u64 {
-    state::<RefCell<State>>(ctx).borrow().ca.generation
+#[rquickjs::function]
+fn generation(ctx: Ctx<'_>) -> u64 {
+    state::<RefCell<State>>(&ctx).borrow().ca.generation
 }
 
 pub(crate) fn default_roots(ctx: &Ctx) -> RootCertStore {
@@ -117,11 +228,18 @@ pub(crate) fn default_roots(ctx: &Ctx) -> RootCertStore {
         if let Some((roots, _)) = &ca.replacement {
             return roots.clone();
         }
-        tls_config::roots(ca.extra.iter().cloned())
+        if ca.openssl_only {
+            let mut roots = RootCertStore::empty();
+            roots.add_parsable_certificates(ca.defaults().cloned());
+            roots
+        } else {
+            tls_config::roots(ca.system.iter().chain(&ca.extra).cloned())
+        }
     }
 }
 
 pub(super) fn install(tls: &Object<'_>) -> Result<()> {
+    tls.set("_caGeneration", js_generation)?;
     tls.set("_caCertificates", js_ca_certificates)?;
     tls.set("_replaceCertificates", js_replace_certificates)
 }

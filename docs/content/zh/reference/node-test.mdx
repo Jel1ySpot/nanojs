@@ -44,6 +44,10 @@ interface TestContext {
   readonly filePath: string | undefined;
   readonly tags: string[];
   readonly assert: typeof import("node:assert") & {
+    called(fn: Function): void;
+    callCount(fn: Function, count: number): void;
+    nthCalledWith(fn: Function, n: number, ...args: unknown[]): void;
+    lastCalledWith(fn: Function, ...args: unknown[]): void;
     snapshot(value: unknown, options?: object): void;
     fileSnapshot(value: unknown, path: string, options?: object): void;
   };
@@ -51,7 +55,8 @@ interface TestContext {
   readonly signal: AbortSignal;
   test(name?, options?, fn?): Promise<void>;
   diagnostic(message: string): void;
-  plan(count: number): void;
+  log(message: string, data?: unknown): void;
+  plan(count: number, options?: { wait?: boolean | number }): void;
   skip(message?: string): void;
   todo(message?: string): void;
   waitFor<T>(fn: () => T | Promise<T>, options?: { interval?: number; timeout?: number }): Promise<T>;
@@ -61,6 +66,7 @@ interface TestContext {
 }
 
 interface MockTracker {
+  module?(specifier: string | URL, options?: { exports?: object; namedExports?: object; defaultExport?: unknown; cache?: boolean }): { restore(): void };
   fn(original?, implementation?, options?): MockFunction;
   method(object, methodName, implementation?, options?): MockFunction;
   getter(object, methodName, implementation?, options?): MockFunction;
@@ -72,6 +78,7 @@ interface MockTracker {
     enable(options?: { apis?: string[]; now?: number | Date }): void;
     disable(): void;
     reset(): void;
+    setTime(now: number | Date): void;
     tick(ms: number): void;
     runAll(): void;
   };
@@ -79,6 +86,11 @@ interface MockTracker {
 
 interface RunOptions {
   files?: string[];
+  cwd?: string;
+  globalSetupPath?: string;
+  isolation?: 'none' | 'process';
+  concurrency?: boolean | number;
+  testTagFilters?: string | string[];
   signal?: AbortSignal;
   timeout?: number;
   only?: boolean;
@@ -88,6 +100,7 @@ interface RunOptions {
 ## 变量
 
 - `mock: MockTracker`：顶层 Mock 与虚拟时钟（`mock.timers`）
+- `--experimental-test-module-mocks` 會為內建模組與檔案啟用 `mock.module(specifier, { exports, cache })`。以 `exports.default` 設定預設值，也可改用 `namedExports` 和 `defaultExport`。除非 `cache` 為 `true`，否則每次載入都會建立新的模擬模組。呼叫 `restore()` 或測試結束後，後續載入會還原。
 - `snapshot: { setResolveSnapshotPath(fn); setDefaultSnapshotSerializers(serializers) }`
 - `assert: { register(name: string, fn: Function): void }`：注册仅在测试上下文内生效的自定义断言（不影响 `node:assert`）
 

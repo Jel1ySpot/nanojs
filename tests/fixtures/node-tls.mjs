@@ -179,35 +179,12 @@ function helperTests() {
     assertEqual(getCACertificates(), before, "invalid update is atomic");
 }
 
-function unsupportedTests() {
+function contextTests() {
+    const raw = new net.Socket();
+    const wrapped = new TLSSocket(raw);
+    assert(wrapped.encrypted, "TLS wraps unconnected sockets");
+    wrapped.destroy();
     let error = null;
-    try {
-        new TLSSocket(new net.Socket());
-    } catch (caught) {
-        error = caught;
-    }
-    assert(error !== null, "wrapping an existing socket must throw");
-    assertEqual(error.code, "ERR_NANOJS_UNSUPPORTED", "wrapping error code");
-
-    error = null;
-    try {
-        connect({ port: 1, requestCert: true });
-    } catch (caught) {
-        error = caught;
-    }
-    assert(error !== null, "client certificate request must throw");
-    assertEqual(error.code, "ERR_NANOJS_UNSUPPORTED", "requestCert error code");
-
-    error = null;
-    try {
-        createServer({ cert, key, SNICallback() {} }).listen(0);
-    } catch (caught) {
-        error = caught;
-    }
-    assert(error !== null, "SNICallback must throw");
-    assertEqual(error.code, "ERR_NANOJS_UNSUPPORTED", "SNICallback error code");
-
-    error = null;
     try {
         createSecureContext({ cert: "not a certificate", key });
     } catch (caught) {
@@ -215,13 +192,7 @@ function unsupportedTests() {
     }
     assert(error !== null, "invalid certificate PEM must throw");
 
-    error = null;
-    try {
-        createSecureContext({ ca: "not a certificate" });
-    } catch (caught) {
-        error = caught;
-    }
-    assert(error !== null, "invalid CA PEM must throw");
+    assert(createSecureContext({ ca: "not a certificate" }) instanceof tls.SecureContext, "non-certificate CA input adds no roots");
 }
 
 async function echoServerTest() {
@@ -420,7 +391,7 @@ async function trustFailureTests() {
     await closeOnce(untrusted);
     assert(secure === false, "default trust must not secure");
     assert(untrustedError !== null, "default trust must emit error");
-    assertEqual(untrustedError.code, "ERR_TLS_CERT_INVALID", "default trust error code");
+    assertEqual(untrustedError.code, "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "default trust error code");
 
     const permissive = connect({ port, host: "localhost", rejectUnauthorized: false });
     await eventOnce(permissive, "secureConnect");
@@ -515,11 +486,12 @@ async function trustFailureTests() {
     setDefaultCACertificates(originalRoots);
     assertEqual(getCACertificates().length, originalRoots.length, "restore trust store");
 
-    const badServer = createServer();
-    const badErrorPromise = eventualError(badServer);
-    badServer.listen(0, "127.0.0.1");
-    const badError = await badErrorPromise;
-    assert(badError instanceof Error, "server without certificate reports an error");
+    const emptyServer = createServer();
+    await listen(emptyServer, 0, "127.0.0.1");
+    const handshakeRejected = eventOnce(emptyServer, "tlsClientError");
+    const missing = connect({ port: emptyServer.address().port, host: "127.0.0.1" });
+    await Promise.all([handshakeRejected, eventualError(missing)]);
+    await close(emptyServer);
 
     await close(server);
 }
@@ -592,9 +564,10 @@ async function concurrentHandshakeTest() {
     client.destroy();
     await closeOnce(client);
 
+    const stalledClosed = closeOnce(stalled);
     await close(server);
     stalled.destroy();
-    await closeOnce(stalled);
+    await stalledClosed;
 }
 
 async function closeDuringHandshakeTest() {
@@ -607,15 +580,15 @@ async function closeDuringHandshakeTest() {
     const raw = net.connect({ port: server.address().port, host: "127.0.0.1" });
     raw.on("error", () => {});
     await eventOnce(raw, "connect");
-    const closed = close(server);
-    await closed;
+    const rawClosed = closeOnce(raw);
+    await close(server);
     raw.destroy();
-    await closeOnce(raw);
+    await rawClosed;
 }
 
 identityTests();
 helperTests();
-unsupportedTests();
+contextTests();
 await echoServerTest();
 await halfCloseTest();
 await versionsAndContextTest();

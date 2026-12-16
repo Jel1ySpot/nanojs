@@ -39,26 +39,10 @@ equal(constants.NGHTTP2_CANCEL, 8, "NGHTTP2_CANCEL");
 equal(constants.HTTP2_HEADER_STATUS, ":status", "HTTP2_HEADER_STATUS");
 check(typeof Http2Session === "function", "Http2Session export");
 check(typeof Http2Server === "function", "Http2Server export");
-let secureError;
-try {
-    http2.createSecureServer();
-} catch (error) {
-    secureError = error;
-}
-check(
-    secureError && secureError.code === "ERR_MISSING_ARGS",
-    "createSecureServer should require key and cert",
-);
-let secureClassError;
-try {
-    new http2.Http2SecureServer();
-} catch (error) {
-    secureClassError = error;
-}
-check(
-    secureClassError && secureClassError.code === "ERR_MISSING_ARGS",
-    "Http2SecureServer should require key and cert",
-);
+const secure = http2.createSecureServer();
+check(secure instanceof http2.Http2SecureServer, "secure server class");
+equal(secure.listening, false, "secure server starts unbound");
+secure.close();
 
 function once(emitter, name) {
     return new Promise((resolve, reject) => {
@@ -159,8 +143,7 @@ server.on("stream", (stream, headers) => {
     }
     if (path === "/head") {
         stream.respond({ ":status": 200 });
-        stream.write("must-not-be-sent");
-        stream.end();
+        check(stream.writableEnded, "HEAD ends with its headers");
         return;
     }
     if (path === "/hello") {

@@ -26,6 +26,7 @@ pub(crate) fn install<'js>(native_fs: &Object<'js>) -> Result<()> {
     native_fs.set("_realpath", js_realpath_async)?;
     native_fs.set("_access", js_access_async)?;
     native_fs.set("_accessMode", js_access_mode_async)?;
+    native_fs.set("_accessCallback", js_access_callback)?;
     native_fs.set("_chmod", js_chmod_async)?;
     native_fs.set("_chown", js_chown_async)?;
     native_fs.set("_lchown", js_lchown_async)?;
@@ -128,10 +129,15 @@ pub fn mkdir_async<'js>(
     ctx: Ctx<'js>,
     path: String,
     recursive: bool,
+    mode: rquickjs::function::Opt<u32>,
 ) -> Result<rquickjs::Promise<'js>> {
+    let mode = mode.0;
     let future = async move {
-        match blocking::unblock(move || fs::mkdir(&path, recursive)).await {
-            Ok(()) => unit_delivery(),
+        match blocking::unblock(move || fs::mkdir(&path, recursive, mode.unwrap_or(0o777))).await {
+            Ok(Some(created)) if mode.is_some() => {
+                TaskDelivery::resolve(move |ctx| created.into_js(ctx))
+            }
+            Ok(_) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }
     };
@@ -239,6 +245,26 @@ pub fn access_async<'js>(ctx: Ctx<'js>, path: String) -> Result<rquickjs::Promis
         }
     };
     super::promise::spawn_promise(&ctx, true, future)
+}
+
+#[rquickjs::function]
+fn access_callback<'js>(
+    ctx: Ctx<'js>,
+    path: String,
+    mode: i32,
+    callback: rquickjs::Function<'js>,
+) -> Result<()> {
+    let future = async move {
+        match blocking::unblock(move || fs::access_mode(&path, mode)).await {
+            Ok(()) => TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))),
+            Err(error) => reject_delivery(error),
+        }
+    };
+    super::shared(&ctx)?
+        .event_loop
+        .borrow_mut()
+        .spawn_task_with_ref(&ctx, callback.clone(), callback, future, true)?;
+    Ok(())
 }
 
 #[rquickjs::function]
@@ -501,8 +527,9 @@ pub fn read_async<'js>(
     ctx: Ctx<'js>,
     fd: f64,
     length: f64,
-    position: f64,
+    position: Value<'js>,
 ) -> Result<rquickjs::Promise<'js>> {
+    let position = fs::handles::file_position(position)?;
     let future = async move {
         match blocking::unblock(move || {
             fs::handles::read(fd as u32, length.max(0.0) as usize, position)
@@ -524,8 +551,9 @@ pub fn handle_write_async<'js>(
     ctx: Ctx<'js>,
     fd: f64,
     data: TypedArray<'js, u8>,
-    position: f64,
+    position: Value<'js>,
 ) -> Result<rquickjs::Promise<'js>> {
+    let position = fs::handles::file_position(position)?;
     let bytes = copy_typed_bytes(&data);
     let future = async move {
         match blocking::unblock(move || fs::handles::write(fd as u32, &bytes, position)).await {

@@ -1,4 +1,6 @@
 import nativeTimers from "njs:native/timers";
+import { initResource, runResource, destroyResource } from "./async_context.js";
+const timerFrame = Symbol("timerFrame");
 import { abortError, invalidThis, codedError } from "./errors.js";
 import {
     validateFunction,
@@ -39,6 +41,16 @@ function timerDelay(delay = 1) {
 const dispose = typeof Symbol.dispose === "symbol" ? Symbol.dispose : Symbol.for("nodejs.dispose");
 
 const activeTimeouts = new Map();
+const activeImmediates = new Set();
+let running;
+export function activeTimers() {
+    const list = [];
+    for (const timer of activeTimeouts.values()) if (timer._refed) list.push("Timeout");
+    if (running?._refed && !running._destroyed && !activeTimeouts.has(running._id))
+        list.push("Timeout");
+    for (const timer of activeImmediates) if (timer._refed) list.push("Immediate");
+    return list;
+}
 
 class Timeout {
     constructor(kind, delay, callback, args) {
@@ -74,6 +86,7 @@ class Timeout {
         if (this._onTimeout && this._idleTimeout >= 0) {
             this._destroyed = false;
             const active = activeTimeouts.has(this._id);
+            if (!active) this[timerFrame] = initResource("Timeout", this);
             activeTimeouts.set(this._id, this);
             nativeTimers.timer_refresh(
                 this._id,
@@ -145,20 +158,32 @@ function startTimer(kind, delay, callback, args) {
     validateFunction(callback, "callback");
     const handle =
         kind === 2 ? new Immediate(callback, args) : new Timeout(kind, delay, callback, args);
+    handle[timerFrame] = initResource(kind === 2 ? "Immediate" : "Timeout", handle);
     handle._nativeCallback = () => {
+        const frame = handle[timerFrame];
         if (kind === 2) {
+            activeImmediates.delete(handle);
             handle._destroyed = true;
-            Reflect.apply(handle._onTimeout, handle, handle._args);
+            try {
+                runResource(frame, handle._onTimeout, handle, handle._args, true);
+            } finally {
+                destroyResource(frame);
+            }
             return;
         }
         if (!handle._onTimeout || handle._idleTimeout < 0) {
             clearTimer(handle);
             return;
         }
-        if (handle._kind === 0) activeTimeouts.delete(handle._id);
+        if (handle._kind === 0) {
+            running = handle;
+            activeTimeouts.delete(handle._id);
+        }
         try {
-            Reflect.apply(handle._onTimeout, handle, handle._args);
+            runResource(frame, handle._onTimeout, handle, handle._args, true);
         } finally {
+            running = undefined;
+            if (handle._kind === 0 && !handle._destroyed) destroyResource(frame);
             if (
                 handle._idleTimeout < 0 ||
                 !handle._onTimeout ||
@@ -177,6 +202,7 @@ function startTimer(kind, delay, callback, args) {
     };
     handle._id = nativeTimers.timer_start(kind, delay, handle._nativeCallback);
     if (kind !== 2) activeTimeouts.set(handle._id, handle);
+    else activeImmediates.add(handle);
     return handle;
 }
 
@@ -197,7 +223,11 @@ function clearTimer(handle) {
         handle = activeTimeouts.get(Number(handle));
     if (!(handle instanceof Timeout || handle instanceof Immediate)) return;
     activeTimeouts.delete(handle._id);
-    if (!handle._destroyed) nativeTimers.timer_clear(handle._id);
+    activeImmediates.delete(handle);
+    if (!handle._destroyed) {
+        nativeTimers.timer_clear(handle._id);
+        destroyResource(handle[timerFrame]);
+    }
     handle._onTimeout = null;
     handle._idleTimeout = -1;
     handle._destroyed = true;

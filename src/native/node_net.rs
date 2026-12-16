@@ -24,11 +24,20 @@ use std::str::FromStr;
 use super::node_cluster::PipeListener;
 use super::node_cluster::ServerListener;
 #[cfg(unix)]
+use super::socket_addr::sockaddr_storage;
+use super::socket_addr::{display_ip, endpoint};
+pub(super) mod blocklist;
+#[cfg(unix)]
+pub(crate) mod bound;
+mod local;
+mod options;
+
+#[cfg(unix)]
 use async_net::unix::UnixStream;
 use async_net::TcpStream;
 use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use futures_util::future::{select, Either};
-use rquickjs::{Ctx, Exception, IntoJs, Object, Promise, Result, TypedArray};
+use rquickjs::{Ctx, Exception, Function, IntoJs, Object, Promise, Result, TypedArray};
 
 use crate::engine::event_loop::TaskDelivery;
 
@@ -114,7 +123,10 @@ struct SocketEntry {
     tasks: HandleTasks,
 }
 
+type PendingAccept = std::pin::Pin<Box<dyn Future<Output = TaskDelivery>>>;
+
 struct ServerEntry {
+    accept: Option<std::rc::Weak<RefCell<Option<PendingAccept>>>>,
     listener: Option<Listener>,
     cancel: Cancel,
     refed: bool,
@@ -126,6 +138,10 @@ struct ServerEntry {
 impl Drop for ServerEntry {
     fn drop(&mut self) {
         self.cancel.close();
+        // Drop the listener clone before JS can rebind in the close callback.
+        if let Some(accept) = self.accept.take().and_then(|slot| slot.upgrade()) {
+            accept.borrow_mut().take();
+        }
         #[cfg(unix)]
         if let Some(path) = self.path.take() {
             let _ = std::fs::remove_file(path);
@@ -137,15 +153,63 @@ impl Drop for ServerEntry {
 struct State {
     sockets: HandleTable<SocketEntry>,
     servers: HandleTable<ServerEntry>,
+    #[cfg(unix)]
+    bound: HandleTable<bound::Bound>,
+    #[cfg(unix)]
+    clients: std::collections::HashMap<u64, bound::Bound>,
 }
 
+#[rquickjs::function]
+fn queue_close<'js>(ctx: Ctx<'js>, callback: Function<'js>) -> Result<()> {
+    super::shared(&ctx)?
+        .event_loop
+        .borrow_mut()
+        .queue_close(&ctx, callback);
+    Ok(())
+}
+#[rquickjs::function]
+pub(super) fn active_resources(ctx: Ctx<'_>) -> Vec<String> {
+    let state = super::state::<RefCell<State>>(&ctx);
+    let state = state.borrow();
+    let mut resources = Vec::new();
+    for socket in state.sockets.values().filter(|s| s.refed) {
+        resources.push(
+            if matches!(socket.stream, Some(Stream::Tcp(_)) | None) {
+                "TCPSocketWrap"
+            } else {
+                "PipeWrap"
+            }
+            .to_owned(),
+        );
+    }
+    for server in state.servers.values().filter(|s| s.refed) {
+        resources.push(
+            if matches!(server.listener, Some(Listener::Tcp(_)) | None) {
+                "TCPServerWrap"
+            } else {
+                "PipeServerWrap"
+            }
+            .to_owned(),
+        );
+    }
+    resources
+}
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let net = Object::new(ctx.clone())?;
+    net.set("blockList", blocklist::js_block_list)?;
+    net.set("_queueClose", js_queue_close)?;
     net.set("_releaseSocket", js_release_socket)?;
     #[cfg(unix)]
     {
         net.set("_receiveSocket", js_receive_socket)?;
+        net.set("_reserve", bound::js_reserve_socket)?;
+        net.set("_releaseBound", bound::js_release_bound)?;
+        net.set("_adoptListener", bound::js_adopt_listener)?;
+        net.set("_adoptClient", bound::js_adopt_client)?;
+        net.set("_receiveServer", bound::js_receive_server)?;
         net.set("_openPipe", js_open_pipe)?;
+        net.set("_descriptor", options::js_descriptor)?;
+        net.set("_peerEnded", options::js_peer_ended)?;
     }
     net.set("_detachSocket", js_detach_socket)?;
     net.set("_createSocket", js_create_socket)?;
@@ -160,6 +224,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     net.set("_setRef", js_set_ref)?;
     net.set("_hasRef", js_has_ref)?;
     net.set("_createServer", js_create_server)?;
+    net.set("_bindLocal", local::js_bind_local)?;
+    net.set("_reset", options::js_reset)?;
+    net.set("_typeOfService", options::js_type_of_service)?;
+    net.set("_hasPendingRead", options::js_has_pending_read)?;
     net.set("_bind", js_bind)?;
     net.set("_bindPath", js_bind_path)?;
     net.set("_accept", js_accept)?;
@@ -186,13 +254,6 @@ pub fn create_socket(ctx: Ctx<'_>) -> f64 {
         id
     };
     id as f64
-}
-
-/// Registers an already-connected TCP stream under a new node:net handle.
-/// Used by `node:http`/`node:https` when an HTTP connection is upgraded to a
-/// raw duplex socket.
-pub(crate) fn adopt_tcp_stream(ctx: &Ctx, stream: TcpStream) -> u64 {
-    adopt_stream(ctx, Stream::Tcp(stream))
 }
 
 fn adopt_stream(ctx: &Ctx, stream: Stream) -> u64 {
@@ -222,6 +283,7 @@ pub fn connect<'js>(
     family: i32,
     local_address: Option<String>,
     local_port: f64,
+    timeout: u32,
 ) -> Result<Promise<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_socket_id(&ctx, id)?;
@@ -261,84 +323,56 @@ pub fn connect<'js>(
         (entry.cancel.clone(), entry.refed)
     };
 
-    let host_for_error = host.clone();
+    let Some(address) = endpoint(&host, port, family as u8) else {
+        return Err(Exception::throw_type(&ctx, "invalid remote socket address"));
+    };
+    let local = match local_ip {
+        Some(ip) => Some(SocketAddr::new(ip, local_port)),
+        None if local_port != 0 => Some(SocketAddr::new(
+            if address.is_ipv4() {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            } else {
+                IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+            },
+            local_port,
+        )),
+        _ => None,
+    };
+    #[cfg(unix)]
+    let bound = state.borrow_mut().clients.remove(&id);
     let future = async move {
-        let resolved = cancellable(&cancel, async_net::resolve((host.clone(), port))).await;
-        let addresses = match resolved {
-            None => return closed_delivery("connect", "Socket has been destroyed", None),
-            Some(Err(error)) => {
-                remove_socket(&state, id);
-                return io_error_delivery(error, "getaddrinfo", Some(host_for_error), Some(port));
-            }
-            Some(Ok(addresses)) => addresses,
-        };
-        let addresses: Vec<SocketAddr> = addresses
-            .into_iter()
-            .filter(|address| match family {
-                4 => address.is_ipv4(),
-                6 => address.is_ipv6(),
-                _ => true,
-            })
-            .collect();
-        if addresses.is_empty() {
-            remove_socket(&state, id);
-            return error_delivery(
-                "EAI_ADDRFAMILY",
-                format!("no address of family {family} for {host}"),
-                "getaddrinfo",
-                Some(host),
-                Some(port),
-                None,
-            );
-        }
-
-        let mut last_error = None;
-        for address in addresses {
-            let local = match local_ip {
-                Some(ip) => Some(SocketAddr::new(ip, local_port)),
-                None if local_port != 0 => {
-                    let ip = if address.is_ipv4() {
-                        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-                    } else {
-                        IpAddr::V6(Ipv6Addr::UNSPECIFIED)
-                    };
-                    Some(SocketAddr::new(ip, local_port))
+        let attempt = async {
+            let connect = async move {
+                #[cfg(unix)]
+                if let Some(bound) = bound {
+                    return bound::connect_tcp(bound, address).await;
                 }
-                None => None,
+                connect_one(address, local).await
             };
-            match cancellable(&cancel, connect_one(address, local)).await {
-                None => {
-                    remove_socket(&state, id);
-                    return closed_delivery("connect", "Socket has been destroyed", None);
+            if timeout == 0 {
+                return connect.await;
+            }
+            let delay = async_io::Timer::after(std::time::Duration::from_millis(timeout.into()));
+            match select(Box::pin(connect), delay).await {
+                Either::Left((result, _)) => result,
+                Either::Right(_) => Err(io::ErrorKind::TimedOut.into()),
+            }
+        };
+        match cancellable(&cancel, attempt).await {
+            None => closed_delivery("connect", "Socket has been destroyed", None),
+            Some(Err(error)) => io_error_delivery(error, "connect", Some(host), Some(port)),
+            Some(Ok(stream)) => {
+                let stream = Stream::Tcp(stream);
+                let info = stream.info();
+                let mut state = state.borrow_mut();
+                if let Some(entry) = state.sockets.get_mut(&id) {
+                    entry.stream = Some(stream);
+                    socket_info_delivery(info)
+                } else {
+                    closed_delivery("connect", "Socket has been destroyed", info.remote)
                 }
-                Some(Ok(stream)) => {
-                    let stream = Stream::Tcp(stream);
-                    let info = stream.info();
-                    let stored = {
-                        let mut state = state.borrow_mut();
-                        match state.sockets.get_mut(&id) {
-                            Some(entry) => {
-                                entry.stream = Some(stream);
-                                true
-                            }
-                            None => false,
-                        }
-                    };
-                    if stored {
-                        return socket_info_delivery(info);
-                    }
-                    return closed_delivery("connect", "Socket has been destroyed", info.remote);
-                }
-                Some(Err(error)) => last_error = Some(error),
             }
         }
-        remove_socket(&state, id);
-        io_error_delivery(
-            last_error.unwrap_or_else(|| io::Error::other("connection failed")),
-            "connect",
-            Some(host),
-            Some(port),
-        )
     };
     schedule_socket(&ctx, id, refed, future)
 }
@@ -347,7 +381,7 @@ pub fn connect<'js>(
 pub fn connect_path<'js>(ctx: Ctx<'js>, id: f64, path: String) -> Result<Promise<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_socket_id(&ctx, id)?;
-    if path.is_empty() || path.as_bytes().contains(&0) {
+    if path.is_empty() || path.as_bytes()[1..].contains(&0) {
         return Err(Exception::throw_type(
             &ctx,
             "Unix socket path must be a non-empty string without null bytes",
@@ -369,7 +403,8 @@ pub fn connect_path<'js>(ctx: Ctx<'js>, id: f64, path: String) -> Result<Promise
     let future = async move {
         #[cfg(unix)]
         {
-            match cancellable(&cancel, UnixStream::connect(path)).await {
+            let bound = state.borrow_mut().clients.remove(&id);
+            match cancellable(&cancel, bound::connect_pipe(bound, path)).await {
                 None => closed_delivery("connect", "Socket has been destroyed", None),
                 Some(Err(error)) => {
                     remove_socket(&state, id);
@@ -457,10 +492,14 @@ pub fn read<'js>(ctx: Ctx<'js>, id: f64, max_bytes: f64) -> Result<Promise<'js>>
 }
 
 #[rquickjs::function]
-pub fn write<'js>(ctx: Ctx<'js>, id: f64, data: TypedArray<'js, u8>) -> Result<Promise<'js>> {
+pub fn write<'js>(
+    ctx: Ctx<'js>,
+    id: f64,
+    data: TypedArray<'js, u8>,
+    eager: bool,
+) -> Result<Promise<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_socket_id(&ctx, id)?;
-    let bytes = super::copy_typed_bytes(&data);
     let (stream, cancel, refed) = {
         let state = state.borrow();
         let entry = state
@@ -474,6 +513,45 @@ pub fn write<'js>(ctx: Ctx<'js>, id: f64, data: TypedArray<'js, u8>) -> Result<P
         (stream, entry.cancel.clone(), entry.refed)
     };
 
+    // Send a ready prefix before yielding; only the pending tail crosses an await.
+    let bytes = unsafe { data.as_bytes() }
+        .ok_or_else(|| Exception::throw_type(&ctx, "Detached write buffer"))?;
+    #[cfg(target_os = "linux")]
+    let sent: io::Result<usize> = if eager && bytes.len() <= DEFAULT_READ_LIMIT {
+        use std::os::fd::AsFd;
+        let socket = match &stream {
+            Stream::Tcp(tcp) => tcp.as_fd(),
+            Stream::Unix(unix) => unix.as_fd(),
+        };
+        rustix::net::send(
+            socket,
+            bytes,
+            rustix::net::SendFlags::DONTWAIT | rustix::net::SendFlags::NOSIGNAL,
+        )
+        .map_err(Into::into)
+    } else {
+        Ok(0)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let sent: io::Result<usize> = {
+        let _ = eager;
+        Ok(0)
+    };
+    let bytes = match sent {
+        Ok(n) if n == bytes.len() => {
+            let (promise, resolve, _) = Promise::new(&ctx)?;
+            resolve.call::<_, ()>(())?;
+            return Ok(promise);
+        }
+        Ok(n) => bytes[n..].to_vec(),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => bytes.to_vec(),
+        Err(e) => {
+            let info = stream.info();
+            return schedule_socket(&ctx, id, refed, async move {
+                io_error_delivery(e, "write", address_of(info.remote), port_of(info.remote))
+            });
+        }
+    };
     let future = async move {
         let info = stream.info();
         let mut stream = stream;
@@ -560,6 +638,8 @@ pub fn set_keep_alive<'js>(
     id: f64,
     enable: bool,
     initial_delay_ms: f64,
+    interval: Option<i32>,
+    count: Option<i32>,
 ) -> Result<()> {
     let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_socket_id(&ctx, id)?;
@@ -573,6 +653,16 @@ pub fn set_keep_alive<'js>(
     #[cfg(unix)]
     if let Some(stream) = stream {
         if let Some(fd) = stream.raw_fd() {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            if enable {
+                for (key, value) in [
+                    (libc::TCP_KEEPINTVL, interval.unwrap_or(1)),
+                    (libc::TCP_KEEPCNT, count.unwrap_or(10)),
+                ] {
+                    options::set_int(fd, libc::IPPROTO_TCP, key, value)
+                        .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
+                }
+            }
             set_keepalive_fd(fd, enable, initial_delay_ms).map_err(|error| {
                 Exception::throw_message(&ctx, &format!("setKeepAlive failed: {error}"))
             })?;
@@ -630,6 +720,7 @@ pub fn create_server(ctx: Ctx<'_>) -> f64 {
         state.servers.insert(
             id,
             ServerEntry {
+                accept: None,
                 listener: None,
                 cancel: Cancel::new(),
                 refed: true,
@@ -767,7 +858,8 @@ pub fn bind_path<'js>(
                             match state.servers.get_mut(&server_id) {
                                 Some(entry) => {
                                     entry.listener = Some(Listener::Unix(listener));
-                                    entry.path = (request == 0).then(|| path.clone());
+                                    entry.path = (request == 0 && !path.starts_with('\0'))
+                                        .then(|| path.clone());
                                     true
                                 }
                                 None => false,
@@ -873,7 +965,22 @@ pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Promise<'js>> {
             }
         }
     };
-    schedule_server(&ctx, server_id, refed, future)
+    let slot = std::rc::Rc::new(RefCell::new(Some(Box::pin(future) as PendingAccept)));
+    super::state::<RefCell<State>>(&ctx)
+        .borrow_mut()
+        .servers
+        .get_mut(&server_id)
+        .unwrap()
+        .accept = Some(std::rc::Rc::downgrade(&slot));
+    schedule_server(
+        &ctx,
+        server_id,
+        refed,
+        std::future::poll_fn(move |cx| match slot.borrow_mut().as_mut() {
+            Some(accept) => accept.as_mut().poll(cx),
+            None => std::task::Poll::Ready(server_closed_delivery("accept", None, None)),
+        }),
+    )
 }
 
 #[rquickjs::function]
@@ -945,7 +1052,10 @@ where
     Ok(promise)
 }
 
-async fn connect_one(address: SocketAddr, local: Option<SocketAddr>) -> io::Result<TcpStream> {
+pub(super) async fn connect_one(
+    address: SocketAddr,
+    local: Option<SocketAddr>,
+) -> io::Result<TcpStream> {
     match local {
         Some(local) => connect_bound(address, local).await,
         None => TcpStream::connect(address).await,
@@ -1026,39 +1136,6 @@ async fn connect_bound(address: SocketAddr, local: SocketAddr) -> io::Result<Tcp
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))
 }
 
-#[cfg(unix)]
-fn sockaddr_storage(address: SocketAddr) -> (libc::sockaddr_storage, libc::socklen_t) {
-    unsafe {
-        let mut storage: libc::sockaddr_storage = std::mem::zeroed();
-        match address {
-            SocketAddr::V4(address) => {
-                let raw =
-                    &mut *(&mut storage as *mut libc::sockaddr_storage as *mut libc::sockaddr_in);
-                raw.sin_family = libc::AF_INET as libc::sa_family_t;
-                raw.sin_port = address.port().to_be();
-                raw.sin_addr.s_addr = u32::from_ne_bytes(address.ip().octets());
-                (
-                    storage,
-                    std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
-                )
-            }
-            SocketAddr::V6(address) => {
-                let raw =
-                    &mut *(&mut storage as *mut libc::sockaddr_storage as *mut libc::sockaddr_in6);
-                raw.sin6_family = libc::AF_INET6 as libc::sa_family_t;
-                raw.sin6_port = address.port().to_be();
-                raw.sin6_flowinfo = address.flowinfo();
-                raw.sin6_addr.s6_addr = address.ip().octets();
-                raw.sin6_scope_id = address.scope_id();
-                (
-                    storage,
-                    std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
-                )
-            }
-        }
-    }
-}
-
 #[cfg(not(unix))]
 async fn connect_bound(_address: SocketAddr, _local: SocketAddr) -> io::Result<TcpStream> {
     Err(io::Error::new(
@@ -1122,6 +1199,8 @@ where
 }
 
 fn remove_socket(state: &RefCell<State>, id: u64) {
+    #[cfg(unix)]
+    state.borrow_mut().clients.remove(&id);
     {
         if let Some(entry) = state.borrow_mut().sockets.remove(&id) {
             if let Some(stream) = entry.stream {
@@ -1289,8 +1368,13 @@ fn io_error_delivery(
     port: Option<u16>,
 ) -> TaskDelivery {
     let code = error_code(&error);
-    let message = error.to_string();
-    let errno = error.raw_os_error();
+    let message = match (syscall, address.as_deref(), port) {
+        ("listen", Some(host), port) => local::listen_message(code, host, port),
+        ("connect", Some(host), Some(port)) => format!("connect {code} {host}:{port}"),
+        ("connect", Some(path), None) => format!("connect {code} {path}"),
+        _ => format!("{syscall} {code}"),
+    };
+    let errno = error.raw_os_error().map(|value| -value.abs());
     error_delivery(code, message, syscall, address, port, errno)
 }
 
@@ -1322,6 +1406,13 @@ fn error_delivery(
 
 fn error_code(error: &io::Error) -> &'static str {
     use io::ErrorKind::*;
+    #[cfg(unix)]
+    match error.raw_os_error() {
+        Some(libc::ENAMETOOLONG) => return "EINVAL",
+        Some(libc::ENOTSOCK) => return "ENOTSOCK",
+        Some(libc::EAFNOSUPPORT) => return "EAFNOSUPPORT",
+        _ => {}
+    }
     match error.kind() {
         ConnectionRefused => "ECONNREFUSED",
         ConnectionReset => "ECONNRESET",

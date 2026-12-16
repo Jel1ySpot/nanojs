@@ -3,12 +3,12 @@ import { internal } from "../util.js";
 import { difference } from "./diff.js";
 import std from "njs:native/std";
 import { callSites } from "../util/call_sites.js";
-import { cjsCache, cjsHooks } from "../../core.js";
 
 export const settings = Symbol("options");
 
 function display(value) {
     if (Array.isArray(value)) return "[Array]";
+    if (Error.isError(value)) return internal.inspect(value).trimEnd().replaceAll("\n", "\n  ");
     if (typeof value !== "string") return internal.inspect(value);
     const lines = value.split("\n", 11);
     const text =
@@ -26,6 +26,7 @@ export class AssertionError extends Error {
         const { actual, expected, operator, message, diff = "simple", details } = options;
         super(difference(actual, expected, operator, message, diff));
         Object.defineProperty(this, "name", {
+            __proto__: null,
             value: "AssertionError",
             writable: true,
             configurable: true,
@@ -43,7 +44,10 @@ export class AssertionError extends Error {
                 this[`stack trace ${index}`] = detail.stack;
             }
         }
-        const frames = (this.stack ?? "")
+        const start = options.stackStartFn ?? options.stackStartFunction;
+        if (typeof start === "function") Error.captureStackTrace(this, start);
+        if (typeof this.stack !== "string") return;
+        const frames = this.stack
             .split("\n")
             .filter(
                 (line) =>
@@ -51,12 +55,8 @@ export class AssertionError extends Error {
                     line.startsWith("    at rejects (") ||
                     line.startsWith("    at doesNotReject (")
             );
-        const start = options.stackStartFn ?? options.stackStartFunction;
-        if (start?.name) {
-            const index = frames.findIndex((line) => line.startsWith(`    at ${start.name} (`));
-            if (index >= 0) frames.splice(0, index + 1);
-        }
-        this.stack = this.toString() + "\n" + frames.join("\n");
+        const trace = frames.join("\n").trimEnd();
+        this.stack = this.toString() + (trace ? "\n" + trace : "");
     }
     toString() {
         return `${this.name} [${this.code}]: ${this.message}`;
@@ -72,7 +72,8 @@ export function failure(
     expected,
     operator,
     message,
-    generated = message == null
+    generated = message == null,
+    stackStartFn
 ) {
     if (Error.isError(message)) throw message;
     const error = new AssertionError({
@@ -80,6 +81,7 @@ export function failure(
         expected,
         operator,
         message,
+        stackStartFn,
         diff: receiver?.[settings]?.diff,
     });
     error.generatedMessage = generated;
@@ -109,7 +111,7 @@ export function expression() {
     const lines = text.split("\n", row);
     let line = lines.at(-1);
     if (!line) return;
-    let end = column - (row === 1 && cjsCache[filename] ? cjsHooks.wrapperOffset : 0);
+    let end = column;
     if (!line.slice(0, end).includes("(") && lines.at(-2)?.trimEnd().endsWith("(")) {
         line = lines.at(-2);
         end = line.length;

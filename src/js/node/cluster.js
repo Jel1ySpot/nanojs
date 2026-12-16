@@ -193,7 +193,7 @@ function setupWorkerProcess() {
     }
     const worker = new Worker({ id, process, state: "online" });
     cluster.worker = worker;
-    const servers = workerServers(worker);
+    const servers = workerServers(worker, cluster);
     process.once("disconnect", () => {
         worker.emit("disconnect");
         if (!worker.exitedAfterDisconnect || worker.state === "destroying") process.exit(0);

@@ -1,5 +1,24 @@
 import std from "njs:native/std";
+import runtime from "njs:native/runtime";
+import {
+    nodeModulePaths,
+    globalPaths,
+    initializeGlobalPaths,
+    resolveLookupPaths,
+    findPath,
+    readPackage,
+    resolveRequest,
+    HOOK_CONDITIONS_REQUIRE,
+    isModule,
+} from "./module/resolution.js";
 import Module from "./module_base.js";
+import { isPreloading, preloadParent } from "./module/preload.js";
+import {
+    compileCacheStatus,
+    enableCompileCache,
+    flushCompileCache,
+    getCompileCacheDir,
+} from "./module/compile_cache.js";
 import { validateString, validateObject } from "./validators.js";
 import { SourceMap } from "./module/source_map.js";
 import {
@@ -8,16 +27,8 @@ import {
     findSourceMap,
 } from "./module/source_map_cache.js";
 import urlModule from "./url.js";
-import {
-    path,
-    cjsHooks,
-    cjsCache,
-    cjsResolve,
-    cjsResolveDefault,
-    cjsEvaluate,
-    rejectNativeAddon,
-} from "../core.js";
-import { getBuiltin, tryBuiltin, resolveBuiltin, syncBuiltinESMExports } from "../registry.js";
+import { path, cjsHooks, cjsCache, cjsResolve, cjsEvaluate, rejectNativeAddon } from "../core.js";
+import { getBuiltin, loadedBuiltin, resolveBuiltin, syncBuiltinESMExports } from "../registry.js";
 
 // Adds the Node `Module` surface, synchronous CommonJS loader hooks, source
 // map helpers, and the remaining `node:module` utilities to the shared built-in object.
@@ -72,11 +83,8 @@ function isDirectory(filename) {
 
 function readTextFile(filename) {
     const target = String(filename);
-    if (nativeFs && typeof nativeFs.readTextFileSync === "function") {
-        return nativeFs.readTextFileSync(target);
-    }
-    const fsModule = getBuiltin("node:fs");
-    return String(fsModule.readFileSync(target, "utf8"));
+    const fs = loadedBuiltin("fs");
+    return fs ? String(fs.readFileSync(target, "utf8")) : nativeFs.readTextFileSync(target);
 }
 
 function currentDirectory() {
@@ -133,13 +141,7 @@ Object.defineProperty(Module.prototype, "parent", {
     },
 });
 
-Object.defineProperty(Module.prototype, "isPreloading", {
-    configurable: true,
-    enumerable: false,
-    get() {
-        return false;
-    },
-});
+Object.defineProperty(Module.prototype, "isPreloading", { configurable: true, get: isPreloading });
 
 Module.prototype._compile = function _compile(content, filename) {
     if (typeof content !== "string") {
@@ -191,7 +193,9 @@ Module.prototype.load = function load(filename) {
 cjsHooks.validateString = validateString;
 cjsHooks.validateObject = validateObject;
 cjsHooks.createModule = function createModule(filename, parentFilename) {
-    const parent = parentFilename ? cjsCache[parentFilename] || null : null;
+    const parent = parentFilename
+        ? (preloadParent(parentFilename) ?? cjsCache[parentFilename] ?? null)
+        : null;
     const module = new Module(filename, parent);
     module.filename = filename;
     module.path = path.dirname(filename);
@@ -203,7 +207,7 @@ cjsHooks.createModule = function createModule(filename, parentFilename) {
 // Resolution helpers.
 // ---------------------------------------------------------------------------
 
-function resolveFilename(request, parent, _isMain) {
+function resolveFilename(request, parent, _isMain, options) {
     if (typeof request !== "string") {
         throw moduleError(
             "ERR_INVALID_ARG_TYPE",
@@ -211,148 +215,16 @@ function resolveFilename(request, parent, _isMain) {
         );
     }
     if (resolveBuiltin(request)) return request;
-    const directory = parent && typeof parent.path === "string" ? parent.path : currentDirectory();
+    const directory = parent?.path ?? currentDirectory();
     const parentFilename =
         parent && typeof parent.filename === "string" ? parent.filename : undefined;
-    return cjsResolve(request, directory, parentFilename);
+    return cjsResolve(request, directory, parentFilename, options);
 }
 
 function load(request, parent, isMain) {
-    if (typeof request === "string" && request.startsWith("node:")) return tryBuiltin(request);
-    const filename = resolveFilename(request, parent, isMain);
-    const builtin = tryBuiltin(filename);
-    if (builtin) return builtin;
-    const base =
-        parent && typeof parent.filename === "string" && parent.filename
-            ? parent.filename
-            : path.join(currentDirectory(), "module-loader.js");
-    return createRequire(base)(filename);
-}
-
-function nodeModulePaths(from) {
-    if (typeof from !== "string") {
-        throw moduleError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "from" argument must be of type string. Received type ' + receivedType(from)
-        );
-    }
-    let directory = path.resolve(from);
-    const paths = [];
-    while (true) {
-        if (path.basename(directory) !== "node_modules") {
-            const candidate = path.join(directory, "node_modules");
-            if (!paths.includes(candidate)) paths.push(candidate);
-        }
-        const parent = path.dirname(directory);
-        if (parent === directory) break;
-        directory = parent;
-    }
-    if (!paths.includes("/node_modules")) paths.push("/node_modules");
-    return paths;
-}
-
-const globalPaths = [];
-
-function initializeGlobalPaths() {
-    const paths = [];
-    const env = processObject && processObject.env ? processObject.env : null;
-    if (env && typeof env.HOME === "string" && env.HOME) {
-        paths.push(path.join(env.HOME, ".node_modules"));
-        paths.push(path.join(env.HOME, ".node_libraries"));
-    }
-    if (env && typeof env.NODE_PATH === "string" && env.NODE_PATH) {
-        for (const entry of env.NODE_PATH.split(path.delimiter)) {
-            if (entry) paths.push(entry);
-        }
-    }
-    const execPath = processObject && processObject.execPath;
-    if (typeof execPath === "string" && execPath.startsWith("/")) {
-        paths.push(path.resolve(path.dirname(execPath), "..", "lib", "node"));
-    }
-    paths.push("/usr/local/lib/node");
-
-    globalPaths.length = 0;
-    for (const entry of paths) {
-        if (entry && !globalPaths.includes(entry)) globalPaths.push(entry);
-    }
-}
-
-function resolveLookupPaths(request, parent) {
-    if (isBuiltin(request)) return null;
-    let parentPath = parent && typeof parent.path === "string" ? parent.path : null;
-    if (parentPath === null) {
-        const parentFile =
-            parent && typeof parent.filename === "string" && parent.filename
-                ? parent.filename
-                : parent && typeof parent.id === "string" && parent.id
-                  ? parent.id
-                  : null;
-        if (parentFile) parentPath = path.dirname(parentFile);
-    }
-    if (
-        request === "." ||
-        request === ".." ||
-        request.startsWith("./") ||
-        request.startsWith("../")
-    ) {
-        return [parentPath || currentDirectory()];
-    }
-    const paths = [];
-    const parentPaths =
-        parent && Array.isArray(parent.paths) && parent.paths.length
-            ? parent.paths
-            : nodeModulePaths(parentPath || currentDirectory());
-    for (const entry of parentPaths) {
-        if (!paths.includes(entry)) paths.push(entry);
-    }
-    for (const entry of globalPaths) {
-        if (!paths.includes(entry)) paths.push(entry);
-    }
-    return paths;
-}
-
-function findPath(request, paths, _isMain) {
-    if (typeof request !== "string") {
-        throw moduleError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "request" argument must be of type string. Received type ' + receivedType(request)
-        );
-    }
-    if (isBuiltin(request)) return false;
-    let search = paths;
-    if (search === undefined || search === null) {
-        search = path.isAbsolute(request) ? [] : nodeModulePaths(currentDirectory());
-    } else if (!Array.isArray(search)) {
-        search = [search];
-    }
-
-    if (path.isAbsolute(request)) {
-        try {
-            return cjsResolveDefault(request, "/");
-        } catch (_) {
-            return false;
-        }
-    }
-
-    for (const directory of search) {
-        if (typeof directory !== "string") continue;
-        try {
-            return cjsResolveDefault(path.resolve(directory, request), directory);
-        } catch (_) {
-            // Fall through to a package.json `main` lookup.
-        }
-        if (request.startsWith("./") || request.startsWith("../")) continue;
-        const packageDirectory = path.join(directory, request);
-        const info = readPackage(packageDirectory);
-        if (!info.exists) continue;
-        const main = typeof info.main === "string" && info.main ? info.main : "index.js";
-        try {
-            return cjsResolveDefault(path.resolve(packageDirectory, main), packageDirectory);
-        } catch (_) {
-            // Keep searching the remaining lookup paths.
-        }
-    }
-    return false;
+    const directory = parent?.path ?? currentDirectory();
+    const base = parent?.filename || path.join(directory, "module-loader.js");
+    return createRequire(base)(request);
 }
 
 function preloadModules(requests, parent) {
@@ -369,36 +241,6 @@ function preloadModules(requests, parent) {
 // ---------------------------------------------------------------------------
 // package.json helpers.
 // ---------------------------------------------------------------------------
-
-function readPackage(directory) {
-    if (typeof directory !== "string") {
-        throw moduleError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "paths[0]" argument must be of type string. Received type ' +
-                receivedType(directory)
-        );
-    }
-    const pjsonPath = path.join(directory, "package.json");
-    const result = Object.create(null);
-    let data = null;
-    try {
-        data = JSON.parse(readTextFile(pjsonPath));
-    } catch (_) {
-        data = null;
-    }
-    if (data && typeof data === "object") {
-        for (const key of ["name", "main", "type", "exports", "imports"]) {
-            if (data[key] !== undefined) result[key] = data[key];
-        }
-        if (result.type === undefined) result.type = "none";
-        result.exists = true;
-    } else {
-        result.type = "none";
-        result.exists = false;
-    }
-    result.pjsonPath = pjsonPath;
-    return result;
-}
 
 function nearestPackageJSON(target) {
     let directory = isDirectory(target) ? target : path.dirname(target);
@@ -480,50 +322,6 @@ function findPackageJSON(specifier, base = "data:") {
     return nearestPackageJSON(target);
 }
 
-// ---------------------------------------------------------------------------
-// Compile cache surface. nanojs has no on-disk bytecode cache, so enabling it
-// reports FAILED instead of pretending that compilation results are cached.
-// ---------------------------------------------------------------------------
-
-const compileCacheStatus = Object.freeze(
-    Object.assign(Object.create(null), {
-        FAILED: 0,
-        ENABLED: 1,
-        ALREADY_ENABLED: 2,
-        DISABLED: 3,
-    })
-);
-
-let compileCacheDirectory;
-
-function enableCompileCache(options) {
-    let directory;
-    if (options !== null && typeof options === "object") {
-        directory = options.directory;
-    } else {
-        directory = options;
-    }
-    if (directory !== undefined && typeof directory !== "string") {
-        throw moduleError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "options.directory" property must be of type string. Received type ' +
-                receivedType(directory)
-        );
-    }
-    return {
-        status: compileCacheStatus.FAILED,
-        message: "nanojs does not provide a compile cache",
-    };
-}
-
-function flushCompileCache() {
-    return undefined;
-}
-
-function getCompileCacheDir() {
-    return compileCacheDirectory || undefined;
-}
-
 const moduleConstants = Object.freeze(
     Object.assign(Object.create(null), {
         compileCacheStatus,
@@ -586,8 +384,6 @@ function registerHooks(hooks) {
     return instance;
 }
 
-const HOOK_CONDITIONS_REQUIRE = ["require", "node", "node-addons", "module-sync"];
-
 function ensureHookSync(result, name) {
     if (result && typeof result.then === "function") {
         throw moduleError(
@@ -619,8 +415,8 @@ function formatForPath(filename) {
     return undefined;
 }
 
-cjsHooks.resolve = function cjsResolveHook(specifier, fromDirectory, parentFilename) {
-    if (resolveHooks.length === 0) return undefined;
+cjsHooks.resolve = function cjsResolveHook(specifier, fromDirectory, parentFilename, options) {
+    if (resolveHooks.length === 0) return resolveRequest(specifier, fromDirectory, options);
     const parentURL = parentFilename
         ? pathToFileHref(parentFilename)
         : pathToFileHref(path.join(fromDirectory, "__nanojs_hook_parent__.js"));
@@ -631,7 +427,7 @@ cjsHooks.resolve = function cjsResolveHook(specifier, fromDirectory, parentFilen
     };
 
     function nextResolve(currentSpecifier, _currentContext) {
-        const resolved = cjsResolveDefault(String(currentSpecifier), fromDirectory);
+        const resolved = resolveRequest(String(currentSpecifier), fromDirectory, options);
         return {
             url: hookUrl(resolved),
             format: formatForPath(resolved),
@@ -1304,6 +1100,55 @@ Module._debug = function debug(...args) {
     if (stderr && typeof stderr.write === "function") stderr.write(text);
 };
 Module._extensions = Object.create(null);
+cjsHooks.extensions = Module._extensions;
+cjsHooks.loadExtension = (module, filename) => module.load(filename);
+cjsHooks.requireModule = !runtime.noRequireModule;
+cjsHooks.isModule = isModule;
+runtime.setHook("entryIsModule", isModule);
+const circularExports = new Proxy(
+    {},
+    {
+        get(target, key, receiver) {
+            if (key !== "__esModule" && !Reflect.has(target, key))
+                processObject.emitWarning(
+                    "Accessing non-existent property '" +
+                        String(key) +
+                        "' of module exports inside circular dependency"
+                );
+            return Reflect.get(target, key, receiver);
+        },
+    }
+);
+const circular = new WeakMap();
+cjsHooks.circular = (module) => {
+    const value = module.exports;
+    if (
+        value &&
+        typeof value === "object" &&
+        !runtime.isProxy(value) &&
+        Object.getPrototypeOf(value) === Object.prototype &&
+        !value.__esModule &&
+        Object.isExtensible(value)
+    ) {
+        circular.set(module, value);
+        Object.setPrototypeOf(value, circularExports);
+    }
+};
+cjsHooks.finishLoading = (module) => {
+    const value = circular.get(module);
+    if (value && Object.getPrototypeOf(value) === circularExports) {
+        Object.setPrototypeOf(value, Object.prototype);
+        circular.delete(module);
+    }
+};
+runtime.setHook("packageImport", (name, base) =>
+    resolveRequest(name, path.dirname(base), undefined, true)
+);
+runtime.setHook("runMain", (filename) => {
+    if (Module.runMain === runMain) return false;
+    Module.runMain(filename);
+    return true;
+});
 Module._extensions[".js"] = function compileJavaScript(module, filename) {
     module._compile(readTextFile(filename), filename);
 };
@@ -1312,11 +1157,7 @@ Module._extensions[".json"] = function compileJson(module, filename) {
     try {
         module.exports = JSON.parse(source);
     } catch (error) {
-        throw moduleError(
-            "ERR_INVALID_JSON",
-            "Invalid JSON in '" + filename + "': " + error.message,
-            SyntaxError
-        );
+        throw moduleError("ERR_INVALID_JSON", filename + ": " + error.message, SyntaxError);
     }
     module.loaded = true;
 };
@@ -1377,6 +1218,7 @@ function moduleStat(filename) {
             ? 1
             : 0;
     } catch (error) {
+        if (error?.code === "ERR_ACCESS_DENIED") throw error;
         if (error && error.code === "ENOENT") return -2;
         if (error && error.code === "ENOTDIR") return -20;
         if (error && typeof error.errno === "number") return -Math.abs(error.errno);
@@ -1385,6 +1227,7 @@ function moduleStat(filename) {
 }
 
 let statImpl = moduleStat;
+let statWarned = false;
 Object.defineProperty(Module, "_stat", {
     configurable: true,
     enumerable: false,
@@ -1392,11 +1235,19 @@ Object.defineProperty(Module, "_stat", {
         return statImpl;
     },
     set(value) {
+        if (!statWarned) {
+            statWarned = true;
+            processObject.emitWarning(
+                "Module._stat is an experimental feature and might change at any time",
+                "ExperimentalWarning"
+            );
+        }
         statImpl = value;
     },
 });
 
-let wrapperValue = ["(function (exports, require, module, __filename, __dirname) { ", "\n});"];
+const defaultWrapper = ["(function (exports, require, module, __filename, __dirname) { ", "\n});"];
+let wrapperValue = defaultWrapper.slice();
 Object.defineProperty(Module, "wrapper", {
     configurable: false,
     enumerable: false,
@@ -1412,6 +1263,13 @@ function moduleWrap(script) {
     return wrapperValue[0] + script + wrapperValue[1];
 }
 
+const originalWrap = moduleWrap;
+cjsHooks.wrap = (source) =>
+    moduleWrap !== originalWrap ||
+    wrapperValue[0] !== defaultWrapper[0] ||
+    wrapperValue[1] !== defaultWrapper[1]
+        ? moduleWrap(source)
+        : undefined;
 Object.defineProperty(Module, "wrap", {
     configurable: false,
     enumerable: false,

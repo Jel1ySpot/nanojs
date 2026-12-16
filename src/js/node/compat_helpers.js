@@ -1,9 +1,21 @@
-export function callableConstructor(ctor) {
-    const callable = new Proxy(ctor, {
+export function callableConstructor(ctor, beforeCall) {
+    const handler = {
         apply(target, receiver, args) {
-            return Reflect.construct(target, args);
+            beforeCall?.();
+            const instance = Reflect.construct(target, args);
+            if (receiver instanceof target) {
+                Object.defineProperties(receiver, Object.getOwnPropertyDescriptors(instance));
+                return receiver;
+            }
+            return instance;
         },
-    });
+    };
+    if (beforeCall)
+        handler.construct = (target, args, newTarget) => {
+            beforeCall();
+            return Reflect.construct(target, args, newTarget);
+        };
+    const callable = new Proxy(ctor, handler);
     ctor.prototype.constructor = callable;
     return callable;
 }

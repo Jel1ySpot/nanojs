@@ -45,6 +45,7 @@ Prototype locale hooks installed alongside `Intl`: `String.prototype.localeCompa
 
 ## Backing data & Test262 results
 
+- `Date.prototype.toString()` and `toTimeString()` use the default locale for the time zone name. Changing `process.env.TZ` in the main thread refreshes the zone.
 - Default builds load system ICU4C 75+ through a C++ bridge.
 - Builds with `icu4x` or `full` (used by prebuilt releases) embed Rust ICU4X 2.4 data, CLDR 48 supplemental patterns, and a `jiff` time zone database.
 - `Intl.supportedValuesOf` exposes 16 calendars, 307 currencies, 78 numbering systems, 445 time zones, 45 units, and 9 collations (ICU4X) or 11 collations (ICU4C 78.3).

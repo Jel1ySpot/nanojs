@@ -33,6 +33,9 @@ function initialize(record) {
 
 // Internal consumers may load objects during bootstrap. Only a public load
 // snapshots the export names.
+export function loadedBuiltin(id) {
+    return records.get(id)?.value;
+}
 export function getBuiltin(id) {
     const record = records.get(id);
     if (!record?.spec.enabled) throw new Error("Unavailable builtin: " + id);

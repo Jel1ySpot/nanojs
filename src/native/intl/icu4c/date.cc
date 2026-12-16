@@ -623,7 +623,10 @@ bool canonicalize_zone(std::string_view input, ZoneResult& result, std::string& 
 }
 
 std::string default_time_zone() {
-    std::unique_ptr<TimeZone> zone(TimeZone::createDefault());
+    // ICU caches createDefault() even after process.env.TZ changes.
+    const char* tz = std::getenv("TZ");
+    std::unique_ptr<TimeZone> zone(tz && *tz ? TimeZone::createTimeZone(UnicodeString::fromUTF8(tz))
+                                             : TimeZone::createDefault());
     if (zone == nullptr) {
         return "UTC";
     }

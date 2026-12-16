@@ -1,4 +1,19 @@
-import { invalidArgType, invalidArgValue } from "./errors.js";
+import {
+    codedError,
+    inspectArgument,
+    invalidArgType,
+    invalidArgValue,
+    missingArgs,
+} from "./errors.js";
+import {
+    validateString,
+    validateInt32,
+    validateUint32,
+    validatePort,
+    validateObject,
+} from "./validators.js";
+import { isIP } from "./net/address.js";
+import { beginTiming } from "./perf_hooks/observe.js";
 import native from "njs:native/dns";
 // Loaded only for node+async-io builds. The native bridge owns the OS lookup
 // path and the DNS wire protocol; this file provides Node's callback,
@@ -50,12 +65,6 @@ const DNS_ERROR_CONSTANTS = Object.freeze({
 });
 
 let defaultResultOrder = "verbatim";
-
-function cancelledError() {
-    const error = new Error("DNS query cancelled");
-    error.code = "ECANCELLED";
-    return error;
-}
 
 function dnsError(info) {
     if (info instanceof Error) return info;
@@ -110,42 +119,37 @@ function normalizeServers(list) {
     if (!Array.isArray(list)) {
         throw invalidArgType("servers", "Array", list);
     }
-    for (const item of list) {
-        if (typeof item !== "string") throw invalidArgType("servers[]", "string", item);
-    }
+    const values = [];
+    list.forEach((value, index) => {
+        validateString(value, "servers[" + index + "]");
+        values.push(value);
+    });
     try {
-        return Array.from(native._normalizeServers(list));
+        return native._normalizeServers(values);
     } catch (error) {
-        throw dnsError(error);
+        if (error.code === "ERR_SOCKET_BAD_PORT")
+            throw codedError(error.code, error.message, RangeError);
+        if (error.code === "ERR_INVALID_IP_ADDRESS")
+            throw codedError(error.code, error.message, TypeError);
+        throw error;
     }
 }
-
 function systemServers() {
-    try {
-        return Array.from(native._systemServers());
-    } catch (_) {
-        return [];
-    }
+    const list = native._systemServers();
+    return list.length ? list : ["127.0.0.1"];
 }
-
 function normalizeRrtype(value) {
-    if (value === undefined || value === null) return "A";
-    const type = String(value).toUpperCase();
+    if (value === undefined) return "A";
+    validateString(value, "rrtype");
+    const type = value.toUpperCase();
     if (!SUPPORTED_TYPES.has(type)) {
         throw invalidArgValue("rrtype", value);
     }
     return type;
 }
 
-function requireHostname(value) {
-    if (typeof value !== "string") {
-        throw invalidArgType("hostname", "string", value);
-    }
-    return value;
-}
-
 function lookupInternal(hostname, options) {
-    requireHostname(hostname);
+    if (hostname) validateName(hostname, "hostname");
     let normalized = {};
     if (typeof options === "number") {
         normalized.family = options;
@@ -160,6 +164,16 @@ function lookupInternal(hostname, options) {
         order = normalized.verbatim ? "verbatim" : "ipv4first";
     }
     order = normalizeOrder(order);
+    const hints = normalized.hints ?? 0;
+    if (hints & ~(dns.ADDRCONFIG | dns.V4MAPPED | dns.ALL)) throw invalidArgValue("hints", hints);
+    if (!hostname)
+        return Promise.resolve(all ? [] : { address: null, family: family === 6 ? 6 : 4 });
+    const ip = isIP(hostname);
+    if (ip) {
+        const value = { address: hostname, family: ip };
+        return Promise.resolve(all ? [value] : value);
+    }
+    const report = beginTiming("dns");
     return nativePromise("_lookup", [hostname, family, all, order]).then(function (addresses) {
         const list = Array.from(addresses || []);
         if (list.length === 0) {
@@ -169,6 +183,14 @@ function lookupInternal(hostname, options) {
             error.hostname = hostname;
             throw error;
         }
+        report?.("lookup", {
+            hostname,
+            family,
+            hints,
+            verbatim: order === "verbatim",
+            order,
+            addresses: list.map((item) => item.address),
+        });
         if (all) return list;
         return { address: list[0].address, family: list[0].family };
     });
@@ -178,11 +200,13 @@ function lookupServiceInternal(address, port) {
     if (typeof address !== "string") {
         throw invalidArgType("address", "string", address);
     }
-    const portNumber = Number(port);
-    if (!Number.isInteger(portNumber) || portNumber < 0 || portNumber > 65535) {
-        throw invalidArgValue("port", port);
-    }
-    return nativePromise("_lookupService", [address, portNumber]);
+    if (!isIP(address)) throw invalidArgValue("address", address);
+    const portNumber = validatePort(port);
+    const report = beginTiming("dns");
+    return nativePromise("_lookupService", [address, portNumber]).then((result) => {
+        report?.("lookupService", { host: address, port: portNumber, ...result });
+        return result;
+    });
 }
 
 function lookup(hostname, options, callback) {
@@ -203,6 +227,7 @@ function lookup(hostname, options, callback) {
 }
 
 function lookupService(address, port, callback) {
+    if (arguments.length !== 3) throw missingArgs("address", "port", "callback");
     requireCallback(callback);
     lookupServiceInternal(address, port).then(
         function (result) {
@@ -213,32 +238,6 @@ function lookupService(address, port, callback) {
         }
     );
 }
-
-function resolve(hostname, rrtype, callback) {
-    if (typeof rrtype === "function") {
-        callback = rrtype;
-        rrtype = undefined;
-    }
-    requireCallback(callback);
-    defaultResolver.resolve(hostname, rrtype, callback);
-}
-
-function resolveRecord(method, hostname, options, callback) {
-    if (typeof options === "function") {
-        callback = options;
-        options = undefined;
-    }
-    requireCallback(callback);
-    if (options === undefined) {
-        defaultResolver[method](hostname, callback);
-    } else {
-        defaultResolver[method](hostname, options, callback);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Reverse-name construction
-// ---------------------------------------------------------------------------
 
 function isIPv4(value) {
     const parts = String(value).split(".");
@@ -295,502 +294,204 @@ function reverseName(ip) {
     return name + "ip6.arpa.";
 }
 
-// ---------------------------------------------------------------------------
-// Resolver base
-// ---------------------------------------------------------------------------
-
+let nextRequest = 1;
 class ResolverBase {
-    constructor(options) {
-        options = options || {};
-        if (typeof options !== "object") {
-            throw invalidArgType("options", "object", options);
-        }
-        this._timeout = options.timeout === undefined ? DEFAULT_TIMEOUT : Number(options.timeout);
-        this._tries = options.tries === undefined ? DEFAULT_TRIES : Number(options.tries);
-        if (!Number.isFinite(this._timeout) || this._timeout <= 0) {
-            throw invalidArgValue("options.timeout", options.timeout);
-        }
-        if (!Number.isFinite(this._tries) || this._tries < 1) {
-            throw invalidArgValue("options.tries", options.tries);
-        }
+    constructor(options = {}) {
+        validateObject(options, "options");
+        const { timeout = -1, tries = DEFAULT_TRIES, maxTimeout = 0 } = options;
+        validateInt32(timeout, "options.timeout", -1);
+        validateInt32(tries, "options.tries", 1);
+        validateUint32(maxTimeout, "options.maxTimeout");
+        this._timeout = timeout === -1 ? DEFAULT_TIMEOUT : timeout;
+        this._tries = tries;
+        this._maxTimeout = maxTimeout;
+        this._pending = new Map();
         this._servers = systemServers();
-        this._generation = 0;
-        this._pending = new Set();
+        this._handle = { getServers: () => this._servers.slice() };
     }
-
     setServers(list) {
-        this._servers = normalizeServers(list);
+        const servers = normalizeServers(list);
+        if (this._pending.size)
+            throw codedError(
+                "ERR_DNS_SET_SERVERS_FAILED",
+                'c-ares failed to set servers: "There are pending queries." [' +
+                    inspectArgument(list) +
+                    "]"
+            );
+        this._servers = servers;
     }
-
     getServers() {
-        return this._servers.slice();
+        return this._handle.getServers() ?? [];
     }
-
+    setLocalAddress(ipv4, ipv6) {
+        validateName(ipv4, "ipv4");
+        if (ipv6 !== undefined) validateName(ipv6, "ipv6");
+        const first = isIP(ipv4),
+            second = ipv6 === undefined ? 0 : isIP(ipv6);
+        if (!first || (ipv6 !== undefined && !second))
+            throw codedError("ERR_INVALID_ARG_VALUE", "Invalid IP address.", TypeError);
+        if (first === second)
+            throw codedError(
+                "ERR_INVALID_ARG_VALUE",
+                "Cannot specify two IPv" + first + " addresses.",
+                TypeError
+            );
+        this._ipv4 = first === 4 ? ipv4 : ipv6;
+        this._ipv6 = first === 6 ? ipv4 : ipv6;
+    }
     cancel() {
-        this._generation += 1;
-        const pending = Array.from(this._pending);
-        this._pending.clear();
-        for (const entry of pending) {
-            entry.cancelled = true;
-            entry.reject(cancelledError());
+        for (const [id, entry] of this._pending) {
+            native._cancel(id);
+            entry.reject(queryError("ECANCELLED", entry.syscall, entry.host));
         }
+        this._pending.clear();
     }
-
-    _query(hostname, rrtype) {
-        requireHostname(hostname);
-        rrtype = normalizeRrtype(rrtype);
-        const generation = this._generation;
+    _query(host, rrtype, options, reverse = false) {
+        validateName(host, "name");
+        const name = reverse ? reverseName(host) : host;
+        const syscall = reverse
+            ? "getHostByAddr"
+            : "query" + rrtype[0] + rrtype.slice(1).toLowerCase();
+        const ttl = !!options?.ttl && (rrtype === "A" || rrtype === "AAAA");
+        const id = nextRequest++;
+        const report = beginTiming("dns");
         const operation = nativePromise("_query", [
             this._servers,
-            hostname,
+            name,
             rrtype,
             this._timeout,
             this._tries,
+            this._maxTimeout,
+            this._ipv4,
+            this._ipv6,
+            ttl,
+            id,
+            reverse ? host : undefined,
         ]);
-        const self = this;
-        return new Promise(function (resolve, reject) {
-            const entry = { reject: reject, cancelled: false };
-            self._pending.add(entry);
+        return new Promise((resolve, reject) => {
+            this._pending.set(id, { reject, host, syscall });
             operation.then(
-                function (value) {
-                    if (entry.cancelled) return;
-                    self._pending.delete(entry);
-                    if (generation !== self._generation) {
-                        reject(cancelledError());
-                    } else {
-                        resolve(value);
-                    }
+                (records) => {
+                    if (!this._pending.delete(id)) return;
+                    report?.(syscall, { host, ttl, result: records });
+                    resolve(rrtype === "SOA" ? records[0] : records);
                 },
-                function (error) {
-                    if (entry.cancelled) return;
-                    self._pending.delete(entry);
-                    if (generation !== self._generation) {
-                        reject(cancelledError());
-                    } else {
-                        reject(error);
+                (error) => {
+                    if (!this._pending.delete(id)) return;
+                    if (error.code) {
+                        error.syscall = syscall;
+                        error.hostname = host;
+                        error.message = syscall + " " + error.code + " " + host;
                     }
+                    reject(error);
                 }
             );
         });
     }
-
-    _reverse(ip) {
-        return this._query(reverseName(ip), "PTR");
-    }
 }
-
-function rejectTtlOption(options) {
-    if (options && typeof options === "object" && options.ttl) {
-        const error = new Error("The 'ttl' option is not supported by nanojs node:dns");
-        error.code = "ERR_NANOJS_UNSUPPORTED";
-        throw error;
-    }
+function queryError(code, syscall, hostname) {
+    return Object.assign(new Error(syscall + " " + code + " " + hostname), {
+        code,
+        syscall,
+        hostname,
+    });
 }
-
+function validateName(value, name) {
+    validateString(value, name);
+    if (value.includes("\0"))
+        throw invalidArgValue(name, value, "must be a string without null bytes");
+}
+function dispatch(resolver, hostname, type, options, callback, reverse = false) {
+    validateName(hostname, "name");
+    if (typeof options === "function") {
+        callback = options;
+        options = undefined;
+    }
+    requireCallback(callback);
+    resolver._query(hostname, type, options, reverse).then(
+        (result) => callback(null, result),
+        (error) => callback(error)
+    );
+}
 class Resolver extends ResolverBase {
     resolve(hostname, rrtype, callback) {
         if (typeof rrtype === "function") {
             callback = rrtype;
             rrtype = undefined;
         }
-        requireCallback(callback);
-        const type = normalizeRrtype(rrtype);
-        this._query(hostname, type).then(
-            function (value) {
-                callback(null, type === "SOA" ? value[0] || null : value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
+        dispatch(this, hostname, normalizeRrtype(rrtype), undefined, callback);
     }
-
-    resolve4(hostname, options, callback) {
-        if (typeof options === "function") {
-            callback = options;
-            options = undefined;
-        }
-        requireCallback(callback);
-        rejectTtlOption(options);
-        this._query(hostname, "A").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolve6(hostname, options, callback) {
-        if (typeof options === "function") {
-            callback = options;
-            options = undefined;
-        }
-        requireCallback(callback);
-        rejectTtlOption(options);
-        this._query(hostname, "AAAA").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveCaa(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "CAA").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveCname(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "CNAME").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveMx(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "MX").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveNs(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "NS").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolvePtr(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "PTR").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveSoa(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "SOA").then(
-            function (value) {
-                callback(null, value[0] || null);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveSrv(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "SRV").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveTxt(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "TXT").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveAny(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "ANY").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveNaptr(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "NAPTR").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
-    resolveTlsa(hostname, callback) {
-        requireCallback(callback);
-        this._query(hostname, "TLSA").then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
-    }
-
     reverse(ip, callback) {
-        requireCallback(callback);
-        this._reverse(ip).then(
-            function (value) {
-                callback(null, value);
-            },
-            function (error) {
-                callback(error);
-            }
-        );
+        dispatch(this, ip, "PTR", undefined, callback, true);
     }
 }
-
 class PromiseResolver extends ResolverBase {
-    async resolve(hostname, rrtype) {
-        const type = normalizeRrtype(rrtype);
-        const records = await this._query(hostname, type);
-        return type === "SOA" ? records[0] || null : records;
+    resolve(hostname, rrtype) {
+        return this._query(hostname, normalizeRrtype(rrtype));
     }
-
-    async resolve4(hostname, options) {
-        rejectTtlOption(options);
-        return this._query(hostname, "A");
-    }
-
-    async resolve6(hostname, options) {
-        rejectTtlOption(options);
-        return this._query(hostname, "AAAA");
-    }
-
-    async resolveCaa(hostname) {
-        return this._query(hostname, "CAA");
-    }
-    async resolveCname(hostname) {
-        return this._query(hostname, "CNAME");
-    }
-    async resolveMx(hostname) {
-        return this._query(hostname, "MX");
-    }
-    async resolveNs(hostname) {
-        return this._query(hostname, "NS");
-    }
-    async resolvePtr(hostname) {
-        return this._query(hostname, "PTR");
-    }
-    async resolveSoa(hostname) {
-        const records = await this._query(hostname, "SOA");
-        return records[0] || null;
-    }
-    async resolveSrv(hostname) {
-        return this._query(hostname, "SRV");
-    }
-    async resolveTxt(hostname) {
-        return this._query(hostname, "TXT");
-    }
-    async resolveAny(hostname) {
-        return this._query(hostname, "ANY");
-    }
-    async resolveNaptr(hostname) {
-        return this._query(hostname, "NAPTR");
-    }
-    async resolveTlsa(hostname) {
-        return this._query(hostname, "TLSA");
-    }
-    async reverse(ip) {
-        return this._reverse(ip);
+    reverse(ip) {
+        return this._query(ip, "PTR", undefined, true);
     }
 }
-
-const defaultResolver = new Resolver();
-
-// ---------------------------------------------------------------------------
-// Public modules
-// ---------------------------------------------------------------------------
-
+let defaultResolver = new Resolver();
 function getServers() {
     return defaultResolver.getServers();
 }
-
 function setServers(list) {
-    defaultResolver.setServers(list);
+    const resolver = new Resolver();
+    resolver.setServers(list);
+    defaultResolver = resolver;
 }
-
 function getDefaultResultOrder() {
     return defaultResultOrder;
 }
-
 function setDefaultResultOrder(order) {
     defaultResultOrder = normalizeOrder(order);
 }
-
-const promises = {
-    lookup(hostname, options) {
-        return lookupInternal(hostname, options);
-    },
-    lookupService(address, port) {
-        return lookupServiceInternal(address, port);
-    },
-    resolve(hostname, rrtype) {
-        const type = normalizeRrtype(rrtype);
-        return defaultResolver._query(hostname, type).then(function (records) {
-            return type === "SOA" ? records[0] || null : records;
-        });
-    },
-    resolve4(hostname, options) {
-        rejectTtlOption(options);
-        return defaultResolver._query(hostname, "A");
-    },
-    resolve6(hostname, options) {
-        rejectTtlOption(options);
-        return defaultResolver._query(hostname, "AAAA");
-    },
-    resolveCaa(hostname) {
-        return defaultResolver._query(hostname, "CAA");
-    },
-    resolveCname(hostname) {
-        return defaultResolver._query(hostname, "CNAME");
-    },
-    resolveMx(hostname) {
-        return defaultResolver._query(hostname, "MX");
-    },
-    resolveNs(hostname) {
-        return defaultResolver._query(hostname, "NS");
-    },
-    resolvePtr(hostname) {
-        return defaultResolver._query(hostname, "PTR");
-    },
-    resolveSoa(hostname) {
-        return defaultResolver._query(hostname, "SOA").then(function (records) {
-            return records[0] || null;
-        });
-    },
-    resolveSrv(hostname) {
-        return defaultResolver._query(hostname, "SRV");
-    },
-    resolveTxt(hostname) {
-        return defaultResolver._query(hostname, "TXT");
-    },
-    resolveAny(hostname) {
-        return defaultResolver._query(hostname, "ANY");
-    },
-    resolveNaptr(hostname) {
-        return defaultResolver._query(hostname, "NAPTR");
-    },
-    resolveTlsa(hostname) {
-        return defaultResolver._query(hostname, "TLSA");
-    },
-    reverse(ip) {
-        return defaultResolver._reverse(ip);
-    },
-    getServers: defaultResolver.getServers.bind(defaultResolver),
-    setServers(list) {
-        defaultResolver.setServers(list);
-    },
-    getDefaultResultOrder,
-    setDefaultResultOrder,
-};
-
-const dns = {
-    lookup,
-    lookupService,
-    resolve,
-    resolve4(hostname, options, callback) {
-        resolveRecord("resolve4", hostname, options, callback);
-    },
-    resolve6(hostname, options, callback) {
-        resolveRecord("resolve6", hostname, options, callback);
-    },
-    resolveCaa(hostname, callback) {
-        resolveRecord("resolveCaa", hostname, callback);
-    },
-    resolveCname(hostname, callback) {
-        resolveRecord("resolveCname", hostname, callback);
-    },
-    resolveMx(hostname, callback) {
-        resolveRecord("resolveMx", hostname, callback);
-    },
-    resolveNs(hostname, callback) {
-        resolveRecord("resolveNs", hostname, callback);
-    },
-    resolvePtr(hostname, callback) {
-        resolveRecord("resolvePtr", hostname, callback);
-    },
-    resolveSoa(hostname, callback) {
-        resolveRecord("resolveSoa", hostname, callback);
-    },
-    resolveSrv(hostname, callback) {
-        resolveRecord("resolveSrv", hostname, callback);
-    },
-    resolveTxt(hostname, callback) {
-        resolveRecord("resolveTxt", hostname, callback);
-    },
-    resolveAny(hostname, callback) {
-        resolveRecord("resolveAny", hostname, callback);
-    },
-    resolveNaptr(hostname, callback) {
-        resolveRecord("resolveNaptr", hostname, callback);
-    },
-    resolveTlsa(hostname, callback) {
-        resolveRecord("resolveTlsa", hostname, callback);
-    },
-    reverse(ip, callback) {
-        requireCallback(callback);
-        defaultResolver.reverse(ip, callback);
-    },
+const common = {
     getServers,
     setServers,
     getDefaultResultOrder,
     setDefaultResultOrder,
+    ...DNS_ERROR_CONSTANTS,
+};
+const promises = {
+    ...common,
+    Resolver: PromiseResolver,
+    lookup: lookupInternal,
+    lookupService(address, port) {
+        if (arguments.length !== 2) throw missingArgs("address", "port");
+        return lookupServiceInternal(address, port);
+    },
+};
+const dns = {
+    ...common,
     Resolver,
     promises,
-};
-
-promises.Resolver = PromiseResolver;
-Object.assign(dns, DNS_ERROR_CONSTANTS, {
+    lookup,
+    lookupService,
     ADDRCONFIG: 32,
     ALL: 16,
     V4MAPPED: 8,
-});
-Object.assign(promises, DNS_ERROR_CONSTANTS);
-
+};
+for (const type of SUPPORTED_TYPES) {
+    const method =
+        type === "A"
+            ? "resolve4"
+            : type === "AAAA"
+              ? "resolve6"
+              : "resolve" + type[0] + type.slice(1).toLowerCase();
+    Resolver.prototype[method] = function (hostname, options, callback) {
+        dispatch(this, hostname, type, options, callback);
+    };
+    PromiseResolver.prototype[method] = function (hostname, options) {
+        return this._query(hostname, type, options);
+    };
+}
+for (const name of Object.getOwnPropertyNames(Resolver.prototype)) {
+    if (name === "constructor") continue;
+    dns[name] = (...args) => defaultResolver[name](...args);
+    promises[name] = (...args) => PromiseResolver.prototype[name].apply(defaultResolver, args);
+}
 export default dns;
 export { promises };

@@ -154,13 +154,9 @@ async function main() {
     assertEqual(dns.getDefaultResultOrder(), "ipv4first", "setDefaultResultOrder");
     dns.setDefaultResultOrder("verbatim");
 
-    let ttlError = null;
-    try {
-        dns.resolve4("example.test", { ttl: true }, () => {});
-    } catch (error) {
-        ttlError = error;
-    }
-    assert(ttlError && ttlError.code === "ERR_NANOJS_UNSUPPORTED", "ttl option is rejected");
+    assertDeep(await dnsPromises.resolve4("example.test", { ttl: true }), [{address:"127.0.0.2",ttl:60}], "A with TTL");
+    resolver.setLocalAddress("127.0.0.1");
+    assertDeep(await callbackCall((host, cb) => resolver.resolve4(host, {ttl:true}, cb), "truncated.test"), [{address:"127.0.0.3",ttl:60}], "source-bound TCP fallback with TTL");
 
     let typeError = null;
     try {

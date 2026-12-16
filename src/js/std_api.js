@@ -1,8 +1,10 @@
 import native from "njs:native/std";
 import runtime from "njs:native/runtime";
 import { defineGlobal } from "./globals.js";
+import { environmentObjects } from "./clone_state.js";
 import codec from "./codec.js";
 
+if (runtime.permissions) runtime.load("node/permission.js").install();
 const { nativeFs, process: nativeProcess } = native;
 const { asUint8Array, bytesFrom, encodeString } = codec;
 
@@ -92,6 +94,7 @@ let exitCode;
 let hasExitCode = false;
 
 function exitCodeTypeError(value) {
+    if (runtime.node) return runtime.load("node/errors.js").invalidArgType("code", "number", value);
     const error = new TypeError(
         'The "code" argument must be of type number. ' +
             "Received type " +
@@ -143,7 +146,7 @@ function setExitCode(value) {
 
 Object.defineProperty(njs.process, "exitCode", {
     enumerable: true,
-    configurable: true,
+    configurable: !runtime.node,
     get() {
         return hasExitCode ? exitCode : undefined;
     },
@@ -161,24 +164,81 @@ njs.process.exit = function exit(code) {
 };
 
 function makeEnv() {
-    const target = nativeProcess.envSnapshot();
-    return new Proxy(target, {
+    const target = runtime.workerEnv ?? nativeProcess.envSnapshot();
+    const trace = runtime.traceEnv;
+    const proxy = new Proxy(target, {
+        get(object, key, receiver) {
+            if (trace && typeof key === "string") trace("get", key);
+            if (runtime.sharedEnv && typeof key === "string")
+                return (
+                    runtime.sharedEnv.envGet(key) ??
+                    Reflect.get(Object.getPrototypeOf(object), key, receiver)
+                );
+            return Reflect.get(object, key, receiver);
+        },
+        has(object, key) {
+            if (trace && typeof key === "string") trace("query", key);
+            if (runtime.sharedEnv && typeof key === "string")
+                return (
+                    runtime.sharedEnv.envGet(key) != null || key in Object.getPrototypeOf(object)
+                );
+            return key in object;
+        },
+        ownKeys(object) {
+            trace?.("enumerate");
+            return runtime.sharedEnv ? runtime.sharedEnv.envKeys() : Reflect.ownKeys(object);
+        },
+        getOwnPropertyDescriptor(object, key) {
+            if (trace && typeof key === "string") trace("query", key);
+            if (!runtime.sharedEnv || typeof key !== "string")
+                return Object.getOwnPropertyDescriptor(object, key);
+            const value = runtime.sharedEnv.envGet(key);
+            if (value != null)
+                return { value, enumerable: true, writable: true, configurable: true };
+        },
         set(object, key, value) {
-            if (typeof key !== "string") return false;
-            const text = String(value);
+            if (trace && typeof key === "string") trace("set", key);
+            if (typeof key !== "string" || typeof value === "symbol")
+                throw new TypeError("Cannot convert a Symbol value to a string");
+            if (!key || key.includes("=") || key.includes("\0")) return true;
+            const text = String(value).split("\0", 1)[0];
             object[key] = text;
-            nativeProcess.setEnv(key, text);
+            runtime.sharedEnv?.envSet(key, text);
+            if (!runtime.workerEnv) nativeProcess.setEnv(key, text);
             return true;
         },
         deleteProperty(object, key) {
-            if (typeof key !== "string") return false;
+            if (trace && typeof key === "string") trace("delete", key);
+            if (typeof key !== "string" || !key || key.includes("=") || key.includes("\0"))
+                return true;
             delete object[key];
-            nativeProcess.unsetEnv(key);
+            runtime.sharedEnv?.envSet(key, null);
+            if (!runtime.workerEnv) nativeProcess.unsetEnv(key);
             return true;
         },
         defineProperty(object, key, descriptor) {
+            if (trace && typeof key === "string") trace("set", key);
             if (typeof key !== "string") return false;
-            const value = "value" in descriptor ? descriptor.value : object[key];
+            if ("get" in descriptor || "set" in descriptor)
+                throw Object.assign(
+                    new TypeError(
+                        "'process.env' does not accept an accessor(getter/setter) descriptor"
+                    ),
+                    { code: "ERR_INVALID_OBJECT_DEFINE_PROPERTY" }
+                );
+            if (
+                !descriptor.configurable ||
+                !descriptor.writable ||
+                !descriptor.enumerable ||
+                !("value" in descriptor)
+            )
+                throw Object.assign(
+                    new TypeError(
+                        "'process.env' only accepts a configurable, writable, and enumerable data descriptor"
+                    ),
+                    { code: "ERR_INVALID_OBJECT_DEFINE_PROPERTY" }
+                );
+            const value = descriptor.value;
             const text = String(value);
             Object.defineProperty(object, key, {
                 enumerable: true,
@@ -186,10 +246,13 @@ function makeEnv() {
                 writable: true,
                 value: text,
             });
-            nativeProcess.setEnv(key, text);
+            runtime.sharedEnv?.envSet(key, text);
+            if (!runtime.workerEnv) nativeProcess.setEnv(key, text);
             return true;
         },
     });
+    environmentObjects.add(proxy);
+    return proxy;
 }
 
 njs.process.env = makeEnv();
@@ -197,11 +260,27 @@ njs.process.env = makeEnv();
 const nativeNextTick = nativeProcess.nextTick;
 njs.process.nextTick = function nextTick(callback, ...args) {
     if (typeof callback !== "function") {
+        if (runtime.node)
+            throw runtime.load("node/errors.js").invalidArgType("callback", "function", callback);
         throw new TypeError("The callback argument must be a function");
     }
+    const context = runtime.tickContext;
+    const frame = context?.init(callback);
+    if (frame?.domain) callback = frame.domain.bind(callback);
     const tick = {
         ["process.processTicksAndRejections"]() {
-            return callback(...args);
+            const prior = context?.enter(frame);
+            try {
+                if (!args.length) return callback();
+                if (args.length === 1) return callback(args[0]);
+                if (args.length === 2) return callback(args[0], args[1]);
+                return callback(...args);
+            } catch (error) {
+                context?.failed();
+                throw error;
+            } finally {
+                context?.leave(frame, prior);
+            }
         },
     };
     nativeNextTick(tick["process.processTicksAndRejections"]);

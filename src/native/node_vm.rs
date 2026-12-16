@@ -11,26 +11,20 @@
 //! synchronization and the public error objects.  This module only exposes the
 //! operations that need a second realm.
 
+mod cache;
+mod modules;
 use super::handle::HandleTable;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::ffi::{CStr, CString};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rquickjs::{qjs, Ctx, Error as JsError, Exception, Filter, Object, Persistent, Result, Value};
+use rquickjs::{qjs, Ctx, Error as JsError, Exception, Object, Persistent, Result, Value};
 
 /// A context created by `vm.createContext`.
 struct VmRealm {
     raw: NonNull<qjs::JSContext>,
-    // Own string keys of a fresh QuickJS global.  Globals introduced by user
-    // code (or copied from the sandbox) are synchronized back; builtins are
-    // deliberately left alone.
-    baseline: HashSet<String>,
-    // Keys last synchronized from the sandbox.  If the host deletes one
-    // before the next run, the corresponding realm global is deleted too.
-    synced: HashSet<String>,
 }
 
 /// A `vm.SourceTextModule` compiled into one QuickJS context.
@@ -42,12 +36,16 @@ struct VmModule {
     dependencies: Vec<String>,
     dependencies_set: bool,
     linked: bool,
+    synthetic: bool,
 }
 
 impl Drop for VmRealm {
     fn drop(&mut self) {
         // JS_NewContext gave the table an owning reference.
-        unsafe { qjs::JS_FreeContext(self.raw.as_ptr()) };
+        unsafe {
+            njs_vm_clear_jobs(self.raw.as_ptr());
+            qjs::JS_FreeContext(self.raw.as_ptr())
+        };
     }
 }
 #[derive(Default)]
@@ -58,6 +56,9 @@ struct VmState {
     // cross-realm promise reactions are still queued on the same runtime.
     retired: RefCell<Vec<VmRealm>>,
     timeout: Cell<Option<Instant>>,
+    timeout_ms: Cell<f64>,
+    #[cfg(all(feature = "async-io", unix))]
+    sigint: RefCell<Vec<super::signals::InterruptWatch>>,
     #[cfg(feature = "async-io")]
     terminate: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
@@ -67,6 +68,16 @@ struct VmState {
 // modules, and `vm.SourceTextModule.link` has to supply exact module
 // dependency pairs rather than relying on a runtime-wide loader.
 extern "C" {
+    fn njs_vm_set_global(
+        ctx: *mut qjs::JSContext,
+        global: qjs::JSValue,
+        disable_eval: bool,
+        after: bool,
+        callback: qjs::JSValue,
+    );
+    fn njs_vm_checkpoint(ctx: *mut qjs::JSContext) -> i32;
+    fn njs_vm_clear_jobs(ctx: *mut qjs::JSContext);
+    fn njs_vm_bind_import(ctx: *mut qjs::JSContext, code: qjs::JSValue, callback: qjs::JSValue);
     fn njs_vm_module_dependency_count(module: *mut qjs::JSModuleDef) -> qjs::c_int;
     fn njs_vm_module_dependency_name(
         ctx: *mut qjs::JSContext,
@@ -84,18 +95,43 @@ extern "C" {
     fn njs_vm_module_has_exception(module: *mut qjs::JSModuleDef) -> qjs::c_int;
 }
 
+pub(crate) fn disable_eval(ctx: &Ctx) {
+    // An undefined global keeps the existing main realm intact.
+    unsafe {
+        njs_vm_set_global(
+            ctx.as_raw().as_ptr(),
+            qjs::JS_UNDEFINED,
+            true,
+            false,
+            qjs::JS_UNDEFINED,
+        )
+    }
+}
+
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     install_interrupt(ctx);
     let vm = Object::new(ctx.clone())?;
     vm.set("createContext", js_create_context)?;
     vm.set("contextGlobal", js_context_global)?;
     vm.set("destroyContext", js_destroy_context)?;
-    vm.set("syncIn", js_sync_in)?;
-    vm.set("syncOut", js_sync_out)?;
+    vm.set("configureContext", js_configure_context)?;
+    vm.set("checkpoint", js_checkpoint)?;
+    #[cfg(all(feature = "async-io", unix))]
+    vm.set("sigint", js_sigint)?;
+    vm.set("memoryByContext", js_memory_by_context)?;
     vm.set("runInContext", js_run_in_context)?;
     vm.set("runInThisContext", js_run_in_this_context)?;
     vm.set("validateSource", js_validate_source)?;
+    vm.set("cachedData", cache::js_cached_data)?;
+    vm.set("validateFunction", js_validate_function)?;
+    vm.set("markFunction", js_mark_function)?;
     vm.set("compileModule", js_compile_module)?;
+    vm.set("hasTla", modules::js_has_tla)?;
+    vm.set("sourcePhase", modules::js_source_phase)?;
+    vm.set("moduleAttributes", modules::js_attributes)?;
+    vm.set("setInitializer", modules::js_set_initializer)?;
+    vm.set("synthetic", modules::js_synthetic)?;
+    vm.set("setExport", modules::js_set_export)?;
     vm.set(
         "moduleDependencySpecifiers",
         js_module_dependency_specifiers,
@@ -142,6 +178,19 @@ unsafe extern "C" fn vm_interrupt(
 ) -> std::os::raw::c_int {
     let state = unsafe { &*opaque.cast::<VmState>() };
     #[cfg(feature = "async-io")]
+    if unsafe { crate::engine::worker_heap::njs_heap_exhausted(_runtime) } {
+        return 1;
+    }
+    #[cfg(all(feature = "async-io", unix))]
+    if state
+        .sigint
+        .borrow()
+        .iter()
+        .any(|watch| watch.interrupted())
+    {
+        return 1;
+    }
+    #[cfg(feature = "async-io")]
     if state
         .terminate
         .borrow()
@@ -169,6 +218,8 @@ pub(crate) fn timed_out(ctx: &Ctx) -> bool {
 struct TimeoutGuard {
     state: Rc<VmState>,
     previous: Option<Instant>,
+    previous_ms: f64,
+    duration_ms: f64,
     deadline: Option<Instant>,
 }
 
@@ -182,10 +233,20 @@ impl TimeoutGuard {
         } else {
             None
         };
+        let previous_ms = state.timeout_ms.get();
+        let (deadline, duration_ms) =
+            if previous.is_some() && (deadline.is_none() || previous <= deadline) {
+                (previous, previous_ms)
+            } else {
+                (deadline, timeout_ms)
+            };
         state.timeout.set(deadline);
+        state.timeout_ms.set(duration_ms);
         Self {
             state,
             previous,
+            previous_ms,
+            duration_ms,
             deadline,
         }
     }
@@ -194,11 +255,12 @@ impl TimeoutGuard {
 impl Drop for TimeoutGuard {
     fn drop(&mut self) {
         self.state.timeout.set(self.previous);
+        self.state.timeout_ms.set(self.previous_ms);
     }
 }
 
 #[rquickjs::function]
-fn create_context<'js>(ctx: Ctx<'js>) -> Result<f64> {
+fn create_context<'js>(ctx: Ctx<'js>, _allow_wasm: bool) -> Result<f64> {
     let runtime = runtime_key(&ctx);
     // SAFETY: same thread and runtime as the main context.  The runtime lock
     // is already held by the enclosing `Context::with`; `JS_NewContext` does
@@ -211,41 +273,23 @@ fn create_context<'js>(ctx: Ctx<'js>) -> Result<f64> {
         ));
     };
 
-    let baseline = {
+    {
         let sandbox = unsafe { Ctx::from_raw(raw) };
-        // A vm context is a real realm: install Intl before the baseline is
-        // captured so it is treated as a builtin, not sandbox state.
         if let Err(error) = crate::engine::intl::install(&sandbox) {
             unsafe { qjs::JS_FreeContext(raw.as_ptr()) };
             return Err(error);
         }
         #[cfg(feature = "wasm")]
-        if let Err(error) = install_wasm_realm(&ctx, &sandbox) {
+        if let Err(error) = install_wasm_realm(&ctx, &sandbox, _allow_wasm) {
             unsafe { qjs::JS_FreeContext(raw.as_ptr()) };
             return Err(error);
         }
-        let globals = sandbox.globals();
-        let names = globals
-            .own_keys::<String>(Filter::new().string())
-            .collect::<Result<Vec<String>>>();
-        drop(sandbox);
-        match names {
-            Ok(names) => names.into_iter().collect::<HashSet<String>>(),
-            Err(error) => {
-                unsafe { qjs::JS_FreeContext(raw.as_ptr()) };
-                return Err(error);
-            }
-        }
-    };
+    }
 
     let id = super::state::<VmState>(&ctx)
         .realms
         .borrow_mut()
-        .add(VmRealm {
-            raw,
-            baseline,
-            synced: HashSet::new(),
-        });
+        .add(VmRealm { raw });
     Ok(id as f64)
 }
 
@@ -300,139 +344,67 @@ fn realm_raw<'js>(ctx: &Ctx<'js>, handle: f64) -> Result<NonNull<qjs::JSContext>
     raw.ok_or_else(|| Exception::throw_type(ctx, "the vm context is no longer available"))
 }
 
-fn realm_state<'js>(
-    ctx: &Ctx<'js>,
+#[rquickjs::function]
+fn configure_context<'js>(
+    ctx: Ctx<'js>,
     handle: f64,
-) -> Result<(NonNull<qjs::JSContext>, HashSet<String>, HashSet<String>)> {
-    if !handle.is_finite() || handle < 1.0 {
-        return Err(Exception::throw_type(ctx, "invalid vm context handle"));
+    global: Value<'js>,
+    disable_eval: bool,
+    after: bool,
+    callback: Value<'js>,
+) -> Result<()> {
+    let raw = realm_raw(&ctx, handle)?;
+    // The proxy and this realm live on the same QuickJS runtime.
+    unsafe {
+        njs_vm_set_global(
+            raw.as_ptr(),
+            global.as_raw(),
+            disable_eval,
+            after,
+            callback.as_raw(),
+        );
     }
-    super::state::<VmState>(ctx)
-        .realms
-        .borrow()
-        .get(&(handle as u64))
-        .map(|realm| (realm.raw, realm.baseline.clone(), realm.synced.clone()))
-        .ok_or_else(|| Exception::throw_type(ctx, "the vm context is no longer available"))
-}
-
-fn update_synced<'js>(ctx: &Ctx<'js>, handle: f64, synced: HashSet<String>) {
-    if let Some(realm) = super::state::<VmState>(ctx)
-        .realms
-        .borrow_mut()
-        .get_mut(&(handle as u64))
-    {
-        realm.synced = synced;
-    }
-}
-
-#[rquickjs::function]
-fn sync_in<'js>(ctx: Ctx<'js>, handle: f64, sandbox: Object<'js>) -> Result<()> {
-    let (raw, baseline, previous_synced) = realm_state(&ctx, handle)?;
-    let keys = sandbox
-        .own_keys::<String>(Filter::new().string())
-        .collect::<Result<Vec<String>>>()?;
-    let sandbox_set = keys.iter().cloned().collect::<HashSet<String>>();
-
-    let mut pairs = Vec::with_capacity(keys.len());
-    for key in keys {
-        let value: Value<'js> = sandbox.get(key.as_str())?;
-        pairs.push((key, value));
-    }
-
-    let sandbox_ctx = unsafe { Ctx::from_raw(raw) };
-    let globals = sandbox_ctx.globals();
-    for key in previous_synced.difference(&sandbox_set) {
-        if baseline.contains(key) {
-            continue;
-        }
-        match globals.contains_key(key.as_str()) {
-            Ok(true) => {
-                if let Err(error) = globals.remove(key.as_str()) {
-                    return Err(failure_error(&ctx, capture_failure(&sandbox_ctx, error)));
-                }
-            }
-            Ok(false) => {}
-            Err(error) => {
-                return Err(failure_error(&ctx, capture_failure(&sandbox_ctx, error)));
-            }
-        }
-    }
-    for (key, value) in pairs {
-        let persistent = Persistent::save(&ctx, value);
-        let value = match persistent.restore(&sandbox_ctx) {
-            Ok(value) => value,
-            Err(error) => {
-                return Err(failure_error(&ctx, VmEvalFailure::Other(error.to_string())));
-            }
-        };
-        if let Err(error) = globals.set(key.as_str(), value) {
-            return Err(failure_error(&ctx, capture_failure(&sandbox_ctx, error)));
-        }
-    }
-    let synced = sandbox_set
-        .into_iter()
-        .filter(|key| !baseline.contains(key))
-        .collect::<HashSet<String>>();
-    update_synced(&ctx, handle, synced);
     Ok(())
 }
 
 #[rquickjs::function]
-fn sync_out<'js>(ctx: Ctx<'js>, handle: f64, sandbox: Object<'js>) -> Result<()> {
-    let (raw, baseline, _previous_synced) = realm_state(&ctx, handle)?;
-
-    let sandbox_ctx = unsafe { Ctx::from_raw(raw) };
-    let globals = sandbox_ctx.globals();
-    let target_keys = match globals
-        .own_keys::<String>(Filter::new().string())
-        .collect::<Result<Vec<String>>>()
-    {
-        Ok(keys) => keys,
-        Err(error) => {
-            return Err(failure_error(&ctx, capture_failure(&sandbox_ctx, error)));
-        }
-    };
-    let target_set = target_keys.iter().cloned().collect::<HashSet<String>>();
-
-    for key in &target_keys {
-        if baseline.contains(key) {
-            continue;
-        }
-        let value: Value = match globals.get(key.as_str()) {
-            Ok(value) => value,
-            Err(error) => {
-                return Err(failure_error(&ctx, capture_failure(&sandbox_ctx, error)));
-            }
-        };
-        let persistent = Persistent::save(&sandbox_ctx, value);
-        let value = match persistent.restore(&ctx) {
-            Ok(value) => value,
-            Err(error) => {
-                return Err(failure_error(&ctx, VmEvalFailure::Other(error.to_string())));
-            }
-        };
-        sandbox.set(key.as_str(), value)?;
+fn memory_by_context(ctx: Ctx<'_>) -> Vec<f64> {
+    extern "C" {
+        fn njs_vm_context_bytes(ctx: *mut qjs::JSContext) -> qjs::size_t;
     }
-
-    let sandbox_keys = sandbox
-        .own_keys::<String>(Filter::new().string())
-        .collect::<Result<Vec<String>>>()?;
-    for key in sandbox_keys {
-        // Builtins are never copied back or removed; a sandbox property that
-        // shadows a standard global stays a shadow in future runs.
-        if baseline.contains(&key) || target_set.contains(&key) {
-            continue;
-        }
-        sandbox.remove(key.as_str())?;
+    let state = super::state::<VmState>(&ctx);
+    let realms = state.realms.borrow();
+    std::iter::once(ctx.as_raw())
+        .chain(realms.values().map(|realm| realm.raw))
+        .map(|raw| unsafe { njs_vm_context_bytes(raw.as_ptr()) as f64 })
+        .collect()
+}
+#[cfg(all(feature = "async-io", unix))]
+#[rquickjs::function]
+fn sigint(ctx: Ctx<'_>, enable: bool) -> Result<bool> {
+    let state = super::state::<VmState>(&ctx);
+    let mut watches = state.sigint.borrow_mut();
+    if enable {
+        watches.push(super::signals::InterruptWatch::install(&ctx)?);
+        return Ok(false);
     }
-    let synced = target_set
-        .into_iter()
-        .filter(|key| !baseline.contains(key))
-        .collect::<HashSet<String>>();
-    update_synced(&ctx, handle, synced);
+    Ok(watches.pop().is_some_and(|w| w.interrupted()))
+}
+#[rquickjs::function]
+fn checkpoint(ctx: Ctx<'_>, handle: f64, timeout_ms: f64) -> Result<()> {
+    let raw = realm_raw(&ctx, handle)?;
+    let guard = TimeoutGuard::install(&ctx, timeout_ms);
+    if unsafe { njs_vm_checkpoint(raw.as_ptr()) } < 0 {
+        reset_interrupt(&ctx);
+        let thrown = unsafe { Ctx::from_raw(raw) }.catch();
+        if guard.deadline.is_some_and(|d| Instant::now() >= d) && exception_is_interrupted(&thrown)
+        {
+            return Err(timeout_error(&ctx, guard.duration_ms));
+        }
+        return Err(ctx.throw(thrown));
+    }
     Ok(())
 }
-
 #[rquickjs::function]
 fn run_in_context<'js>(
     ctx: Ctx<'js>,
@@ -442,6 +414,7 @@ fn run_in_context<'js>(
     line_offset: i32,
     column_offset: i32,
     timeout_ms: f64,
+    callback: Value<'js>,
 ) -> Result<Value<'js>> {
     let raw = realm_raw(&ctx, handle)?;
     let outcome = {
@@ -454,6 +427,7 @@ fn run_in_context<'js>(
             column_offset,
             timeout_ms,
             false,
+            callback.as_raw(),
         ) {
             Ok(value) => Ok(Persistent::save(&sandbox_ctx, value)),
             Err(failure) => Err(failure),
@@ -473,6 +447,7 @@ fn run_in_this_context<'js>(
     line_offset: i32,
     column_offset: i32,
     timeout_ms: f64,
+    callback: Value<'js>,
 ) -> Result<Value<'js>> {
     match eval_script(
         &ctx,
@@ -482,12 +457,36 @@ fn run_in_this_context<'js>(
         column_offset,
         timeout_ms,
         false,
+        callback.as_raw(),
     ) {
         Ok(value) => Ok(value),
         Err(failure) => Err(failure_error(&ctx, failure)),
     }
 }
 
+#[rquickjs::function]
+fn mark_function(value: rquickjs::Function<'_>, column: i32) {
+    extern "C" {
+        fn njs_vm_mark_function(value: qjs::JSValue, column: i32);
+    }
+    unsafe {
+        njs_vm_mark_function(value.as_raw(), column);
+    }
+}
+#[rquickjs::function]
+fn validate_function(ctx: Ctx<'_>, source: String) -> Result<bool> {
+    extern "C" {
+        fn njs_vm_check_function(
+            code: qjs::JSValue,
+            source: *const qjs::c_char,
+            len: qjs::size_t,
+        ) -> i32;
+    }
+    let code = raw_eval(&ctx, &source, "<anonymous>", 0, 0, true, qjs::JS_UNDEFINED)?;
+    Ok(unsafe {
+        njs_vm_check_function(code.as_raw(), source.as_ptr().cast(), source.len() as _) != 0
+    })
+}
 #[rquickjs::function]
 fn validate_source<'js>(
     ctx: Ctx<'js>,
@@ -504,6 +503,7 @@ fn validate_source<'js>(
         column_offset,
         0.0,
         true,
+        qjs::JS_UNDEFINED,
     ) {
         // The compiled function object is not needed; dropping the Value
         // releases it from the main context.
@@ -519,6 +519,7 @@ struct ModuleSnapshot {
     dependencies: Vec<String>,
     dependencies_set: bool,
     linked: bool,
+    synthetic: bool,
 }
 
 fn module_key(ctx: &Ctx<'_>, id: f64) -> Result<u64> {
@@ -541,6 +542,7 @@ fn module_snapshot(ctx: &Ctx<'_>, id: f64) -> Result<ModuleSnapshot> {
             dependencies: module.dependencies.clone(),
             dependencies_set: module.dependencies_set,
             linked: module.linked,
+            synthetic: module.synthetic,
         })
         .ok_or_else(|| Exception::throw_type(ctx, "the vm module is no longer available"))
 }
@@ -604,6 +606,7 @@ fn compile_module<'js>(
     identifier: String,
     line_offset: i32,
     column_offset: i32,
+    callback: Value<'js>,
 ) -> Result<f64> {
     let (module_ctx, context_handle) = module_context(&ctx, handle)?;
     let context_raw = module_ctx.as_raw();
@@ -622,9 +625,10 @@ fn compile_module<'js>(
             // Vendored QuickJS flag: compile without calling the runtime
             // module loader; vm.SourceTextModule supplies dependencies in
             // link().
-            | (1i32 << 30),
+            | (1i32 << 30)
+            | if ctx.userdata::<crate::engine::Startup>().is_some_and(|s|s.source_phase){1<<29}else{0},
         filename: identifier.as_ptr(),
-        line_num: (1 + line_offset).max(1),
+        line_num: line_offset.saturating_add(1).max(1),
     };
     // SAFETY: both C strings outlive the call, and the context belongs to the
     // same runtime as the caller.
@@ -637,7 +641,7 @@ fn compile_module<'js>(
         )
     };
     if unsafe { qjs::JS_IsException(value) } {
-        unsafe { qjs::JS_ResetUncatchableError(context_raw.as_ptr()) };
+        reset_interrupt(&ctx);
         let thrown = module_ctx.catch();
         let persistent = Persistent::save(&module_ctx, thrown);
         return Err(failure_error(&ctx, VmEvalFailure::Thrown(persistent)));
@@ -655,6 +659,9 @@ fn compile_module<'js>(
             "QuickJS returned a null compiled module",
         ));
     };
+    unsafe {
+        njs_vm_bind_import(context_raw.as_ptr(), value, callback.as_raw());
+    }
     let dependencies = module_dependency_names(&ctx, context_raw, raw)?;
 
     let id = super::state::<VmState>(&ctx)
@@ -667,6 +674,7 @@ fn compile_module<'js>(
             dependencies,
             dependencies_set: false,
             linked: false,
+            synthetic: false,
         });
     Ok(id as f64)
 }
@@ -804,20 +812,37 @@ fn evaluate_module<'js>(ctx: Ctx<'js>, id: f64, timeout_ms: f64) -> Result<Value
         qjs::JS_EvalFunction(module_ctx.as_raw().as_ptr(), value)
     };
     if unsafe { qjs::JS_IsException(value) } {
-        unsafe { qjs::JS_ResetUncatchableError(module_ctx.as_raw().as_ptr()) };
+        reset_interrupt(&ctx);
         let thrown = module_ctx.catch();
         let deadline_expired = guard
             .deadline
             .map(|deadline| Instant::now() >= deadline)
             .unwrap_or(false);
         if deadline_expired && exception_is_interrupted(&thrown) {
-            return Err(failure_error(&ctx, VmEvalFailure::Timeout(timeout_ms)));
+            return Err(failure_error(
+                &ctx,
+                VmEvalFailure::Timeout(guard.duration_ms),
+            ));
         }
         let persistent = Persistent::save(&module_ctx, thrown);
         return Err(failure_error(&ctx, VmEvalFailure::Thrown(persistent)));
     }
     let value = unsafe { Value::from_raw(module_ctx.clone(), value) };
     if module.context_handle.is_some() {
+        let rejected = unsafe {
+            qjs::JS_PromiseState(module.context_raw.as_ptr(), value.as_raw())
+                == qjs::JSPromiseStateEnum_JS_PROMISE_REJECTED
+        };
+        if !rejected && unsafe { njs_vm_checkpoint(module.context_raw.as_ptr()) } < 0 {
+            reset_interrupt(&ctx);
+            let thrown = module_ctx.catch();
+            if guard.deadline.is_some_and(|d| Instant::now() >= d)
+                && exception_is_interrupted(&thrown)
+            {
+                return Err(timeout_error(&ctx, guard.duration_ms));
+            }
+            return Err(ctx.throw(thrown));
+        }
         let persistent = Persistent::save(&module_ctx, value);
         drop(module_ctx);
         persistent.restore(&ctx)
@@ -879,15 +904,6 @@ enum VmEvalFailure {
     Other(String),
 }
 
-fn capture_failure<'js>(ctx: &Ctx<'js>, error: JsError) -> VmEvalFailure {
-    if matches!(error, JsError::Exception) {
-        let value = ctx.catch();
-        VmEvalFailure::Thrown(Persistent::save(ctx, value))
-    } else {
-        VmEvalFailure::Other(error.to_string())
-    }
-}
-
 fn failure_error<'js>(ctx: &Ctx<'js>, failure: VmEvalFailure) -> JsError {
     match failure {
         VmEvalFailure::Thrown(persistent) => match persistent.restore(ctx) {
@@ -940,6 +956,7 @@ fn eval_script<'js>(
     column_offset: i32,
     timeout_ms: f64,
     compile_only: bool,
+    callback: qjs::JSValue,
 ) -> std::result::Result<Value<'js>, VmEvalFailure> {
     let guard = TimeoutGuard::install(&ctx, timeout_ms);
     let result = raw_eval(
@@ -949,6 +966,7 @@ fn eval_script<'js>(
         line_offset,
         column_offset,
         compile_only,
+        callback,
     );
     match result {
         Ok(value) => Ok(value),
@@ -962,11 +980,21 @@ fn eval_script<'js>(
                 .map(|deadline| Instant::now() >= deadline)
                 .unwrap_or(false);
             if deadline_expired && exception_is_interrupted(&value) {
-                Err(VmEvalFailure::Timeout(timeout_ms))
+                Err(VmEvalFailure::Timeout(guard.duration_ms))
             } else {
                 Err(VmEvalFailure::Thrown(Persistent::save(ctx, value)))
             }
         }
+    }
+}
+
+fn reset_interrupt(ctx: &Ctx) {
+    // An explicit process.exit must cross the VM boundary uncatchably.
+    if !ctx
+        .userdata::<super::SharedData>()
+        .is_some_and(|shared| shared.0.exiting.get())
+    {
+        unsafe { qjs::JS_ResetUncatchableError(ctx.as_raw().as_ptr()) };
     }
 }
 
@@ -977,6 +1005,7 @@ fn raw_eval<'js>(
     line_offset: i32,
     column_offset: i32,
     compile_only: bool,
+    callback: qjs::JSValue,
 ) -> Result<Value<'js>> {
     let source = if column_offset > 0 {
         let mut adjusted = String::with_capacity(source.len() + column_offset as usize);
@@ -993,14 +1022,9 @@ fn raw_eval<'js>(
 
     let mut options = qjs::JSEvalOptions {
         version: qjs::JS_EVAL_OPTIONS_VERSION as i32,
-        eval_flags: qjs::JS_EVAL_TYPE_GLOBAL as i32
-            | if compile_only {
-                qjs::JS_EVAL_FLAG_COMPILE_ONLY as i32
-            } else {
-                0
-            },
+        eval_flags: (qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_COMPILE_ONLY) as i32,
         filename: filename.as_ptr(),
-        line_num: (1 + line_offset).max(1),
+        line_num: line_offset.saturating_add(1).max(1),
     };
     // SAFETY: both C strings outlive the call, and the context belongs to the
     // same runtime as the caller.
@@ -1012,10 +1036,27 @@ fn raw_eval<'js>(
             &mut options,
         )
     };
+    let value = unsafe {
+        let raw = ctx.as_raw().as_ptr();
+        if !compile_only && !qjs::JS_IsException(value) {
+            njs_vm_bind_import(raw, value, callback);
+            let result = qjs::JS_EvalFunction(raw, value);
+            if !qjs::JS_IsException(result) && njs_vm_checkpoint(raw) < 0 {
+                qjs::JS_FreeValue(raw, result);
+                return {
+                    reset_interrupt(ctx);
+                    Err(JsError::Exception)
+                };
+            }
+            result
+        } else {
+            value
+        }
+    };
     if unsafe { qjs::JS_IsException(value) } {
         // Timeout interruptions are uncatchable; reset the flag so the caller
         // can decide whether to surface a normal timeout error.
-        unsafe { qjs::JS_ResetUncatchableError(ctx.as_raw().as_ptr()) };
+        reset_interrupt(ctx);
         let value = ctx.catch();
         return Err(ctx.throw(value));
     }
@@ -1026,11 +1067,11 @@ fn raw_eval<'js>(
 // Each realm gets its own constructors. Share the private resource registry
 // so WASI can recognize a memory created in another realm of this runtime.
 #[cfg(feature = "wasm")]
-fn install_wasm_realm(ctx: &Ctx, sandbox: &Ctx) -> Result<()> {
+fn install_wasm_realm(ctx: &Ctx, sandbox: &Ctx, allow: bool) -> Result<()> {
     use crate::engine::internal::import;
     let resources: Object = import(ctx, "wasm.js")?.get("resources")?;
     let shared = Persistent::save(ctx, resources).restore(sandbox)?;
     import(sandbox, "wasm.js")?
         .get::<_, rquickjs::Function>("install")?
-        .call((shared,))
+        .call((shared, allow))
 }

@@ -1,97 +1,105 @@
 import * as fs from "./sync.js";
-import { process } from "../process.js";
-import { toPath } from "./common.js";
-function dirClosedError(path) {
-    const error = new Error("Directory handle is closed");
-    error.code = "ERR_DIR_CLOSED";
-    error.path = path;
-    return error;
-}
+import { toPath } from "./inputs.js";
+import { dirOptions } from "./listing.js";
+import { codedError, invalidThis, missingArgs } from "../errors.js";
+import { validateFunction } from "../validators.js";
+import { getBuiltin } from "../../registry.js";
 
 export class Dir {
+    #path;
+    #entries;
+    #index = 0;
+    #pending = 0;
     constructor(path, entries) {
-        this.path = path;
-        this._entries = entries || [];
-        this._index = 0;
-        this._closed = false;
+        if (!entries) throw missingArgs("handle");
+        this.#path = path;
+        this.#entries = entries;
     }
-
-    read() {
-        let entry;
-        try {
-            entry = this.readSync();
-        } catch (error) {
-            return Promise.reject(error);
-        }
-        return Promise.resolve(entry);
+    get path() {
+        if (!(#path in this)) throw invalidThis("Dir");
+        return this.#path;
     }
-
+    #check() {
+        if (!this.#entries) throw codedError("ERR_DIR_CLOSED", "Directory handle was closed");
+        if (this.#pending)
+            throw codedError(
+                "ERR_DIR_CONCURRENT_OPERATION",
+                "Cannot do synchronous work on directory handle with concurrent asynchronous operations"
+            );
+    }
+    #request(close, callback) {
+        if (callback !== undefined) validateFunction(callback, "callback");
+        this.#pending++;
+        const result = Promise.resolve().then(() => {
+            this.#pending--;
+            if (!this.#entries) throw codedError("ERR_DIR_CLOSED", "Directory handle was closed");
+            if (close) {
+                this.#entries = null;
+                return;
+            }
+            return this.#entries[this.#index++] ?? null;
+        });
+        if (!callback) return result;
+        result.then((value) => callback(null, value), callback);
+    }
+    read(callback) {
+        return this.#request(false, callback);
+    }
+    close(callback) {
+        return this.#request(true, callback);
+    }
     readSync() {
-        if (this._closed) throw dirClosedError(this.path);
-        if (this._index >= this._entries.length) return null;
-        return this._entries[this._index++];
+        this.#check();
+        return this.#entries[this.#index++] ?? null;
     }
-
-    close() {
-        this._closed = true;
-        return Promise.resolve();
-    }
-
     closeSync() {
-        this._closed = true;
+        this.#check();
+        this.#entries = null;
     }
-
     entries() {
-        return this[Symbol.asyncIterator]();
-    }
-
-    [Symbol.asyncIterator]() {
         const dir = this;
+        let finished = false;
         return {
             async next() {
-                const value = dir.readSync();
-                return { value: value === null ? undefined : value, done: value === null };
+                if (finished) return { done: true, value: undefined };
+                const entry = await dir.read();
+                if (entry !== null) return { done: false, value: entry };
+                return this.return();
             },
             async return() {
-                dir.closeSync();
-                return { value: undefined, done: true };
+                if (!finished) {
+                    finished = true;
+                    await dir[Symbol.asyncDispose]();
+                }
+                return { done: true, value: undefined };
+            },
+            [Symbol.asyncIterator]() {
+                return this;
             },
         };
     }
+    [Symbol.asyncIterator]() {
+        return this.entries();
+    }
+    [Symbol.dispose]() {
+        if (this.#entries) this.closeSync();
+    }
+    [Symbol.asyncDispose]() {
+        return this.#entries ? this.close() : Promise.resolve();
+    }
 }
-
-if (typeof Symbol.dispose === "symbol") {
-    Dir.prototype[Symbol.dispose] = function dispose() {
-        this.closeSync();
-    };
-}
-if (typeof Symbol.asyncDispose === "symbol") {
-    Dir.prototype[Symbol.asyncDispose] = function asyncDispose() {
-        return this.close();
-    };
-}
-
 export function opendirSync(file, options) {
     const path = toPath(file);
-    const entries = fs.readdirSync(path, { withFileTypes: true });
-    return new Dir(path, entries);
+    return new Dir(path, fs.readdirSync(path, dirOptions(options)));
 }
-
 export function opendir(file, options, callback) {
     if (typeof options === "function") {
         callback = options;
-        options = {};
+        options = undefined;
     }
-    if (typeof callback !== "function") {
-        throw new TypeError("The callback argument must be a function");
-    }
+    validateFunction(callback, "callback");
     const path = toPath(file);
-    let dir;
-    try {
-        dir = opendirSync(path, options);
-    } catch (error) {
-        process.nextTick(() => callback(error));
-        return;
-    }
-    process.nextTick(() => callback(null, dir));
+    getBuiltin("fs")
+        .promises.opendir(path, dirOptions(options))
+        .then((dir) => callback(null, dir), callback);
 }

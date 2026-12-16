@@ -1,6 +1,4 @@
 import utf8 from "njs:native/codec";
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 function asUint8Array(value) {
     if (value instanceof Uint8Array) return value;
@@ -37,32 +35,7 @@ function bytesToBase64(bytes, urlSafe) {
 }
 
 function base64ToBytes(input, urlSafe) {
-    const alphabet = urlSafe ? BASE64URL : BASE64;
-    const values = Object.create(null);
-    for (let index = 0; index < alphabet.length; index += 1) values[alphabet[index]] = index;
-    let cleaned = "";
-    for (const character of String(input)) {
-        if (character === "=" || /[\t\n\f\r ]/.test(character)) continue;
-        if (!(character in values)) {
-            throw new TypeError("Invalid base64 character");
-        }
-        cleaned += character;
-    }
-    if (cleaned.length % 4 === 1) {
-        throw new TypeError("Invalid base64 length");
-    }
-    const output = [];
-    let buffer = 0;
-    let bits = 0;
-    for (const character of cleaned) {
-        buffer = (buffer << 6) | values[character];
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            output.push((buffer >>> bits) & 0xff);
-        }
-    }
-    return Uint8Array.from(output);
+    return Uint8Array.fromBase64(String(input), urlSafe ? { alphabet: "base64url" } : undefined);
 }
 
 function utf16leEncode(text) {
@@ -137,9 +110,14 @@ function encodeString(text, encoding) {
             return bytes;
         }
         case "base64":
-            return base64ToBytes(text, false);
-        case "base64url":
-            return base64ToBytes(text, true);
+        case "base64url": {
+            const input = String(text)
+                .split("=", 1)[0]
+                .replace(/[^a-zA-Z0-9+/_-]/g, "")
+                .replace(/-/g, "+")
+                .replace(/_/g, "/");
+            return Uint8Array.fromBase64(input.length % 4 === 1 ? input.slice(0, -1) : input);
+        }
         case "hex":
             return hexDecode(text);
         default:
@@ -183,33 +161,30 @@ function bytesFrom(value, encoding) {
     throw new TypeError("Expected a string, ArrayBuffer, or ArrayBuffer view");
 }
 
-function invalidCharacterError(message) {
-    const error = new Error(message);
-    error.name = "InvalidCharacterError";
-    return error;
+function input(value, count) {
+    if (!count)
+        throw Object.assign(new TypeError('The "input" argument must be specified'), {
+            code: "ERR_MISSING_ARGS",
+        });
+    return `${value}`;
 }
-
 function btoa(value) {
-    const text = String(value);
-    let bytes;
-    try {
-        bytes = binaryStringToBytes(text);
-    } catch (_) {
-        throw invalidCharacterError("btoa: input contains a character outside Latin-1");
-    }
-    return bytesToBase64(bytes, false);
+    const text = input(value, arguments.length);
+    if (/[^\x00-\xff]/.test(text))
+        throw new DOMException("Invalid character", "InvalidCharacterError");
+    return bytesToBase64(binaryStringToBytes(text), false);
 }
-
 function atob(value) {
-    const text = String(value).replace(/[\t\n\f\r ]+/g, "");
-    if (text.includes("=") && !/={1,2}$/.test(text)) {
-        throw invalidCharacterError("atob: invalid padding");
-    }
-    try {
-        return bytesToBinaryString(base64ToBytes(text, false));
-    } catch (_) {
-        throw invalidCharacterError("atob: invalid base64 input");
-    }
+    const text = input(value, arguments.length).replace(/[\t\n\f\r ]+/g, "");
+    const raw = text.replace(/={1,2}$/, "");
+    if (/[^A-Za-z0-9+/]/.test(raw) || (raw.length !== text.length && text.length % 4 !== 0))
+        throw new DOMException("Invalid character", "InvalidCharacterError");
+    if (raw.length % 4 === 1)
+        throw new DOMException(
+            "The string to be decoded is not correctly encoded.",
+            "InvalidCharacterError"
+        );
+    return bytesToBinaryString(base64ToBytes(raw, false));
 }
 
 export default {
@@ -224,5 +199,4 @@ export default {
     base64ToBytes,
     binaryStringToBytes,
     bytesToBinaryString,
-    invalidCharacterError,
 };

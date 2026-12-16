@@ -10,14 +10,16 @@ Import via `node:fs` or `fs`.
 
 - **Reading & writing**: `readFileSync`, `writeFileSync`, `appendFileSync`, `existsSync`, `openSync`, `closeSync`, `readSync`, `writeSync`, `readvSync`, `writevSync`, `fsyncSync`, `fdatasyncSync`, `truncateSync`, `ftruncateSync`
 - **Directories & globbing**: `mkdirSync`, `rmdirSync`, `rmSync`, `readdirSync`, `opendirSync`, `mkdtempSync`, `mkdtempDisposableSync`, `globSync`
-- **Metadata & permissions**: `statSync`, `lstatSync`, `fstatSync`, `statfsSync` (Linux), `accessSync`, `chmodSync`, `fchmodSync`, `lchmodSync`, `chownSync`, `fchownSync`, `lchownSync`, `utimesSync`, `lutimesSync`, `futimesSync`
+- **Metadata & permissions**: `statSync`, `lstatSync`, `fstatSync`, `statfsSync` (Linux), `accessSync`, `chmodSync`, `fchmodSync`, `chownSync`, `fchownSync`, `lchownSync`, `utimesSync`, `lutimesSync`, `futimesSync`
 - **Links, copy & paths**: `copyFileSync`, `cpSync`, `renameSync`, `unlinkSync`, `linkSync`, `symlinkSync`, `readlinkSync`, `realpathSync` (with `realpathSync.native`)
 
 ### Functions (Async & Streams — requires `async-io`)
 
-- **Callback APIs**: `readFile`, `writeFile`, `appendFile`, `exists`, `open`, `close`, `read`, `write`, `readv`, `writev`, `fsync`, `fdatasync`, `truncate`, `ftruncate`, `mkdir`, `rmdir`, `rm`, `readdir`, `opendir`, `mkdtemp`, `glob`, `stat`, `lstat`, `fstat`, `statfs`, `access`, `chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown`, `utimes`, `lutimes`, `futimes`, `copyFile`, `cp`, `rename`, `unlink`, `link`, `symlink`, `readlink`, `realpath` (with `realpath.native`), `openAsBlob`
+- **Callback APIs**: `readFile`, `writeFile`, `appendFile`, `exists`, `open`, `close`, `read`, `write`, `readv`, `writev`, `fsync`, `fdatasync`, `truncate`, `ftruncate`, `mkdir`, `rmdir`, `rm`, `readdir`, `opendir`, `mkdtemp`, `glob`, `stat`, `lstat`, `fstat`, `statfs`, `access`, `chmod`, `fchmod`, `chown`, `fchown`, `lchown`, `utimes`, `lutimes`, `futimes`, `copyFile`, `cp`, `rename`, `unlink`, `link`, `symlink`, `readlink`, `realpath` (with `realpath.native`), `openAsBlob`
 - **Streams**: `createReadStream`, `createWriteStream`
 - **Watching**: `watch` (Linux inotify, supports `recursive`, `encoding`, `signal`, `close`/`ref`/`unref`), `watchFile`, `unwatchFile`
+
+`watch` and `fs.promises.watch` accept `ignore` as a glob, regular expression, predicate, or array of these. `readdir` and `opendir` accept `{ recursive: true }`. `Dir` serializes asynchronous reads and closes; synchronous operations during an asynchronous request throw `ERR_DIR_CONCURRENT_OPERATION`.
 
 ### Classes & Interfaces
 
@@ -26,6 +28,10 @@ Import via `node:fs` or `fs`.
 - **`Dir`**: `path`, `read()`, `readSync()`, `close()`, `closeSync()`, `[Symbol.asyncIterator]()`
 - **`FileHandle`**: `fd`, `getAsyncId()`, `readLines()`, `read()`, `readv()`, `write()`, `writev()`, `readFile()`, `writeFile()`, `appendFile()`, `stat()`, `chmod()`, `chown()`, `truncate()`, `utimes()`, `sync()`, `datasync()`, `createReadStream()`, `createWriteStream()`, `readableWebStream()`, `close()`
 - **`ReadStream`** (`FileReadStream`), **`WriteStream`** (`FileWriteStream`), **`Utf8Stream`**
+
+`Utf8Stream` accepts a file path in `dest` or a descriptor in `fd`. Use `minLength` for buffering, `maxWrite` to limit each write, `periodicFlush` for timed flushes, and `contentMode: "buffer"` for byte views. `readFileSync(fd)` reads from the current position and leaves the descriptor open. Recursive `mkdir` returns the first directory created, or `undefined` if all existed.
+
+`openAsBlob(path)` reads file data on demand. Reads and streams, including slices, fail with `NotReadableError` if the backing file changes. File-backed blobs cannot be cloned.
 
 `ReadStream` and `WriteStream` accept calls with or without `new`. Pass a FileHandle as `options.fd` or call its stream methods to use the open descriptor. Node streams and `readLines()` close the handle by default. Set `autoClose: false` to reuse it. `readableWebStream()` returns a byte stream with BYOB support and defaults to `autoClose: false`. A second call or a closed handle raises `ERR_INVALID_STATE`.
 
@@ -60,6 +66,8 @@ interface WatchOptions {
 - `promises: typeof import("node:fs/promises")`
 
 ## `node:fs/promises`
+
+With `--experimental-stream-iter`, `FileHandle.pull()` and `pullSync()` read batches and accept transforms. `FileHandle.writer()` offers `write`, `writev`, `end`, their `Sync` variants, and `fail`. Options include `start`, `limit`, `chunkSize`, and `autoClose`. Only one reader or writer may hold the handle at a time.
 
 Import via `node:fs/promises` or `fs/promises`. Requires `node` + `async-io`.
 

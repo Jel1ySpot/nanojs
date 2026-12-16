@@ -4,6 +4,12 @@ The independent `wasm` feature installs `globalThis.WebAssembly` backed by wasmi
 
 ## `WebAssembly`
 
+With `node` and `async-io`, set `shared: true` and specify `maximum`. Workers share the backing store and page count. After growth, read `memory.buffer` again for the larger view; existing views retain their length. The runtime caps each memory at 256 MiB.
+
+Modules with one shared wasm32 memory support scalar loads and stores, bulk memory, atomic operations and WASI Preview 1 pthreads with a host-provided `wasi.thread-spawn` import. The main process and workers accept `--experimental-wasi-unstable-preview1` in `process.execArgv`. Memory-only modules also support fixed-size shared memory64.
+
+On 64-bit Linux, standalone unshared memory reserves 8 GiB of virtual address space for wasm32 or 16 GiB for memory64. When the process address-space limit is at most that size, nanojs allocates only the current pages and copies them on growth. Exhausting the guarded address space raises `RangeError`.
+
 ### Functions
 
 | Function | Signature |
@@ -31,6 +37,7 @@ The independent `wasm` feature installs `globalThis.WebAssembly` backed by wasmi
 type AddressType = "i32" | "i64";
 
 interface MemoryDescriptor {
+  shared?: boolean;
   initial: number | bigint;
   maximum?: number | bigint;
   address?: AddressType;
@@ -95,4 +102,4 @@ interface WASIOptions {
 }
 ```
 
-Supports synchronous file I/O, clocks, and randomness. A second binding raises `ERR_WASI_ALREADY_STARTED`; calls before binding raise `ERR_WASI_NOT_STARTED`.
+Supports synchronous file I/O, clocks, and randomness. A second binding raises `ERR_WASI_ALREADY_STARTED`; calls before binding raise `ERR_WASI_NOT_STARTED`. Use `--turbo-fast-api-calls` for prebound WASI calls (default), or `--no-turbo-fast-api-calls` for lookup by syscall name.

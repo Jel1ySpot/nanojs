@@ -24,7 +24,7 @@ function closed(child) {
 }
 
 function syncStatus() {
-    const result = spawnSync("/bin/sh", ["-c", "printf out; printf err >&2; exit 3"]);
+    const result = spawnSync("/bin/sh", ["-c", "printf out; printf err >&2; exit 3"], {encoding:"utf8"});
     assertEqual(result.status, 3, "spawnSync status");
     assertEqual(result.signal, null, "spawnSync signal");
     assertEqual(result.stdout, "out", "spawnSync stdout");
@@ -41,7 +41,7 @@ function syncInputAndEncoding() {
     const input = spawnSync(
         "/bin/sh",
         ["-c", "IFS= read -r line; printf 'got:%s' \"$line\""],
-        { input: "hello\n" },
+        { input: "hello\n",encoding:"utf8" },
     );
     assertEqual(input.status, 0, "spawnSync input status");
     assertEqual(input.stdout, "got:hello", "spawnSync input stdout");
@@ -56,7 +56,7 @@ function syncEnvironment() {
     const result = spawnSync(
         "/bin/sh",
         ["-c", 'printf "%s:%s:%s" "$PWD" "$FOO" "${HOME-unset}"'],
-        { cwd: "/tmp", env: { FOO: "bar" } },
+        { cwd: "/tmp", env: { FOO: "bar" },encoding:"utf8" },
     );
     assertEqual(result.status, 0, "spawnSync cwd/env status");
     assertEqual(result.stdout, "/tmp:bar:unset", "spawnSync cwd/env output");
@@ -74,7 +74,7 @@ function syncMaxBuffer() {
     const result = spawnSync("/bin/sh", ["-c", "printf 0123456789"], { maxBuffer: 4 });
     assert(result.error instanceof Error, "spawnSync maxBuffer error");
     assertEqual(result.error.code, "ENOBUFS", "spawnSync maxBuffer code");
-    assert(result.stdout.length <= 4, "spawnSync maxBuffer retained length");
+    assert(Buffer.isBuffer(result.stdout) && result.stdout.toString()==="0123456789", "spawnSync retains the overflowing read");
 }
 
 function syncSpawnFailure() {
@@ -119,7 +119,7 @@ function syncStdio() {
 
 function execFileSyncTests() {
     assertEqual(
-        execFileSync("/bin/sh", ["-c", "printf file-ok"]),
+        execFileSync("/bin/sh", ["-c", "printf file-ok"], {encoding:"utf8"}),
         "file-ok",
         "execFileSync stdout",
     );
@@ -129,7 +129,7 @@ function execFileSyncTests() {
 
     let error = null;
     try {
-        execFileSync("/bin/sh", ["-c", "printf x; printf y >&2; exit 5"]);
+        execFileSync("/bin/sh", ["-c", "printf x; printf y >&2; exit 5"], {encoding:"utf8"});
     } catch (value) {
         error = value;
     }
@@ -142,11 +142,11 @@ function execFileSyncTests() {
 }
 
 function execSyncTests() {
-    assertEqual(execSync("printf sync-ok"), "sync-ok", "execSync stdout");
-    assertEqual(execSync("printf %s from-input", { input: "ignored" }), "from-input", "execSync args");
+    assertEqual(execSync("printf sync-ok",{encoding:"utf8"}), "sync-ok", "execSync stdout");
+    assertEqual(execSync("printf %s from-input", { input: "ignored",encoding:"utf8" }), "from-input", "execSync args");
     let error = null;
     try {
-        execSync("printf o; printf e >&2; exit 2");
+        execSync("printf o; printf e >&2; exit 2",{encoding:"utf8"});
     } catch (value) {
         error = value;
     }
@@ -183,7 +183,7 @@ async function abortTest() {
     });
     await closed(preChild);
     assertEqual(preError && preError.code, "ABORT_ERR", "pre-aborted spawn code");
-    assertEqual(preChild.pid, undefined, "pre-aborted spawn has no pid");
+    assert(typeof preChild.pid === "number", "pre-aborted spawn starts before cancellation");
 
     const execController = new AbortController();
     const execResult = await new Promise((resolve) => {

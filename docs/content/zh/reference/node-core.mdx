@@ -1,32 +1,51 @@
 # `process`、`os`、`path`、`url`、`querystring`
 
-Node.js 核心进程、操作系统、路径、URL 与查询字符串模块。本页所有模块均需启用 `node` 特性。
+Node.js 核心行程、作業系統、路徑、URL 與查詢字串模組。本頁所有模組均需啟用 `node` 功能。
 
 ## `node:process`
 
-可通过 `node:process` 或 `process` 导入（与 `globalThis.process` 为同一对象）。
+`process.version`、`process.versions` 與 `process.release` 為唯讀屬性。`process.versions.nanojs` 可直接讀取，用來辨識執行環境，不會列入相依元件版本的列舉結果。
 
-### 函数
+請用 `process.versions.nanojs` 辨識 nanojs。`process.release.name`（`node`）和 `process.release.lts`（`Krypton`）代表相容的 Node 24 版本系列。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
 
-- **目录与执行控制**：`cwd()`、`chdir(directory)`、`exit(code?)`、`reallyExit(code?)`、`abort()`、`nextTick(fn, ...args)`、`kill(pid, signal?)`、`execve(file, args?, env?)`、`ref()`、`unref()`
-- **计时与诊断**：`hrtime(time?)`（含 `hrtime.bigint()`）、`uptime()`、`memoryUsage()`（含 `memoryUsage.rss()`）、`cpuUsage(previous?)`、`threadCpuUsage(previous?)`、`resourceUsage()`、`availableMemory()`、`constrainedMemory()`、`getActiveResourcesInfo()`、`emitWarning(warning, options?)`
-- **POSIX 身份与权限**：`getuid()`、`geteuid()`、`getgid()`、`getegid()`、`getgroups()`、`setuid(id)`、`seteuid(id)`、`setgid(id)`、`setegid(id)`、`setgroups(groups)`、`initgroups(user, extraGroup)`、`umask(mask?)`
-- **模块与工具**：`getBuiltinModule(id)`、`loadEnvFile(path?)`、`openStdin()`、`setSourceMapsEnabled(val)`、`hasUncaughtExceptionCaptureCallback()`、`setUncaughtExceptionCaptureCallback(fn)`
-- **EventEmitter 接口**：`on`、`once`、`off`、`emit`、`addListener`、`removeListener`、`removeAllListeners`、`listeners`、`eventNames`（支持 `beforeExit`、`exit`、`unhandledRejection` 与 Unix `SIG*` 信号）
+`process.config.variables.node_module_version` 和 `process.versions.modules` 表示 Node 24 相容基準的模組版本（137）。目前不支援 Node 原生附加元件。
 
-### 接口与类型
+`process.versions` 先列出 `node`，再依字母順序列出實際連結的相依元件。`nghttp2` 需要啟用 `async-io`。ICU4C 建置提供 `icu`、`unicode` 和可取得的 `cldr`、`tz` 資料版本。`process.config.variables.icu_ver_major` 是字串形式的 ICU4C 主版本號。
+
+可透過 `node:process` 或 `process` 匯入，兩者與 `globalThis.process` 是同一個物件。
+
+### 函式
+
+- **目錄與執行控制**：`cwd()`、`chdir(directory)`、`exit(code?)`、`reallyExit(code?)`、`abort()`、`nextTick(fn, ...args)`、`kill(pid, signal?)`、`execve(file, args?, env?)`、`ref(value)`、`unref(value)`
+- **計時與診斷**：`hrtime(time?)`（含 `hrtime.bigint()`）、`uptime()`、`memoryUsage()`（含 `memoryUsage.rss()`）、`cpuUsage(previous?)`、`threadCpuUsage(previous?)`、`resourceUsage()`、`availableMemory()`、`constrainedMemory()`、`getActiveResourcesInfo()`、`emitWarning(warning, options?)`
+- **POSIX 身分與權限**：`getuid()`、`geteuid()`、`getgid()`、`getegid()`、`getgroups()`、`setuid(id)`、`seteuid(id)`、`setgid(id)`、`setegid(id)`、`setgroups(groups)`、`initgroups(user, extraGroup)`、`umask(mask?)`
+- **模組與工具**：`getBuiltinModule(id)`、`loadEnvFile(path?)`、`openStdin()`、`setSourceMapsEnabled(val)`、`hasUncaughtExceptionCaptureCallback()`、`setUncaughtExceptionCaptureCallback(fn)`
+- **EventEmitter 介面**：`on`、`once`、`off`、`emit`、`addListener`、`removeListener`、`removeAllListeners`、`listeners`、`eventNames`（支援 `beforeExit`、`exit`、`unhandledRejection`、`rejectionHandled` 與 Unix `SIG*` 訊號）
+
+若只剩 Unix 訊號監聽器，事件迴圈就會結束。
+
+### 介面與型別
 
 ```ts
 interface ProcessVersions {
-  node: string;   // "18.0.0"
-  nanojs: string; // 例如 "0.1.0"
-  readonly openssl: string; // OpenSSL 兼容版本，例如 "3.6.5"
-  readonly sqlite: string;  // 内置 SQLite 版本
-  [key: string]: string;
+  readonly node: string;   // "24.24.0"
+  readonly modules: string; // "137"
+  readonly nanojs: string; // 例如 "0.1.0"
+  readonly brotli: string;
+  readonly cldr?: string;
+  readonly icu?: string;
+  readonly nghttp2?: string;
+  readonly openssl: string;
+  readonly sqlite: string;
+  readonly tz?: string;
+  readonly unicode?: string;
+  readonly zstd: string;
+  [key: string]: string | undefined;
 }
 
 interface ProcessRelease {
-  name: "nanojs";
+  readonly name: "node";
+  readonly lts: "Krypton";
   [key: string]: string | undefined;
 }
 
@@ -142,7 +161,7 @@ interface FormatInputPathObject {
 
 - `pathToFileURL(path: string, options?: { windows?: boolean }): URL`
 - `fileURLToPath(url: string | URL, options?: { windows?: boolean }): string`
-- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer`
+- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer` 會保留 POSIX 路徑中以百分比編碼的非 UTF-8 位元組。
 - `domainToASCII(domain: string): string`
 - `domainToUnicode(domain: string): string`
 - `urlToHttpOptions(url: URL): HttpOptions`
@@ -152,8 +171,12 @@ interface FormatInputPathObject {
 
 - **`URL`**：WHATWG URL 类（`href`、`origin`、`protocol`、`username`、`password`、`host`、`hostname`、`port`、`pathname`、`search`、`searchParams`、`hash`、`URL.parse()`、`URL.canParse()`、`URL.createObjectURL()`、`URL.revokeObjectURL()`）
 - **`URLSearchParams`**：查询参数集合
-- **`URLPattern`**：URL 模式匹配器
+- **`URLPattern`**：使用 `test` 與 `exec` 比對字串或元件字典。相對字串可指定基底網址，傳入 `{ ignoreCase: true }` 可忽略大小寫。
 - **`Url`**：传统 URL 解析类
+
+## `node:punycode`
+
+已棄用的 `punycode` 和 `node:punycode` 提供 Punycode.js 2.1.0 的 `encode`、`decode`、`ucs2.encode`、`ucs2.decode`、`toASCII` 與 `toUnicode`。載入時會發出 `DEP0040` 警告。轉換網址主機名稱時，建議使用 `node:url` 的網域轉換函式。
 
 ## `node:querystring`
 

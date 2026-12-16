@@ -1,6 +1,16 @@
+import { check as checkPermission } from "./permission.js";
 import native from "njs:native/fs_watch";
-import { invalidArgValue, abortError } from "./errors.js";
-import { validateFunction } from "./validators.js";
+import { toPath, optionEncoding } from "./fs/inputs.js";
+import { invalidArgValue, invalidArgType, abortError, codedError } from "./errors.js";
+import { matchesGlobPath, path as paths } from "../core.js";
+import {
+    validateFunction,
+    validateBoolean,
+    validateObject,
+    validateAbortSignal,
+    validateInteger,
+    validateOneOf,
+} from "./validators.js";
 import { Buffer as BufferCtor } from "./buffer.js";
 import EventEmitter from "./events.js";
 
@@ -8,25 +18,56 @@ import EventEmitter from "./events.js";
 // inotify bridge. The native layer reports raw event names and filename bytes;
 // this bootstrap adds Node's EventEmitter surface, encoding, abort, ref/unref,
 // and async-iterator cleanup.
+function ignoreMatcher(value) {
+    if (value == null) return null;
+    const rules = (Array.isArray(value) ? value : [value]).map((rule, index) => {
+        const name = Array.isArray(value) ? "options.ignore[" + index + "]" : "options.ignore";
+        if (typeof rule === "function") return rule;
+        if (rule instanceof RegExp)
+            return (filename) => {
+                rule.lastIndex = 0;
+                return rule.test(filename);
+            };
+        if (typeof rule !== "string")
+            throw invalidArgType(name, ["string", "RegExp", "function"], rule);
+        if (!rule.length) throw invalidArgValue(name, rule);
+        const base = !rule.includes("/");
+        return (filename) =>
+            matchesGlobPath(base ? paths.basename(filename) : filename, rule, false);
+    });
+    return (filename) => rules.some((test) => test(filename));
+}
 function normalizeOptions(options) {
     if (typeof options === "string") options = { encoding: options };
-    if (options === undefined || options === null) options = {};
-    let encoding = options.encoding === undefined ? "utf8" : String(options.encoding).toLowerCase();
-    if (encoding === "utf-8") encoding = "utf8";
-    if (encoding !== "utf8" && encoding !== "buffer")
-        throw invalidArgValue("options.encoding", options.encoding);
+    options ??= {};
+    validateObject(options, "options");
+    const {
+        signal,
+        persistent = true,
+        recursive = false,
+        maxQueue = 2048,
+        overflow = "ignore",
+    } = options;
+    validateBoolean(persistent, "options.persistent");
+    validateBoolean(recursive, "options.recursive");
+    validateAbortSignal(signal, "options.signal");
+    validateInteger(maxQueue, "options.maxQueue", 1);
+    validateOneOf(overflow, "options.overflow", ["ignore", "error"]);
     return {
-        persistent: options.persistent !== false,
-        recursive: Boolean(options.recursive),
-        encoding,
-        signal: options.signal,
+        signal,
+        persistent,
+        recursive,
+        maxQueue,
+        overflow,
+        encoding: optionEncoding(options, "utf8"),
+        ignore: ignoreMatcher(options.ignore),
     };
 }
 
 function decodeFilename(bytes, encoding) {
     if (bytes === undefined || bytes === null) return null;
     const buffer = BufferCtor.from(bytes);
-    return encoding === "buffer" ? buffer : buffer.toString("utf8");
+    return encoding === "buffer" ? buffer : buffer.toString(encoding);
 }
 
 function scheduleMicrotask(callback) {
@@ -40,8 +81,10 @@ class FSWatcher extends EventEmitter {
         const settings = normalizeOptions(options);
         if (listener !== undefined) validateFunction(listener, "listener");
         this._encoding = settings.encoding;
+        this._ignore = settings.ignore;
         this._signal = settings.signal;
-        this._handle = native.fs_watch_start(String(path), settings.recursive, settings.persistent);
+        checkPermission("fs.read", toPath(path));
+        this._handle = native.fs_watch_start(toPath(path), settings.recursive, settings.persistent);
         this._closed = false;
         this._closeEmitted = false;
         this._onAbort = () => this.close();
@@ -66,6 +109,7 @@ class FSWatcher extends EventEmitter {
                 if (this._closed || id !== this._handle || batch === null) return;
                 for (const event of batch) {
                     if (this._closed) break;
+                    if (this._ignore?.(decodeFilename(event.filename, "utf8"))) continue;
                     this.emit(
                         "change",
                         event.eventType,
@@ -134,7 +178,8 @@ export const watchPromise =
     native &&
     async function* watchPromise(path, options) {
         const settings = normalizeOptions(options);
-        const id = native.fs_watch_start(String(path), settings.recursive, settings.persistent);
+        checkPermission("fs.read", toPath(path));
+        const id = native.fs_watch_start(toPath(path), settings.recursive, settings.persistent);
         let closed = false;
         let aborted = null;
 
@@ -145,14 +190,14 @@ export const watchPromise =
             if (settings.signal) settings.signal.removeEventListener("abort", onAbort);
         };
         const onAbort = () => {
-            aborted = abortError();
+            aborted = abortError(settings.signal.reason);
             close();
         };
 
         try {
             if (settings.signal) {
                 if (settings.signal.aborted) {
-                    aborted = abortError();
+                    aborted = abortError(settings.signal.reason);
                     close();
                 } else {
                     settings.signal.addEventListener("abort", onAbort, { once: true });
@@ -162,7 +207,12 @@ export const watchPromise =
                 const batch = await native.fs_watch_next(id);
                 if (aborted !== null) throw aborted;
                 if (batch === null || closed) return;
+                if (batch.length > settings.maxQueue && settings.overflow === "error")
+                    throw codedError("ERR_FS_WATCH_QUEUE_OVERFLOW", "fs.watch() queue overflow");
+                let queued = 0;
                 for (const event of batch) {
+                    if (settings.ignore?.(decodeFilename(event.filename, "utf8"))) continue;
+                    if (++queued > settings.maxQueue) break;
                     yield {
                         eventType: event.eventType,
                         filename: decodeFilename(event.filename, settings.encoding),

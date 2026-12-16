@@ -1,3 +1,4 @@
+import { permission, check as checkPermission } from "./permission.js";
 import codec from "../codec.js";
 import urlClasses from "../url.js";
 import { getBuiltin } from "../registry.js";
@@ -17,6 +18,120 @@ if (
 }
 
 const nativeDatabase = sqlite.DatabaseSync;
+const dbOptions = new WeakMap();
+const limitNames = [
+    "length",
+    "sqlLength",
+    "column",
+    "exprDepth",
+    "compoundSelect",
+    "vdbeOp",
+    "functionArg",
+    "attach",
+    "likePatternLength",
+    "variableNumber",
+    "triggerDepth",
+];
+function type(name, expected) {
+    throw nodeError(
+        "ERR_INVALID_ARG_TYPE",
+        'The "' + name + '" argument must be ' + expected + ".",
+        TypeError
+    );
+}
+function string(name, value) {
+    if (typeof value !== "string") type(name, "a string");
+}
+function object(name, value) {
+    if (value === null || typeof value !== "object") type(name, "an object");
+}
+function booleans(options, names) {
+    for (const name of names)
+        if (options[name] !== undefined && typeof options[name] !== "boolean")
+            type("options." + name, "a boolean");
+}
+function limitValue(value, name) {
+    if (!name && value === Infinity) return 0x7fffffff;
+    if (!Number.isInteger(value) || value > 0x7fffffff) {
+        if (name) type("options.limits." + name, "an integer");
+        throw nodeError(
+            "ERR_INVALID_ARG_TYPE",
+            "Limit value must be a non-negative integer or Infinity",
+            TypeError
+        );
+    }
+    if (value < 0)
+        throw nodeError(
+            "ERR_OUT_OF_RANGE",
+            (name ? "options.limits." + name : "Limit value") + " must be non-negative",
+            RangeError
+        );
+    return value;
+}
+function makeLimits(db) {
+    const limits = {};
+    limitNames.forEach((name, index) =>
+        Object.defineProperty(limits, name, {
+            enumerable: true,
+            get() {
+                return db.limit(index, -1);
+            },
+            set(value) {
+                db.limit(index, limitValue(value));
+            },
+        })
+    );
+    return limits;
+}
+function applyLimits(db) {
+    const limits = dbOptions.get(db).limits;
+    if (!limits) return;
+    for (const key of Object.keys(limits)) db.limits[key] = limits[key];
+}
+function blob(value) {
+    if (ArrayBuffer.isView(value) && !(value instanceof Uint8Array))
+        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (value instanceof SharedArrayBuffer) return new Uint8Array(value);
+    return value;
+}
+function bind(value) {
+    if (typeof value === "bigint" && BigInt.asIntN(64, value) !== value)
+        throw nodeError("ERR_INVALID_ARG_VALUE", "BigInt value is too large to bind.", RangeError);
+    return blob(value);
+}
+function parameters(args) {
+    for (let i = 0; i < args.length; i++) {
+        const value = bind(args[i]);
+        if (
+            i === 0 &&
+            value &&
+            typeof value === "object" &&
+            !(value instanceof Uint8Array) &&
+            !(value instanceof ArrayBuffer)
+        ) {
+            const named = Object.create(null);
+            for (const key of Object.keys(value)) named[key] = bind(value[key]);
+            args[i] = named;
+        } else args[i] = value;
+    }
+    return args;
+}
+function udf(callback) {
+    const wrapped = function (...args) {
+        const result = callback(...args);
+        if (result instanceof Promise)
+            throw nodeError(
+                "ERR_SQLITE_ERROR",
+                "Asynchronous user-defined functions are not supported"
+            );
+        if (typeof result === "bigint" && BigInt.asIntN(64, result) !== result)
+            throw nodeError("ERR_SQLITE_ERROR", "BigInt value is too large for SQLite");
+        return blob(result);
+    };
+    Object.defineProperty(wrapped, "length", { value: callback.length });
+    return wrapped;
+}
+const functionFlags = ["useBigIntArguments", "deterministic", "directOnly", "varargs"];
 const nativeBackup = sqlite.backupSync;
 const databaseState = Symbol("nanojs.sqlite.database");
 const statementState = Symbol("nanojs.sqlite.statement");
@@ -57,43 +172,74 @@ class StatementSync {
     }
 
     setAllowBareNamedParameters(value) {
-        this[statementState].setAllowBareNamedParameters(Boolean(value));
+        this[statementState].checkIdle();
+        if (typeof value !== "boolean") type("enabled", "a boolean");
+        this[statementState].setAllowBareNamedParameters(value);
     }
 
     setAllowUnknownNamedParameters(value) {
-        this[statementState].setAllowUnknownNamedParameters(Boolean(value));
+        this[statementState].checkIdle();
+        if (typeof value !== "boolean") type("enabled", "a boolean");
+        this[statementState].setAllowUnknownNamedParameters(value);
     }
 
     setReadBigInts(value) {
-        this[statementState].setReadBigInts(Boolean(value));
+        this[statementState].checkIdle();
+        if (typeof value !== "boolean") type("enabled", "a boolean");
+        this[statementState].setReadBigInts(value);
     }
 
     setReturnArrays(value) {
-        this[statementState].setReturnArrays(Boolean(value));
+        this[statementState].checkIdle();
+        if (typeof value !== "boolean") type("enabled", "a boolean");
+        this[statementState].setReturnArrays(value);
     }
 
     close() {
         this[statementState].close();
     }
 
-    get(...parameters) {
-        return copyRow(this[statementState].get(...parameters));
+    get(...args) {
+        return copyRow(this[statementState].get(...parameters(args)));
     }
-
-    all(...parameters) {
-        return this[statementState].all(...parameters).map(copyRow);
+    all(...args) {
+        return this[statementState].all(...parameters(args)).map(copyRow);
     }
-
-    run(...parameters) {
-        return this[statementState].run(...parameters);
+    run(...args) {
+        return this[statementState].run(...parameters(args));
     }
-
     columns() {
         return this[statementState].columns().map(copyColumn);
     }
 
     iterate(...parameters) {
-        return this.all(...parameters)[Symbol.iterator]();
+        const statement = this;
+        const handle = this[statementState];
+        handle.checkIdle();
+        let rows,
+            index = 0,
+            done = false;
+        return {
+            [Symbol.iterator]() {
+                return this;
+            },
+            next() {
+                if (!done) {
+                    handle.checkIdle();
+                    rows ??= statement.all(...parameters);
+                    if (index < rows.length) return { done: false, value: rows[index++] };
+                    done = true;
+                    rows = undefined;
+                }
+                return { done: true, value: undefined };
+            },
+            return() {
+                if (!done) handle.checkIdle();
+                done = true;
+                rows = undefined;
+                return { done: true, value: undefined };
+            },
+        };
     }
 }
 
@@ -188,7 +334,7 @@ class SQLTagStore {
     }
 
     iterate(strings, ...values) {
-        return this.all(strings, ...values)[Symbol.iterator]();
+        return tagStatement(this, strings, values)[0].iterate(...values);
     }
 
     clear() {
@@ -226,9 +372,60 @@ class Session {
 }
 
 class DatabaseSync {
-    constructor(path, options) {
-        this[databaseState] =
-            options === undefined ? new nativeDatabase(path) : new nativeDatabase(path, options);
+    constructor(path, options = {}) {
+        if (path instanceof Uint8Array) path = codec.decodeBytes(path, "utf8");
+        else if (path && typeof path === "object" && typeof path.href === "string") {
+            const url = new URL(path.href);
+            if (url.protocol !== "file:")
+                throw nodeError(
+                    "ERR_INVALID_URL_SCHEME",
+                    "The URL must be of scheme file:",
+                    TypeError
+                );
+            path = url.search ? url.href : getBuiltin("url").fileURLToPath(url);
+        }
+        if (typeof path !== "string" || path.includes("\0"))
+            type("path", "a string, Uint8Array, or URL without null bytes");
+        object("options", options);
+        options = { ...options };
+        booleans(options, [
+            "open",
+            "readOnly",
+            "enableForeignKeyConstraints",
+            "enableDoubleQuotedStringLiterals",
+            "allowExtension",
+            "defensive",
+            "allowBareNamedParameters",
+            "allowUnknownNamedParameters",
+            "returnArrays",
+            "readBigInts",
+        ]);
+        if (
+            options.timeout !== undefined &&
+            (!Number.isInteger(options.timeout) ||
+                options.timeout < 0 ||
+                options.timeout > 0x7fffffff)
+        )
+            type("options.timeout", "an integer");
+        if (options.limits !== undefined) {
+            object("options.limits", options.limits);
+            const limits = {};
+            for (const name of limitNames) {
+                const value = options.limits[name];
+                if (value !== undefined) limits[name] = limitValue(value, name);
+            }
+            options.limits = limits;
+        }
+        if (path !== ":memory:") {
+            checkPermission("fs.read", String(path));
+            if (!options?.readOnly) checkPermission("fs.write", String(path));
+        }
+        dbOptions.set(this, options);
+        const database = new nativeDatabase(path, options);
+        this[databaseState] = database;
+        Object.defineProperty(this, "limits", { value: makeLimits(database), enumerable: true });
+        this[Symbol.for("sqlite-type")] = "node:sqlite";
+        if (database.isOpen) applyLimits(this);
     }
 
     get isOpen() {
@@ -240,7 +437,8 @@ class DatabaseSync {
     }
 
     open() {
-        return this[databaseState].open();
+        this[databaseState].open();
+        applyLimits(this);
     }
 
     close() {
@@ -248,25 +446,61 @@ class DatabaseSync {
     }
 
     exec(sql) {
+        this[databaseState].checkAccess();
+        string("sql", sql);
         return this[databaseState].exec(sql);
     }
 
-    prepare(sql) {
-        return new StatementSync(this[databaseState].prepare(sql), statementToken);
+    prepare(sql, options) {
+        this[databaseState].checkAccess();
+        string("sql", sql);
+        let opts = dbOptions.get(this);
+        if (options !== undefined) {
+            object("options", options);
+            booleans(options, [
+                "allowUnknownNamedParameters",
+                "allowBareNamedParameters",
+                "readBigInts",
+                "returnArrays",
+            ]);
+            opts = { ...opts, ...options };
+        }
+        const statement = new StatementSync(this[databaseState].prepare(sql), statementToken);
+        if (opts.readBigInts) statement.setReadBigInts(true);
+        if (opts.returnArrays) statement.setReturnArrays(true);
+        if (opts.allowBareNamedParameters === false) statement.setAllowBareNamedParameters(false);
+        if (opts.allowUnknownNamedParameters) statement.setAllowUnknownNamedParameters(true);
+        return statement;
     }
 
     function(name, options, callback) {
-        if (typeof options === "function" && callback === undefined) {
-            return this[databaseState].function(name, options);
+        string("name", name);
+        if (arguments.length < 3) {
+            callback = options;
+            options = {};
         }
-        return this[databaseState].function(name, options, callback);
+        object("options", options);
+        booleans(options, functionFlags);
+        if (typeof callback !== "function") type("function", "a function");
+        return this[databaseState].function(name, options, udf(callback));
     }
 
     aggregate(name, options) {
+        string("name", name);
+        object("options", options);
+        booleans(options, functionFlags);
+        if (options.start === undefined) type("options.start", "a function or a primitive value");
+        for (const key of ["step", "inverse", "result"])
+            if (
+                (key === "step" || options[key] !== undefined) &&
+                typeof options[key] !== "function"
+            )
+                type("options." + key, "a function");
         return this[databaseState].aggregate(name, options);
     }
 
     createTagStore(maxSize) {
+        this[databaseState].checkAccess();
         return new SQLTagStore(this, maxSize);
     }
 
@@ -293,18 +527,36 @@ class DatabaseSync {
     }
 
     loadExtension(path, entryPoint) {
+        if (permission)
+            throw Object.assign(
+                new Error("Cannot load SQLite extensions when the permission model is enabled"),
+                { code: "ERR_LOAD_SQLITE_EXTENSION" }
+            );
         return entryPoint === undefined
             ? this[databaseState].loadExtension(path)
             : this[databaseState].loadExtension(path, entryPoint);
     }
 
     serialize(dbName) {
+        if (dbName !== undefined) string("dbName", dbName);
         return dbName === undefined
             ? this[databaseState].serialize()
             : this[databaseState].serialize(dbName);
     }
 
     deserialize(buffer, options) {
+        if (!this.isOpen) throw nodeError("ERR_INVALID_STATE", "database is not open");
+        if (!(buffer instanceof Uint8Array)) type("buffer", "a Uint8Array");
+        if (!buffer.length)
+            throw nodeError(
+                "ERR_INVALID_ARG_VALUE",
+                'The "buffer" argument must not be empty.',
+                TypeError
+            );
+        if (options !== undefined) {
+            object("options", options);
+            if (options.dbName !== undefined) string("options.dbName", options.dbName);
+        }
         return options === undefined
             ? this[databaseState].deserialize(buffer)
             : this[databaseState].deserialize(buffer, options);
@@ -314,8 +566,9 @@ class DatabaseSync {
         return this[databaseState].setAuthorizer(callback);
     }
 
-    location() {
-        return this[databaseState].location();
+    location(dbName = "main") {
+        string("dbName", dbName);
+        return this[databaseState].location(dbName);
     }
 }
 
@@ -382,7 +635,16 @@ function backup(sourceDb, path) {
 
 // The native SQLite namespace has a distinct, anonymous constructor.
 const moduleExports = new (function () {
-    this.DatabaseSync = DatabaseSync;
+    this.DatabaseSync = new Proxy(DatabaseSync, {
+        apply() {
+            throw nodeError(
+                "ERR_CONSTRUCT_CALL_REQUIRED",
+                "Cannot call constructor without `new`",
+                TypeError
+            );
+        },
+    });
+    DatabaseSync.prototype.constructor = this.DatabaseSync;
     this.StatementSync = StatementSync;
     this.Session = Session;
     this.constants = sqlite.constants;

@@ -1,6 +1,6 @@
 // Incremental node:zlib coverage. The workhorse assertions use only public
 // Node zlib/stream APIs so this file also runs under Node 24 as an oracle.
-// nanojs-specific unsupported-option checks are gated on process.versions.
+
 import zlib, {
     constants,
     createBrotliCompress,
@@ -162,28 +162,11 @@ async function brotliFlushContinuation() {    const compressor = createBrotliCom
         compressor.on("error", reject);
     });
     compressor.write(Buffer.from("alpha "));
-    await flushStream(compressor, constants.Z_SYNC_FLUSH);
+    await flushStream(compressor, constants.BROTLI_OPERATION_FLUSH);
     assert(Buffer.concat(chunks).length > 0, "brotli flush emitted bytes");
-    if (isNanojs) {
-        // Node's Brotli binding rejects input after a BROTLI_OPERATION_FLUSH,
-        // so continuation is a nanojs extension over the public API.
-        compressor.write(Buffer.from("beta"));
-        compressor.end();
-        await ended;
-        assertEqual(
-            zlib.brotliDecompressSync(Buffer.concat(chunks)).toString(),
-            "alpha beta",
-            "brotli flush continuation",
-        );
-    } else {
-        compressor.end();
-        await ended;
-        assertEqual(
-            zlib.brotliDecompressSync(Buffer.concat(chunks)).toString(),
-            "alpha ",
-            "brotli flush output",
-        );
-    }
+    compressor.end(Buffer.from('beta'));
+    await ended;
+    assertEqual(zlib.brotliDecompressSync(Buffer.concat(chunks)).toString(),'alpha beta','brotli flush continuation');
 }
 
 async function zstdFlushContinuation() {
@@ -307,19 +290,11 @@ async function validationErrors() {
         "ERR_ZLIB_INITIALIZATION_FAILED",
         "invalid zstd parameter value",
     );
-    if (!isNanojs) return;
-    assertThrows(() => createGzip({ flush: constants.Z_BLOCK }), "ERR_INVALID_ARG_VALUE", "unsupported flush");
-    assertThrows(() => createGzip({ finishFlush: constants.Z_SYNC_FLUSH }), "ERR_INVALID_ARG_VALUE",
-        "unsupported finishFlush");
-    assertThrows(() => createDeflate({ windowBits: 14 }), "ERR_INVALID_ARG_VALUE", "windowBits");
-    assertThrows(() => createDeflate({ memLevel: 7 }), "ERR_INVALID_ARG_VALUE", "memLevel");
-    assertThrows(() => createDeflate({ strategy: constants.Z_FILTERED }), "ERR_INVALID_ARG_VALUE", "strategy");
-    assertThrows(() => createDeflate({ dictionary: Buffer.from("x") }), "ERR_INVALID_ARG_VALUE", "dictionary");
-    assertThrows(
-        () => createBrotliCompress({ params: { [constants.BROTLI_PARAM_MODE]: 1 } }),
-        "ERR_BROTLI_INVALID_PARAM",
-        "unsupported Brotli parameter",
-    );
+    const dictionary=Buffer.from('zlib dictionary');
+    const source=Buffer.from('zlib dictionary content');
+    const encoded=deflateSync(source,{dictionary,windowBits:14,memLevel:7,strategy:constants.Z_FILTERED});
+    assertBytes(inflateSync(encoded,{dictionary}),source,'dictionary and custom window');
+    assertThrows(()=>inflateSync(encoded),'Z_NEED_DICT','missing dictionary');
 }
 
 // ---------------------------------------------------------------------------

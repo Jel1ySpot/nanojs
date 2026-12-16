@@ -22,13 +22,17 @@ db.close();
 
 ### `DatabaseSync`
 
+Read and write SQLite limits through `db.limits`. Assign `Infinity` to restore the compiled maximum. `--no-experimental-sqlite` disables the module.
+
 - `new DatabaseSync(location: string | Buffer | URL, options?: DatabaseSyncOptions)` (`":memory:"` for in-memory)
 - Properties: `isOpen: boolean`, `isTransaction: boolean`
-- Lifecycle & SQL: `open()`, `close()`, `location(dbName?)`, `exec(sql)`, `prepare(sql): StatementSync`, `createTagStore(maxSize?): SQLTagStore`
+- Lifecycle & SQL: `open()`, `close()`, `location(dbName?)`, `exec(sql)`, `prepare(sql, options?): StatementSync`, `createTagStore(maxSize?): SQLTagStore`
 - Serialization & sessions: `serialize(dbName?): Uint8Array`, `deserialize(buffer, options?)`, `createSession(options?): Session`, `applyChangeset(changeset, options?): boolean`
 - Extensions & hooks: `function(name, options?, fn)`, `aggregate(name, options)`, `setAuthorizer(cb)`, `enableDefensive(active)`, `enableLoadExtension(allow)`, `loadExtension(path, entryPoint?)`
 
 ### `StatementSync`
+
+`prepare` accepts `allowBareNamedParameters`, `allowUnknownNamedParameters`, `readBigInts`, and `returnArrays` to override the database defaults.
 
 - Execution: `run(...params): StatementResultingChanges`, `get(...params)`, `all(...params)`, `iterate(...params)`
 - Metadata & config: `columns(): StatementColumnMetadata[]`, `sourceSQL`, `setReadBigInts(enabled)`, `setReturnArrays(enabled)`, `setAllowBareNamedParameters(enabled)`, `setAllowUnknownNamedParameters(enabled)`, `close()`
@@ -46,10 +50,15 @@ Returned by `db.createTagStore(maxSize)` (default capacity 1,000): `get`, `all`,
 ## Types
 
 ```ts
-type SQLInputValue = null | number | bigint | string | Uint8Array | Buffer | ArrayBuffer | boolean;
+type SQLInputValue = null | number | bigint | string | ArrayBufferView | ArrayBuffer | SharedArrayBuffer | boolean;
 type SQLOutputValue = null | number | bigint | string | Uint8Array;
 
 interface DatabaseSyncOptions {
+  limits?: Partial<Record<'length'|'sqlLength'|'column'|'exprDepth'|'compoundSelect'|'vdbeOp'|'functionArg'|'attach'|'likePatternLength'|'variableNumber'|'triggerDepth',number>>;
+  allowBareNamedParameters?: boolean;
+  allowUnknownNamedParameters?: boolean;
+  readBigInts?: boolean;
+  returnArrays?: boolean;
   open?: boolean;
   readOnly?: boolean;
   timeout?: number;

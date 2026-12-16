@@ -1,6 +1,61 @@
 use super::common::*;
 use std::process::Command;
 
+#[cfg(feature = "node")]
+#[test]
+fn regexp_statics_follow_user_matches() {
+    let dir = TempDir::new("regexp-statics");
+    let entry = dir.write("main.cjs", r#"
+const a = require('assert/strict');
+a.equal(RegExp.input, '');
+a.equal(RegExp.$1, '');
+/(a)(b)?/.test('𠮷abc');
+require('path').normalize('foo/../bar');
+a.deepEqual([RegExp.$_,RegExp.$1,RegExp.$2,RegExp.lastMatch,RegExp.lastParen,RegExp.leftContext,RegExp.rightContext],['𠮷abc','a','b','ab','b','𠮷','c']);
+'xyxy'.replace(/(x)(y)/g, '');
+a.deepEqual([RegExp.$1,RegExp.$2,RegExp.leftContext], ['x','y','xy']);
+RegExp.input = 42;
+a.equal(RegExp.$_, '42');
+a.equal(RegExp.lastMatch, 'xy');
+a.equal(require('vm').runInNewContext('RegExp.$1'), '');
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn crypto_startup_and_sync_io() {
+    let output=Command::new(env!("CARGO_BIN_EXE_nanojs")).args(["--trace-sync-io","--secure-heap=65536","--secure-heap-min=4","-e",r#"
+const c=require('crypto');const heap=c.secureHeapUsed();require('assert').strictEqual(heap.total,65536);c.randomFillSync(Buffer.alloc(4));setImmediate(()=>c.randomFillSync(Buffer.alloc(4)));
+"#]).output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stderr(&output).matches("Detected use of sync API").count(),
+        1
+    );
+    assert!(stderr(&output).contains("randomFillSync"));
+}
+
+#[test]
+fn computed_assignment_converts_the_key_after_the_value() {
+    let dir = TempDir::new("computed-key");
+    let entry=dir.write("entry.mjs",r#"
+const seen=[];
+const key={toString(){seen.push('key');return 'field'}};
+const value=()=>{seen.push('value');return 42};
+const obj={};obj[key]=value();
+try{null[key]=value()}catch(e){seen.push(e.name)}
+if(obj.field!==42||seen.join()!=='value,key,value,TypeError')throw Error(seen);
+const bytes=new Uint8Array(1);bytes[0]=-1;bytes[1]=4;
+if(bytes[0]!==255||bytes[1]!==undefined)throw Error('indexed byte store');
+function check(){let seen=false;try{x++;}catch(e){seen=e instanceof ReferenceError;}let x=2147483647;x++;let y=0n;--y;return seen&&x===2147483648&&y===-1n;}
+if(!check())throw Error('lexical update');
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
 #[test]
 fn esm_relative_dynamic_import_and_top_level_await() {
     let dir = TempDir::new("esm");
@@ -63,6 +118,14 @@ fn unhandled_promise_rejection_fails_the_process() {
     let output = run(&entry);
     assert!(!output.status.success());
     let message = stderr(&output);
+    #[cfg(feature = "node")]
+    assert!(
+        message.contains("Error: rejected on purpose")
+            && message.contains("entry.mjs:1:16")
+            && message.contains("Node.js v24.24.0"),
+        "stderr: {message}"
+    );
+    #[cfg(not(feature = "node"))]
     assert!(
         message.contains("Unhandled promise rejection") && message.contains("rejected on purpose"),
         "stderr: {message}"
@@ -164,6 +227,24 @@ process.on("exit", () => process.stdout.write(order.join(",")));
     let output = run(&entry);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "tick,promise,handled,handled,before");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn extensionless_entry_uses_exact_file_before_js() {
+    let dir = TempDir::new("extensionless");
+    let entry = dir.write("run", "module.exports=1;process.stdout.write('exact\\n')");
+    dir.write("run.js", "process.stdout.write('other\\n')");
+    assert_eq!(stdout(&run(&entry)), "exact\n");
+    dir.write("main.js", "process.stdout.write('fallback\\n')");
+    assert_eq!(stdout(&run(&dir.path().join("main"))), "fallback\n");
+    dir.write("pkg/index.js", "process.stdout.write('index')");
+    assert_eq!(stdout(&run(&dir.path().join("pkg"))), "index");
+    dir.write("pkg/package.json", r#"{"main":"../main.js"}"#);
+    assert_eq!(stdout(&run(&dir.path().join("pkg"))), "fallback\n");
+    let missing = run(&dir.path().join("missing"));
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("MODULE_NOT_FOUND"));
 }
 
 #[cfg(feature = "node")]

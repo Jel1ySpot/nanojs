@@ -10,14 +10,16 @@
 
 - **读写与描述符**：`readFileSync`、`writeFileSync`、`appendFileSync`、`existsSync`、`openSync`、`closeSync`、`readSync`、`writeSync`、`readvSync`、`writevSync`、`fsyncSync`、`fdatasyncSync`、`truncateSync`、`ftruncateSync`
 - **目录与通配**：`mkdirSync`、`rmdirSync`、`rmSync`、`readdirSync`、`opendirSync`、`mkdtempSync`、`mkdtempDisposableSync`、`globSync`
-- **元数据与权限**：`statSync`、`lstatSync`、`fstatSync`、`statfsSync`（Linux）、`accessSync`、`chmodSync`、`fchmodSync`、`lchmodSync`、`chownSync`、`fchownSync`、`lchownSync`、`utimesSync`、`lutimesSync`、`futimesSync`
+- **元数据与权限**：`statSync`、`lstatSync`、`fstatSync`、`statfsSync`（Linux）、`accessSync`、`chmodSync`、`fchmodSync`、`chownSync`、`fchownSync`、`lchownSync`、`utimesSync`、`lutimesSync`、`futimesSync`
 - **链接、复制与路径**：`copyFileSync`、`cpSync`、`renameSync`、`unlinkSync`、`linkSync`、`symlinkSync`、`readlinkSync`、`realpathSync`（含 `realpathSync.native`）
 
 ### 函数（异步与流 — 需 `async-io`）
 
-- **回调接口**：`readFile`、`writeFile`、`appendFile`、`exists`、`open`、`close`、`read`、`write`、`readv`、`writev`、`fsync`、`fdatasync`、`truncate`、`ftruncate`、`mkdir`、`rmdir`、`rm`、`readdir`、`opendir`、`mkdtemp`、`glob`、`stat`、`lstat`、`fstat`、`statfs`、`access`、`chmod`、`fchmod`、`lchmod`、`chown`、`fchown`、`lchown`、`utimes`、`lutimes`、`futimes`、`copyFile`、`cp`、`rename`、`unlink`、`link`、`symlink`、`readlink`、`realpath`（含 `realpath.native`）、`openAsBlob`
+- **回调接口**：`readFile`、`writeFile`、`appendFile`、`exists`、`open`、`close`、`read`、`write`、`readv`、`writev`、`fsync`、`fdatasync`、`truncate`、`ftruncate`、`mkdir`、`rmdir`、`rm`、`readdir`、`opendir`、`mkdtemp`、`glob`、`stat`、`lstat`、`fstat`、`statfs`、`access`、`chmod`、`fchmod`、`chown`、`fchown`、`lchown`、`utimes`、`lutimes`、`futimes`、`copyFile`、`cp`、`rename`、`unlink`、`link`、`symlink`、`readlink`、`realpath`（含 `realpath.native`）、`openAsBlob`
 - **流**：`createReadStream`、`createWriteStream`
 - **监听**：`watch`（Linux inotify，支持 `recursive`、`encoding`、`signal`、`close`/`ref`/`unref`）、`watchFile`、`unwatchFile`
+
+`watch` 和 `fs.promises.watch` 的 `ignore` 可指定 glob、正規表示式、判斷函式或混合陣列。`readdir` 和 `opendir` 支援 `{ recursive: true }`。`Dir` 會依序處理非同步讀取與關閉；若同時呼叫同步方法，會擲出 `ERR_DIR_CONCURRENT_OPERATION`。
 
 ### 类与接口
 
@@ -26,6 +28,10 @@
 - **`Dir`**：`path`、`read()`、`readSync()`、`close()`、`closeSync()`、`[Symbol.asyncIterator]()`
 - **`FileHandle`**：`fd`、`getAsyncId()`、`readLines()`、`read()`、`readv()`、`write()`、`writev()`、`readFile()`、`writeFile()`、`appendFile()`、`stat()`、`chmod()`、`chown()`、`truncate()`、`utimes()`、`sync()`、`datasync()`、`createReadStream()`、`createWriteStream()`、`readableWebStream()`、`close()`
 - **`ReadStream`**（`FileReadStream`）、**`WriteStream`**（`FileWriteStream`）、**`Utf8Stream`**
+
+`Utf8Stream` 可透過 `dest` 指定檔案路徑，或透過 `fd` 指定檔案描述元。`minLength` 控制緩衝門檻，`maxWrite` 限制單次寫入量，`periodicFlush` 設定定時寫入，`contentMode: "buffer"` 接受位元組檢視。`readFileSync(fd)` 從目前位置讀取並保留描述元。遞迴 `mkdir` 回傳第一個建立的目錄，若目錄都已存在則回傳 `undefined`。
+
+`openAsBlob(path)` 會按需讀取檔案。若來源檔案變更，讀取與串流操作（含切片）會拋出 `NotReadableError`。檔案型 Blob 無法複製。
 
 `ReadStream` 和 `WriteStream` 可省略 `new`。将 FileHandle 作为 `options.fd` 传入，或直接调用句柄上的流方法，可复用已打开的文件描述符。Node 流和 `readLines()` 默认自动关闭句柄，设置 `autoClose: false` 可继续使用句柄。`readableWebStream()` 返回支持 BYOB 的字节流，默认 `autoClose: false`。重复调用或句柄已关闭时触发 `ERR_INVALID_STATE`。
 
@@ -60,6 +66,8 @@ interface WatchOptions {
 - `promises: typeof import("node:fs/promises")`
 
 ## `node:fs/promises`
+
+啟用 `--experimental-stream-iter` 後，`FileHandle.pull()` 和 `pullSync()` 可分批讀取並接受轉換函式。`FileHandle.writer()` 提供 `write`、`writev`、`end`、對應的 `Sync` 版本和 `fail`。選項包含 `start`、`limit`、`chunkSize` 和 `autoClose`。同一時間只允許一個讀取器或寫入器占用控制代碼。
 
 可通过 `node:fs/promises` 或 `fs/promises` 导入。需 `node` + `async-io`。
 

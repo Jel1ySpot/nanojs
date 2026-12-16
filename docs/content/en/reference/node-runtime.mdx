@@ -61,7 +61,9 @@ Import via `node:child_process` or `child_process`. Requires `node` + `async-io`
 - `execSync(command, options?): Buffer | string`
 - `execFile(file, args?, options?, callback?): ChildProcess`
 - `execFileSync(file, args?, options?): Buffer | string`
-- `fork(modulePath, args?, options?): ChildProcess` (supports JSON or advanced IPC)
+- `fork(modulePath, args?, options?): ChildProcess` — `options.execArgv` passes runtime arguments before the module path. (supports JSON or advanced IPC)
+
+`spawnSync`, `execFileSync` and `execSync` return output as buffers by default. Select an encoding for strings. `exec` and `execFile` default to UTF-8. Their promisified versions expose `.child` and resolve to `{ stdout, stderr }`. `timeout` and `signal` use `killSignal` (default `SIGTERM`); abort errors preserve the cause.
 
 ### Classes & Interfaces
 
@@ -69,11 +71,17 @@ Import via `node:child_process` or `child_process`. Requires `node` + `async-io`
 
 ```ts
 interface SpawnOptions {
+  argv0?: string;
+  uid?: number;
+  gid?: number;
+  killSignal?: string | number;
+  maxBuffer?: number;
+  encoding?: string | null;
   cwd?: string | URL;
   env?: Record<string, string | undefined>;
   serialization?: "json" | "advanced";
   detached?: boolean;
-  stdio?: "pipe" | "inherit" | "ignore" | Array<unknown>;
+  stdio?: "pipe" | "overlapped" | "inherit" | "ignore" | Array<unknown>;
   shell?: boolean | string;
   signal?: AbortSignal;
   timeout?: number;
@@ -82,9 +90,11 @@ interface SpawnOptions {
 
 On Unix, `fork()` converts argument values to strings and opens an IPC channel. A child keeps the channel active while it has `message` or `disconnect` listeners. `process.disconnect()` rejects new sends and drains queued messages before emitting `disconnect`.
 
-The default is `serialization: "json"`. Use `"advanced"` for the nanojs object format, which preserves cycles, BigInt and typed arrays. Encoded frames are limited to 4 MiB. Either process can send a connected `net.Socket` with `send(message, socket, { keepOpen: true }, callback)`. Omitting `keepOpen` transfers ownership to the receiver. Other handle types raise `ERR_INVALID_HANDLE_TYPE`.
+IPC uses JSON by default (4 MiB per encoded frame). `serialization: "advanced"` uses the nanojs object format (16 MiB per encoded frame) and preserves cycles, BigInt and typed arrays. On Unix, send connected TCP sockets, TCP servers, bound TCP sockets or UDP sockets. Passing a connected socket transfers ownership unless `keepOpen: true` is set.
 
-On Unix, `spawn()` and `fork()` support `detached: true` for a separate session. Set `stdio[3]` to `"ipc"` and subsequent entries to `"pipe"` for extra duplex pipes. The child opens the first extra pipe with `new net.Socket({ fd: 4 })`.
+On Unix, `spawn()` and `fork()` support `detached: true` for a separate session. Set `stdio[3]` to `"ipc"` and subsequent entries to `"pipe"` for extra duplex pipes. The child opens the first extra pipe with `new net.Socket({ fd: 4 })`. An IPC-enabled child can inherit a listening TCP handle in a separate `stdio` slot. The array index becomes the child descriptor.
+
+`spawn`, `spawnSync`, and `fork` accept open file descriptors in the first three `stdio` entries. Closing the parent descriptor after spawning leaves the child copy open.
 
 ## `node:cluster`
 
@@ -113,13 +123,15 @@ if (cluster.isPrimary) {
 
 Import via `node:worker_threads` or `worker_threads`. Requires `node` + `async-io`. Each `Worker` runs an isolated QuickJS runtime on a dedicated OS thread.
 
+Workers observe main-thread directory changes through `process.cwd()`. Calling `process.chdir()` in a worker throws `ERR_WORKER_UNSUPPORTED_OPERATION`. `--debug-arraybuffer-allocations` checks that each runtime releases all tracked ArrayBuffer and SharedArrayBuffer objects at shutdown.
+
 ### Functions
 
 - `getEnvironmentData(key)` / `setEnvironmentData(key, value)`
 - `markAsUncloneable(object)` / `markAsUntransferable(object)` / `isMarkedAsUntransferable(object)`
 - `receiveMessageOnPort(port): { message: unknown } | undefined`
 - `postMessageToThread(threadId, value, transferList?, timeout?)`
-- `moveMessagePortToContext` (stub)
+- `moveMessagePortToContext(port, sandbox)` moves a port into a context created by `vm.createContext()`. Use `onmessage`, `onmessageerror` and `start()` in the target realm.
 
 ### Classes & Interfaces
 
@@ -127,7 +139,7 @@ Import via `node:worker_threads` or `worker_threads`. Requires `node` + `async-i
 - **`MessageChannel`**: `{ port1: MessagePort; port2: MessagePort }`
 - **`MessagePort`**: `postMessage`, `start`, `close`, `ref`, `unref`
 
-The global `MessageChannel` and `MessagePort` constructors are identical to the module exports. Use `new MessageChannel()` to create the two endpoints. Calling `MessageChannel()` without `new` throws `ERR_CONSTRUCT_CALL_REQUIRED`. Calling or constructing `MessagePort` directly throws `ERR_CONSTRUCT_CALL_INVALID`. A channel port delivers the cloned value to `.on('message', listener)` and a `MessageEvent` to `onmessage` and `addEventListener`. Channel ports support transferring ArrayBuffers and other ports. Worker and parent-port messages use the existing JSON subset with port transfer.
+The global `MessageChannel` and `MessagePort` constructors are identical to the module exports. Use `new MessageChannel()` to create the two endpoints. Calling `MessageChannel()` without `new` throws `ERR_CONSTRUCT_CALL_REQUIRED`. Calling or constructing `MessagePort` directly throws `ERR_CONSTRUCT_CALL_INVALID`. A channel port delivers the cloned value to `.on('message', listener)` and a `MessageEvent` to `onmessage` and `addEventListener`. Channel ports support transferring ArrayBuffers, other ports and signals marked by `util.transferableAbortSignal()` or `util.transferableAbortController()`. The sender can still use the signal; aborts propagate asynchronously. Worker and parent-port messages also preserve cycles, dates and typed arrays. On Unix, use the transfer list to move an unused TCP `BoundSocket`, a listening TCP server without active connections or a fresh connected TCP socket.
 - **`BroadcastChannel`**: cross-thread broadcast (`name`, `postMessage`, `close`, `ref`, `unref`)
 
 ```ts
@@ -135,8 +147,15 @@ interface WorkerOptions {
   argv?: string[];
   eval?: boolean;
   workerData?: unknown;
+  trackUnmanagedFds?: boolean;
+  stdin?: boolean;
+  stdout?: boolean;
+  stderr?: boolean;
+  env?: Record<string, string> | typeof SHARE_ENV;
+  execArgv?: string[];
+  resourceLimits?: { maxOldGenerationSizeMb?: number };
   name?: string;
-  transferList?: MessagePort[];
+  transferList?: Array<MessagePort | FileHandle | ArrayBuffer | AbortSignal>;
 }
 ```
 
@@ -145,11 +164,20 @@ interface WorkerOptions {
 - `isMainThread: boolean`
 - `parentPort: MessagePort | null`
 - `workerData: unknown`
+
+Worker startup, ports and routed messages preserve graphs and fixed-size shared memory. Use `transferList` to move idle file handles, array buffers and ports. Broadcasts also preserve graphs and shared memory.
+
+Pass a JavaScript `data:` URL object for an ES module. Set `stdin` to pipe input. Set `stdout` or `stderr` to read that stream without forwarding it to the parent. Worker exit follows output delivery. Passing `SHARE_ENV` shares environment changes with the parent; other environments are copied. Worker `execArgv` accepts preloads, warning controls, source maps and CA selection flags, including `--use-system-ca` and `--no-use-system-ca`.
+
+Workers close raw file descriptors they open on exit. Set `trackUnmanagedFds: false` to keep them open for the parent to close.
+
+Use `worker.performance.eventLoopUtilization()` for live loop timing. `worker.cpuUsage()`, `worker.getHeapStatistics()` and `worker.getHeapSnapshot()` run on the worker thread when it services the event loop. Heap data describes QuickJS. Requests reject with `ERR_WORKER_NOT_RUNNING` after exit.
+
 - `threadId: number`
 - `threadName: string`
 - `SHARE_ENV: symbol`
-- `resourceLimits: object`
-- `locks: { request(name, optionsOrCallback, callback?): Promise<unknown>; query(): Promise<object> }`
+- `resourceLimits: object` — `maxOldGenerationSizeMb` bounds the worker’s QuickJS allocator in MiB. The limit covers the whole JS heap, including bootstrap. A worker that exhausts its budget emits `ERR_WORKER_OUT_OF_MEMORY` and exits with code 1. V8 generation, code range and stack settings are unsupported.
+- `locks: { request(name, optionsOrCallback, callback?): Promise<unknown>; query(): Promise<object> }` (also available as `navigator.locks`). The main thread and its workers share lock queues. Pending requests support cancellation; terminating a worker releases its locks.
 
 ## `node:readline` & `node:readline/promises`
 
@@ -159,6 +187,9 @@ Import via `node:readline`, `readline`, `node:readline/promises`, or `readline/p
 
 - `createInterface(inputOrOptions, output?, completer?, terminal?): Interface`
 - `emitKeypressEvents(stream, iface?)`
+
+Async iterators on the same interface share a line queue. Input pauses when more than 1024 lines are queued and resumes when the queue empties.
+
 - `cursorTo(stream, x, y?, callback?)`, `moveCursor(stream, dx, dy, callback?)`, `clearLine(stream, dir, callback?)`, `clearScreenDown(stream, callback?)`
 
 ### Classes & Interfaces

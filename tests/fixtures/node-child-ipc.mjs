@@ -357,19 +357,22 @@ async function parentValidation() {
     } catch (thrown) {
         error = thrown;
     }
-    assert(error !== null && error.code === "ERR_INVALID_ARG_VALUE", "non-ipc fourth stdio is rejected");
+    assert(error !== null && error.code === "ERR_CHILD_PROCESS_IPC_REQUIRED", "non-ipc fourth stdio is rejected");
 
     phase("advanced-detached");
     const advanced = fork(self, ["child", "basic"], { serialization: "advanced", detached: true });
     const closed = once(advanced, "close");
     await once(advanced, "message");
-    const value = { big: 5n, bytes: new Uint8Array([7, 8]) };
+    const value = { big: 5n, bytes: new Uint8Array([7, 8]), buffer: Buffer.from("abc"), error: new RangeError("bounds") };
     value.self = value;
     advanced.send({ type: "echo", nested: value });
     const [echo] = await once(advanced, "message");
     assert(echo.nested === echo.nested.self, "cycle survives advanced IPC");
     assertEqual(echo.nested.big, 5n, "bigint survives advanced IPC");
     assertEqual(echo.nested.bytes[1], 8, "typed array survives advanced IPC");
+    assert(Buffer.isBuffer(echo.nested.buffer), "Buffer survives advanced IPC");
+    assert(echo.nested.error instanceof RangeError, "error class survives advanced IPC");
+    assert(!Object.keys(echo.nested.error).includes("stack"), "stack stays non-enumerable");
     advanced.send({ type: "finish" });
     assertEqual((await closed)[0], 0, "detached child exited");
 

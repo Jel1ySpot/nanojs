@@ -235,8 +235,7 @@ equal(head.body.length, 0, "HEAD body");
     let rejected = false;
     try {
         const request = http.request(origin + "/echo");
-        request.setHeader("bad header", "value");
-        request.destroy();
+        try { request.setHeader("bad header", "value"); } finally { request.abort(); }
     } catch (error) {
         rejected = error.code === "ERR_INVALID_HTTP_TOKEN";
     }
@@ -258,7 +257,7 @@ equal(head.body.length, 0, "HEAD body");
     try {
         const request = http.request(origin + "/echo");
         request.setHeader("transfer-encoding", "gzip");
-        request.end();
+        try { request.end(); } finally { request.abort(); }
     } catch (error) {
         framingError = error.code === "ERR_INVALID_ARG_VALUE";
     }

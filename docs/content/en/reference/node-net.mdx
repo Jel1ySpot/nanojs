@@ -1,12 +1,18 @@
 # `net`, `tls`, `dgram`, `dns`
 
-TCP and Unix-domain sockets, rustls TLS, UDP datagrams, and OS/direct DNS resolution. All modules on this page require `node` + `async-io`.
+TCP and Unix-domain sockets, OpenSSL TLS, UDP datagrams, and OS/direct DNS resolution. All modules on this page require `node` + `async-io`.
 
 ## `node:net`
+
+On Unix, `new net.BoundSocket({ host, port })` reserves a numeric TCP endpoint synchronously. Use `{ path }` instead for a local pipe. Call `address()` or `fd()` before passing it to `server.listen(bound)` or `new net.Socket({ handle: bound })`. Adoption or `close()` consumes the reservation.
+
+A local `listen(0)` assigns the port before returning, then emits `listening`. Servers support `pauseOnConnect`, `maxConnections`, `drop`, `blockList`, abort signals and asynchronous disposal. `connect()` supports custom `lookup`, `autoSelectFamily`, `autoSelectFamilyAttemptTimeout` and `onread` buffers. Set process defaults with `--no-network-family-autoselection` or `--network-family-autoselection-attempt-timeout=MS`. On Unix, `resetAndDestroy()` resets TCP connections; `setTypeOfService()` and `getTypeOfService()` control IP traffic class.
 
 Import via `node:net` or `net`.
 
 On Unix, `server.listen({ host, port, backlog, ipv6Only, reusePort })` applies listener options at bind time. TCP and UDP support `reusePort` on systems with `SO_REUSEPORT`. Use `new net.Socket({ fd })` to open an extra duplex pipe inherited from a nanojs parent.
+
+Linux supports abstract Unix addresses beginning with a NUL character. Abstract addresses reject `readableAll` and `writableAll`. `server.listen({ fd })` accepts an inherited TCP listener.
 
 ### Functions
 
@@ -22,7 +28,7 @@ On Unix, `server.listen({ host, port, backlog, ipv6Only, reusePort })` applies l
 
 - **`Socket`** (alias `Stream`, extends `Duplex`): `connect`, `write`, `end`, `destroy`, `setTimeout`, `setKeepAlive`, `setNoDelay`, `ref`, `unref`, `hasRef`, `address`, `localAddress`, `localPort`, `remoteAddress`, `remotePort`, `remoteFamily`, `bytesRead`, `bytesWritten`
 - **`Server`** (extends `EventEmitter`): `listen`, `close`, `address`, `getConnections`, `ref`, `unref`, `listening`
-- **`BlockList`**: `addAddress`, `addRange`, `addSubnet`, `check`, `rules`
+- **`BlockList`**: `addAddress`, `addAddresses`, `addRange`, `addSubnet`, `addCIDR`, `addCIDRs`, matching removal methods, `clear`, `check`, `rules`, `size`, `toJSON`, `fromJSON`, `BlockList.isBlockList` and `BlockList.PRIVATE_RANGES`. IPv4 and IPv4-mapped IPv6 addresses match each other. Structured clones and worker messages share changes to the same rules.
 - **`SocketAddress`**: `address`, `family`, `flowlabel`, `port`
 
 ```ts
@@ -35,7 +41,7 @@ interface AddressInfo {
 
 ## `node:tls`
 
-Import via `node:tls` or `tls`. Backed by `rustls` over `async-net`.
+Import via `node:tls` or `tls`. Backed by `OpenSSL` over `async-net`.
 
 ### Functions
 
@@ -51,7 +57,7 @@ Import via `node:tls` or `tls`. Backed by `rustls` over `async-net`.
 
 ### Classes & Interfaces
 
-- **`TLSSocket`** (extends `net.Socket`): `encrypted`, `authorized`, `alpnProtocol`, `servername`, `getProtocol()`, `getCipher()`, `getPeerCertificate()`, `setTimeout`, `ref`, `unref`, `hasRef`
+- **`TLSSocket`** (extends `net.Socket`): `encrypted`, `authorized`, `alpnProtocol`, `servername`, `getProtocol()`, `getCipher()`, `getPeerCertificate()`, `getPeerX509Certificate()`, `setTimeout`, `ref`, `unref`, `hasRef`
 - **`Server`** (extends `net.Server`): handles up to 64 concurrent handshakes; emits `secureConnection` and `tlsClientError`
 - **`SecureContext`**
 
@@ -60,16 +66,28 @@ interface TlsConnectionOptions {
   host?: string;
   port?: number;
   servername?: string;
+  socket?: Duplex;
   ca?: string | Buffer | Array<string | Buffer>;
-  minVersion?: "TLSv1.2" | "TLSv1.3";
-  maxVersion?: "TLSv1.2" | "TLSv1.3";
+  cert?: string | Buffer;
+  key?: string | Buffer;
+  pfx?: Buffer;
+  passphrase?: string;
+  crl?: string | Buffer;
+  minVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
+  maxVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
   ALPNProtocols?: string[] | Uint8Array[];
   rejectUnauthorized?: boolean;
   checkServerIdentity?: (host: string, cert: PeerCertificate) => Error | undefined;
 }
 ```
 
+With `requestCert: true`, a TLS server requires a trusted client certificate. Set `rejectUnauthorized: false` on the server to allow missing or untrusted client certificates and inspect `socket.authorized` and `socket.authorizationError`. Use PEM credentials or a PKCS#12 `pfx`. `getCiphers()` lists OpenSSL suites. `tls.connect({ socket })` upgrades an existing duplex stream. `server.addContext()` selects certificates by SNI.
+
+TLS sockets support PSK callbacks, OCSP stapling (`requestOCSP`, `OCSPRequest` and `OCSPResponse`), and session tickets scoped to the server name. Cluster workers sharing a listener share its initial ticket keys. Use `--tls-keylog=FILE` only for local debugging: the file contains session secrets. `node:_tls_common` exposes the secure context constructors and `translatePeerCertificate()`.
+
 Clients verify certificate chains and hostnames by default. `checkServerIdentity` replaces the hostname check after chain validation. A directly trusted X.509 v1 leaf uses its exact DNS common name. `rejectUnauthorized: false` allows an untrusted peer; check `socket.authorized` and `socket.authorizationError`. `NODE_TLS_REJECT_UNAUTHORIZED=0` changes the default for Node TLS, HTTPS and HTTP/2 clients. An explicit `true` restores strict verification.
+
+The CLI accepts `--tls-min-v1.0`, `--tls-min-v1.1`, `--tls-min-v1.2`, `--tls-min-v1.3`, `--tls-max-v1.2`, `--tls-max-v1.3`, `--tls-cipher-list`, `--use-bundled-ca`, `--use-system-ca` and `--use-openssl-ca`.
 
 ### Variables
 
@@ -82,6 +100,8 @@ Clients verify certificate chains and hostnames by default. `checkServerIdentity
 - `CLIENT_RENEG_WINDOW: number`
 
 ## `node:dgram`
+
+A custom `lookup` resolves bind, connect and send addresses. Without one, matching numeric addresses skip DNS. `sendBlockList` rejects blocked destinations with `ERR_IP_BLOCKED`; `receiveBlockList` drops matching packets. An abort signal closes the socket. `await socket[Symbol.asyncDispose]()` also works after close. `getSendQueueSize()` and `getSendQueueCount()` report pending bytes and datagrams.
 
 Import via `node:dgram` or `dgram`.
 
@@ -106,6 +126,9 @@ interface SocketOptions {
   recvBufferSize?: number;
   sendBufferSize?: number;
   signal?: AbortSignal;
+  lookup?: typeof import('node:dns').lookup;
+  sendBlockList?: import('node:net').BlockList;
+  receiveBlockList?: import('node:net').BlockList;
 }
 
 interface RemoteInfo {
@@ -124,13 +147,17 @@ Import via `node:dns`, `dns`, `node:dns/promises`, or `dns/promises`. `lookup` /
 
 - **OS resolver**: `lookup(hostname, options?, callback)`, `lookupService(address, port, callback)`
 - **DNS queries**: `resolve`, `resolve4`, `resolve6`, `resolveAny`, `resolveCaa`, `resolveCname`, `resolveMx`, `resolveNaptr`, `resolveNs`, `resolvePtr`, `resolveSoa`, `resolveSrv`, `resolveTlsa`, `resolveTxt`, `reverse`
+
+On Unix, `reverse()` checks `/etc/hosts` before issuing a PTR query. `resolvePtr()` queries DNS directly. A TLS socket can serve as the transport for another TLS connection.
 - **Configuration**: `getServers()`, `setServers(servers: string[])`, `getDefaultResultOrder()`, `setDefaultResultOrder(order)`
 
 `node:dns/promises` exposes the same functions returning Promises instead of taking callbacks.
 
 ### Classes & Interfaces
 
-- **`Resolver`**: `new Resolver(options?: { timeout?: number; tries?: number })`, `setServers`, `getServers`, `cancel`, plus all `resolve*` and `reverse` methods
+`setLocalAddress(ipv4, ipv6?)` selects source addresses for UDP and TCP. `maxTimeout` caps retry backoff in milliseconds. `cancel()` stops pending requests with `ECANCELLED`. `resolve4` and `resolve6` accept `{ ttl: true }` to return `{ address, ttl }` records. Successful operations emit `dns` performance entries.
+
+- **`Resolver`**: `new Resolver(options?: { timeout?: number; tries?: number; maxTimeout?: number })`, `setServers`, `getServers`, `cancel`, plus all `resolve*` and `reverse` methods
 
 ### Variables
 

@@ -28,7 +28,7 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 - **Scripts, bundles, or standalone binaries.** Run ESM and CommonJS directly, bundle npm packages ahead of time with esbuild, compile to QuickJS bytecode (`.njc`), or package everything into a single executable.
 - **Practical built-in APIs.** Ship HTTP/1.1, HTTP/2, TLS, `fetch`, Web Streams, `Intl`, `node:test`, and bundled [`node:sqlite`](https://jel1yspot.github.io/nanojs/reference/node-sqlite/) out of the box.
-- **[WebAssembly](https://jel1yspot.github.io/nanojs/reference/wasm/).** Run wasm32 and memory64 modules with wasmi. The default build includes background compilation, streaming compilation, and `node:wasi`. Add `--features wasm-simd` to enable SIMD.
+- **[WebAssembly](https://jel1yspot.github.io/nanojs/reference/wasm/).** Run wasm32 and memory64 modules with wasmi. Workers can share growable wasm32 memory and coordinate through atomic instructions. The default build includes background compilation, streaming compilation, and `node:wasi`. Add `--features wasm-simd` to enable SIMD.
 - **Modular Cargo features.** Strip the binary down to only the subsystems you use (`async-io`, `std-api`, `winter-tc`, `node`, `wasm`), with no Tokio or libuv.
 
 ## Quick start
@@ -91,15 +91,45 @@ Read the [benchmark methodology](https://jel1yspot.github.io/nanojs/benchmarks/)
 
 ## Running & deploying services
 
-For `.js` entries, nanojs detects CommonJS syntax such as `require()`, `module.exports` assignments and top-level `return`. Static ES module syntax takes precedence. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent. For inline code, `--input-type module` and `--input-type commonjs` select the same formats.
+The Node compatibility baseline is 24.24.0. The Node REPL banner and fatal error footer show this compatibility version. Use `nanojs --version` or `process.versions.nanojs` to identify the runtime. File-based ES modules can check `import.meta.main` to identify the entry point. On Linux, `--use-largepages=on` requests transparent huge pages for executable code.
 
-Run `nanojs` in a terminal for an interactive prompt. Each line runs in a fresh context. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. See the [CLI guide](docs/content/en/docs/runtime.mdx).
+[`process.versions`](docs/content/en/reference/node-core.mdx#nodeprocess) reports the linked OpenSSL, SQLite, Brotli and Zstandard versions. Builds with HTTP/2 also report nghttp2. ICU4C builds include the ICU, Unicode, CLDR and time zone data versions.
 
-Node builds support JSON imports with `with { type: "json" }` and `Buffer.stringLength()`. With WinterTC enabled, the global `console` shares the Node console object and `TextDecoder` supports streaming WHATWG encodings.
+CommonJS can require synchronous `.mjs` graphs. With `async-io`, `--loader=MODULE` runs asynchronous [ESM import hooks](docs/content/en/reference/node-internals.mdx#nodemodule) on a dedicated thread. [SQLite](docs/content/en/docs/node-sqlite.mdx) supports per-connection limits and binary views. Use `--no-experimental-sqlite` to disable the module. `--experimental-webstorage` enables SQLite-backed `sessionStorage` and `localStorage` with `--localstorage-file=FILE` for persistence.
 
-With the `node` feature, run `nanojs --test` to discover tests or pass files and directories explicitly. See the [`node:test` guide](docs/content/en/docs/test.mdx) and [reporters](docs/content/en/reference/node-test.mdx).
+Use `resourceLimits.maxOldGenerationSizeMb` to cap a worker’s QuickJS heap. On Unix with asynchronous I/O, `--heapsnapshot-signal=SIGUSR2` writes QuickJS heap snapshots to `--diagnostic-dir`. `--expose-gc` enables explicit cycle collection. Use `--trace-env` to trace environment access by name and `--trace-uncaught` to locate uncaught throws. Use `--debug-arraybuffer-allocations` to check buffer lifetimes at shutdown. Use `require("node:v8").queryObjects()` to count live instances by prototype. The [module compile cache API](docs/content/en/reference/node-internals.mdx#nodemodule) reuses QuickJS compiler allocation profiles. Each run still compiles the current source.
 
-Use `-c` to check syntax, `-i` to force the prompt, and `-r` or `--import` for [Node preloads](docs/content/en/docs/runtime.mdx). The Node build includes `node:repl` with async I/O and [iterator streams](docs/content/en/reference/node-streams.mdx) with `--experimental-stream-iter`. [TLS clients](docs/content/en/reference/node-net.mdx) verify peers by default; disabling verification allows untrusted servers.
+[`node:vm`](docs/content/en/reference/node-internals.mdx#nodevm) supports explicit module linking and synthetic modules with live exports. `--experimental-shadow-realm` enables separate globals and module state for `ShadowRealm`.
+
+Node builds search ancestor `node_modules` directories for [installed packages](docs/content/en/reference/node-internals.mdx#nodemodule). `--experimental-package-map FILE` selects dependencies by importer. For a directory entry, the CLI tries `package.json`’s `main` and then `index.js`. Node builds also resolve extensionless entries, trying the exact file before appending `.js`. For `.js` entries, nanojs detects CommonJS syntax such as `require()`, `module.exports` assignments and top-level `return`. Static ES module syntax takes precedence. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent. For inline code, `--input-type module` and `--input-type commonjs` select the same formats.
+
+On Linux, `nanojs --watch app.mjs` restarts on dependency changes. `--watch-path` selects explicit paths and `--watch-kill-signal` controls shutdown.
+
+On POSIX, `nanojs --run NAME -- ARG...` runs a trusted `package.json` script in the package directory. Use `--use-strict` for strict CommonJS and `--stack-trace-limit=N` to set the stack trace depth.
+
+Generate Bash completion with `nanojs --completion-bash`. Run `nanojs` in a terminal for a fresh context per line. With `node` and `async-io`, use `nanojs -i` for a persistent REPL. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. `--frozen-intrinsics` freezes JavaScript intrinsics after CommonJS preloads. Load startup settings with `--env-file=FILE` or `--env-file-if-exists=FILE`. Use `--disallow-code-generation-from-strings` to block `eval` and Function constructors in the main realm. See the [CLI guide](docs/content/en/docs/runtime.mdx).
+
+Node and WinterTC builds use OpenSSL for asymmetric keys. Node builds also include streaming hashes, HMAC and scrypt. They support JSON imports with `with { type: "json" }` and `Buffer.stringLength()`. With WinterTC enabled, the global `console` shares the Node console object and `TextDecoder` supports streaming WHATWG encodings.
+
+`--experimental-eventsource` enables server-sent events with `node` and `winter-tc`. Linux supports [abstract Unix sockets](docs/content/en/reference/node-net.mdx). On Unix, children with IPC can inherit a TCP listener through `stdio`.
+
+[Compression](docs/content/en/reference/node-streams.mdx#nodezlib) supports dictionaries, ordered flushes, and strict trailing-data checks. The [stream and iterator APIs](docs/content/en/reference/node-streams.mdx) adapt the [Node.js v24.24.0 classic and Web stream algorithms](https://github.com/nodejs/node/tree/v24.24.0/lib/internal/streams) under their [MIT license](src/js/node/LICENSE.node). They run in QuickJS without a Node installation.
+
+With the `node` feature, run `nanojs --test` to discover tests or pass files and directories explicitly. `--experimental-test-module-mocks` enables `mock.module()` for CommonJS and ES modules. Use `--test-rerun-failures=FILE` to retry failures with a JSON history, `--test-random-seed=42` for repeatable test order, `--test-concurrency` to limit parallel files or `--test-isolation=none` to share a runtime. See the [`node:test` guide](docs/content/en/docs/test.mdx) and [reporters](docs/content/en/reference/node-test.mdx).
+
+After `-e SOURCE` or `-p EXPR`, use `--` before script arguments that start with a dash. Use `-c` to check syntax, `-i` to force the prompt, and `-r` or `--import` for [Node preloads](docs/content/en/docs/runtime.mdx). The Node build exposes [`node:sea` detection](docs/content/en/reference/node-internals.mdx#nodesea) and includes `node:repl` with async I/O and [iterator streams and compression transforms](docs/content/en/reference/node-streams.mdx) with `--experimental-stream-iter`. [TLS clients](docs/content/en/reference/node-net.mdx) verify peers by default. TLS servers can verify client certificates and select SNI contexts. The [WebSocket client](docs/content/en/reference/node-http.mdx) uses HTTP upgrades over TCP or TLS. `node:tls` wraps existing duplex streams with OpenSSL and supports PSK callbacks, OCSP stapling, and SNI-scoped session tickets. The global `performance` shares the [Node performance timeline](docs/content/en/reference/node-internals.mdx) with `node:perf_hooks`.
+
+Use [`--permission`](docs/content/en/docs/runtime.mdx) for Node API access checks. This is not an OS sandbox.
+
+The deprecated [`node:punycode`](docs/content/en/reference/node-core.mdx#nodepunycode) module provides the Punycode.js codec. Use `node:url` for URL host name conversion.
+
+[`node:inspector` and `node:inspector/promises`](docs/content/en/reference/node-internals.mdx#nodeinspector) support local QuickJS sessions for evaluating expressions, inspecting object properties and reading heap usage. Remote debugging and V8 profiling are unavailable.
+
+`--expose-internals` enables [async context frame access and error aggregation](docs/content/en/reference/node-internals.mdx#nodeasync_hooks). With `node` and `async-io`, [`_http_common`](docs/content/en/reference/node-http.mdx#nodehttp) exposes the HTTP/1 parser for buffer-based consumers.
+
+On Unix, workers can take ownership of [TCP sockets and listeners](docs/content/en/reference/node-runtime.mdx#nodeworker_threads). Worker startup and messages preserve cyclic data, shared memory and transferred file handles. Workers support JavaScript `data:` URLs, piped standard streams and `SHARE_ENV`. [Child process stdio](docs/content/en/reference/node-runtime.mdx) accepts open file descriptors.
+
+[DNS resolvers](docs/content/en/reference/node-net.mdx) support source address selection, cancellation, capped retry delays, and TTL records. [TCP sockets](docs/content/en/reference/node-net.mdx#nodenet) support address-family selection, custom lookup, connection limits, and paused accepts. [UDP sockets](docs/content/en/reference/node-net.mdx#nodedgram) support custom address lookup, send and receive block lists, abort signals, and asynchronous disposal.
 
 On Unix, [`node:cluster`](docs/content/en/reference/node-runtime.mdx#nodecluster) starts nanojs worker processes that share TCP and UDP ports or Unix socket paths. Workers can exchange connected sockets and cyclic data over IPC. It requires the `node` and `async-io` features.
 
@@ -139,56 +169,56 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 1129 | 2550 | 702 | 529 | 30.7% |
-| `assert` | 5 | 11 | 3 | 0 | 31.2% |
-| `async_hooks` | 13 | 30 | 13 | 0 | 30.2% |
-| `buffer` | 16 | 32 | 23 | 0 | 33.3% |
-| `child_process` | 38 | 64 | 17 | 2 | 37.3% |
-| `cluster` | 85 | 0 | 2 | 1 | 100.0% |
-| `console` | 7 | 13 | 2 | 0 | 35.0% |
+| **Total** | 3610 | 1 | 876 | 423 | 99.97% |
+| `assert` | 13 | 0 | 6 | 0 | 100.0% |
+| `async_hooks` | 43 | 0 | 13 | 0 | 100.0% |
+| `buffer` | 47 | 0 | 22 | 2 | 100.0% |
+| `child_process` | 106 | 0 | 13 | 2 | 100.0% |
+| `cluster` | 84 | 0 | 4 | 0 | 100.0% |
+| `console` | 21 | 0 | 1 | 0 | 100.0% |
 | `constants` | 0 | 0 | 1 | 0 | — |
-| `crypto` | 13 | 187 | 46 | 9 | 6.5% |
-| `dgram` | 40 | 29 | 15 | 0 | 58.0% |
-| `diagnostics_channel` | 20 | 35 | 5 | 1 | 36.4% |
-| `dns` | 5 | 15 | 12 | 0 | 25.0% |
-| `domain` | 9 | 38 | 3 | 0 | 19.1% |
-| `events` | 15 | 24 | 8 | 0 | 38.5% |
-| `fs` | 146 | 191 | 50 | 9 | 43.3% |
-| `http` | 136 | 260 | 29 | 0 | 34.3% |
-| `http2` | 99 | 167 | 50 | 0 | 37.2% |
-| `https` | 4 | 69 | 2 | 1 | 5.5% |
-| `inspector` | 0 | 2 | 18 | 141 | 0.0% |
-| `module` | 14 | 51 | 11 | 11 | 21.5% |
-| `net` | 64 | 101 | 12 | 0 | 38.8% |
-| `os` | 0 | 6 | 2 | 0 | 0.0% |
-| `other` | 60 | 230 | 154 | 47 | 20.7% |
-| `path` | 10 | 6 | 0 | 1 | 62.5% |
-| `perf_hooks` | 6 | 29 | 9 | 0 | 17.1% |
-| `process` | 47 | 98 | 31 | 7 | 32.4% |
+| `crypto` | 203 | 0 | 45 | 7 | 100.0% |
+| `dgram` | 71 | 0 | 12 | 1 | 100.0% |
+| `diagnostics_channel` | 57 | 0 | 3 | 1 | 100.0% |
+| `dns` | 22 | 0 | 10 | 0 | 100.0% |
+| `domain` | 0 | 0 | 50 | 0 | — |
+| `events` | 40 | 0 | 7 | 0 | 100.0% |
+| `fs` | 342 | 0 | 44 | 10 | 100.0% |
+| `http` | 393 | 0 | 32 | 0 | 100.0% |
+| `http2` | 272 | 0 | 43 | 1 | 100.0% |
+| `https` | 71 | 0 | 4 | 1 | 100.0% |
+| `inspector` | 0 | 0 | 80 | 81 | — |
+| `module` | 68 | 0 | 12 | 7 | 100.0% |
+| `net` | 166 | 0 | 11 | 0 | 100.0% |
+| `os` | 6 | 0 | 2 | 0 | 100.0% |
+| `other` | 266 | 0 | 212 | 13 | 100.0% |
+| `path` | 16 | 0 | 0 | 1 | 100.0% |
+| `perf_hooks` | 33 | 0 | 11 | 0 | 100.0% |
+| `process` | 143 | 1 | 35 | 4 | 99.3% |
 | `querystring` | 4 | 0 | 0 | 0 | 100.0% |
-| `quic` | 0 | 3 | 5 | 256 | 0.0% |
-| `readline` | 6 | 9 | 7 | 0 | 40.0% |
-| `repl` | 2 | 83 | 16 | 3 | 2.4% |
-| `sqlite` | 3 | 12 | 5 | 0 | 20.0% |
-| `stream` | 74 | 121 | 18 | 0 | 37.9% |
-| `stream/iter` | 0 | 46 | 1 | 0 | 0.0% |
-| `stream/web` | 10 | 24 | 16 | 0 | 29.4% |
-| `string_decoder` | 2 | 1 | 0 | 0 | 66.7% |
-| `test` | 12 | 58 | 11 | 5 | 17.1% |
-| `timers` | 27 | 15 | 19 | 0 | 64.3% |
-| `tls` | 11 | 203 | 20 | 14 | 5.1% |
-| `trace_events` | 0 | 21 | 5 | 3 | 0.0% |
-| `tty` | 1 | 1 | 1 | 0 | 50.0% |
-| `url` | 21 | 10 | 7 | 6 | 67.7% |
-| `util` | 1 | 25 | 17 | 5 | 3.8% |
-| `v8` | 5 | 6 | 8 | 4 | 45.5% |
-| `vm` | 23 | 73 | 4 | 0 | 24.0% |
-| `wasi` | 7 | 19 | 0 | 0 | 26.9% |
-| `wasm` | 3 | 4 | 0 | 0 | 42.9% |
-| `worker_threads` | 41 | 87 | 18 | 3 | 32.0% |
-| `zlib` | 24 | 41 | 6 | 0 | 36.9% |
+| `quic` | 0 | 0 | 5 | 259 | — |
+| `readline` | 15 | 0 | 7 | 0 | 100.0% |
+| `repl` | 79 | 0 | 18 | 7 | 100.0% |
+| `sqlite` | 15 | 0 | 5 | 0 | 100.0% |
+| `stream` | 206 | 0 | 7 | 0 | 100.0% |
+| `stream/iter` | 46 | 0 | 1 | 0 | 100.0% |
+| `stream/web` | 34 | 0 | 16 | 0 | 100.0% |
+| `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
+| `test` | 70 | 0 | 12 | 4 | 100.0% |
+| `timers` | 40 | 0 | 21 | 0 | 100.0% |
+| `tls` | 217 | 0 | 16 | 15 | 100.0% |
+| `trace_events` | 0 | 0 | 29 | 0 | — |
+| `tty` | 2 | 0 | 1 | 0 | 100.0% |
+| `url` | 39 | 0 | 5 | 0 | 100.0% |
+| `util` | 30 | 0 | 17 | 1 | 100.0% |
+| `v8` | 6 | 0 | 13 | 4 | 100.0% |
+| `vm` | 96 | 0 | 4 | 0 | 100.0% |
+| `wasi` | 26 | 0 | 0 | 0 | 100.0% |
+| `wasm` | 6 | 0 | 1 | 0 | 100.0% |
+| `worker_threads` | 126 | 0 | 21 | 2 | 100.0% |
+| `zlib` | 67 | 0 | 4 | 0 | 100.0% |
 
-Ignored files by first matching reason — V8 memory flag (86), deprecation (62), error wording (104), node-gyp (3), private API (447).
+Ignored files by first matching reason — V8-specific (274), legacy API (155), private API (447).
 Skipped files reported a skip from the upstream harness. The WASI suite and
 Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 

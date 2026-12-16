@@ -21,13 +21,17 @@ pub(super) fn checkpoint(
     shared: &Shared,
     entry: &Promise,
 ) -> Result<EntryCheckpoint, EngineError> {
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    if let Some(budget) = shared.worker_heap.get() {
+        budget.checkpoint(ctx)?;
+    }
     while !shared.exiting.get() {
         drain_jobs(ctx, shared)?;
         if shared.exiting.get() || shared.unhandled.borrow().is_empty() {
             break;
         }
         if entry.state() == PromiseState::Rejected {
-            return Err(entry_rejection(ctx, entry));
+            return rejected_entry(ctx, entry);
         }
         dispatch_unhandled_rejections(ctx, shared)?;
     }
@@ -35,7 +39,7 @@ pub(super) fn checkpoint(
         return Ok(EntryCheckpoint::Exited);
     }
     match entry.state() {
-        PromiseState::Rejected => Err(entry_rejection(ctx, entry)),
+        PromiseState::Rejected => rejected_entry(ctx, entry),
         PromiseState::Resolved => {
             let _ = entry.result::<Value>();
             Ok(EntryCheckpoint::Resolved)
@@ -54,8 +58,11 @@ pub(super) fn emit_natural_exit(
     let Some(emit) = crate::native::hook(ctx, "processEvent").map_err(|e| caught(ctx, e))? else {
         return Ok(Some(shared.exit_code.get()));
     };
-    emit.call::<_, ()>(("beforeExit", shared.exit_code.get()))
-        .map_err(|error| caught(ctx, error))?;
+    if let Err(error) = emit.call::<_, ()>(("beforeExit", shared.exit_code.get())) {
+        if !shared.exiting.get() {
+            uncaught(ctx, error)?;
+        }
+    }
     if shared.exiting.get() {
         return Ok(Some(shared.exit_code.get()));
     }
@@ -70,13 +77,20 @@ pub(super) fn emit_natural_exit(
     if shared.event_loop.borrow_mut().has_work() {
         return Ok(None);
     }
-    emit.call::<_, ()>(("exit", shared.exit_code.get()))
-        .map_err(|error| caught(ctx, error))?;
+    #[cfg(feature = "async-io")]
+    shared.event_loop.borrow_mut().finish_run();
+    if let Err(error) = emit.call::<_, ()>(("exit", shared.exit_code.get())) {
+        if !shared.exiting.get() {
+            uncaught(ctx, error)?;
+        }
+    }
     Ok(Some(shared.exit_code.get()))
 }
 
 fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
     loop {
+        #[cfg(feature = "node")]
+        let had_ticks = !shared.next_ticks.borrow().is_empty();
         // Node's nextTick queue has priority over Promise reactions, and a
         // nextTick scheduled by a nextTick still runs before microtasks.
         loop {
@@ -99,6 +113,26 @@ fn drain_jobs(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
                 uncaught(ctx, error)?;
             }
         }
+        #[cfg(feature = "node")]
+        // Jobs resumed after nextTick run inside the Node checkpoint, unlike initial ESM jobs.
+        if had_ticks
+            && unsafe {
+                rquickjs_sys::JS_IsJobPending(rquickjs_sys::JS_GetRuntime(ctx.as_raw().as_ptr()))
+            }
+        {
+            let run = crate::native::hook(ctx, "afterTicks")
+                .map_err(|e| caught(ctx, e))?
+                .ok_or_else(|| EngineError::new("missing Node tick checkpoint"))?;
+            if let Some(error) = run
+                .call::<_, Option<String>>(())
+                .map_err(|e| caught(ctx, e))?
+            {
+                return Err(EngineError::new(error));
+            }
+        } else {
+            drain_microtasks(ctx, shared)?;
+        }
+        #[cfg(not(feature = "node"))]
         drain_microtasks(ctx, shared)?;
         if shared.exiting.get() || shared.next_ticks.borrow().is_empty() {
             return Ok(());
@@ -111,58 +145,124 @@ pub(super) fn uncaught(ctx: &Ctx, error: rquickjs::Error) -> Result<(), EngineEr
         return Err(caught(ctx, error));
     }
     let value = ctx.catch();
-    if let Some(emit) = crate::native::hook(ctx, "uncaughtException").map_err(|e| caught(ctx, e))? {
-        if emit
-            .call::<_, bool>((value.clone(),))
-            .map_err(|e| caught(ctx, e))?
-        {
-            return Ok(());
-        }
+    #[cfg(feature = "node")]
+    let site = super::diagnostic::take_site(ctx)?;
+    if dispatch_uncaught(ctx, &value)? {
+        return Ok(());
+    }
+    #[cfg(feature = "node")]
+    if let Some(error) = super::diagnostic::uncaught(ctx, value.clone(), site)? {
+        return Err(error);
     }
     let error = caught(ctx, ctx.throw(value));
     let shared = crate::native::shared(ctx).map_err(js_error)?;
-    if let Some(diagnostic) = entry_diagnostic(&shared.entry_display, error.message()) {
-        return Err(EngineError::new(diagnostic));
+    if let Some(diagnostic) = entry_diagnostic(ctx, &shared.entry_display, error.message()) {
+        return Err(diagnostic);
     }
     Err(error)
 }
+pub(super) fn dispatch_uncaught<'js>(
+    ctx: &Ctx<'js>,
+    value: &Value<'js>,
+) -> Result<bool, EngineError> {
+    if let Some(emit) = crate::native::hook(ctx, "uncaughtException").map_err(|e| caught(ctx, e))? {
+        return match emit.call::<_, bool>((value.clone(),)) {
+            Ok(handled) => Ok(handled),
+            Err(_) if crate::native::shared(ctx).map_err(js_error)?.exiting.get() => {
+                ctx.catch();
+                Ok(true)
+            }
+            Err(error) => Err(caught(ctx, error)),
+        };
+    }
+    Ok(false)
+}
 
-fn entry_diagnostic(filename: &str, message: &str) -> Option<String> {
+fn entry_diagnostic(_ctx: &Ctx, filename: &str, message: &str) -> Option<EngineError> {
     let frame = message.lines().find(|line| line.starts_with("    at "))?;
-    let position = frame
-        .strip_suffix(')')?
-        .split_once('(')?
-        .1
-        .strip_prefix(filename)?
-        .strip_prefix(':')?;
+    let frame = frame.strip_prefix("    at ")?;
+    let site = frame
+        .strip_suffix(')')
+        .and_then(|s| s.split_once('('))
+        .map_or(frame, |(_, site)| site);
+    let position = site.strip_prefix(filename)?.strip_prefix(':')?;
     let (row, column) = position.split_once(':')?;
     let line = row.parse::<usize>().ok()?.checked_sub(1)?;
     let offset = column.parse::<usize>().ok()?.saturating_sub(1);
     let source = std::fs::read_to_string(filename).ok()?;
     let excerpt = source.lines().nth(line)?;
-    let column = offset.min(excerpt.len());
-    Some(format!(
-        "{filename}:{row}\n{excerpt}\n{:column$}^\n\n{}\n\nnanojs v{}",
-        "",
-        message.trim_end(),
+    let indent: String = excerpt
+        .encode_utf16()
+        .take(offset)
+        .map(|ch| if ch == 9 { '\t' } else { ' ' })
+        .collect();
+    let text = format!(
+        "{filename}:{row}\n{excerpt}\n{indent}^\n\n{}",
+        message.trim_end()
+    );
+    #[cfg(feature = "node")]
+    return Some(super::diagnostic::report(_ctx, text));
+    #[cfg(not(feature = "node"))]
+    Some(EngineError::diagnostic(format!(
+        "{text}\n\nnanojs v{}",
         env!("CARGO_PKG_VERSION")
-    ))
+    )))
 }
 
 fn dispatch_unhandled_rejections(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {
     let emit = crate::native::hook(ctx, "unhandledRejection").map_err(|e| caught(ctx, e))?;
-    // No RefCell borrow across JS calls, including error formatting. A listener
-    // can attach a handler to another pending rejection or enqueue more jobs.
+    // Reactions added by a listener belong to the next checkpoint.
     let pending = std::mem::take(&mut *shared.unhandled.borrow_mut());
     for item in pending {
-        let reason = item.reason.restore(ctx).map_err(js_error)?;
         let promise = item.promise.restore(ctx).map_err(js_error)?;
+        let Some(reason) = item.reason else {
+            if let Some(handled) =
+                crate::native::hook(ctx, "rejectionHandled").map_err(|e| caught(ctx, e))?
+            {
+                #[cfg(feature = "node")]
+                let args = (
+                    promise,
+                    item.handled_stack
+                        .map(|stack| stack.restore(ctx))
+                        .transpose()
+                        .map_err(js_error)?,
+                );
+                #[cfg(not(feature = "node"))]
+                let args = (promise,);
+                if let Err(error) = handled.call::<_, ()>(args) {
+                    if shared.exiting.get() {
+                        return Ok(());
+                    }
+                    uncaught(ctx, error)?;
+                }
+            }
+            continue;
+        };
+        let reason = reason.restore(ctx).map_err(js_error)?;
         if let Some(emit) = &emit {
             match emit.call::<_, bool>((reason.clone(), promise)) {
                 Ok(true) => continue,
                 Ok(false) => {}
                 Err(_) if shared.exiting.get() => return Ok(()),
-                Err(error) => return Err(caught(ctx, error)),
+                Err(error) => {
+                    uncaught(ctx, error)?;
+                    continue;
+                }
+            }
+        }
+        #[cfg(feature = "node")]
+        if reason.is_error() {
+            report_mapped_rejection(ctx, &reason)?;
+            if let Some(format) =
+                crate::native::hook(ctx, "displayError").map_err(|e| caught(ctx, e))?
+            {
+                let text = format
+                    .call::<_, String>((reason.clone(),))
+                    .map_err(|e| caught(ctx, e))?;
+                if let Some(diagnostic) = entry_diagnostic(ctx, &shared.entry_display, &text) {
+                    return Err(diagnostic);
+                }
+                return Err(super::diagnostic::report(ctx, text));
             }
         }
         return Err(EngineError::new(format!(
@@ -173,13 +273,43 @@ fn dispatch_unhandled_rejections(ctx: &Ctx, shared: &Shared) -> Result<(), Engin
     Ok(())
 }
 
-fn entry_rejection(ctx: &Ctx, entry: &Promise) -> EngineError {
+#[cfg(feature = "node")]
+fn report_mapped_rejection<'js>(ctx: &Ctx<'js>, reason: &Value<'js>) -> Result<(), EngineError> {
+    if reason.is_error() {
+        if let Some(mapped) =
+            crate::native::hook(ctx, "mappedRejection").map_err(|e| caught(ctx, e))?
+        {
+            if let Some(text) = mapped
+                .call::<_, Option<String>>((reason.clone(),))
+                .map_err(|e| caught(ctx, e))?
+            {
+                return Err(super::diagnostic::report(ctx, text));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rejected_entry(ctx: &Ctx, entry: &Promise) -> Result<EntryCheckpoint, EngineError> {
     let _ = entry.result::<Value>();
     let value = ctx.catch();
-    EngineError::new(format!(
+    #[cfg(feature = "node")]
+    let site = super::diagnostic::take_site(ctx)?;
+    if dispatch_uncaught(ctx, &value)? {
+        return Ok(EntryCheckpoint::Exited);
+    }
+    #[cfg(feature = "node")]
+    report_mapped_rejection(ctx, &value)?;
+    #[cfg(feature = "node")]
+    if site.is_some() {
+        if let Some(error) = super::diagnostic::uncaught(ctx, value.clone(), site)? {
+            return Err(error);
+        }
+    }
+    Err(EngineError::new(format!(
         "Uncaught exception while evaluating entry module:\n{}",
         format_thrown(ctx, value)
-    ))
+    )))
 }
 
 pub(super) fn drain_microtasks(ctx: &Ctx, shared: &Shared) -> Result<(), EngineError> {

@@ -1,7 +1,24 @@
 import { getBuiltin } from "../registry.js";
 
+function errorString() {
+    return this.name + " [" + this.code + "]: " + this.message;
+}
+// Native Node exceptions carry a code without changing Error.toString().
+export function nativeError(code, message) {
+    const error = Object.assign(new Error(message), { code });
+    if (typeof error.stack === "string" && error.stack.startsWith("    at "))
+        error.stack = Error.prototype.toString.call(error) + "\n" + error.stack;
+    return error;
+}
 export function codedError(code, message, Type = Error) {
-    return Object.assign(new Type(message), { code });
+    const error = Object.assign(new Type(message), { code });
+    Object.defineProperty(error, "toString", {
+        value: errorString,
+        configurable: true,
+        writable: true,
+    });
+    if (typeof error.stack === "string") error.stack = errorString.call(error) + "\n" + error.stack;
+    return error;
 }
 
 export function inspectArgument(value) {

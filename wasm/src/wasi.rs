@@ -12,7 +12,7 @@ use wasi_common::{
     sync::{self, WasiCtxBuilder},
     WasiCtx, WasiFile,
 };
-use wiggle::GuestMemory;
+use wiggle::{GuestMemory, GuestPtr};
 
 type Duplicate = fn(u32) -> std::io::Result<std::fs::File>;
 
@@ -126,9 +126,9 @@ syscalls! {
 fn syscall<'js>(
     ctx: Ctx<'js>,
     wasi: Class<'js, Wasi>,
-    machine: Class<'js, Machine<'js>>,
-    id: usize,
-    name: String,
+    owner: Value<'js>,
+    id: Option<usize>,
+    name: &str,
     args: Array<'js>,
 ) -> Result<i32> {
     let mut a = [0; 9];
@@ -140,17 +140,83 @@ fn syscall<'js>(
             args.get::<Coerced<i32>>(i)?.0 as i64
         };
     }
-    let mut machine = machine.try_borrow_mut()?;
-    let m = machine
-        .items
-        .get(id)
-        .and_then(|v| v.into_memory())
-        .ok_or_else(|| error(&ctx, "missing memory"))?;
-    let mut mem = GuestMemory::Unshared(m.data_mut(&mut machine.store));
-    dispatch(&mut *wasi.try_borrow_mut()?, &mut mem, &name, a).map_err(|e| error(&ctx, e))
+    let machine;
+    let mut store;
+    let mut memory = if let Some(id) = id {
+        machine = Class::<Machine>::from_value(&owner)?;
+        store = machine.try_borrow_mut()?;
+        let m = store
+            .items
+            .get(id)
+            .and_then(|v| v.into_memory())
+            .ok_or_else(|| error(&ctx, "missing memory"))?;
+        GuestMemory::Unshared(m.data_mut(&mut store.store))
+    } else {
+        let mut len = 0;
+        // The fixed-length shared view is rooted by owner for the synchronous call.
+        let ptr = unsafe {
+            rquickjs::qjs::JS_GetArrayBuffer(ctx.as_raw().as_ptr(), &mut len, owner.as_raw())
+        };
+        if ptr.is_null() {
+            return Err(rquickjs::Error::Exception);
+        }
+        GuestMemory::Shared(unsafe { std::slice::from_raw_parts(ptr.cast(), len as usize) })
+    };
+    let mut wasi = wasi.try_borrow_mut()?;
+    // wasi-common prepends two synthetic dot entries to every directory.
+    if name == "fd_readdir" {
+        a[3] = (a[3] as u64).saturating_add(2) as i64;
+    }
+    let status = dispatch(&mut wasi, &mut memory, name, a).map_err(|e| error(&ctx, e))?;
+    if status == 0 && name == "fd_readdir" {
+        let fail = |e| error(&ctx, e);
+        let len = memory
+            .read(GuestPtr::<u32>::new(a[4] as u32))
+            .map_err(fail)?
+            .min(a[2] as u32);
+        if len != 0 {
+            let ptr = GuestPtr::<u8>::new(a[1] as u32).as_array(len);
+            if let Some(entries) = memory.as_slice_mut(ptr).map_err(fail)? {
+                translate_cookies(entries);
+            } else {
+                let mut entries = memory.to_vec(ptr).map_err(fail)?;
+                translate_cookies(&mut entries);
+                memory.copy_from_slice(&entries, ptr).map_err(fail)?;
+            }
+        }
+    }
+    // cap-std reports confinement violations as PermissionDenied without OS errno.
+    const PERM: i32 = 63;
+    const NOT_CAPABLE: i32 = 76;
+    Ok(if status == PERM && name.starts_with("path_") {
+        NOT_CAPABLE
+    } else {
+        status
+    })
 }
 
-pub fn install<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, duplicate: Duplicate) -> Result<()> {
+fn translate_cookies(mut entries: &mut [u8]) {
+    const HEADER: usize = 24;
+    while entries.len() >= 8 {
+        let cookie = u64::from_le_bytes(entries[..8].try_into().unwrap());
+        entries[..8].copy_from_slice(&cookie.saturating_sub(2).to_le_bytes());
+        if entries.len() < HEADER {
+            break;
+        }
+        let name = u32::from_le_bytes(entries[16..20].try_into().unwrap()) as usize;
+        let Some(rest) = entries[HEADER..].get_mut(name..) else {
+            break;
+        };
+        entries = rest;
+    }
+}
+
+pub fn install<'js>(
+    ctx: &Ctx<'js>,
+    obj: &Object<'js>,
+    duplicate: Duplicate,
+    fast: bool,
+) -> Result<()> {
     obj.set("wasiNames", NAMES.to_vec())?;
     obj.set(
         "wasiCreate",
@@ -158,6 +224,24 @@ pub fn install<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, duplicate: Duplicate) -> 
             create(ctx, options, duplicate)
         })?,
     )?;
-    obj.set("syscall", Function::new(ctx.clone(), syscall)?)?;
+    if fast {
+        let calls = Object::new(ctx.clone())?;
+        for &name in NAMES {
+            calls.set(
+                name,
+                Function::new(ctx.clone(), move |ctx, wasi, machine, id, args| {
+                    syscall(ctx, wasi, machine, id, name, args)
+                })?,
+            )?;
+        }
+        obj.set("wasiCalls", calls)?;
+    } else {
+        obj.set(
+            "syscall",
+            Function::new(ctx.clone(), |ctx, wasi, machine, id, name: String, args| {
+                syscall(ctx, wasi, machine, id, &name, args)
+            })?,
+        )?;
+    }
     Ok(())
 }

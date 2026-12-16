@@ -56,16 +56,7 @@ if (process.versions.nanojs) {
         assert.deepEqual(actual.shape, expected.shape, name);
         for (const key of expected.keys) assert(actual.keys.includes(key), name + "." + key);
         for (const [key, type] of Object.entries(expected.types)) {
-            // nanojs implements these on Linux, where Node exposes undefined.
-            if (
-                name === "fs" &&
-                (key === "lchmod" || key === "lchmodSync") &&
-                type === "undefined"
-            ) {
-                assert.equal(actual.types[key], "function", name + "." + key);
-            } else {
-                assert.equal(actual.types[key], type, name + "." + key);
-            }
+            assert.equal(actual.types[key], type, name + "." + key);
             count++;
         }
     }

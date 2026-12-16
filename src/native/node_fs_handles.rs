@@ -1,9 +1,7 @@
 //! File-descriptor registry and synchronous handle operations.
 //!
-//! `fs.openSync`/`fs.promises.open` allocate a virtual descriptor owned by this
-//! module instead of exposing the raw OS descriptor. Keeping ownership here
-//! makes double-close, stale-handle, and concurrent close/read behavior
-//! deterministic and prevents accidental closes of stdio descriptors.
+//! Unix handles keep the OS descriptor number, including reused stdio slots.
+//! The registry owns the file and coordinates concurrent operations and close.
 //!
 //! The registry is process-global, like a process file-descriptor table. JS
 //! values never cross a thread boundary; asynchronous callers move only the
@@ -12,6 +10,7 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(not(unix))]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -27,6 +26,8 @@ struct HandleState {
 #[derive(Debug)]
 struct Handle {
     owner: Arc<()>,
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    unmanaged: std::sync::OnceLock<Arc<()>>,
     path: String,
     state: Mutex<HandleState>,
 }
@@ -34,16 +35,23 @@ struct Handle {
 /// Only the owning engine holds this guard. Other engines may still use a
 /// shared descriptor while its owner is alive.
 #[derive(Default)]
-pub(crate) struct FileOwner(Arc<()>);
+pub(crate) struct FileOwner(pub(crate) Arc<()>);
 
 impl Drop for FileOwner {
     fn drop(&mut self) {
-        lock_registry().retain(|_, handle| !Arc::ptr_eq(&handle.owner, &self.0));
+        lock_registry().retain(|_, handle| {
+            #[cfg(all(feature = "node", feature = "async-io"))]
+            if let Some(owner) = handle.unmanaged.get() {
+                return !Arc::ptr_eq(owner, &self.0);
+            }
+            !Arc::ptr_eq(&handle.owner, &self.0)
+        });
     }
 }
 
 static REGISTRY: LazyLock<Mutex<HashMap<u32, Arc<Handle>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+#[cfg(not(unix))]
 static NEXT_FD: AtomicU32 = AtomicU32::new(3);
 
 fn registry() -> &'static Mutex<HashMap<u32, Arc<Handle>>> {
@@ -83,6 +91,7 @@ impl Handle {
     }
 }
 
+#[cfg(not(unix))]
 fn allocate_fd(map: &HashMap<u32, Arc<Handle>>) -> u32 {
     loop {
         let candidate = NEXT_FD.fetch_add(1, Ordering::Relaxed);
@@ -94,17 +103,33 @@ fn allocate_fd(map: &HashMap<u32, Arc<Handle>>) -> u32 {
 
 pub(crate) fn register(ctx: &Ctx, path: &str, file: File) -> Result<f64> {
     let owner = crate::native::shared(ctx)?.files.0.clone();
+    #[cfg(unix)]
+    let fd = {
+        use std::os::fd::AsRawFd;
+        file.as_raw_fd() as u32
+    };
     let handle = Arc::new(Handle {
         owner,
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        unmanaged: std::sync::OnceLock::new(),
         path: path.to_string(),
         state: Mutex::new(HandleState { file: Some(file) }),
     });
     let mut map = lock_registry();
+    #[cfg(not(unix))]
     let fd = allocate_fd(&map);
     map.insert(fd, handle);
     Ok(fd as f64)
 }
 
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[rquickjs::function]
+fn leave_open(ctx: Ctx<'_>, fd: u32) -> Result<()> {
+    let handle = lookup(fd, "open").map_err(|error| throw(&ctx, error))?;
+    let owner = crate::native::node_worker_threads::unmanaged_files(&ctx);
+    let _ = handle.unmanaged.set(owner);
+    Ok(())
+}
 fn lookup(fd: u32, syscall: &'static str) -> std::result::Result<Arc<Handle>, SysError> {
     lock_registry()
         .get(&fd)
@@ -137,13 +162,13 @@ pub(crate) fn open_options(
                 options.create_new(true);
             }
         }
-        "a" | "ax" | "xa" => {
+        "a" | "ax" | "xa" | "as" | "sa" => {
             options.write(true).create(true).append(true);
             if flags.contains('x') {
                 options.create_new(true);
             }
         }
-        "a+" | "ax+" | "xa+" => {
+        "a+" | "ax+" | "xa+" | "as+" | "sa+" => {
             options.read(true).write(true).create(true).append(true);
             if flags.contains('x') {
                 options.create_new(true);
@@ -160,6 +185,10 @@ pub(crate) fn open_options(
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(mode.unwrap_or(0o666) & 0o7777);
+        #[cfg(any(feature = "node", feature = "async-io"))]
+        if flags.contains('s') {
+            options.custom_flags(libc::O_SYNC);
+        }
     }
     #[cfg(not(unix))]
     {
@@ -286,9 +315,24 @@ pub(crate) fn open_numeric(
 }
 
 pub(crate) fn close(fd: u32) -> std::result::Result<(), SysError> {
-    let handle = lock_registry()
-        .remove(&fd)
-        .ok_or_else(|| bad_descriptor("close"))?;
+    let Some(handle) = lock_registry().remove(&fd) else {
+        #[cfg(all(unix, feature = "node"))]
+        if fd <= 2 {
+            // Reserve reactor descriptors before releasing a stdio slot to user files.
+            #[cfg(feature = "async-io")]
+            {
+                let timer = async_io::Timer::after(std::time::Duration::from_secs(1));
+                futures_lite::future::block_on(futures_lite::future::poll_once(timer));
+            }
+            static CLOSED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+            if CLOSED.fetch_or(1 << fd, std::sync::atomic::Ordering::Relaxed) & (1 << fd) == 0
+                && unsafe { libc::close(fd as i32) } == 0
+            {
+                return Ok(());
+            }
+        }
+        return Err(bad_descriptor("close"));
+    };
     let mut state = handle
         .state
         .lock()
@@ -325,12 +369,19 @@ fn write_file_at(file: &mut File, data: &[u8], position: u64) -> io::Result<usiz
     }
 }
 
+pub(crate) fn file_position(value: Value<'_>) -> Result<i64> {
+    if value.is_big_int() {
+        return value.get::<rquickjs::BigInt>()?.to_i64();
+    }
+    Ok(value.get::<f64>()? as i64)
+}
+
 /// Read up to `length` bytes. A negative `position` reads from and advances
 /// the shared file cursor.
 pub(crate) fn read(
     fd: u32,
     length: usize,
-    position: f64,
+    position: i64,
 ) -> std::result::Result<Vec<u8>, SysError> {
     if length > 1 << 30 {
         return Err(invalid_value("read", "read length is too large"));
@@ -339,7 +390,7 @@ pub(crate) fn read(
     let handle = lookup_optional(fd);
     if let Some(handle) = handle {
         let count = handle.with_file("read", |file| {
-            if position < 0.0 {
+            if position < 0 {
                 file.read(&mut buffer)
             } else {
                 read_file_at(file, &mut buffer, position as u64)
@@ -350,7 +401,7 @@ pub(crate) fn read(
     }
     #[cfg(all(unix, any(feature = "async-io", feature = "node")))]
     {
-        let count = if position < 0.0 {
+        let count = if position < 0 {
             unsafe { libc::read(fd as i32, buffer.as_mut_ptr().cast(), buffer.len()) }
         } else {
             unsafe {
@@ -381,10 +432,10 @@ fn lookup_optional(fd: u32) -> Option<Arc<Handle>> {
 
 /// Write all bytes. A negative `position` writes at and advances the shared
 /// file cursor.
-pub(crate) fn write(fd: u32, data: &[u8], position: f64) -> std::result::Result<usize, SysError> {
+pub(crate) fn write(fd: u32, data: &[u8], position: i64) -> std::result::Result<usize, SysError> {
     if let Some(handle) = lookup_optional(fd) {
         return handle.with_file("write", |file| {
-            if position < 0.0 {
+            if position < 0 {
                 file.write_all(data)?;
                 Ok(data.len())
             } else {
@@ -403,7 +454,7 @@ pub(crate) fn write(fd: u32, data: &[u8], position: f64) -> std::result::Result<
     }
     #[cfg(all(unix, any(feature = "async-io", feature = "node")))]
     {
-        let count = if position < 0.0 {
+        let count = if position < 0 {
             unsafe { libc::write(fd as i32, data.as_ptr().cast(), data.len()) }
         } else {
             unsafe {
@@ -450,6 +501,13 @@ pub(crate) fn fstat(fd: u32) -> std::result::Result<StatData, SysError> {
 }
 
 pub(crate) fn fsync(fd: u32) -> std::result::Result<(), SysError> {
+    #[cfg(all(unix, any(feature = "node", feature = "async-io")))]
+    if fd <= 2 {
+        if unsafe { libc::fsync(fd as i32) } < 0 {
+            return Err(SysError::io("fsync", "", io::Error::last_os_error()));
+        }
+        return Ok(());
+    }
     lookup(fd, "fsync")?.with_file("fsync", |file| file.sync_all())
 }
 
@@ -583,6 +641,53 @@ enum OpenFlags {
     Numeric(i32),
 }
 
+#[cfg(all(unix, feature = "node"))]
+#[rquickjs::function]
+fn exists_bytes_sync(path: TypedArray<'_, u8>) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = super::super::copy_typed_bytes(&path);
+    std::path::Path::new(std::ffi::OsStr::from_bytes(&bytes)).exists()
+}
+
+#[cfg(all(unix, feature = "node"))]
+#[rquickjs::function]
+fn open_bytes_sync<'js>(
+    ctx: Ctx<'js>,
+    path: TypedArray<'js, u8>,
+    flags: Value<'js>,
+    mode: u32,
+) -> Result<f64> {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = super::super::copy_typed_bytes(&path);
+    let name = std::ffi::OsStr::from_bytes(&bytes);
+    let display = name.to_string_lossy();
+    let parsed = open_flags_value(&flags).map_err(|error| throw(&ctx, error))?;
+    let result = match parsed {
+        OpenFlags::Text(flags) => open_options(&flags, Some(mode))
+            .map_err(|error| throw(&ctx, error))?
+            .open(name),
+        OpenFlags::Numeric(flags) => {
+            let cpath = std::ffi::CString::new(bytes.as_slice())
+                .map_err(|_| rquickjs::Exception::throw_type(&ctx, "Invalid path"))?;
+            let fd = unsafe {
+                libc::open(
+                    cpath.as_ptr(),
+                    flags | libc::O_CLOEXEC,
+                    mode as libc::mode_t,
+                )
+            };
+            if fd < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(unsafe { File::from_raw_fd(fd) })
+            }
+        }
+    };
+    let file = result.map_err(|error| throw(&ctx, syscall_error("open", &display, error)))?;
+    register(&ctx, &display, file)
+}
+
 #[rquickjs::function]
 pub fn open_sync(ctx: Ctx<'_>, path: String, flags: Value<'_>, mode: Option<f64>) -> Result<f64> {
     let parsed = open_flags_value(&flags).map_err(|error| throw(&ctx, error))?;
@@ -614,8 +719,9 @@ pub fn read_sync<'js>(
     ctx: Ctx<'js>,
     fd: f64,
     length: f64,
-    position: f64,
+    position: Value<'js>,
 ) -> Result<TypedArray<'js, u8>> {
+    let position = file_position(position)?;
     let bytes =
         read(fd as u32, length.max(0.0) as usize, position).map_err(|error| throw(&ctx, error))?;
     TypedArray::new(ctx, bytes)
@@ -626,8 +732,9 @@ pub fn write_sync<'js>(
     ctx: Ctx<'js>,
     fd: f64,
     data: TypedArray<'js, u8>,
-    position: f64,
+    position: Value<'js>,
 ) -> Result<f64> {
+    let position = file_position(position)?;
     let bytes = super::copy_typed_bytes(&data);
     write(fd as u32, &bytes, position)
         .map(|count| count as f64)
@@ -678,9 +785,16 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, fs_object: &Object<'js>) -> Result<()
     }
     #[cfg(not(all(unix, any(feature = "async-io", feature = "node"))))]
     let _ = ctx;
+    #[cfg(all(unix, feature = "node"))]
+    {
+        fs_object.set("_openBytesSync", js_open_bytes_sync)?;
+        fs_object.set("_existsBytesSync", js_exists_bytes_sync)?;
+    }
     fs_object.set("_openSync", js_open_sync)?;
     fs_object.set("_openNumericSync", js_open_numeric_sync)?;
     fs_object.set("_closeSync", js_close_sync)?;
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    fs_object.set("_leaveOpen", js_leave_open)?;
     fs_object.set("_readSync", js_read_sync)?;
     fs_object.set("_writeSync", js_write_sync)?;
     fs_object.set("_fstatSync", js_fstat_sync)?;
@@ -692,8 +806,8 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, fs_object: &Object<'js>) -> Result<()
     Ok(())
 }
 
-#[cfg(all(feature = "node", feature = "wasm"))]
-pub(crate) fn duplicate_for_wasi(fd: u32) -> io::Result<File> {
+#[cfg(all(feature = "node", any(feature = "wasm", feature = "async-io")))]
+pub(crate) fn duplicate(fd: u32) -> io::Result<File> {
     lookup(fd, "dup")
         .and_then(|handle| handle.with_file("dup", |file| file.try_clone()))
         .map_err(|error| io::Error::other(error.message))

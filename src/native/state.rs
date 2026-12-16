@@ -43,6 +43,56 @@ pub fn hook<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Option<Function<'js>>> {
 }
 #[rquickjs::function]
 pub fn set_hook<'js>(ctx: Ctx<'js>, name: String, callback: Function<'js>) {
+    #[cfg(feature = "node")]
+    if name == "multipleResolves" {
+        extern "C" {
+            fn njs_set_multiple_resolves(
+                ctx: *mut rquickjs::qjs::JSContext,
+                hook: rquickjs::qjs::JSValue,
+            );
+        }
+        // QuickJS retains the callback until this realm is destroyed.
+        unsafe { njs_set_multiple_resolves(ctx.as_raw().as_ptr(), callback.as_raw()) };
+        return;
+    }
+    #[cfg(feature = "node")]
+    if name == "defaultPrepare" {
+        extern "C" {
+            fn njs_set_default_prepare(
+                ctx: *mut rquickjs::qjs::JSContext,
+                hook: rquickjs::qjs::JSValue,
+            );
+        }
+        // SAFETY: the owning context retains the callback to distinguish custom formatters.
+        unsafe { njs_set_default_prepare(ctx.as_raw().as_ptr(), callback.as_raw()) };
+        return;
+    }
+    #[cfg(feature = "node")]
+    if name == "evalSource" {
+        extern "C" {
+            fn njs_set_eval_source(
+                ctx: *mut rquickjs::qjs::JSContext,
+                hook: rquickjs::qjs::JSValue,
+            );
+        }
+        // SAFETY: the context holds and traces its own reference to the hook.
+        unsafe { njs_set_eval_source(ctx.as_raw().as_ptr(), callback.as_raw()) };
+        return;
+    }
+    #[cfg(feature = "node")]
+    if name == "moduleImport" {
+        extern "C" {
+            fn njs_set_import_hook(
+                ctx: *mut rquickjs::qjs::JSContext,
+                hook: rquickjs::qjs::JSValue,
+            );
+        }
+        // QuickJS retains and traces the callback on this context.
+        unsafe {
+            njs_set_import_hook(ctx.as_raw().as_ptr(), callback.as_raw());
+        }
+        return;
+    }
     state::<Hooks>(&ctx)
         .borrow_mut()
         .insert(name, Persistent::save(&ctx, callback));

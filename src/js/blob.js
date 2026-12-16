@@ -26,12 +26,6 @@ function assertBlob(value) {
     }
 }
 
-function copyView(view) {
-    const copy = new Uint8Array(view.byteLength);
-    copy.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-    return copy;
-}
-
 function normalizeType(value) {
     if (value === undefined) return "";
     const text = String(value);
@@ -44,18 +38,14 @@ function normalizeType(value) {
 
 function bytesFromPart(part) {
     if (part instanceof Blob) return part._bytes;
-    if (typeof part === "string") return codec.encodeString(part, "utf8");
-    if (part instanceof ArrayBuffer) return new Uint8Array(part.slice(0));
-    if (typeof SharedArrayBuffer === "function" && part instanceof SharedArrayBuffer) {
-        const copy = new Uint8Array(part.byteLength);
-        copy.set(new Uint8Array(part));
-        return copy;
-    }
-    if (ArrayBuffer.isView(part)) return copyView(part);
-    throw blobError(
-        'The "sources" argument must be an instance of ArrayBuffer or ArrayBufferView',
-        "ERR_INVALID_ARG_TYPE"
-    );
+    if (
+        part instanceof ArrayBuffer ||
+        (typeof SharedArrayBuffer === "function" && part instanceof SharedArrayBuffer)
+    )
+        return new Uint8Array(part.slice(0));
+    if (ArrayBuffer.isView(part))
+        return new Uint8Array(part.buffer, part.byteOffset, part.byteLength).slice();
+    return codec.encodeString(`${part}`, "utf8");
 }
 
 function sourcesFrom(value) {
@@ -76,21 +66,55 @@ function sourcesFrom(value) {
     throw invalidSequence();
 }
 
-function concatParts(parts) {
-    let size = 0;
-    const chunks = [];
-    for (const part of parts) {
-        const bytes = bytesFromPart(part);
-        chunks.push(new Uint8Array(bytes));
-        size += bytes.length;
-    }
-    const output = new Uint8Array(size);
+const backing = new WeakMap();
+export function fileBlob(size, type, read) {
+    const blob = new Blob([], { type });
+    backing.set(blob, { size, parts: [{ offset: 0, size, read }] });
+    return blob;
+}
+export function isFileBlob(value) {
+    return backing.has(value);
+}
+function readRange(state, start, length) {
+    const output = new Uint8Array(length);
     let offset = 0;
-    for (const chunk of chunks) {
-        output.set(chunk, offset);
-        offset += chunk.length;
+    for (const part of state.parts) {
+        if (start >= part.size && part.size) {
+            start -= part.size;
+            continue;
+        }
+        const count = Math.min(length - offset, part.size - start);
+        if (count < 0) continue;
+        if (part.read) output.set(part.read(part.offset + start, count), offset);
+        else
+            output.set(
+                part.bytes.subarray(part.offset + start, part.offset + start + count),
+                offset
+            );
+        offset += count;
+        start = 0;
+        if (offset === length) break;
     }
     return output;
+}
+function initParts(blob, sources) {
+    let size = 0,
+        files = false;
+    const parts = [];
+    for (const source of sources) {
+        const state = backing.get(source);
+        if (state) {
+            files = true;
+            size += state.size;
+            for (const part of state.parts) parts.push(part);
+        } else {
+            const bytes = bytesFromPart(source);
+            size += bytes.length;
+            parts.push({ bytes, size: bytes.length, offset: 0 });
+        }
+    }
+    if (files) backing.set(blob, { size, parts });
+    else blob._data = readRange({ parts }, 0, size);
 }
 
 function relativeIndex(value, size) {
@@ -111,15 +135,19 @@ class Blob {
             );
         }
         const parts = sourcesFrom(sources);
-        this._bytes = concatParts(parts);
+        initParts(this, parts);
         this._type = normalizeType(
             options === undefined || options === null ? undefined : options.type
         );
     }
 
+    get _bytes() {
+        const state = backing.get(this);
+        return state ? readRange(state, 0, state.size) : this._data;
+    }
     get size() {
         assertBlob(this);
-        return this._bytes.length;
+        return backing.get(this)?.size ?? this._data.length;
     }
 
     get type() {
@@ -129,32 +157,62 @@ class Blob {
 
     slice(start, end, contentType) {
         assertBlob(this);
-        const size = this._bytes.length;
+        const size = this.size;
         const first = relativeIndex(start === undefined ? 0 : start, size);
         const last = end === undefined ? size : relativeIndex(end, size);
-        const bytes = last > first ? this._bytes.slice(first, last) : new Uint8Array(0);
+        const state = backing.get(this);
+        if (state) {
+            const slice = new Blob([], { type: contentType });
+            const parts = [];
+            let pos = 0;
+            for (const part of state.parts) {
+                const from = Math.max(0, first - pos),
+                    to = Math.min(part.size, last - pos);
+                if (to > from || (!part.size && part.read && pos >= first && pos <= last))
+                    parts.push({ ...part, offset: part.offset + from, size: to - from });
+                pos += part.size;
+            }
+            backing.set(slice, { parts, size: Math.max(last - first, 0) });
+            return slice;
+        }
+        const bytes = last > first ? this._data.subarray(first, last) : new Uint8Array(0);
         return new Blob([bytes], { type: contentType === undefined ? "" : contentType });
     }
 
-    arrayBuffer() {
+    async arrayBuffer() {
         assertBlob(this);
-        return Promise.resolve(this._bytes.slice().buffer);
+        return (backing.has(this) ? this._bytes : this._data.slice()).buffer;
     }
 
-    bytes() {
+    async bytes() {
         assertBlob(this);
-        return Promise.resolve(this._bytes.slice());
+        return backing.has(this) ? this._bytes : this._data.slice();
     }
 
-    text() {
+    async text() {
         assertBlob(this);
-        return Promise.resolve(codec.decodeBytes(this._bytes, "utf8"));
+        return codec.decodeBytes(this._bytes, "utf8");
     }
 
     stream() {
         assertBlob(this);
         const ReadableStreamCtor = webStreams.ReadableStream;
-        const bytes = this._bytes.slice();
+        const state = backing.get(this);
+        if (state) {
+            let pos = 0;
+            return new ReadableStreamCtor(
+                {
+                    pull(controller) {
+                        const bytes = readRange(state, pos, Math.min(65536, state.size - pos));
+                        pos += bytes.length;
+                        if (bytes.length) controller.enqueue(bytes);
+                        if (pos === state.size) controller.close();
+                    },
+                },
+                { highWaterMark: 0 }
+            );
+        }
+        const bytes = this._data.slice();
         return new ReadableStreamCtor({
             start(controller) {
                 controller.enqueue(bytes);
@@ -186,6 +244,8 @@ Object.defineProperty(Blob.prototype, Symbol.toStringTag, {
 });
 
 class File extends Blob {
+    #name;
+    #lastModified;
     constructor(fileBits, fileName, options = undefined) {
         if (arguments.length < 2) {
             throw blobError(
@@ -195,17 +255,29 @@ class File extends Blob {
         }
         const settings = options === undefined || options === null ? {} : options;
         super(fileBits, settings);
-        this._name = String(fileName);
-        this._lastModified =
-            settings.lastModified === undefined ? Date.now() : Number(settings.lastModified);
+        this.#name = `${fileName}`.toWellFormed();
+        const modified = settings.lastModified;
+        this.#lastModified = modified === undefined ? Date.now() : +modified || 0;
     }
-
     get name() {
-        return this._name;
+        return this.#name;
     }
-
     get lastModified() {
-        return this._lastModified;
+        return this.#lastModified;
+    }
+    [Symbol.for("nodejs.util.inspect.custom")](depth, options, inspect) {
+        return (
+            "File " +
+            inspect(
+                {
+                    size: this.size,
+                    type: this.type,
+                    name: this.name,
+                    lastModified: this.lastModified,
+                },
+                options
+            )
+        );
     }
 }
 

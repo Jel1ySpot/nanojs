@@ -22,13 +22,17 @@ db.close();
 
 ### `DatabaseSync`
 
+透過 `db.limits` 讀寫 SQLite 限制。指定 `Infinity` 可恢復編譯時的上限。`--no-experimental-sqlite` 會停用此模組。
+
 - `new DatabaseSync(location: string | Buffer | URL, options?: DatabaseSyncOptions)`（传入 `":memory:"` 创建内存库）
 - 属性：`isOpen: boolean`、`isTransaction: boolean`
-- 生命周期与 SQL：`open()`、`close()`、`location(dbName?)`、`exec(sql)`、`prepare(sql): StatementSync`、`createTagStore(maxSize?): SQLTagStore`
+- 生命周期与 SQL：`open()`、`close()`、`location(dbName?)`、`exec(sql)`、`prepare(sql, options?): StatementSync`、`createTagStore(maxSize?): SQLTagStore`
 - 序列化与会话：`serialize(dbName?): Uint8Array`、`deserialize(buffer, options?)`、`createSession(options?): Session`、`applyChangeset(changeset, options?): boolean`
 - 扩展与自定义函数：`function(name, options?, fn)`、`aggregate(name, options)`、`setAuthorizer(cb)`、`enableDefensive(active)`、`enableLoadExtension(allow)`、`loadExtension(path, entryPoint?)`
 
 ### `StatementSync`
+
+`prepare` 可用 `allowBareNamedParameters`、`allowUnknownNamedParameters`、`readBigInts` 和 `returnArrays` 覆寫資料庫預設值。
 
 - 执行：`run(...params): StatementResultingChanges`、`get(...params)`、`all(...params)`、`iterate(...params)`
 - 元数据与选项：`columns(): StatementColumnMetadata[]`、`sourceSQL`、`setReadBigInts(enabled)`、`setReturnArrays(enabled)`、`setAllowBareNamedParameters(enabled)`、`setAllowUnknownNamedParameters(enabled)`、`close()`
@@ -46,10 +50,15 @@ db.close();
 ## 类型
 
 ```ts
-type SQLInputValue = null | number | bigint | string | Uint8Array | Buffer | ArrayBuffer | boolean;
+type SQLInputValue = null | number | bigint | string | ArrayBufferView | ArrayBuffer | SharedArrayBuffer | boolean;
 type SQLOutputValue = null | number | bigint | string | Uint8Array;
 
 interface DatabaseSyncOptions {
+  limits?: Partial<Record<'length'|'sqlLength'|'column'|'exprDepth'|'compoundSelect'|'vdbeOp'|'functionArg'|'attach'|'likePatternLength'|'variableNumber'|'triggerDepth',number>>;
+  allowBareNamedParameters?: boolean;
+  allowUnknownNamedParameters?: boolean;
+  readBigInts?: boolean;
+  returnArrays?: boolean;
   open?: boolean;
   readOnly?: boolean;
   timeout?: number;

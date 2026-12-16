@@ -2,14 +2,56 @@ import web from "./web_platform.js";
 import { portTransfers } from "./clone_state.js";
 import { cloneMessage } from "./structured_clone.js";
 
+function checkPort(value, name) {
+    if (!portTransfers.has(value))
+        throw new TypeError(
+            "MessageEvent constructor: Expected eventInitDict." +
+                name +
+                ' ("' +
+                JSON.stringify(value) +
+                '") to be an instance of MessagePort.'
+        );
+    return value;
+}
+
 export class MessageEvent extends web.Event {
+    #data;
+    #origin;
+    #lastEventId;
+    #source;
+    #ports;
+    get data() {
+        return this.#data;
+    }
+    get origin() {
+        return this.#origin;
+    }
+    get lastEventId() {
+        return this.#lastEventId;
+    }
+    get source() {
+        return this.#source;
+    }
+    get ports() {
+        return this.#ports;
+    }
     constructor(type, init = {}) {
         super(type, init);
-        this.data = Object.hasOwn(init, "data") ? init.data : null;
-        this.origin = init.origin ?? "";
-        this.lastEventId = init.lastEventId ?? "";
-        this.source = init.source ?? null;
-        this.ports = Object.freeze(init.ports ?? []);
+        this.#data = init.data ?? null;
+        this.#origin = init.origin === undefined ? "" : String(init.origin);
+        this.#lastEventId = init.lastEventId === undefined ? "" : String(init.lastEventId);
+        this.#source = init.source ?? null;
+        if (this.source !== null) checkPort(this.source, "source");
+        const ports = init.ports === undefined ? [] : init.ports;
+        if (typeof ports?.[Symbol.iterator] !== "function")
+            throw new TypeError(
+                "MessageEvent constructor: eventInitDict.ports (" +
+                    String(ports) +
+                    ") is not iterable."
+            );
+        this.#ports = Object.freeze(
+            Array.from(ports, (port, index) => checkPort(port, "ports[" + index + "]"))
+        );
     }
 }
 
@@ -26,7 +68,7 @@ export class PortEvents extends web.EventTarget {
         this._onmessage = typeof handler === "function" ? handler : null;
         if (this.onmessage) {
             this.addEventListener("message", this.onmessage);
-            this.start();
+            this.start?.();
         }
     }
 

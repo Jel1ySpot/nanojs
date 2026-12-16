@@ -1,6 +1,6 @@
 # `node:http2`
 
-`node:http2` 基于 `nghttp2` 和 `rustls` 实现 HTTP/2 多路复用客户端与服务器。需要默认构建中的 `node` 和 `async-io` 特性。
+`node:http2` 基于 `nghttp2` 和 OpenSSL 实现 HTTP/2 多路复用客户端与服务器。需要默认构建中的 `node` 和 `async-io` 特性。
 
 ## 明文服务器（h2c）
 
@@ -64,17 +64,17 @@ const server = createSecureServer({
 });
 ```
 
-双方通过 ALPN 协商 `h2`。客户端默认信任 Mozilla 根证书，可通过 `ca` 传入自定义根证书（PEM 字符串、Buffer、视图或数组），通过 `servername` 指定 SNI 和需验证的主机名。
+雙方透過 ALPN 協商 `h2`。與 `node:tls` 相同，可用 `ca` 指定信任根憑證，並用 `servername` 設定 SNI 與主機名稱驗證。
 
 - 用戶端預設驗證憑證。`rejectUnauthorized: false` 允許連線至未受信任的伺服器。
-- 自定义 TLS 上下文、客户端证书或双向 TLS、PFX、密码、锁定 TLS 版本、自定义密码套件、曲线或 DH 参数、`allowHTTP1` 和加密的服务器密钥均会触发 `ERR_NANOJS_UNSUPPORTED`。
+- 在安全伺服器設定 `allowHTTP1: true`，即可在同一個連接埠接收 HTTP/1.1 用戶端。
 
 ## 生命周期与关闭
 
 | 操作 | 方法 |
 | --- | --- |
 | 取消一条流 | `stream.close(code)` 或 `stream.destroy()` |
-| 正常关闭会话 | `session.close()` 或 `session.goaway()` |
+| 正常关闭会话 | `session.close()` 或 `session.goaway(code, lastStreamID, opaqueData)` 可傳送 GOAWAY 訊框。
 | 立即销毁会话 | `session.destroy()` |
 | 停止接受新连接 | `server.close(callback)` |
 | 关闭空闲或全部连接 | `server.closeIdleConnections()` 或 `server.closeAllConnections()` |
@@ -83,9 +83,9 @@ const server = createSecureServer({
 
 ## 内存和流量控制
 
-- 即使要丢弃响应体，也要读完每条响应流。`pause()` 暂停向 JS 交付数据，传输层继续确认帧。调用 `resume()` 可继续读取。
+- 若不需要回應內容，請用 `resume()` 讀完資料。暫停串流會限制其接收視窗，其他串流仍可繼續傳輸。
 - 输出字节队列和待处理原生事件没有全局字节上限，请在应用层限制并发写入和负载大小。
-- 每个标头块最多 64 KiB、256 对标头。原生轮询每批最多返回 64 个事件。
+- 每个标头块最多 64 KiB、256 对标头。
 
 ## 会话设置与流控制
 
@@ -94,11 +94,12 @@ const server = createSecureServer({
 - `session.ping([payload,] callback)` 接受 8 字节负载，回调接收错误、往返毫秒数和回传负载。`session.state` 和 `stream.state` 提供状态快照。`setLocalWindowSize()` 可调整会话接收窗口。
 - 传入 `{ waitForTrailers: true }` 后，在 `wantTrailers` 事件中调用 `sendTrailers(headers)`。服务端可用 `additionalHeaders()` 发送信息响应，或在 `pushAllowed` 为真时用 `pushStream()` 推送资源。
 - `respondWithFile(path, headers, options)` 和 `respondWithFD(fd, headers, options)` 支持普通文件的 `offset` 和 `length`。调用方负责关闭传入的文件描述符。
+- `maxSessionMemory` 設定每個工作階段的記憶體額度（MB）。緩衝資料可能暫停讀取，超額的標頭清單可能導致串流重設。伺服器可用 `session.origin(...urls)` 透過 TLS 公告來源，用戶端可用 `maxOriginSetSize` 限制來源數量（預設 128）。
 
-已有套接字的 `performServerHandshake()` 会抛出 `ERR_NANOJS_UNSUPPORTED`。`CONNECT`、基于它的 WebSocket、流优先级、填充以及自定义 `createConnection` 暂不支持。
+可透過 `performServerHandshake(socket, options)` 和 `connect(authority, { createConnection })` 使用既有的雙工串流。每個通訊端只能對應一個工作階段。建立 CONNECT 通道時，請提供 `:authority` 並省略 `:scheme` 與 `:path`。
 
 ## 实现说明
 
-内置的 `nghttp2`（`libnghttp2-sys`）处理分帧、HPACK 和流量控制，`rustls` 提供 TLS，`async-net` 提供套接字。`src/js/node/http2.js` 与 `src/native/node_http2.rs` 通过整数句柄通信。原生层在等待套接字写入前从 `nghttp2` 复制字节，并将拥有独立数据的事件排队发往 JS 线程。
+原生 `nghttp2` 負責訊框、HPACK 與流量控制。JavaScript 工作階段管理傳輸背壓，並在原生回呼返回後分派事件。
 
 运行 `cargo test --test cli node_fixture_http2` 可测试 h2c 和 TLS。

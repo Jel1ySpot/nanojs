@@ -1,5 +1,5 @@
 import bridge from "njs:native/registry";
-import { isKeyObject } from "../key_object.js";
+import { isKeyObject, equalKeys } from "../key_object.js";
 import { cryptoKeyStates } from "../../web_platform.js";
 
 const has = Object.hasOwn;
@@ -106,7 +106,7 @@ function objects(a, b, state) {
         return false;
     const type = kind(a);
     if (type !== kind(b)) return false;
-    if (isKeyObject(a) || isKeyObject(b)) return isKeyObject(a) && isKeyObject(b) && a.equals(b);
+    if (isKeyObject(a) || isKeyObject(b)) return equalKeys(a, b);
     if (cryptoKeyStates.has(a) || cryptoKeyStates.has(b)) {
         if (!cryptoKeyStates.has(a) || !cryptoKeyStates.has(b)) return false;
         if (!compare(cryptoKeyStates.get(a), cryptoKeyStates.get(b), state)) return false;
@@ -187,8 +187,10 @@ function objects(a, b, state) {
                 break;
             case "[object WeakMap]":
             case "[object WeakSet]":
-            case "[object Promise]":
                 return false;
+            case "[object Promise]":
+                if (bridge.isPromise(a) || (!bridge.isProxy(a) && !bridge.isProxy(b))) return false;
+                break;
         }
     const expected = keys(b, strict, indexed);
     if (!partial && expected.length !== keys(a, strict, indexed).length) return false;

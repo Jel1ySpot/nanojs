@@ -1,6 +1,9 @@
 // Dispatch from the Rust `intl_call` bridge to the group backends.
 #include "bridge.hpp"
 
+#include <unicode/putil.h>
+#include <unicode/ucal.h>
+#include <unicode/ulocdata.h>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -42,6 +45,21 @@ std::string dispatch(std::string_view group, std::string_view op, const Args& ar
 } // namespace
 
 } // namespace njs_intl
+
+extern "C" void njs_intl_set_data_directory(const char* path) { u_setDataDirectory(path); }
+
+extern "C" const char* njs_intl_versions(UVersionInfo library, UVersionInfo unicode,
+                                         UVersionInfo cldr) {
+    u_getVersion(library);
+    u_getUnicodeVersion(unicode);
+    UErrorCode status = U_ZERO_ERROR;
+    ulocdata_getCLDRVersion(cldr, &status);
+    if (U_FAILURE(status))
+        cldr[0] = 0;
+    status = U_ZERO_ERROR;
+    const char* tz = ucal_getTZDataVersion(&status);
+    return U_SUCCESS(status) ? tz : nullptr;
+}
 
 extern "C" const char* njs_intl_call(const char* group, std::size_t group_len, const char* op,
                                      std::size_t op_len, const char* const* args,

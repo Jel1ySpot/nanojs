@@ -6,23 +6,54 @@ use async_channel::{Receiver, Sender};
 use rquickjs::Promise;
 use std::io::{self, Read};
 
-pub struct Compilation {
-    module: Module,
-    exports: Vec<(String, u32)>,
-    bytes: Vec<u8>,
+pub(super) enum Plan {
+    Interpreted(Module, Vec<(String, u32)>),
+    Shared(shared::MemoryModule),
+    Threaded(Box<threaded::Threaded>),
+}
+impl Plan {
+    pub(super) fn compile(
+        result: std::result::Result<Module, wasmi::Error>,
+        bytes: &[u8],
+    ) -> std::result::Result<Self, String> {
+        match result {
+            Ok(module) => Ok(Self::Interpreted(
+                module,
+                export_indices(bytes).map_err(|e| e.to_string())?,
+            )),
+            Err(err) => shared::MemoryModule::parse(bytes)
+                .map(Self::Shared)
+                .or_else(|| {
+                    threaded::Threaded::compile(bytes).map(|plan| Self::Threaded(Box::new(plan)))
+                })
+                .ok_or_else(|| err.to_string()),
+        }
+    }
+    pub(super) fn describe(self, ctx: Ctx) -> Result<Object> {
+        match self {
+            Self::Interpreted(module, exports) => describe_module(ctx, module, exports),
+            Self::Shared(plan) => plan.describe(ctx),
+            Self::Threaded(plan) => plan.describe(ctx),
+        }
+    }
 }
 
+pub struct Compilation {
+    plan: Plan,
+    bytes: Vec<u8>,
+}
 impl Compilation {
-    fn finish(module: Module, bytes: Vec<u8>) -> std::result::Result<Self, String> {
-        let exports = export_indices(&bytes).map_err(|e| e.to_string())?;
+    fn finish(
+        result: std::result::Result<Module, wasmi::Error>,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<Self, String> {
         Ok(Self {
-            module,
-            exports,
+            plan: Plan::compile(result, &bytes)?,
             bytes,
         })
     }
     pub fn into_js<'js>(self, ctx: &Ctx<'js>) -> Result<Value<'js>> {
-        let info = describe_module(ctx.clone(), self.module, self.exports)?;
+        let info = self.plan.describe(ctx.clone())?;
         info.set("data", TypedArray::new(ctx.clone(), self.bytes)?)?;
         Ok(info.into_value())
     }
@@ -47,9 +78,7 @@ fn compile_async<'js>(
     let bytes = snapshot(data)?;
     let (tx, rx) = async_channel::bounded(1);
     blocking::unblock(move || {
-        let result = Module::new(&ENGINE, &bytes)
-            .map_err(|e| e.to_string())
-            .and_then(|module| Compilation::finish(module, bytes));
+        let result = Compilation::finish(Module::new(&ENGINE, &bytes), bytes);
         let _ = tx.try_send(result.map(Some));
     })
     .detach();
@@ -117,9 +146,15 @@ fn stream(ctx: Ctx) -> Result<Class<Stream>> {
                 pos: 0,
                 eof: false,
             };
-            let result = Module::new_streaming(&ENGINE, &mut reader)
-                .map_err(|e| e.to_string())
-                .and_then(|module| Compilation::finish(module, reader.bytes));
+            let result = Module::new_streaming(&ENGINE, &mut reader);
+            if result.is_err() && shared::declares_shared(&reader.bytes) && !reader.eof {
+                // The interpreter stops at the first shared declaration.
+                if let Err(err) = io::copy(&mut reader, &mut io::sink()) {
+                    let _ = reader.replies.try_send(Err(err.to_string()));
+                    return;
+                }
+            }
+            let result = Compilation::finish(result, reader.bytes);
             let _ = reader.replies.try_send(result.map(Some));
         })
         .map_err(|e| error(&ctx, e))?;

@@ -9,6 +9,34 @@ use std::time::Duration;
 
 #[cfg(all(feature = "winter-tc", feature = "node"))]
 #[test]
+fn event_source_reconnects_with_last_event_id() {
+    let dir = TempDir::new("event-source");
+    let script=dir.write("events.mjs",r#"
+import http from 'node:http';import {once} from 'node:events';import assert from 'node:assert/strict';
+let calls=0;
+const server=http.createServer((req,res)=>{
+ assert.equal(req.headers.accept,'text/event-stream');
+ if(++calls===1){res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8'});res.write('id: 7\r');res.end('\nretry: 10\nevent: item\ndata: x\ndata: y\n\n');}
+ else{assert.equal(req.headers['last-event-id'],'7');res.writeHead(204);res.end();}
+});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const origin='http://127.0.0.1:'+server.address().port;
+const source=new EventSource(origin);const events=[];
+source.addEventListener('item',e=>events.push([e.lastEventId,e.data,e.origin]));
+const timeout=setTimeout(()=>{throw Error('EventSource did not close')},3000);
+await new Promise(resolve=>{source.onerror=()=>{if(source.readyState===EventSource.CLOSED)resolve()}});
+clearTimeout(timeout);assert.deepEqual(events,[['7','x\ny',origin]]);assert.equal(calls,2);source.close();server.close();
+"#);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--experimental-eventsource")
+        .arg(script)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "winter-tc", feature = "node"))]
+#[test]
 fn fetch_accepts_http10_close_delimited_and_gzip_responses() {
     use std::io::{BufRead, BufReader};
 
@@ -58,7 +86,9 @@ fn fetch_accepts_http10_close_delimited_and_gzip_responses() {
         &format!(
             r#"
 const base = {};
-if (await (await fetch(base + "/http10")).text() !== "hello") throw new Error("HTTP/1.0");
+const response=await fetch(base+"/http10");
+if(response.headers.has('content-type'))throw new Error('unexpected content type');
+if (await response.text() !== "hello") throw new Error("HTTP/1.0");
 if (await (await fetch(base + "/close")).text() !== "close body") throw new Error("close body");
 if (await (await fetch(base + "/gzip")).text() !== "gzip body") throw new Error("gzip");
 console.log("transport-ok");

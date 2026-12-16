@@ -4,29 +4,48 @@ Core Node.js runtime, platform, path, URL, and query string modules. All modules
 
 ## `node:process`
 
+`process.version`, `process.versions` and `process.release` are read-only. The non-enumerable `process.versions.nanojs` identifies the runtime separately from dependency versions.
+
+Use `process.versions.nanojs` to identify nanojs. `process.release.name` (`node`) and `process.release.lts` (`Krypton`) describe the Node 24 compatibility line. `getActiveResourcesInfo()` lists referenced timers, sockets, file watchers and pending file opens.
+
+`process.config.variables.node_module_version` and `process.versions.modules` describe the Node 24 compatibility baseline (137). Native Node addons remain unsupported.
+
+`process.versions` lists linked dependencies in alphabetical order after `node`. `nghttp2` requires `async-io`. ICU4C builds expose `icu`, `unicode` and the available `cldr` and `tz` data versions. `process.config.variables.icu_ver_major` is the ICU4C major version as a string.
+
 Import via `node:process` or `process` (same object as `globalThis.process`).
 
 ### Functions
 
-- **Directory & execution**: `cwd()`, `chdir(directory)`, `exit(code?)`, `reallyExit(code?)`, `abort()`, `nextTick(fn, ...args)`, `kill(pid, signal?)`, `execve(file, args?, env?)`, `ref()`, `unref()`
+- **Directory & execution**: `cwd()`, `chdir(directory)`, `exit(code?)`, `reallyExit(code?)`, `abort()`, `nextTick(fn, ...args)`, `kill(pid, signal?)`, `execve(file, args?, env?)`, `ref(value)`, `unref(value)`
 - **Timing & diagnostics**: `hrtime(time?)` (with `hrtime.bigint()`), `uptime()`, `memoryUsage()` (with `memoryUsage.rss()`), `cpuUsage(previous?)`, `threadCpuUsage(previous?)`, `resourceUsage()`, `availableMemory()`, `constrainedMemory()`, `getActiveResourcesInfo()`, `emitWarning(warning, options?)`
 - **POSIX identity & permissions**: `getuid()`, `geteuid()`, `getgid()`, `getegid()`, `getgroups()`, `setuid(id)`, `seteuid(id)`, `setgid(id)`, `setegid(id)`, `setgroups(groups)`, `initgroups(user, extraGroup)`, `umask(mask?)`
 - **Modules & tooling**: `getBuiltinModule(id)`, `loadEnvFile(path?)`, `openStdin()`, `setSourceMapsEnabled(val)`, `hasUncaughtExceptionCaptureCallback()`, `setUncaughtExceptionCaptureCallback(fn)`
-- **EventEmitter methods**: `on`, `once`, `off`, `emit`, `addListener`, `removeListener`, `removeAllListeners`, `listeners`, `eventNames` (emits `beforeExit`, `exit`, `unhandledRejection`, Unix `SIG*` signals)
+- **EventEmitter methods**: `on`, `once`, `off`, `emit`, `addListener`, `removeListener`, `removeAllListeners`, `listeners`, `eventNames` (emits `beforeExit`, `exit`, `unhandledRejection`, `rejectionHandled`, Unix `SIG*` signals)
+
+Unix signal listeners alone do not keep the event loop alive.
 
 ### Interfaces & Types
 
 ```ts
 interface ProcessVersions {
-  node: string;   // "18.0.0"
-  nanojs: string; // e.g. "0.1.0"
-  readonly openssl: string; // OpenSSL compatibility version, e.g. "3.6.5"
-  readonly sqlite: string;  // bundled SQLite version
-  [key: string]: string;
+  readonly node: string;   // "24.24.0"
+  readonly modules: string; // "137"
+  readonly nanojs: string; // e.g. "0.1.0"
+  readonly brotli: string;
+  readonly cldr?: string;
+  readonly icu?: string;
+  readonly nghttp2?: string;
+  readonly openssl: string;
+  readonly sqlite: string;
+  readonly tz?: string;
+  readonly unicode?: string;
+  readonly zstd: string;
+  [key: string]: string | undefined;
 }
 
 interface ProcessRelease {
-  name: "nanojs";
+  readonly name: "node";
+  readonly lts: "Krypton";
   [key: string]: string | undefined;
 }
 
@@ -142,7 +161,7 @@ Missing required URL arguments raise `ERR_MISSING_ARGS`. Invalid URLs report `ER
 
 - `pathToFileURL(path: string, options?: { windows?: boolean }): URL`
 - `fileURLToPath(url: string | URL, options?: { windows?: boolean }): string`
-- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer`
+- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer` preserves percent-encoded non-UTF-8 bytes in POSIX paths.
 - `domainToASCII(domain: string): string`
 - `domainToUnicode(domain: string): string`
 - `urlToHttpOptions(url: URL): HttpOptions`
@@ -152,8 +171,12 @@ Missing required URL arguments raise `ERR_MISSING_ARGS`. Invalid URLs report `ER
 
 - **`URL`**: WHATWG URL class (`href`, `origin`, `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search`, `searchParams`, `hash`, `URL.parse()`, `URL.canParse()`, `URL.createObjectURL()`, `URL.revokeObjectURL()`)
 - **`URLSearchParams`**: query parameter container
-- **`URLPattern`**: URL pattern matcher
+- **`URLPattern`**: match strings or component dictionaries with `test` and `exec`. Pass a base URL for relative string inputs and `{ ignoreCase: true }` for case-insensitive matching.
 - **`Url`**: legacy parsed URL class
+
+## `node:punycode`
+
+The deprecated `punycode` and `node:punycode` aliases provide Punycode.js 2.1.0 `encode`, `decode`, `ucs2.encode`, `ucs2.decode`, `toASCII` and `toUnicode`. Loading the module emits `DEP0040`. For URL host names, prefer `node:url` domain conversion.
 
 ## `node:querystring`
 

@@ -1,32 +1,33 @@
+import {
+    cpuUsage,
+    heapSnapshot,
+    serviceRequests,
+    workerPerformance,
+} from "./worker_threads/control.js";
+import { validateObject, validateInteger } from "./validators.js";
+import { locks } from "./worker_threads/locks.js";
+import { parentStreams } from "./worker_threads/stdio.js";
+import { restoreError } from "./worker_threads/errors.js";
+import { initResource, destroyResource, runResource } from "./async_context.js";
+import { invalidArgType, invalidArgValue, codedError } from "./errors.js";
+import { BroadcastChannel } from "./worker_threads/broadcast.js";
+import { subscribed } from "./diagnostics.js";
+import { check as checkPermission } from "./permission.js";
 import web from "../web_platform.js";
-import { MessageEvent, PortEvents, transferList as getTransferList } from "../messaging.js";
+import { MessageEvent, PortEvents } from "../messaging.js";
 import { markedUncloneable, markedUntransferable, portTransfers } from "../clone_state.js";
 import {
-    encodeMessage as encodePortMessage,
-    decodeMessage as decodePortMessage,
+    prepareWorkerData,
+    decodeWorkerData,
+    encodeMessage,
+    decodeMessage,
 } from "../structured_clone.js";
 import native from "njs:native/worker_threads";
-import { modules as wasmModules } from "../wasm_modules.js";
+import runtime from "njs:native/runtime";
 import urlClasses from "../url.js";
 import { getBuiltin } from "../registry.js";
+import { cjsHooks } from "../core.js";
 
-// Node-compatible `node:worker_threads` subset backed by real OS threads.
-//
-// Each Worker runs its own quickjs runtime and async event loop on a dedicated
-// Rust thread. Only JSON text, numeric ids, and async-channel endpoints cross
-// the thread boundary; JavaScript values are never shared.
-//
-// MessageChannel uses structured clone. Worker and BroadcastChannel use a
-// JSON-compatible subset. Functions, symbols, bigints, undefined,
-// non-finite numbers, circular graphs, sparse arrays, Date, Map, Set, RegExp,
-// ArrayBuffer and typed arrays throw a DataCloneError-like error instead of
-// silently changing shape. MessagePorts are the only transferable objects.
-//
-// BroadcastChannel, receiveMessageOnPort, environment data, transfer marks,
-// locks and postMessageToThread are layered on the same native channels.
-// Not provided: data: workers, moveMessagePortToContext, per-worker
-// stdio/env routing, worker resource limits, SharedArrayBuffer/ArrayBuffer
-// transfer, and worker heap/CPU profiling. See README's worker_threads section.
 const { URL } = urlClasses;
 
 const EventEmitter = getBuiltin("node:events");
@@ -35,21 +36,11 @@ if (typeof EventEmitter !== "function") {
 }
 
 const PORT_TOKEN = Symbol("nanojs.MessagePort");
-const WASM_TAG = "__njs$wasm";
-const PORT_TAG = "__njs$port";
-const RESERVED_PREFIX = "__njs$";
 const SHARE_ENV = Symbol("nodejs.worker_threads.SHARE_ENV");
 
 function typeError(code, message) {
     const error = new TypeError(message);
     error.code = code;
-    return error;
-}
-
-function dataCloneError(message) {
-    const error = new Error(message);
-    error.name = "DataCloneError";
-    error.code = "ERR_NANOJS_UNREPRESENTABLE";
     return error;
 }
 
@@ -59,164 +50,42 @@ function unsupported(feature) {
     return error;
 }
 
-function objectKind(value) {
-    if (value === null) return "null";
-    const name = Object.prototype.toString.call(value).slice(8, -1);
-    return name || "Object";
+export function moveNetwork(kind, id) {
+    return native.moveNetwork(kind, id);
 }
-
-function encodeValue(value, transferPorts, ancestors, usedPorts) {
-    if (value === null) return null;
-    if (markedUncloneable.has(value)) {
-        throw dataCloneError("The object has been marked as uncloneable");
-    }
-    if (wasmModules.has(value))
-        return { [WASM_TAG]: Buffer.from(wasmModules.get(value).data).toString("base64") };
-    const kind = typeof value;
-    if (kind === "string" || kind === "boolean") return value;
-    if (kind === "number") {
-        if (!Number.isFinite(value)) {
-            throw dataCloneError("Non-finite numbers cannot be sent between workers by nanojs");
-        }
-        return value;
-    }
-    if (kind === "undefined") {
-        throw dataCloneError("undefined cannot be represented by the nanojs worker JSON subset");
-    }
-    if (kind === "bigint" || kind === "function" || kind === "symbol") {
-        throw dataCloneError("A " + kind + " cannot be sent between workers by nanojs");
-    }
-    if (value instanceof MessagePort) {
-        if (!transferPorts || !transferPorts.has(value)) {
-            throw dataCloneError("MessagePort objects must be listed in the transferList");
-        }
-        if (usedPorts.has(value)) {
-            throw dataCloneError("The same MessagePort cannot appear twice in one message");
-        }
-        usedPorts.add(value);
-        return { [PORT_TAG]: value._nativeId };
-    }
-    if (Array.isArray(value)) {
-        if (ancestors.has(value)) {
-            throw dataCloneError("A circular structure cannot be sent between workers");
-        }
-        ancestors.add(value);
-        const keys = Object.keys(value);
-        if (keys.length !== value.length) {
-            throw dataCloneError(
-                "Sparse arrays and arrays with extra properties cannot be sent between workers"
-            );
-        }
-        const output = new Array(value.length);
-        for (let index = 0; index < value.length; index += 1) {
-            if (!Object.prototype.hasOwnProperty.call(value, index)) {
-                throw dataCloneError("Sparse arrays cannot be sent between workers");
-            }
-            output[index] = encodeValue(value[index], transferPorts, ancestors, usedPorts);
-        }
-        ancestors.delete(value);
-        return output;
-    }
-    if (kind === "object") {
-        const prototype = Object.getPrototypeOf(value);
-        if (prototype !== Object.prototype && prototype !== null) {
-            throw dataCloneError(objectKind(value) + " cannot be sent between workers by nanojs");
-        }
-        if (ancestors.has(value)) {
-            throw dataCloneError("A circular structure cannot be sent between workers");
-        }
-        ancestors.add(value);
-        const output = {};
-        for (const key of Object.keys(value)) {
-            if (key.indexOf(RESERVED_PREFIX) === 0) {
-                throw dataCloneError(
-                    "Property names starting with " + RESERVED_PREFIX + " are reserved"
-                );
-            }
-            output[key] = encodeValue(value[key], transferPorts, ancestors, usedPorts);
-        }
-        ancestors.delete(value);
-        return output;
-    }
-    throw dataCloneError("A " + kind + " cannot be sent between workers");
+export function takeNetwork(token) {
+    const info = native.takeNetwork(token);
+    const net = getBuiltin("node:net");
+    if (info.kind === "socket") return new net.Socket(info);
+    const { receivedBound } = runtime.load("node/net/bound.js");
+    if (info.kind === "server") return net.createServer().listen(receivedBound(info.reservation));
+    return receivedBound(info);
 }
-
-function serializeValue(value, transferPorts) {
-    if (value === undefined) {
-        throw dataCloneError("undefined cannot be represented by the nanojs worker JSON subset");
+function getTransferList(options) {
+    if (options == null || Array.isArray(options)) return options ?? undefined;
+    const direct = typeof options !== "object" || options[Symbol.iterator] !== undefined;
+    const list = direct ? options : options.transfer;
+    if (list === undefined) return;
+    const key = direct ? "transferList" : "options.transfer";
+    if (typeof list === "object" && typeof list?.[Symbol.iterator] === "function") {
+        const iterator = list[Symbol.iterator]();
+        if (typeof iterator?.next === "function")
+            return {
+                [Symbol.iterator]() {
+                    return iterator;
+                },
+            };
     }
-    const encoded = encodeValue(value, transferPorts, new Set(), new Set());
-    return JSON.stringify(encoded);
+    throw typeError("ERR_INVALID_ARG_TYPE", "Optional " + key + " argument must be an iterable");
 }
-
-function normalizeTransferList(transferList) {
-    const ports = new Set();
-    if (transferList === undefined) return ports;
-    if (!Array.isArray(transferList)) {
-        throw typeError(
-            "ERR_INVALID_ARG_TYPE",
-            'The "transferList" argument must be an instance of Array'
-        );
-    }
-    for (const item of transferList) {
-        if (!(item instanceof MessagePort) || !item._transferable) {
-            throw typeError(
-                "ERR_INVALID_ARG_TYPE",
-                "Transfer list entries must be transferable MessagePort objects"
-            );
-        }
-        if (item._detached || item._closed) {
-            throw dataCloneError("MessagePort is already detached or closed");
-        }
-        if (markedUntransferable.has(item)) {
-            throw dataCloneError("The MessagePort has been marked as untransferable");
-        }
-        if (ports.has(item)) {
-            throw dataCloneError("The transfer list contains the same MessagePort twice");
-        }
-        ports.add(item);
-    }
-    return ports;
+function encodePortMessage(value, transfer, sender = null) {
+    return encodeMessage(value, transfer, sender, native);
 }
-
-function serializeForPost(value, transferList) {
-    const ports = normalizeTransferList(transferList);
-    const json = serializeValue(value, ports);
-    // The value tree is encoded before any endpoint moves, so a serialization
-    // failure leaves every port usable.
-    for (const port of ports) portTransfers.get(port).move(true);
-    return json;
-}
-
-function decodeValue(value) {
-    if (Array.isArray(value)) {
-        const output = new Array(value.length);
-        for (let index = 0; index < value.length; index += 1) {
-            output[index] = decodeValue(value[index]);
-        }
-        return output;
-    }
-    if (value && typeof value === "object") {
-        const keys = Object.keys(value);
-        if (keys.length === 1 && keys[0] === WASM_TAG)
-            return new WebAssembly.Module(Buffer.from(value[WASM_TAG], "base64"));
-        if (keys.length === 1 && keys[0] === PORT_TAG) {
-            return takePort(Number(value[PORT_TAG]));
-        }
-        const output = {};
-        for (const key of keys) {
-            if (key.indexOf(RESERVED_PREFIX) === 0) {
-                throw dataCloneError("A received object uses a reserved nanojs worker key");
-            }
-            output[key] = decodeValue(value[key]);
-        }
-        return output;
-    }
-    return value;
-}
-
-function decodeMessage(json) {
-    return decodeValue(JSON.parse(json));
+function decodePortMessage(payload, take = takePort, realm) {
+    return decodeMessage(payload, take, realm, (token, path, discard) => {
+        const fd = native.takeFile(token, discard);
+        if (!discard) return new (getBuiltin("node:fs").FileHandle)(fd, path);
+    });
 }
 
 const scheduleThrow =
@@ -242,85 +111,7 @@ class NodePortEvents extends PortEvents {
 }
 Object.assign(NodePortEvents.prototype, EventEmitter.prototype);
 
-class MessagePort extends NodePortEvents {
-    constructor(token, nativeId, kind) {
-        if (token !== PORT_TOKEN) {
-            throw typeError("ERR_CONSTRUCT_CALL_INVALID", "Constructor cannot be called");
-        }
-        super();
-        this._nativeId = Number(nativeId) || 0;
-        this._kind = kind === "parent" ? "parent" : "port";
-        this._transferable = this._kind === "port";
-        this._started = false;
-        this._closed = false;
-        this._detached = false;
-        this._refed = false;
-        this._pumping = false;
-        portTransfers.set(this, {
-            active: () => this._transferable && !this._detached && !this._closed,
-            move: (wire) => {
-                const id = this._nativeId;
-                if (wire) native.detachPort(id, this._pumping);
-                else if (this._pumping) native.resetPortWait(id);
-                this._detached = true;
-                this._nativeId = 0;
-                this._refed = false;
-                return wire ? id : new MessagePort(PORT_TOKEN, id, "port");
-            },
-        });
-    }
-
-    postMessage(value, transferList) {
-        // Node silently drops messages sent through a detached or closed
-        // port; it does not validate or clone them.
-        if (this._detached || this._closed) return;
-        const list = getTransferList(transferList);
-        if (this._kind === "parent") native.parentPost(serializeForPost(value, list));
-        else native.postPort(this._nativeId, encodePortMessage(value, list, this));
-    }
-
-    start() {
-        if (this._started || this._closed || this._detached) return;
-        this._started = true;
-        this._pump();
-    }
-
-    close(callback) {
-        if (this._closed) return;
-        if (callback) this.once("close", callback);
-        this._closed = true;
-        if (this._kind === "parent") native.closeParent();
-        else if (!this._detached) native.closePort(this._nativeId);
-        this.emit("close");
-        this.dispatchEvent(new web.Event("close"));
-    }
-
-    ref() {
-        if (this._closed) return this;
-        this._refed = true;
-        if (this._kind === "parent") native.setParentRef(true);
-        else if (!this._detached) native.setPortRef(this._nativeId, true);
-        return this;
-    }
-
-    unref() {
-        if (this._closed) return this;
-        this._refed = false;
-        if (this._kind === "parent") native.setParentRef(false);
-        else if (!this._detached) native.setPortRef(this._nativeId, false);
-        return this;
-    }
-
-    hasRef() {
-        return !this._closed && !this._detached && this._refed;
-    }
-
-    [Symbol.for("nodejs.util.inspect.custom")](depth, options, inspect) {
-        const state = { active: !this._closed && !this._detached };
-        if (state.active) state.refed = this.hasRef();
-        return "MessagePort [EventTarget] " + inspect(state, options);
-    }
-
+class PortListener extends NodePortEvents {
     _messageCount() {
         return this.listenerCount("message") + (this.__listeners.get("message")?.length ?? 0);
     }
@@ -337,12 +128,23 @@ class MessagePort extends NodePortEvents {
     removeEventListener(type, listener, options) {
         const previous = this._messageCount();
         super.removeEventListener(type, listener, options);
-        if (previous && !this._messageCount()) this.unref();
+        if (previous && !this._messageCount()) {
+            this._started = false;
+            this.unref();
+        }
     }
 
     // EventEmitter.once removes its wrapper before invoking the listener.
     // Release the native wait then, so a final reply can finish the worker.
     _startListening(type) {
+        if (type === "close") {
+            this._pump();
+            return;
+        }
+        if (type === "messageerror") {
+            this.start();
+            return;
+        }
         if (type !== "message") return;
         if (this._messageCount() === 1) this.ref();
         this.start();
@@ -367,7 +169,10 @@ class MessagePort extends NodePortEvents {
     removeListener(type, listener) {
         const wasListening = type === "message" && this.listenerCount(type) > 0;
         super.removeListener(type, listener);
-        if (wasListening && !this._messageCount()) this.unref();
+        if (wasListening && !this._messageCount()) {
+            this._started = false;
+            this.unref();
+        }
         return this;
     }
 
@@ -375,19 +180,49 @@ class MessagePort extends NodePortEvents {
         return this.removeListener(type, listener);
     }
 
+    emit(type, ...args) {
+        const result = super.emit(type, ...args);
+        if (
+            type !== "message" &&
+            type !== "messageerror" &&
+            type !== "close" &&
+            this.__listeners.has(type)
+        ) {
+            const event = new web.Event(type);
+            event.detail = args[0];
+            this.dispatchEvent(event);
+        }
+        return result;
+    }
+    _dispatchMessage(data) {
+        let message;
+        try {
+            message = decodePortMessage(data, this._takePort ?? takePort, this._realm);
+        } catch (error) {
+            if (this._deliver) return this._deliver("messageerror", error, new this._realm.Array());
+            this.emit("messageerror", error);
+            this.dispatchEvent(new MessageEvent("messageerror", { data: error }));
+            return;
+        }
+        if (this._deliver) return this._deliver("message", message.data, message.ports);
+        this.emit("message", message.data);
+        this.dispatchEvent(new MessageEvent("message", message));
+    }
     _next(refed) {
         if (this._kind === "parent") return native.nextParentEvent(refed);
         return native.nextPortEvent(this._nativeId, refed);
     }
 
     _pump() {
-        if (this._pumping) return;
+        if (this._pumping || this._closed || this._detached) return;
         this._pumping = true;
         const loop = async () => {
+            let batch = 0;
             while (!this._closed && !this._detached) {
                 let event;
                 try {
-                    event = await this._next(this._refed);
+                    event = this._pending ?? (await this._next(this._refed));
+                    this._pending = undefined;
                 } catch (error) {
                     this._pumping = false;
                     if (!this._closed && !this._detached) {
@@ -403,19 +238,20 @@ class MessagePort extends NodePortEvents {
                 }
                 if (event.type !== "message") continue;
                 if (this._closed || this._detached) break;
-                let message;
-                try {
-                    message =
-                        this._kind === "parent"
-                            ? { data: decodeMessage(event.data) }
-                            : decodePortMessage(event.data, takePort);
-                } catch (error) {
-                    this.emit("messageerror", error);
-                    this.dispatchEvent(new MessageEvent("messageerror", { data: error }));
-                    continue;
+                if (!this._started) {
+                    this._pending = event;
+                    break;
                 }
-                this.emit("message", message.data);
-                this.dispatchEvent(new MessageEvent("message", message));
+                this._delivering = true;
+                try {
+                    runResource(this._resource, this._dispatchMessage, this, [event.data]);
+                } finally {
+                    this._delivering = false;
+                }
+                if (++batch === 256) {
+                    batch = 0;
+                    await new Promise((resolve) => setImmediate(resolve));
+                }
             }
             this._pumping = false;
         };
@@ -424,6 +260,104 @@ class MessagePort extends NodePortEvents {
                 throw error;
             });
         });
+    }
+}
+class MessagePort extends PortListener {
+    constructor(token, nativeId, kind) {
+        if (token !== PORT_TOKEN) {
+            throw typeError("ERR_CONSTRUCT_CALL_INVALID", "Constructor cannot be called");
+        }
+        super();
+        this._nativeId = Number(nativeId) || 0;
+        this._kind = kind === "parent" ? "parent" : "port";
+        this._transferable = this._kind === "port";
+        this._started = false;
+        this._closed = false;
+        this._detached = false;
+        this._refed = false;
+        this._pumping = false;
+        this._resource = initResource("MESSAGEPORT", this);
+        portTransfers.set(this, {
+            active: () => this._transferable && !this._detached && !this._closed,
+            move: (wire) => {
+                const id = this._nativeId;
+                if (wire) native.detachPort(id, this._pumping);
+                else if (this._pumping) native.resetPortWait(id);
+                this._detached = true;
+                destroyResource(this._resource);
+                this._nativeId = 0;
+                this._refed = false;
+                return wire ? id : new MessagePort(PORT_TOKEN, id, "port");
+            },
+        });
+    }
+
+    postMessage(value, transferList) {
+        if (!arguments.length)
+            throw typeError("ERR_MISSING_ARGS", "Not enough arguments to MessagePort.postMessage");
+        const payload = encodePortMessage(value, getTransferList(transferList), this);
+        if (this._closed || this._detached) return native.discardTransfers();
+        if (this._kind === "parent") native.parentPost(payload);
+        else if (!native.postPort(this._nativeId, payload))
+            process.emitWarning(
+                "The target port was posted to itself, and the communication channel was lost"
+            );
+    }
+
+    start() {
+        if (this._closed || this._detached) return;
+        this._started = true;
+        this._pump();
+    }
+
+    close(callback) {
+        if (this._closed) return;
+        if (callback) this.once("close", callback);
+        this._closed = true;
+        process.nextTick(() => {
+            this._refed = false;
+        });
+        const pending = [];
+        if (this._kind === "parent") native.closeParent();
+        else if (!this._detached) {
+            if (this._delivering) {
+                let data;
+                while ((data = native.tryReceivePort(this._nativeId)) != null) pending.push(data);
+            }
+            native.closePort(this._nativeId);
+        }
+        setImmediate(() => {
+            for (const data of pending) this._dispatchMessage(data);
+            this.emit("close");
+            this.dispatchEvent(new web.Event("close"));
+            destroyResource(this._resource);
+        });
+    }
+
+    ref() {
+        if (this._closed) return this;
+        this._refed = true;
+        if (this._kind === "parent") native.setParentRef(true);
+        else if (!this._detached) native.setPortRef(this._nativeId, true);
+        return this;
+    }
+
+    unref() {
+        if (this._closed) return this;
+        this._refed = false;
+        if (this._kind === "parent") native.setParentRef(false);
+        else if (!this._detached) native.setPortRef(this._nativeId, false);
+        return this;
+    }
+
+    hasRef() {
+        return !this._detached && this._refed;
+    }
+
+    [Symbol.for("nodejs.util.inspect.custom")](depth, options, inspect) {
+        const state = { active: !this._closed && !this._detached };
+        if (state.active) state.refed = this.hasRef();
+        return "MessagePort " + inspect(state, options);
     }
 }
 
@@ -435,6 +369,11 @@ for (const name of ["onmessage", "onmessageerror"]) {
     );
 }
 
+for (const Type of [MessagePort, MessageChannel, BroadcastChannel])
+    Object.defineProperty(Type.prototype, Symbol.toStringTag, {
+        value: Type.name,
+        configurable: true,
+    });
 const publicMessagePort = new Proxy(MessagePort, {
     apply() {
         throw typeError("ERR_CONSTRUCT_CALL_INVALID", "Constructor cannot be called");
@@ -442,6 +381,11 @@ const publicMessagePort = new Proxy(MessagePort, {
 });
 MessagePort.prototype.constructor = publicMessagePort;
 
+Object.defineProperty(MessagePort.prototype, "constructor", {
+    value: publicMessagePort,
+    writable: true,
+    configurable: true,
+});
 function MessageChannel() {
     if (!new.target)
         throw typeError("ERR_CONSTRUCT_CALL_REQUIRED", "Cannot call constructor without `new`");
@@ -454,8 +398,9 @@ function MessageChannel() {
 // Worker
 // ---------------------------------------------------------------------------
 
-const isMainThread = native.worker_mode !== true;
-const threadId = isMainThread ? 0 : Number(native.worker_thread_id) || 0;
+const isInternalThread = runtime.internalLoader === true;
+const isMainThread = native.worker_mode !== true && !isInternalThread;
+const threadId = isInternalThread ? 1 : Number(native.worker_thread_id) || 0;
 const threadName = isMainThread
     ? ""
     : typeof native.worker_name === "string"
@@ -466,10 +411,39 @@ const threadName = isMainThread
 // constructor received no workerData option.
 let workerData = isMainThread ? null : undefined;
 if (!isMainThread && native.worker_data !== null && native.worker_data !== undefined) {
-    workerData = decodeMessage(native.worker_data);
+    workerData = decodeWorkerData(native.worker_data, takePort, {
+        files: native.workerFiles,
+        buffers: native.workerBuffers,
+        openFile: (fd, path) => new (getBuiltin("node:fs").FileHandle)(fd, path),
+    });
+    native.workerBuffers = null;
+    native.workerFiles = null;
 }
 
-const parentPort = isMainThread ? null : new MessagePort(PORT_TOKEN, 0, "parent");
+if (native.worker_mode)
+    serviceRequests().catch((error) =>
+        scheduleThrow(() => {
+            throw error;
+        })
+    );
+if (native.worker_mode) runtime.trackFds = native.trackFds;
+if (native.shareEnv) runtime.sharedEnv = native;
+if (native.eval) {
+    const filename = "[worker eval]";
+    process.argv.splice(1, 0, filename);
+    const Module = getBuiltin("node:module");
+    const module = new Module(filename);
+    module.filename = getBuiltin("node:path").resolve(filename);
+    const require = Module.createRequire(module.filename);
+    Object.assign(globalThis, {
+        module,
+        require,
+        exports: module.exports,
+        __filename: filename,
+        __dirname: ".",
+    });
+}
+const parentPort = !native.worker_mode ? null : new MessagePort(PORT_TOKEN, 0, "parent");
 
 function validateWorkerOptions(options) {
     if (options === undefined || options === null) {
@@ -478,28 +452,45 @@ function validateWorkerOptions(options) {
     if (typeof options !== "object") {
         throw typeError("ERR_INVALID_ARG_TYPE", 'The "options" argument must be an object');
     }
-    if (options.stdin === true) {
-        throw unsupported("options.stdin");
-    }
-    if (options.stdout === false || options.stderr === false) {
-        throw unsupported("per-worker stdout/stderr routing");
-    }
-    if (options.env !== undefined) {
-        throw unsupported("per-worker environment objects");
-    }
-    if (options.execArgv !== undefined) {
-        if (!Array.isArray(options.execArgv) || options.execArgv.length !== 0) {
-            throw unsupported("options.execArgv (the nanojs CLI has no V8 flags)");
+    if (options.env != null && options.env !== SHARE_ENV && typeof options.env !== "object")
+        throw invalidArgType(
+            "options.env",
+            ["object", "undefined", "null", "worker_threads.SHARE_ENV"],
+            options.env
+        );
+    if (options.execArgv !== undefined && !Array.isArray(options.execArgv))
+        throw invalidArgType("options.execArgv", "Array", options.execArgv);
+    if (options.env?.NODE_OPTIONS) {
+        for (const flag of String(options.env.NODE_OPTIONS).split(/\s+/)) {
+            if (
+                flag.startsWith("-") &&
+                !process.allowedNodeEnvironmentFlags.has(flag.split("=")[0])
+            )
+                throw codedError(
+                    "ERR_WORKER_INVALID_EXEC_ARGV",
+                    "Initiated Worker with invalid NODE_OPTIONS env variable: " +
+                        flag +
+                        " is not allowed in NODE_OPTIONS"
+                );
         }
     }
-    if (options.resourceLimits !== undefined) {
-        throw unsupported("options.resourceLimits");
+    let memoryMb;
+    if (options.resourceLimits != null) {
+        const limits = options.resourceLimits;
+        validateObject(limits, "options.resourceLimits");
+        for (const key of ["maxYoungGenerationSizeMb", "codeRangeSizeMb", "stackSizeMb"]) {
+            if (limits[key] !== undefined) throw unsupported("options.resourceLimits." + key);
+        }
+        memoryMb = limits.maxOldGenerationSizeMb;
+        if (memoryMb !== undefined)
+            validateInteger(
+                memoryMb,
+                "options.resourceLimits.maxOldGenerationSizeMb",
+                1,
+                0xffffffff
+            );
     }
-    if (options.transferList !== undefined) {
-        throw unsupported(
-            "options.transferList; pass the transfer list to worker.postMessage() instead"
-        );
-    }
+
     if (options.name !== undefined && typeof options.name !== "string") {
         throw typeError("ERR_INVALID_ARG_TYPE", 'The "options.name" property must be a string');
     }
@@ -519,8 +510,15 @@ function validateWorkerOptions(options) {
     }
     return {
         eval: options.eval === true,
+        stdin: !!options.stdin,
+        stdout: !!options.stdout,
+        stderr: !!options.stderr,
         workerData: options.workerData,
-        name: options.name,
+        transferList: options.transferList,
+        env: options.env,
+        execArgv: options.execArgv,
+        memoryMb,
+        name: options.name?.trim(),
         argv,
     };
 }
@@ -530,23 +528,88 @@ class Worker extends EventEmitter {
         super();
         const isUrl = filename instanceof URL;
         if (typeof filename !== "string" && !isUrl) {
-            throw typeError(
-                "ERR_INVALID_ARG_TYPE",
-                'The "filename" argument must be a string or URL'
-            );
+            throw invalidArgType("filename", ["string", "URL"], filename);
         }
         const config = validateWorkerOptions(options);
-        const data =
-            config.workerData === undefined ? null : serializeValue(config.workerData, null);
+        checkPermission("worker");
+
         const target = isUrl ? filename.href : filename;
         if (isUrl && config.eval)
-            throw typeError("ERR_INVALID_ARG_VALUE", "eval requires source text");
-        this._id = native.createWorker(target, data, config.name, config.argv, !!config.eval);
+            throw invalidArgValue(
+                "options.eval",
+                config.eval,
+                "must be false when 'filename' is not a string"
+            );
+        let moduleSource = null,
+            formatError = null;
+        if (isUrl) {
+            if (filename.protocol === "data:") {
+                const comma = filename.pathname.indexOf(",");
+                const meta = filename.pathname.slice(0, comma);
+                const body = decodeURIComponent(filename.pathname.slice(comma + 1));
+                if (comma < 0 || !/^(text|application)\/(javascript|ecmascript)(;|$)/i.test(meta)) {
+                    formatError = "Unknown module format: " + meta + " for URL " + target;
+                }
+                moduleSource = /;base64$/i.test(meta)
+                    ? Buffer.from(body, "base64").toString()
+                    : body;
+            } else if (filename.protocol !== "file:")
+                throw typeError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
+        } else if (
+            !config.eval &&
+            !getBuiltin("node:path").isAbsolute(target) &&
+            !/^\.{1,2}\//.test(target)
+        ) {
+            const hint = target.startsWith("file://")
+                ? " Wrap file:// URLs with \u0060new URL\u0060."
+                : target.startsWith("data:")
+                  ? " Wrap data: URLs with \u0060new URL\u0060."
+                  : "";
+            throw typeError(
+                "ERR_WORKER_PATH",
+                "The worker script or module filename must be an absolute path or a relative path starting with './' or '../'." +
+                    hint +
+                    " Received " +
+                    JSON.stringify(target)
+            );
+        }
+        const startup = prepareWorkerData(config.workerData, config.transferList);
+        this._id = native.createWorker(
+            target,
+            startup.data,
+            config.name,
+            config.argv,
+            !!config.eval,
+            startup.descriptors,
+            startup.buffers,
+            Object.fromEntries(
+                Object.entries(
+                    config.env === SHARE_ENV ? process.env : (config.env ?? process.env)
+                ).map(([k, v]) => [k, String(v)])
+            ),
+            config.execArgv ?? null,
+            !!config.stdin,
+            moduleSource,
+            config.env === SHARE_ENV,
+            formatError,
+            options?.trackUnmanagedFds !== false,
+            config.memoryMb
+        );
+        this._memoryMb = config.memoryMb;
+        startup.commit();
+        if (config.env === SHARE_ENV) runtime.sharedEnv = native;
+        this.performance = workerPerformance(this._id);
+        this._streams = parentStreams(this._id, config);
         this._name = config.name || "";
         this._refed = true;
         this._exitCode = null;
         this._terminating = false;
         this._terminateWaiters = [];
+        this._resource = initResource("WORKER", { hasRef: () => this._refed });
+        this._portRef = false;
+        this._portResource = initResource("MESSAGEPORT", { hasRef: () => this._portRef });
+        process.emit("worker", this);
+        subscribed("worker_threads")?.publish({ worker: this });
         this._pump().catch((error) => {
             scheduleThrow(() => {
                 throw error;
@@ -559,40 +622,41 @@ class Worker extends EventEmitter {
     }
 
     get threadId() {
-        return this._id;
+        return this._exitCode === null ? this._id : -1;
     }
 
     get threadName() {
-        return this._name;
+        return this._exitCode === null ? this._name : null;
     }
 
     get stdout() {
-        return null;
+        return this._streams.stdout;
     }
 
     get stderr() {
-        return null;
+        return this._streams.stderr;
     }
 
     get stdin() {
-        return null;
+        return this._streams.stdin;
     }
 
     get resourceLimits() {
-        // nanojs does not implement QuickJS memory limits for workers.
-        return {};
+        return this._exitCode === null && this._memoryMb !== undefined
+            ? { maxOldGenerationSizeMb: this._memoryMb }
+            : {};
     }
 
     cpuUsage(previous) {
-        return workerControlUnsupported("cpuUsage()");
+        return cpuUsage(this._id, previous);
     }
 
     getHeapSnapshot(options) {
-        return workerControlUnsupported("getHeapSnapshot()");
+        return heapSnapshot(this._id, options);
     }
 
     getHeapStatistics() {
-        return workerControlUnsupported("getHeapStatistics()");
+        return native.control(this._id, "heap").then(JSON.parse);
     }
 
     startCpuProfile(options) {
@@ -604,15 +668,24 @@ class Worker extends EventEmitter {
     }
 
     postMessage(value, transferList) {
-        const json = serializeForPost(value, transferList);
+        if (transferList != null && typeof transferList !== "object")
+            throw typeError(
+                "ERR_INVALID_ARG_TYPE",
+                "The transferList argument must be an array or object"
+            );
+        const json = encodePortMessage(value, getTransferList(transferList), this);
         native.postWorker(this._id, json);
     }
 
+    async [Symbol.asyncDispose]() {
+        await this.terminate();
+    }
     terminate() {
         if (this._exitCode !== null) {
-            return Promise.resolve(this._exitCode);
+            return Promise.resolve();
         }
         if (!this._terminating) {
+            this.ref();
             this._terminating = true;
             native.terminateWorker(this._id);
         }
@@ -624,6 +697,7 @@ class Worker extends EventEmitter {
     ref() {
         if (this._exitCode !== null) return this;
         this._refed = true;
+        this._portRef = true;
         native.setWorkerRef(this._id, true);
         return this;
     }
@@ -631,6 +705,7 @@ class Worker extends EventEmitter {
     unref() {
         if (this._exitCode !== null) return this;
         this._refed = false;
+        this._portRef = false;
         native.setWorkerRef(this._id, false);
         return this;
     }
@@ -656,23 +731,42 @@ class Worker extends EventEmitter {
             }
             if (event.type === "online") {
                 this.emit("online");
+            } else if (event.type === "dependency") {
+                cjsHooks.reportDependency?.(event.message);
             } else if (event.type === "message") {
                 let data;
                 try {
-                    data = decodeMessage(event.data);
+                    data = decodePortMessage(event.data, takePort).data;
                 } catch (error) {
                     this.emit("messageerror", error);
                     continue;
                 }
                 this.emit("message", data);
+            } else if (event.type === "stdout" || event.type === "stderr") {
+                this._streams[event.type].push(
+                    Buffer.from(event.bytes.buffer, event.bytes.byteOffset, event.bytes.byteLength)
+                );
+            } else if (event.type === "thrown") {
+                this.emit("error", restoreError(event.message));
             } else if (event.type === "error") {
                 const error = new Error(event.message);
                 error.name = "Error";
                 this.emit("error", error);
             } else if (event.type === "exit") {
                 this._exitCode = event.code;
-                this.emit("exit", event.code);
-                this._settleTerminate(event.code);
+                this._portRef = false;
+                destroyResource(this._portResource);
+                this.stdout.push(null);
+                this.stderr.push(null);
+                this.removeAllListeners("message");
+                this.removeAllListeners("messageerror");
+                try {
+                    this.emit("exit", event.code);
+                } finally {
+                    this._refed = undefined;
+                    destroyResource(this._resource);
+                    this._settleTerminate(event.code);
+                }
                 return;
             }
         }
@@ -683,134 +777,12 @@ class Worker extends EventEmitter {
 // BroadcastChannel
 // ---------------------------------------------------------------------------
 
-class BroadcastChannel {
-    constructor(name) {
-        if (arguments.length === 0) {
-            throw typeError("ERR_MISSING_ARGS", "BroadcastChannel requires a name");
-        }
-        this._name = String(name);
-        this._id = native.createBroadcast(this._name);
-        this._closed = false;
-        this._refed = true;
-        this._listeners = new Map();
-        this._onmessage = null;
-        this._onmessageerror = null;
-        this._pumping = false;
-        this._pump().catch((error) => {
-            scheduleThrow(() => {
-                throw error;
-            });
-        });
-    }
-
-    get name() {
-        return this._name;
-    }
-
-    postMessage(message) {
-        if (this._closed) {
-            const error = new Error("Cannot post a message to a closed BroadcastChannel");
-            error.code = "ERR_INVALID_STATE";
-            throw error;
-        }
-        const json = serializeValue(message, null);
-        native.postBroadcast(this._id, json);
-    }
-
-    close() {
-        if (this._closed) return;
-        this._closed = true;
-        native.closeBroadcast(this._id);
-    }
-
-    ref() {
-        this._refed = true;
-        native.setBroadcastRef(this._id, true);
-        return this;
-    }
-
-    unref() {
-        this._refed = false;
-        native.setBroadcastRef(this._id, false);
-        return this;
-    }
-
-    addEventListener(type, listener) {
-        type = String(type);
-        if (listener === null || listener === undefined) return;
-        if (typeof listener !== "function" && typeof listener.handleEvent !== "function") {
-            throw new TypeError("event listener must be a function or an object with handleEvent");
-        }
-        const list = this._listeners.get(type) || [];
-        if (!list.includes(listener)) list.push(listener);
-        this._listeners.set(type, list);
-    }
-
-    removeEventListener(type, listener) {
-        const list = this._listeners.get(String(type));
-        if (!list) return;
-        const index = list.indexOf(listener);
-        if (index >= 0) list.splice(index, 1);
-        if (list.length === 0) this._listeners.delete(String(type));
-    }
-
-    _dispatch(type, event) {
-        const list = (this._listeners.get(type) || []).slice();
-        for (const listener of list) {
-            if (typeof listener === "function") listener.call(this, event);
-            else listener.handleEvent(event);
-        }
-    }
-
-    get onmessage() {
-        return this._onmessage;
-    }
-
-    set onmessage(handler) {
-        if (this._onmessage) this.removeEventListener("message", this._onmessage);
-        this._onmessage = typeof handler === "function" ? handler : null;
-        if (this._onmessage) this.addEventListener("message", this._onmessage);
-    }
-
-    get onmessageerror() {
-        return this._onmessageerror;
-    }
-
-    set onmessageerror(handler) {
-        if (this._onmessageerror) this.removeEventListener("messageerror", this._onmessageerror);
-        this._onmessageerror = typeof handler === "function" ? handler : null;
-        if (this._onmessageerror) this.addEventListener("messageerror", this._onmessageerror);
-    }
-
-    async _pump() {
-        this._pumping = true;
-        while (!this._closed) {
-            let raw;
-            try {
-                raw = await native.nextBroadcastEvent(this._id, this._refed);
-            } catch (_) {
-                break;
-            }
-            if (raw === null || raw === undefined) break;
-            let data;
-            try {
-                data = decodeMessage(raw);
-            } catch (error) {
-                this._dispatch("messageerror", new MessageEvent("messageerror", { data: error }));
-                continue;
-            }
-            this._dispatch("message", new MessageEvent("message", { data }));
-        }
-        this._pumping = false;
-    }
-}
-
 function receiveMessageOnPort(port) {
     if (port instanceof BroadcastChannel) {
         if (port._closed) return undefined;
         const raw = native.tryReceiveBroadcast(port._id);
         if (raw === undefined) return undefined;
-        return { message: decodeMessage(raw) };
+        return { message: decodePortMessage(raw).data };
     }
     if (!(port instanceof MessagePort)) {
         throw typeError(
@@ -823,8 +795,7 @@ function receiveMessageOnPort(port) {
         port._kind === "parent" ? native.tryReceiveParent() : native.tryReceivePort(port._nativeId);
     if (raw === undefined) return undefined;
     return {
-        message:
-            port._kind === "parent" ? decodeMessage(raw) : decodePortMessage(raw, takePort).data,
+        message: decodePortMessage(raw, takePort).data,
     };
 }
 
@@ -838,25 +809,25 @@ function setEnvironmentData(key, value) {
         native.setEnvironmentData(name, null);
         return;
     }
-    native.setEnvironmentData(name, serializeValue(value, null));
+    native.setEnvironmentData(name, encodePortMessage(value));
 }
 
 function getEnvironmentData(key) {
     const data = native.getEnvironmentData(String(key));
     if (data === undefined || data === null) return undefined;
-    return decodeMessage(data);
+    return decodePortMessage(data).data;
 }
 
 function markAsUncloneable(object) {
     if (object === null || (typeof object !== "object" && typeof object !== "function")) {
-        throw typeError("ERR_INVALID_ARG_TYPE", 'The "object" argument must be an object');
+        return;
     }
     markedUncloneable.add(object);
 }
 
 function markAsUntransferable(object) {
     if (object === null || (typeof object !== "object" && typeof object !== "function")) {
-        throw typeError("ERR_INVALID_ARG_TYPE", 'The "object" argument must be an object');
+        return;
     }
     markedUntransferable.add(object);
 }
@@ -864,8 +835,6 @@ function markAsUntransferable(object) {
 function isMarkedAsUntransferable(object) {
     return object !== null && markedUntransferable.has(object);
 }
-
-const isInternalThread = false;
 
 function moveMessagePortToContext(port, contextifiedSandbox) {
     if (!(port instanceof MessagePort)) {
@@ -880,9 +849,41 @@ function moveMessagePortToContext(port, contextifiedSandbox) {
             'The "contextifiedSandbox" argument must be an object'
         );
     }
-    throw unsupported(
-        "moveMessagePortToContext; vm contexts do not receive the worker_threads bridge"
+    const transfer = portTransfers.get(port);
+    if (!transfer?.active())
+        throw typeError("ERR_CLOSED_MESSAGE_PORT", "Cannot send data on closed MessagePort");
+    const vm = getBuiltin("vm");
+    if (!vm.isContext(contextifiedSandbox))
+        throw typeError(
+            "ERR_INVALID_ARG_TYPE",
+            "moveMessagePortToContext requires a contextified sandbox"
+        );
+    const factory = vm.runInContext(
+        `(() => {
+ class DOMException extends Error{constructor(message){super(message);this.name='DataCloneError';this.code=25;}}
+ class MessagePort {
+ #source;
+ constructor(source){this.#source=source;}
+ postMessage(value,transfer){try{if(value===globalThis)throw new Error('Cannot clone global');this.#source.postMessage(value,transfer);}catch(error){throw new DOMException(error.message);}}
+ start(){this.#source.ref();this.#source.start();}
+ close(){this.#source.close();}
+ ref(){this.#source.ref();return this;}
+ unref(){this.#source.unref();return this;}
+ hasRef(){return this.#source.hasRef();}
+ }
+ return (source)=>{const port=new MessagePort(source);return {port,realm:globalThis,deliver(type,data,ports){port['on'+type]?.({type,data,ports});}};};
+ })()`,
+        contextifiedSandbox
     );
+    function attach(source) {
+        const { port, realm, deliver } = factory(source);
+        source._realm = realm;
+        source._deliver = deliver;
+        source._takePort = (id) => attach(takePort(id));
+        portTransfers.set(port, portTransfers.get(source));
+        return port;
+    }
+    return attach(transfer.move(false));
 }
 
 // ---------------------------------------------------------------------------
@@ -901,7 +902,7 @@ async function pumpThreadMessages() {
         }
         let value;
         try {
-            value = decodeMessage(event.data);
+            value = decodePortMessage(event.data).data;
         } catch (error) {
             native.finishThreadMessage(
                 event.token,
@@ -937,7 +938,7 @@ pumpThreadMessages().catch((error) => {
     });
 });
 
-function postMessageToThread(threadId, value, transferList, timeout) {
+async function postMessageToThread(threadId, value, transferList, timeout) {
     if (typeof threadId !== "number" || !Number.isInteger(threadId) || threadId < 0) {
         throw typeError(
             "ERR_INVALID_ARG_VALUE",
@@ -957,11 +958,6 @@ function postMessageToThread(threadId, value, transferList, timeout) {
                 'The "transferList" argument must be an instance of Array'
             );
         }
-        if (transfers.length > 0) {
-            throw unsupported(
-                "transferList in postMessageToThread; use parentPort.postMessage for MessagePort transfer"
-            );
-        }
     }
     if (wait !== undefined) {
         if (typeof wait !== "number" || !Number.isFinite(wait) || wait < 0) {
@@ -971,210 +967,13 @@ function postMessageToThread(threadId, value, transferList, timeout) {
             );
         }
     }
-    const json = serializeValue(value, null);
+    const json = encodePortMessage(value, transfers);
     return native.postThreadMessage(threadId, json, wait ?? 0);
 }
 
-// ---------------------------------------------------------------------------
-// Web Locks API facade (per-thread)
-// ---------------------------------------------------------------------------
-
-function domError(name, message) {
-    const error = new Error(message);
-    error.name = name;
-    return error;
-}
-
-class Lock {
-    constructor(name, mode) {
-        this._name = name;
-        this._mode = mode;
-    }
-
-    get name() {
-        return this._name;
-    }
-
-    get mode() {
-        return this._mode;
-    }
-
-    get [Symbol.toStringTag]() {
-        return "Lock";
-    }
-}
-
-class LockManager {
-    constructor() {
-        this._queues = new Map();
-        this._held = [];
-    }
-
-    _queue(name) {
-        let queue = this._queues.get(name);
-        if (!queue) {
-            queue = [];
-            this._queues.set(name, queue);
-        }
-        return queue;
-    }
-
-    _conflicts(name, mode) {
-        return this._held.filter(
-            (entry) => entry.name === name && (entry.mode === "exclusive" || mode === "exclusive")
-        );
-    }
-
-    async request(name, options, callback) {
-        if (callback === undefined) {
-            callback = options;
-            options = undefined;
-        }
-        if (typeof callback !== "function") {
-            throw typeError(
-                "ERR_INVALID_ARG_TYPE",
-                'The "callback" argument must be of type function'
-            );
-        }
-        name = String(name);
-        if (name.startsWith("-")) {
-            throw domError("NotSupportedError", "Lock name may not start with hyphen");
-        }
-        if (options === undefined || options === null) options = {};
-        else if (typeof options !== "object") {
-            throw typeError("ERR_INVALID_ARG_TYPE", 'The "options" argument must be an object');
-        }
-        const mode = options.mode === undefined ? "exclusive" : options.mode;
-        if (mode !== "exclusive" && mode !== "shared") {
-            throw typeError(
-                "ERR_INVALID_ARG_VALUE",
-                "options.mode must be 'shared' or 'exclusive'"
-            );
-        }
-        const ifAvailable = Boolean(options.ifAvailable);
-        const steal = Boolean(options.steal);
-        const signal = options.signal;
-        if (ifAvailable && steal) {
-            throw domError("NotSupportedError", "ifAvailable and steal are mutually exclusive");
-        }
-        if (steal && mode !== "exclusive") {
-            throw domError("NotSupportedError", "mode: 'shared' and steal are mutually exclusive");
-        }
-        if (signal && (steal || ifAvailable)) {
-            throw domError("NotSupportedError", "signal cannot be used with steal or ifAvailable");
-        }
-        if (signal && typeof signal.addEventListener !== "function") {
-            throw typeError("ERR_INVALID_ARG_TYPE", "options.signal must be an AbortSignal");
-        }
-        if (signal && signal.aborted) {
-            throw domError("AbortError", "The operation was aborted");
-        }
-        if (steal) {
-            // Web Locks steal grants a new exclusive lock while the previous
-            // callback may still be unwinding. Releasing the stolen entry is
-            // a no-op when that callback eventually returns.
-            this._held = this._held.filter((entry) => entry.name !== name);
-            this._drain(name);
-        }
-        if (ifAvailable && this._conflicts(name, mode).length > 0) {
-            return callback(null);
-        }
-
-        return new Promise((resolve, reject) => {
-            const request = {
-                name,
-                mode,
-                callback,
-                resolve,
-                reject,
-                cancelled: false,
-                abort: () => {
-                    if (request.cancelled) return;
-                    request.cancelled = true;
-                    const queue = this._queue(name);
-                    const index = queue.indexOf(request);
-                    if (index >= 0) queue.splice(index, 1);
-                    const error = domError("AbortError", "The operation was aborted");
-                    request.reject(error);
-                },
-            };
-            if (signal) signal.addEventListener("abort", request.abort, { once: true });
-            this._queue(name).push(request);
-            this._drain(name);
-        });
-    }
-
-    _drain(name) {
-        const queue = this._queue(name);
-        for (let index = 0; index < queue.length;) {
-            const request = queue[index];
-            if (request.cancelled) {
-                index += 1;
-                continue;
-            }
-            if (this._conflicts(name, request.mode).length > 0) {
-                index += 1;
-                continue;
-            }
-            queue.splice(index, 1);
-            const lock = new Lock(request.name, request.mode);
-            const entry = {
-                name: request.name,
-                mode: request.mode,
-                abort: () => {
-                    // A stolen lock releases its callback result to the
-                    // shared queue.
-                },
-            };
-            this._held.push(entry);
-            const release = () => {
-                const heldIndex = this._held.indexOf(entry);
-                if (heldIndex >= 0) this._held.splice(heldIndex, 1);
-                this._drain(name);
-            };
-            Promise.resolve()
-                .then(() => request.callback(lock))
-                .then(
-                    (value) => {
-                        release();
-                        request.resolve(value);
-                    },
-                    (error) => {
-                        release();
-                        request.reject(error);
-                    }
-                );
-        }
-    }
-
-    async query() {
-        const pending = [];
-        for (const queue of this._queues.values()) {
-            for (const request of queue) {
-                if (request.cancelled) continue;
-                pending.push({
-                    name: request.name,
-                    mode: request.mode,
-                    clientId: String(threadId),
-                });
-            }
-        }
-        return {
-            held: this._held.map((entry) => ({
-                name: entry.name,
-                mode: entry.mode,
-                clientId: String(threadId),
-            })),
-            pending,
-        };
-    }
-}
-
-const locks = new LockManager();
-
 function workerControlUnsupported(capability) {
     return Promise.reject(
-        unsupported("Worker." + capability + "; nanojs has no per-worker control channel for it")
+        unsupported("Worker." + capability + "; QuickJS does not provide V8 sampling profiles")
     );
 }
 
@@ -1189,7 +988,8 @@ const workerThreads = {
     threadId,
     threadName,
     SHARE_ENV,
-    resourceLimits: {},
+    resourceLimits:
+        native.heapLimitMb === undefined ? {} : { maxOldGenerationSizeMb: native.heapLimitMb },
     getEnvironmentData,
     setEnvironmentData,
     isInternalThread,

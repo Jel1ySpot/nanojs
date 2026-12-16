@@ -1,5 +1,31 @@
 use super::common::*;
 
+#[cfg(all(feature = "node", not(feature = "icu4x"), target_os = "linux"))]
+#[test]
+fn date_zone_names_follow_the_startup_locale() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env_remove("LC_TIME")
+        .env("LANG", "fr_FR.UTF-8")
+        .env("TZ", "Europe/Zurich")
+        .args([
+            "-e",
+            r#"
+const d=new Date('2025-01-01T12:00:00Z');
+const formatter=new Intl.DateTimeFormat('fr-FR',{timeZoneName:'long'});
+const zone=formatter.formatToParts(d).find(p=>p.type==='timeZoneName').value;
+const suffix='('+zone+')';
+if (!d.toString().endsWith(suffix) || !d.toTimeString().endsWith(suffix)) throw Error(d.toString());
+process.stdout.write(formatter.resolvedOptions().timeZone);
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "Europe/Zurich");
+}
+
 #[test]
 fn intl_feature_and_api_selection() {
     let dir = TempDir::new("intl-features");

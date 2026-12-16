@@ -62,6 +62,23 @@ impl PipeListener {
 }
 
 #[cfg(unix)]
+pub(super) fn pipe_listener(path: &str) -> io::Result<UnixListener> {
+    #[cfg(target_os = "linux")]
+    if path.starts_with('\0') {
+        use rustix::net::{self, AddressFamily, SocketFlags, SocketType};
+        let fd = net::socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )?;
+        net::bind(&fd, &super::node_net::bound::unix_address(path)?)?;
+        net::listen(&fd, 511)?;
+        return UnixListener::try_from(fd);
+    }
+    UnixListener::bind(path)
+}
+#[cfg(unix)]
 pub(super) fn bind_pipe(
     ctx: &Ctx,
     path: String,
@@ -75,11 +92,8 @@ pub(super) fn bind_pipe(
             .insert(request, Slot::PipeBinding(tx));
         rx
     });
-    async move {
-        if let Some(rx) = pending {
-            return rx.recv().await.map_err(|_| io::ErrorKind::Interrupted)?;
-        }
-        let listener = UnixListener::bind(&path)?;
+    let local = pending.is_none().then(|| {
+        let listener = pipe_listener(&path)?;
         if backlog > 0 {
             if let Err(err) = rustix::net::listen(&listener, backlog) {
                 let _ = std::fs::remove_file(path);
@@ -87,6 +101,12 @@ pub(super) fn bind_pipe(
             }
         }
         Ok(PipeListener::Local(listener))
+    });
+    async move {
+        match pending {
+            Some(rx) => rx.recv().await.map_err(|_| io::ErrorKind::Interrupted)?,
+            None => local.unwrap(),
+        }
     }
 }
 
@@ -109,15 +129,6 @@ pub(super) fn datagram(ctx: &Ctx, request: u64) -> Receiver<io::Result<UdpSocket
     rx
 }
 
-pub(super) fn bind(
-    ctx: &Ctx,
-    host: String,
-    port: u16,
-    request: u64,
-) -> impl Future<Output = io::Result<ServerListener>> + 'static {
-    bind_tcp(ctx, host, port, request, 511, false, false)
-}
-
 #[cfg(unix)]
 pub(super) fn reuse_port(fd: &impl std::os::fd::AsFd) -> io::Result<()> {
     #[cfg(not(any(target_os = "solaris", target_os = "illumos", target_os = "cygwin")))]
@@ -127,7 +138,7 @@ pub(super) fn reuse_port(fd: &impl std::os::fd::AsFd) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn tcp_listener(
+pub(super) fn tcp_listener(
     addr: SocketAddr,
     backlog: i32,
     ipv6_only: bool,
@@ -228,16 +239,18 @@ fn deliver(
     let fd = super::node_child_process::take_received_fd(&ctx);
     let state = super::state::<Slots>(&ctx);
     let mut slots = state.borrow_mut();
-    let error = errno.map(io::Error::from_raw_os_error).or_else(|| {
-        code.map(|code| {
-            let kind = if code == "EADDRINUSE" {
-                io::ErrorKind::AddrInUse
-            } else {
-                io::ErrorKind::Other
-            };
-            io::Error::new(kind, code)
-        })
-    });
+    let error = errno
+        .map(|n| io::Error::from_raw_os_error(n.saturating_abs()))
+        .or_else(|| {
+            code.map(|code| {
+                let kind = if code == "EADDRINUSE" {
+                    io::ErrorKind::AddrInUse
+                } else {
+                    io::ErrorKind::Other
+                };
+                io::Error::new(kind, code)
+            })
+        });
     match slots.remove(&request) {
         None => {} // Closed while the response was in flight.
         Some(Slot::PipeBinding(tx)) => {

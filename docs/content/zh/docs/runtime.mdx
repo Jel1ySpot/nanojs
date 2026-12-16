@@ -20,22 +20,32 @@ nanojs --compiler-info
 
 `nanojs run app.mjs` 与 `nanojs app.mjs` 等价。运行时选项应放在入口之前。入口后的参数（包括 `--help`）原样传给 `process.argv.slice(2)`。使用 `-v`、`-V` 或 `--version` 查看版本，`--compiler-info` 输出包含版本、特性和引擎指纹的 JSON。
 
-- **互動模式**　在終端機執行 `nanojs`，或在重新導向輸入時使用 `-i` / `--interactive`。每行使用新的執行環境。輸入 `.help` 查看說明，使用 `.exit` 或 Ctrl-D 離開。若要在應用程式中保留執行環境，請啟用 `node` 與 `async-io`，並使用 `require('node:repl').start({ input, output, prompt })`。
+- **互動模式**　在終端機執行 `nanojs` 時，每行使用新的執行環境。啟用 `node` 和 `async-io` 時，`-i` / `--interactive` 會啟動保留狀態的 REPL，也接受重新導向的輸入。可用 `-i -e 'globalThis.answer = 42'` 初始化。其他建置使用 `-i` 時仍會為每行建立新的執行環境。
+- **應用程式中的 REPL**　`require('node:repl').start({ input, output, prompt })` 預設建立隔離的執行環境。用 `.help` 查看指令，`.save` 和 `.load` 存取檔案，`.editor` 在終端機編輯多行程式，`.exit` 或 Ctrl-D 離開。`setupHistory(path, callback)` 可儲存終端機歷史紀錄。
 - **語法檢查**　`-c` / `--check` 只解析檔案或標準輸入，不執行程式或載入相依模組。
-- **Node 啟動選項**　可重複指定 `-r` / `--require`，依序預載後才執行 `--import`。相對路徑以工作目錄為基準，匯入時會等待模組求值完成。`--no-warnings` 關閉預設警告輸出。`--unhandled-rejections` 可指定 `throw`（預設）、`strict`、`warn`、`warn-with-error-code` 或 `none`。 `--abort-on-uncaught-exception` 會在 CommonJS、next tick 或計時器回呼拋出未捕捉例外時中止處理程序，但已註冊例外捕捉回呼時除外。`--enable-source-maps` 會記錄 CommonJS 內嵌與本機來源對應檔，供 `module.findSourceMap()` 查詢。
+- **Node 啟動選項**　可重複指定 `-r` / `--require`，依序預載後才執行 `--import`。相對路徑以工作目錄為基準，匯入時會等待模組求值完成。CommonJS 預載期間 `module.isPreloading` 為 `true`。Worker 預設繼承預載設定，也可用 `execArgv` 覆寫。`--frozen-intrinsics` 會在 `--require` 之後、`--import` 之前凍結 JavaScript 核心建構子與原型。 `--trace-sync-io` 追蹤事件迴圈開始後的同步檔案系統及亂數填入呼叫。`--secure-heap` 和 `--secure-heap-min` 以位元組設定 OpenSSL 安全堆積的大小與配置單位。`--openssl-config` 在啟動前載入含 `nodejs_conf` 區段的可信設定檔。Linux 預設使用 `/etc/ssl/openssl.cnf`。可用 `OPENSSL_CONF` 指定其他路徑，設為空字串則停用預設設定。 `--disable-proto=delete` 會移除主環境、工作執行緒與 VM 環境中的 `Object.prototype.__proto__` 存取子。`--disable-proto=throw` 會在讀寫時拋出 `ERR_PROTO_ACCESS`。`--no-warnings` 關閉預設警告輸出，`--warnings` 可重新開啟，以最後一個參數為準。`--unhandled-rejections` 可指定 `throw`（預設）、`strict`、`warn`、`warn-with-error-code` 或 `none`。 `--abort-on-uncaught-exception` 會在 CommonJS、next tick 或計時器回呼拋出未捕捉例外時中止處理程序，但已註冊例外捕捉回呼時除外。`--enable-source-maps` 會記錄 CommonJS 內嵌與本機來源對應檔，供 `module.findSourceMap()` 查詢。 `--no-async-context-frame` 會讓等候中的串流寫入透過 Promise 傳遞非同步執行環境。 `--async-context-frame` 可明確選用預設模式。`--no-experimental-websocket` 可停用 `WebSocket` 和 `CloseEvent` 全域物件。
+- **Node 權限**　`--permission` 限制檔案系統存取。可重複指定 `--allow-fs-read=PATH` 和 `--allow-fs-write=PATH` 授權檔案或目錄樹，`*` 表示完整授權。使用 `process.permission.has(scope, reference?)` 查詢、`drop(scope, reference?)` 撤銷授權。子處理程序、Worker 和 WASI 分別需要 `--allow-child-process`、`--allow-worker` 和 `--allow-wasi`。這些 API 檢查適用於受信任的程式碼，無法取代作業系統層級的隔離。
+- **權限設定**　`--config-file=FILE` 讀取 JSON 的 `permission` 物件，支援 `allow-child-process` 等布林授權，以及 `allow-fs-read` 等路徑陣列。`--permission-audit` 只記錄拒絕事件，仍允許執行。訂閱 `node:permission-model:fs` 可收到檔案系統權限拒絕與撤銷通知。nanojs 子處理程序未指定權限政策時會繼承啟動旗標。
+- **環境變數追蹤**　`--trace-uncaught` 顯示未捕捉例外的拋出位置。Node REPL 歡迎訊息和致命錯誤結尾顯示 Node 相容版本（`process.version`）。使用 `--no-extra-info-on-fatal-exception` 可省略版本尾行。`--trace-env` 將環境變數名稱與操作寫入標準錯誤。`--trace-env-js-stack` 和 `--trace-env-native-stack` 可加入對應的呼叫堆疊。ICU4C 會在啟動時讀取一次 `NODE_ICU_DATA`。
+- **啟動與警告**　`--title=NAME` 設定 `process.title`。在 glibc Linux 上，設定值會在原始引數的空間內更新系統行程標題。`--use-largepages=on` 為執行碼申請 Linux 透明大頁；`silent` 會隱藏對應警告，`off` 則保留原本的分頁策略。`--env-file=FILE` 和 `--env-file-if-exists=FILE` 會在處理 `NODE_OPTIONS` 前載入環境變數。既有環境變數優先，其次是後載入的檔案。選用檔案不存在時會顯示警告。`--disallow-code-generation-from-strings` 會禁止主執行環境使用 `eval` 和 Function 建構子。用 `--trace-warnings`、`--redirect-warnings=FILE` 或 `--disable-warning=CODE` 控制警告輸出。 `--completion-bash` 會印出 Bash 自動補完指令碼。`--help` 依照 `FORCE_COLOR` 和 `NO_COLOR` 設定顯示顏色。
+- **套件指令**　POSIX 上啟用 `node` 和 `async-io` 後，`nanojs --run` 會列出最近的 `package.json` 中的指令。`nanojs --run NAME -- ARG...` 會在套件目錄中透過系統 shell 執行指定指令。請只執行可信任的指令。搜尋路徑 `PATH` 會優先使用目前目錄與上層目錄中存在的 `node_modules/.bin`。
+- **監看模式**　在 Linux 上啟用 `node` 與 `async-io` 後，`--watch` 會在入口或已載入的相依檔案變更時重啟子行程，包含 Worker 模組。可重複指定 `--watch-path=PATH`，改為監看特定檔案或目錄。`--watch-kill-signal` 預設為 `SIGTERM`。
+- **Web Storage**　啟用 SQLite 時，`--experimental-webstorage` 提供 `Storage` 和記憶體內的 `sessionStorage`。以 `--localstorage-file=FILE` 指定 `localStorage` 的 SQLite 檔案，首次操作時才開啟。每個儲存區的 UTF-16 鍵和值合計上限為 10 MiB。
 - **标准输入**　省略入口时，若标准输入来自管道或重定向，运行时会读到 EOF。显式指定 `-` 也会读取标准输入，自动检测 CommonJS 语法，其他源码按 ES 模块运行。`--entry-path PATH` 仅与 `-` 配合使用，为转译后的 JS 保留原始文件路径，用于相对导入、错误信息和 `process.argv[1]`。
-- **内联执行**　`-e` / `--eval` 执行源码，`-p` / `--print` 输出单个表达式的字符串值。后续参数传给脚本。内联与交互模式默认使用 CommonJS。需要顶层 `await` 时可运行 `nanojs --format esm -p 'await Promise.resolve(42)'`。
+- **内联执行**　`-e` / `--eval` 执行源码，`-p` / `--print` 顯示結果。啟用 Node 時，物件使用 `util.inspect` 格式化，字串則直接輸出。原始碼後的執行選項會解析到 `--` 或第一個位置引數。使用 `-e SOURCE -- --flag` 可將 `--flag` 傳給腳本。内联与交互模式默认使用 CommonJS。需要顶层 `await` 时可运行 `nanojs --format esm -p 'await Promise.resolve(42)'`。
 - **测试**　启用 `node` 时，`--test` 递归查找测试，默认从当前目录开始，也可指定多个文件和目录。详见 [测试发现规则](../test/)。
 - **依赖**　标准输入、内联与交互模式可用 `--deps-dir DIR` 加载依赖索引。自动向上查找索引仅适用于文件入口。
 
-`--format auto` 使用各入口的默认规则。`esm` 和 `cjs` 也可写作 `module` 和 `commonjs`。其他扩展名的源码文件需显式指定格式。`.njc` 始终使用文件头中的格式。 `--input-type` 是 `--format` 的別名。 使用 `-e` 和 `-p` 時，也可以直接存取延遲載入的內建模組，例如 `os` 和 `path`。
+啟用 Node 時，沒有副檔名的入口沿用 `.js` 的語法偵測。若檔案不存在，nanojs 會嘗試在名稱後加上 `.js`。`--trace-exit` 會在明確呼叫 `process.exit()` 時印出堆疊追蹤。`--stack-trace-limit=N` 設定堆疊追蹤的層數上限。`--use-strict` 可為 CommonJS 啟用嚴格模式。`NODE_OPTIONS` 也接受 `--title=NAME` 與 `--trace-exit`。 目錄入口會先使用 `package.json` 的 `main`，再嘗試 `index.js`。
 
-啟用 Node 時，檔案模組提供 `import.meta.filename` 與 `import.meta.dirname`。可使用 `import config from "./config.json" with { type: "json" }` 匯入 JSON。使用內建 `vm.SourceTextModule` 的應用程式可傳入 `--experimental-vm-modules`。
+`--format auto` 使用各入口的默认规则。`esm` 和 `cjs` 也可写作 `module` 和 `commonjs`。其他扩展名的源码文件需显式指定格式。`.njc` 始终使用文件头中的格式。 `--input-type` 是 `--format` 的別名。 使用 `-e` 和 `-p` 時，也可以直接存取延遲載入的內建模組，例如 `os` 和 `path`。 `--input-type=module` 支援 `--eval`，若要印出 ES 模組運算式的值，請用 nanojs 的 `--format esm`。
+
+啟用 Node 時，檔案模組提供 `import.meta.filename`、`import.meta.dirname` 與 `import.meta.resolve(specifier)`。ESM 入口的 `import.meta.main` 為 `true`，匯入的檔案則為 `false`。ESM 可匯入 JavaScript `data:` 網址，匯入目錄則會拋出 `ERR_UNSUPPORTED_DIR_IMPORT`。可使用 `import config from "./config.json" with { type: "json" }` 匯入 JSON。使用內建 `vm.SourceTextModule` 的應用程式可傳入 `--experimental-vm-modules`。
 
 | 扩展名 | 默认格式 |
 | --- | --- |
 | `.mjs` | ES 模块 |
-| `.js` | 运行和编译共用语法检测。静态 `import`、`export` 和 `import.meta` 优先选择 ESM。其余文件中，`require()`、CommonJS 导出赋值或顶层 `return` 会选择 CommonJS。未识别到这些语法时使用 ESM。可用 `--format esm` 或 `--format cjs` 显式指定。 |
+| `.js` | 靜態 `import`、`export` 和 `import.meta` 優先選擇 ESM。其他檔案中，`require()`、CommonJS 匯出賦值或頂層 `return` 會選擇 CommonJS。啟用 `node` 時，執行其餘指令碼會依頂層 `await` 或 `"type": "module"` 選擇 ESM，否則使用 CommonJS。編譯時或未啟用 `node` 時預設使用 ESM。可用 `--format esm` 或 `--format cjs` 指定格式。 |
 | `.cjs` | CommonJS |
 | `.njc` | 预编译 QuickJS 字节码（入口格式保存在文件头中） |
 

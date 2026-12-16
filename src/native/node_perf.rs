@@ -6,10 +6,25 @@
 //! nothing is synthesised when the async loop is compiled out, in which case
 //! the loop is reported as not started.
 
+use crate::engine::clock;
 use rquickjs::{Array, Ctx, Function, Object, Result};
+mod qrde;
 
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let perf = Object::new(ctx.clone())?;
+    qrde::install(&perf)?;
+    let shared = super::shared(ctx)?;
+    perf.set("now", Function::new(ctx.clone(), clock::now)?)?;
+    perf.set("timeOrigin", clock::origin())?;
+    perf.set("nodeStart", shared.milestones.node_start)?;
+    perf.set("v8Start", shared.milestones.engine_start)?;
+    perf.set("environment", shared.milestones.environment)?;
+    perf.set(
+        "bootstrapComplete",
+        Function::new(ctx.clone(), |ctx: Ctx| -> Result<f64> {
+            Ok(super::shared(&ctx)?.milestones.bootstrap.get())
+        })?,
+    )?;
     perf.set("loopStats", Function::new(ctx.clone(), js_loop_stats)?)?;
     perf.set(
         "startEventLoopDelay",
@@ -33,6 +48,7 @@ fn js_loop_stats<'js>(ctx: Ctx<'js>) -> Result<Object<'js>> {
     {
         let shared = super::shared(&ctx)?;
         let stats_value = shared.event_loop.borrow().loop_stats();
+        stats.set("start", shared.event_loop.borrow().start_timestamp())?;
         stats.set("started", stats_value.started)?;
         stats.set("exited", stats_value.exited)?;
         stats.set("elapsed", stats_value.elapsed_ms)?;

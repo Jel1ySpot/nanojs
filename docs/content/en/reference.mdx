@@ -1,6 +1,6 @@
 # API Reference
 
-Complete reference for the `njs` system object, Web and engine globals, and all 48 built-in Node.js modules shipped with nanojs. Each page documents the exported **functions**, **classes & interfaces**, **types**, and **variables** available in a default build.
+Reference for the `njs` system object, Web and engine globals, and supported Node.js built-ins. Each page documents the exported **functions**, **classes & interfaces**, **types**, and **variables** available in a default build.
 
 ## Module loading & identity
 
@@ -11,8 +11,8 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 
 - `import`, `require()`, and `process.getBuiltinModule()` return the same built-in object within a realm.
 - Most built-in modules accept both bare specifiers (`fs`) and `node:` specifiers (`node:fs`). `node:sqlite` and `node:test` require the `node:` prefix.
-- `process.versions.nanojs` reports the nanojs version and `process.release.name` is `"nanojs"`. `process.version` reports `v18.0.0` (`process.versions.node === "18.0.0"`) for library compatibility checks.
-- `process.versions.openssl` reports the OpenSSL compatibility version used by `crypto.constants.OPENSSL_VERSION_NUMBER`. nanojs uses ring for cryptography and rustls for TLS. `process.versions.sqlite` reports the bundled SQLite version returned by `sqlite_version()`.
+- `process.versions.nanojs` reports the nanojs version and `process.release.name` is `"node"`. `process.version` reports `v24.24.0` (`process.versions.node === "24.24.0"`) for library compatibility checks.
+- [`process.versions`](./node-core/#nodeprocess) reports linked library versions. `openssl` matches `crypto.constants.OPENSSL_VERSION_NUMBER` and `sqlite` matches `sqlite_version()`.
 
 ## Feature gate matrix
 
@@ -45,12 +45,14 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 | `node:events` | [events, domain, util, assert, console, constants](./node-events-util/#nodeevents) | `node` |
 | `node:fs`, `node:fs/promises` | [fs & fs/promises](./node-fs/) | `node` (`async-io` for async) |
 | `node:http`, `node:https`, `node:http2` | [http, https, http2](./node-http/) | `node` + `async-io` |
+| `node:inspector`, `node:inspector/promises` | [Local inspector sessions](./node-internals/#nodeinspector) | `node` |
 | `node:module` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodemodule) | `node` |
 | `node:net` | [net, tls, dgram, dns](./node-net/#nodenet) | `node` + `async-io` |
 | `node:os` | [process, os, path, url, querystring](./node-core/#nodeos) | `node` |
 | `node:path`, `node:path/posix`, `node:path/win32` | [process, os, path, url, querystring](./node-core/#nodepath-nodepathposix-nodepathwin32) | `node` |
 | `node:perf_hooks` | [module, vm, v8, async_hooks, perf_hooks, diagnostics_channel](./node-internals/#nodeperf_hooks) | `node` |
 | `node:process` | [process, os, path, url, querystring](./node-core/#nodeprocess) | `node` |
+| `node:punycode` | [Legacy Punycode codec](./node-core/#nodepunycode) | `node` |
 | `node:querystring` | [process, os, path, url, querystring](./node-core/#nodequerystring) | `node` |
 | `node:readline`, `node:readline/promises` | [timers, child_process, cluster, worker_threads, readline, tty](./node-runtime/#nodereadline--nodereadlinepromises) | `node` |
 | `node:sqlite` (prefix required) | [`node:sqlite`](./node-sqlite/) | `node` |

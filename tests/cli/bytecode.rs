@@ -82,6 +82,7 @@ fn njc_relocatable_esm() {
         r#"
         import {basename} from 'node:path';
         import {value} from './dep.mjs';
+        if (import.meta.main !== true) throw new Error('bytecode entry not marked main');
         const other = await import('./other.mjs');
         process.stdout.write([basename(import.meta.url), value, other.default, process.argv[2]].join(' '));
     "#,

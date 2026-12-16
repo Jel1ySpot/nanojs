@@ -4,13 +4,15 @@ const BASE64_DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234
 const BASE64_VALUES = Object.create(null);
 const kParseMappingPayload = Symbol("parseMappingPayload");
 const kParseMap = Symbol("parseMap");
+const kValidate = Symbol("validateCachedMap");
 for (let index = 0; index < BASE64_DIGITS.length; index += 1) {
     BASE64_VALUES[BASE64_DIGITS[index]] = index;
 }
 
 class StringCharIterator {
-    constructor(string) {
+    constructor(string, validate) {
         this.string = string;
+        this.validate = validate;
         this.position = 0;
     }
     next() {
@@ -34,12 +36,15 @@ function decodeVLQ(iterator) {
     let digit;
     do {
         digit = BASE64_VALUES[iterator.next()];
+        if (iterator.validate && (digit === undefined || (shift === 30 && digit > 3))) {
+            throw new SyntaxError("Invalid source map VLQ");
+        }
         result += (digit & 31) << shift;
         shift += 5;
     } while (digit & 32);
     const negative = result & 1;
-    result >>= 1;
-    return negative ? -result : result;
+    result >>>= 1;
+    return negative ? (result === 0 ? -0x80000000 : -result) : result;
 }
 
 function compareSourceMapEntry(left, right) {
@@ -54,10 +59,10 @@ function compareSourceMapEntry(left, right) {
 function cloneSourceMapV3(payload) {
     validateObject(payload, "payload");
     const clone = {
-        version: payload.version,
+        ...(payload.version !== undefined ? { version: payload.version } : {}),
         sources: Array.isArray(payload.sources) ? payload.sources.slice() : [],
-        names: Array.isArray(payload.names) ? payload.names.slice() : [],
-        mappings: typeof payload.mappings === "string" ? payload.mappings : "",
+        ...(Array.isArray(payload.names) ? { names: payload.names.slice() } : {}),
+        ...(typeof payload.mappings === "string" ? { mappings: payload.mappings } : {}),
     };
     if (payload.file !== undefined) clone.file = payload.file;
     if (payload.sourceRoot !== undefined) clone.sourceRoot = payload.sourceRoot;
@@ -77,6 +82,12 @@ function cloneSourceMapV3(payload) {
     return clone;
 }
 
+// Only enforce non-negative locations and valid indices for files used to
+// render diagnostics. The public SourceMap API permits signed coordinates.
+export function cachedSourceMap(payload, lineLengths) {
+    return new SourceMap(payload, { lineLengths, [kValidate]: true });
+}
+
 export class SourceMap {
     constructor(payload, options) {
         this._payload = cloneSourceMapV3(payload instanceof SourceMap ? payload.payload : payload);
@@ -84,7 +95,7 @@ export class SourceMap {
         this._sources = Object.create(null);
         this._sourceContentByURL = Object.create(null);
         this._lineLengths = undefined;
-        this[kParseMappingPayload]();
+        this[kParseMappingPayload](options?.[kValidate]);
         if (options && Array.isArray(options.lineLengths) && options.lineLengths.length) {
             this._lineLengths = options.lineLengths.slice();
         }
@@ -98,38 +109,38 @@ export class SourceMap {
         return this._lineLengths ? this._lineLengths.slice() : undefined;
     }
 
-    [kParseMappingPayload]() {
+    [kParseMappingPayload](validate) {
         if (this._payload.sections) {
             for (const section of this._payload.sections) {
                 this[kParseMap](section.map, section.offset.line, section.offset.column);
             }
         } else {
-            this[kParseMap](this._payload, 0, 0);
+            this[kParseMap](this._payload, 0, 0, validate);
         }
         this._mappings.sort(compareSourceMapEntry);
     }
 
-    [kParseMap](map, lineNumber, columnNumber) {
+    [kParseMap](map, lineNumber, columnNumber, validate) {
         let sourceIndex = 0;
         let sourceLineNumber = 0;
         let sourceColumnNumber = 0;
         let nameIndex = 0;
 
-        const sources = [];
+        const sources = map.sources;
         for (let index = 0; index < map.sources.length; index += 1) {
             const url = map.sources[index];
-            sources.push(url);
             this._sources[url] = true;
-            if (map.sourcesContent && map.sourcesContent[index]) {
+            if (typeof map.sourcesContent?.[index] === "string") {
                 this._sourceContentByURL[url] = map.sourcesContent[index];
             }
         }
 
-        const iterator = new StringCharIterator(map.mappings);
+        const iterator = new StringCharIterator(map.mappings ?? "", validate);
         let sourceURL = sources[sourceIndex];
-        let name; // Node keeps the previous name when a segment omits it.
         while (true) {
             if (iterator.peek() === ",") {
+                if (validate && iterator.position === 0)
+                    throw new SyntaxError("Empty source map segment");
                 iterator.next();
             } else {
                 while (iterator.peek() === ";") {
@@ -141,6 +152,7 @@ export class SourceMap {
             }
 
             columnNumber += decodeVLQ(iterator);
+            if (validate && columnNumber < 0) throw new SyntaxError("Invalid generated column");
             if (isMappingSeparator(iterator.peek())) {
                 this._mappings.push([lineNumber, columnNumber]);
                 continue;
@@ -153,10 +165,20 @@ export class SourceMap {
             }
             sourceLineNumber += decodeVLQ(iterator);
             sourceColumnNumber += decodeVLQ(iterator);
+            if (
+                validate &&
+                (sourceURL === undefined || sourceLineNumber < 0 || sourceColumnNumber < 0)
+            ) {
+                throw new SyntaxError("Invalid original source location");
+            }
 
+            let name;
             if (!isMappingSeparator(iterator.peek())) {
                 nameIndex += decodeVLQ(iterator);
                 name = map.names ? map.names[nameIndex] : undefined;
+                if (validate && (name === undefined || !isMappingSeparator(iterator.peek()))) {
+                    throw new SyntaxError("Invalid named source map segment");
+                }
             }
 
             this._mappings.push([

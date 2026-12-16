@@ -18,7 +18,7 @@
 
 ### 类与接口
 
-- **`Headers`**：`append`、`delete`、`get`、`getSetCookie`、`has`、`set`、`entries`、`keys`、`values`、`forEach`、`[Symbol.iterator]`
+- **`Headers`**：`append`、`delete`、`get`、`getSetCookie`、`has`、`set`、`entries`、`keys`、`values`、`forEach`、`[Symbol.iterator]` 迭代時依名稱排序，合併重複的欄位，並分別保留每個 `set-cookie` 值。
 - **`Request`**：`url`、`method`、`headers`、`body`、`bodyUsed`、`signal`、`redirect`、`clone()`、`text()`、`json()`、`arrayBuffer()`、`bytes()`、`blob()`、`formData()`
 - **`Response`**：`status`、`statusText`、`ok`、`url`、`redirected`、`type`、`headers`、`body`、`bodyUsed`、`clone()`、`text()`、`json()`、`arrayBuffer()`、`bytes()`、`blob()`、`formData()`，以及静态方法 `Response.json()`、`Response.redirect()`、`Response.error()`
 
@@ -61,7 +61,7 @@ interface RequestInit {
 - **`EventTarget`**：`addEventListener(type, listener, options?)`、`removeEventListener(type, listener, options?)`、`dispatchEvent(event)`（支持 `once`、`passive`、`signal`）
 - **`AbortController`**：`signal`、`abort(reason?)`
 - **`AbortSignal`**：`aborted`、`reason`、`onabort`、`throwIfAborted()`，以及静态方法 `AbortSignal.abort(reason?)`、`AbortSignal.timeout(ms)`、`AbortSignal.any(signals)`
-- **`DOMException`**：`name`、`message`、`code`
+- **`DOMException`**：`name`、`message`、`code`。第二個引數可傳入 `{ name, cause }` 保留錯誤原因。無效的 Base64 輸入會拋出 `InvalidCharacterError`。
 
 ### 变量
 
@@ -105,10 +105,10 @@ interface RequestInit {
 
 ## WebCrypto（`globalThis.crypto`）
 
-由 `node` 特性安装（与 `node:crypto.webcrypto` 共享对象引用）。
+启用 `node` 或 `winter-tc` 后可用。Node 构建与 `node:crypto.webcrypto` 共享对象，并增加 TurboSHAKE、KT128/KT256、SHA-3、无自定义参数的 cSHAKE、KMAC、AES-CBC/CTR/GCM/KW/OCB、ChaCha20-Poly1305、对称密钥 `wrapKey` 和 `unwrapKey`、HKDF、PBKDF2、Argon2 和 P-256/P-384 上的 ECDH。使用 `SubtleCrypto.supports(operation, algorithm, lengthOrAlgorithm?)` 检查支持情况。
 
 ### 变量与接口
 
 - **`crypto`**：`subtle`（`SubtleCrypto`）、`getRandomValues(typedArray)`、`randomUUID()`
-- **`CryptoKey`**：`type`、`extractable`、`algorithm`、`usages`
-- **`SubtleCrypto`**：`digest`、`generateKey`、`importKey`、`exportKey`、`sign`、`verify`、`encrypt`、`decrypt`、`deriveBits`、`deriveKey`（支持 SHA-1/256/384/512、HMAC、AES-GCM、ECDSA/ECDH P-256/P-384、Ed25519）
+- **`CryptoKey`**：`type`、`extractable`、`algorithm`、`usages`。结构化克隆保留密钥材料和权限。修改公开元数据不会改变内部密钥。
+- **`SubtleCrypto`**：`digest`、`generateKey`、`importKey`、`exportKey`、`sign`、`verify`、`encrypt`、`decrypt`、`deriveBits`、`deriveKey`（支持 SHA-1/256/384/512、HMAC、AES-GCM、ECDSA P-256/P-384/P-521、Ed25519、Ed448、X25519、X448、RSA-PSS、RSASSA-PKCS1-v1_5、RSA-OAEP、MLKEM768-P256、MLKEM768-X25519、MLKEM1024-P384、ML-DSA、ML-KEM）

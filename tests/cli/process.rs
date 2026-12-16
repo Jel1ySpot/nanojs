@@ -2,6 +2,285 @@ use super::common::*;
 
 #[cfg(feature = "node")]
 #[test]
+fn dependency_versions_follow_linked_libraries() {
+    let dir = TempDir::new("dependency-versions");
+    let file = dir.write(
+        "versions.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {features,version} from 'nanojs:runtime-info';
+import {constants} from 'node:crypto';
+const v = process.versions;
+assert.equal(v.nanojs,version());
+assert.equal(Object.keys(v)[0],'node');
+assert.equal(Object.keys(v).includes('nanojs'),false);
+assert.deepEqual(Object.keys(v).slice(1),Object.keys(v).slice(1).sort());
+for (const name of Object.keys(v)) {
+    const d=Object.getOwnPropertyDescriptor(v,name);
+    assert.equal(d.writable,false,name);
+    assert.equal(d.configurable,true,name);
+}
+const code = constants.OPENSSL_VERSION_NUMBER;
+assert.equal(v.openssl,[code>>>28,(code>>>20)&255,(code>>>4)&255].join('.'));
+assert.match(v.brotli,/^\d+\.\d+\.\d+$/);
+assert.match(v.zstd,/^\d+\.\d+\.\d+$/);
+assert.equal('nghttp2' in v,features().includes('async-io'));
+if ('nghttp2' in v) assert.match(v.nghttp2,/^\d+\.\d+\.\d+$/);
+assert.equal('icu' in v,!features().includes('icu4x'));
+if ('icu' in v) {
+    assert.equal(process.config.variables.icu_ver_major,v.icu.split('.')[0]);
+    for (const key of ['icu','cldr','unicode']) assert.match(v[key],/^\d+\.\d+/);
+    assert.match(v.tz,/^\d{4}[a-z]+$/);
+}
+process.stdout.write(v.zstd);
+"#,
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), zstd::zstd_safe::version_string());
+}
+
+#[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+#[test]
+fn missing_current_directory_allows_inline_children() {
+    let dir = TempDir::new("removed-cwd");
+    let entry=dir.write("entry.cjs",r#"
+const assert=require('node:assert/strict');const fs=require('node:fs');
+const path=fs.mkdtempSync(__dirname+'/child-');process.chdir(path);fs.rmdirSync(path);
+assert.throws(()=>process.cwd(),{code:'ENOENT',syscall:'uv_cwd'});
+const result=require('node:child_process').spawnSync(process.execPath,['-p',"require('path').basename('/a/b')"],{encoding:'utf8'});
+assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'b\n');
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn errors_keep_resource_stores_until_dispatch() {
+    let dir = TempDir::new("fatal-context");
+    let entry = dir.write("context.cjs", r#"
+const {AsyncLocalStorage} = require('async_hooks');
+const store = new AsyncLocalStorage();
+const events = [];
+process.on('uncaughtException', e => events.push([e.message, store.getStore()]));
+process.on('unhandledRejection', e => events.push([e.message, store.getStore()]));
+for (const schedule of [process.nextTick, queueMicrotask, setTimeout, setImmediate]) {
+    store.run(schedule.name, () => schedule(() => { throw Error(schedule.name) }));
+}
+store.run('await', async () => {await null; throw Error('await')});
+process.on('exit', () => {
+    process.stdout.write(JSON.stringify([events.sort(), store.getStore()]));
+    throw Error('during exit');
+});
+process.on('uncaughtExceptionMonitor', e => {if (e.message === 'during exit') process.stdout.write(' exit');});
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        r#"[[["await","await"],["nextTick","nextTick"],["queueMicrotask","queueMicrotask"],["setImmediate","setImmediate"],["setTimeout","setTimeout"]],null] exit"#
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn rejected_executor_shows_creation_site() {
+    let dir = TempDir::new("promise-site");
+    let file = dir.write(
+        "main.cjs",
+        "new Promise(() => {\n  throw new Error('failed');\n});\n",
+    );
+    let output = run(&file);
+    assert_eq!(output.status.code(), Some(1));
+    let log = stderr(&output);
+    assert!(
+        log.contains("main.cjs:2\n  throw new Error('failed');\n        ^")
+            && log.contains("at new Promise (<anonymous>)"),
+        "{log}"
+    );
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn timer_stack_names_anonymous_callback_without_getters() {
+    let dir = TempDir::new("timer-stack");
+    let file = dir.write(
+        "timer.cjs",
+        r#"const handle=setTimeout(function(){throw Error('timer')},1);
+Object.defineProperty(handle,'unrelated',{get(){throw Error('unexpected accessor')}});"#,
+    );
+    let log = stderr(&run(&file));
+    assert!(
+        log.contains("at Timeout._onTimeout (") && log.contains("Error: timer"),
+        "{log}"
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn suspended_await_frames_and_stack_exhaustion() {
+    let dir = TempDir::new("await-stack");
+    let entry = dir.write(
+        "await.cjs",
+        r#"
+const assert = require('node:assert/strict');
+async function fail() { await 0; throw Error('boom'); }
+async function outer() { await Promise.all([0, fail()]); }
+async function recurse() { await recurse(); }
+(async () => {
+    try { await outer() } catch (e) {
+        assert.equal(e.stack.split('at async outer').length, 2);
+        assert.match(e.stack, /at async Promise\.all \(index 1\)\n    at async outer/);
+    }
+    try { await recurse(); } catch (e) {
+        assert.equal(e.name, 'RangeError');
+        process.stdout.write('recovered');
+    }
+})();
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "recovered");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn async_await_keeps_the_tick_checkpoint() {
+    let dir = TempDir::new("tick-checkpoint");
+    let file = dir.write(
+        "main.cjs",
+        r#"
+const events=[];
+process.nextTick(async () => {
+    process.nextTick(()=>events.push('nested'));
+    await 0;
+    events.push('resumed');
+    const stack = new Error().stack;
+    if (!stack.includes('processTicksAndRejections')) throw Error(stack);
+    process.stdout.write(events.join(','));
+});
+"#,
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "nested,resumed");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn repeated_settlement_preserves_promise_identity_and_order() {
+    let dir = TempDir::new("settlements");
+    let entry=dir.write("settle.cjs",r#"
+const assert=require('assert/strict');const events=[];
+process.on('multipleResolves',(type,value,reason)=>{assert.equal(value,p);events.push([type,reason])});
+const p=new Promise((resolve,reject)=>{resolve(1);reject(2);resolve(3)});
+process.nextTick(()=>assert.deepEqual(events,[['reject',2],['resolve',3]]));
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn variadic_next_tick_preserves_arguments_and_caller_frame() {
+    let dir = TempDir::new("variadic-tick");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+process.nextTick(function listener(...args) {
+    assert.equal(this, undefined);
+    assert.deepEqual(args, [1, 2, 3, 4]);
+    const frames = new Error().stack.split('\n').filter(line => line.trim().startsWith('at '));
+    assert.match(frames[1], /at process\.processTicksAndRejections/);
+    process.stdout.write('called');
+}, 1, 2, 3, 4);
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "called");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn late_rejections_preserve_identity_and_cancel_pending_events() {
+    let dir = TempDir::new("late-rejections");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const a = require('node:assert/strict');
+const first = Promise.reject('first');
+const second = Promise.reject('second');
+Promise.resolve().then(() => second.catch(() => {}));
+const events = [];
+process.on('unhandledRejection', (reason, promise) => {
+    a.equal(promise, first);
+    events.push(reason);
+
+    first.catch(() => events.push('caught'));
+});
+process.on('rejectionHandled', promise => {
+    a.equal(promise, first);
+    events.push('late');
+});
+process.on('exit', () => a.deepEqual(events, ['first', 'caught', 'late']));
+"#,
+    );
+    let result = run(&entry);
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert_eq!(stderr(&result), "");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn node_process_validation_and_ref_symbols() {
+    let dir = TempDir::new("process-validation");
+    let entry=dir.write("entry.cjs",r#"
+const a=require('assert/strict');
+a.throws(()=>process.cpuUsage({user:-1}),{code:'ERR_INVALID_ARG_VALUE'});
+a.throws(()=>process.emitWarning(1),{code:'ERR_INVALID_ARG_TYPE'});
+a.throws(()=>Object.defineProperty(process.env,'INVALID',{get(){return 'value'}}),{code:'ERR_INVALID_OBJECT_DEFINE_PROPERTY'});
+let referenced=false;process.ref({[Symbol.for('nodejs.ref')](){referenced=true;}});a(referenced);
+process.once('beforeExit',()=>process.exit(9));
+"#);
+    let result = run(&entry);
+    assert_eq!(result.status.code(), Some(9), "{}", stderr(&result));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn rejection_listener_errors_reach_uncaught_exception() {
+    let dir = TempDir::new("rejection-listeners");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const received=[];
+process.on('uncaughtException',error=>received.push(error.message));
+process.on('unhandledRejection',(_,promise)=>{promise.catch(()=>{});throw Error('first')});
+process.on('rejectionHandled',()=>{throw Error('second')});
+process.on('exit',()=>require('node:assert/strict').deepEqual(received,['first','second']));
+Promise.reject('reason');
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn exit_from_uncaught_exception_listener() {
+    let dir = TempDir::new("uncaught-exit");
+    let entry=dir.write("entry.cjs", "process.on('uncaughtException',()=>process.exit(17));process.nextTick(()=>{throw new Error('boom')});");
+    let output = run(&entry);
+    assert_eq!(output.status.code(), Some(17), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn process_lifecycle_next_tick_order_and_unhandled_rejection_listener() {
     let dir = TempDir::new("lifecycle");
     let entry = dir.write(
@@ -56,7 +335,8 @@ fn process_sigusr2_listener_receives_the_signal() {
     let entry = dir.write(
         "entry.mjs",
         r#"
-process.on("SIGUSR2", () => {
+process.on("SIGUSR2", (name, number) => {
+    if (name !== "SIGUSR2" || number !== process.getBuiltinModule("os").constants.signals.SIGUSR2) throw new Error("signal arguments");
     process.stdout.write("signal-ok\n");
     process.exit(0);
 });

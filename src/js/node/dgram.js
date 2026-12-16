@@ -1,9 +1,21 @@
+import { subscribed } from "./diagnostics.js";
+import { getBuiltin } from "../registry.js";
+import runtime from "njs:native/runtime";
+import {
+    validateAbortSignal,
+    validateFunction,
+    validateNumber,
+    validatePort,
+    validateString,
+    validateUint32,
+} from "./validators.js";
 import { clusterIO } from "./ipc.js";
 import { callableConstructor } from "./compat_helpers.js";
 import { codedError as dgramError, invalidArgType } from "./errors.js";
 import native from "njs:native/dgram";
 import util from "./util.js";
-import netModule, { socketOperations } from "./net.js";
+import netModule from "./net/index.js";
+import { socketOperations } from "./net/operations.js";
 import EventEmitter from "./events.js";
 import { Buffer as BufferCtor } from "./buffer.js";
 
@@ -23,14 +35,7 @@ if (typeof BufferCtor !== "function") {
 const RECV_BUFFER_SIZE = 64 * 1024;
 const VALID_TYPES = new Set(["udp4", "udp6"]);
 
-const isIP =
-    netModule && typeof netModule.isIP === "function"
-        ? netModule.isIP
-        : function isIPFallback(value) {
-              if (typeof value !== "string") return 0;
-              return /^[0-9.]+$/.test(value) || value.includes(":") ? 1 : 0;
-          };
-
+const { isIP } = netModule;
 const { nodeError, nativeCall, nativePromise } = socketOperations();
 
 function syncNative(fn, args) {
@@ -59,15 +64,21 @@ function badType() {
     return error;
 }
 
-function badPort(value, allowZero) {
-    const lower = allowZero ? ">= 0" : "> 0";
-    const error = new RangeError(
-        "Port should be " + lower + " and < 65536. Received type number (" + value + ")."
-    );
-    error.code = "ERR_SOCKET_BAD_PORT";
-    return error;
+function socketError(syscall, code, errno) {
+    return Object.assign(new Error(syscall + " " + code), { syscall, code, errno });
 }
-
+function lookup(socket, host) {
+    const family = socket.type === "udp4" ? 4 : 6;
+    if (!socket._lookup && isIP(host) === family) return Promise.resolve(host);
+    const resolve = socket._lookup ?? getBuiltin("node:dns").lookup;
+    return new Promise((accept, reject) =>
+        resolve(host, family, (err, ip) => (err ? reject(err) : accept(ip)))
+    );
+}
+function checkDestination(socket, address) {
+    if (socket._sendBlockList?.check(address, socket.type === "udp4" ? "ipv4" : "ipv6"))
+        throw dgramError("ERR_IP_BLOCKED", "IP(" + address + ") is blocked by net.BlockList");
+}
 function badBufferSize() {
     return dgramError("ERR_SOCKET_BAD_BUFFER_SIZE", "Buffer size must be a positive integer");
 }
@@ -119,38 +130,18 @@ function unsupported(message, code) {
 }
 
 function normalizeType(value) {
-    if (value === undefined || value === null) return "udp4";
     if (typeof value !== "string" || !VALID_TYPES.has(value)) throw badType();
     return value;
 }
 
-function normalizeBindPort(value) {
-    const port = Number(value);
-    if (!Number.isInteger(port) || port < 0 || port > 65535) {
-        throw badPort(value, true);
-    }
-    return port;
-}
-
 function normalizeSendPort(value) {
-    const port = Number(value);
-    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-        throw badPort(value, false);
-    }
-    return port;
+    return validatePort(value, "Port", false);
 }
-
 function normalizeBufferSize(value, optionName) {
-    if (value === undefined || value === null) return 0;
-    const size = Number(value);
-    if (!Number.isInteger(size) || size <= 0 || size > 0x7fffffff) {
-        const error = badBufferSize();
-        error.message = "The option '" + optionName + "' must be a positive integer";
-        throw error;
-    }
-    return size;
+    if (value === undefined) return 0;
+    validateUint32(value, "options." + optionName);
+    return value;
 }
-
 function wildcardAddress(type) {
     return type === "udp6" ? "::" : "0.0.0.0";
 }
@@ -173,10 +164,18 @@ function slicePayload(payload, offset, length) {
     const start = offset === undefined ? 0 : offset;
     const count = length === undefined ? size - start : length;
     if (!Number.isInteger(start) || start < 0 || start > size) {
-        throw dgramError("ERR_BUFFER_OUT_OF_BOUNDS", '"offset" is outside of buffer bounds');
+        throw dgramError(
+            "ERR_BUFFER_OUT_OF_BOUNDS",
+            '"offset" is outside of buffer bounds',
+            RangeError
+        );
     }
     if (!Number.isInteger(count) || count < 0 || start + count > size) {
-        throw dgramError("ERR_BUFFER_OUT_OF_BOUNDS", '"length" is outside of buffer bounds');
+        throw dgramError(
+            "ERR_BUFFER_OUT_OF_BOUNDS",
+            '"length" is outside of buffer bounds',
+            RangeError
+        );
     }
     return payload.subarray(start, start + count);
 }
@@ -214,9 +213,6 @@ function parseConnectArgs(type, args) {
     }
     let port;
     let address;
-    if (values.length === 0) {
-        throw badPort(undefined, false);
-    }
     if (values[0] !== null && typeof values[0] === "object") {
         port = values[0].port;
         address = values[0].address;
@@ -224,7 +220,7 @@ function parseConnectArgs(type, args) {
         port = values[0];
         if (values.length > 1) address = values[1];
     }
-    if (port === undefined) throw badPort(undefined, false);
+
     if (address === undefined || address === null || address === "") {
         address = loopbackAddress(type);
     }
@@ -235,46 +231,35 @@ function parseConnectArgs(type, args) {
     };
 }
 
-function parseSendArgs(args) {
-    const values = Array.prototype.slice.call(args, 1);
-    let callback;
-    if (values.length > 0 && typeof values[values.length - 1] === "function") {
-        callback = values.pop();
-    }
-    let offset;
-    let length;
-    let port;
-    let address;
-
-    if (values.length > 0 && typeof values[0] === "number") {
-        if (values.length > 1 && typeof values[1] === "number") {
-            offset = values.shift();
-            length = values.shift();
-            if (values.length > 0 && typeof values[0] === "number") {
-                port = values.shift();
-            }
-            if (values.length > 0 && typeof values[0] === "string") {
-                address = values.shift();
-            }
-        } else {
-            port = values.shift();
-            if (values.length > 0 && typeof values[0] === "string") {
-                address = values.shift();
-            }
+function parseSendArgs(args, connected) {
+    let end = args.length;
+    const callback = end > 1 && typeof args[end - 1] === "function" ? args[--end] : undefined;
+    const sliced = connected ? end >= 3 && typeof args[2] !== "string" : end >= 4;
+    const message = args[0];
+    let data;
+    if (!sliced && Array.isArray(message)) {
+        const parts = [];
+        for (const item of message) {
+            if (typeof item !== "string" && !ArrayBuffer.isView(item))
+                throw invalidArgType(
+                    "buffer list arguments",
+                    ["string", "Buffer", "TypedArray", "DataView"],
+                    message
+                );
+            parts.push(toBuffer(item));
         }
-    } else if (values.length > 0 && typeof values[0] === "string") {
-        address = values.shift();
+        data = BufferCtor.concat(parts);
+    } else data = sliced ? slicePayload(toBuffer(message), args[1], args[2]) : toBuffer(message);
+    const index = sliced ? 3 : 1;
+    if (connected) {
+        if (end > index) throw alreadyConnected();
+        return { data, callback, port: 0, address: null };
     }
-
-    return {
-        offset: offset,
-        length: length,
-        port: port,
-        address: address,
-        callback: callback,
-    };
+    const port = normalizeSendPort(args[index]);
+    const address = end > index + 1 ? args[index + 1] : undefined;
+    if (address != null) validateString(address, "address");
+    return { data, callback, port, address };
 }
-
 const clusterOptions = new WeakMap();
 
 class Socket extends EventEmitter {
@@ -289,24 +274,17 @@ class Socket extends EventEmitter {
         }
 
         const type = normalizeType(options.type);
-        if (options.lookup !== undefined) {
-            throw unsupported(
-                "The dgram 'lookup' option is not implemented; nanojs uses the system resolver",
-                "ERR_NANOJS_UNSUPPORTED"
-            );
-        }
-        if (options.signal !== undefined) {
-            throw unsupported(
-                "The dgram 'signal' option is not implemented",
-                "ERR_NANOJS_UNSUPPORTED"
-            );
-        }
-        if (options.receiveBlockList !== undefined || options.sendBlockList !== undefined) {
-            throw unsupported(
-                "The dgram 'receiveBlockList' and 'sendBlockList' options are not implemented",
-                "ERR_NANOJS_UNSUPPORTED"
-            );
-        }
+        const { lookup, signal, sendBlockList, receiveBlockList } = options;
+        if (lookup !== undefined) validateFunction(lookup, "lookup");
+        validateAbortSignal(signal, "options.signal");
+        for (const key of ["sendBlockList", "receiveBlockList"])
+            if (options[key] !== undefined && !(options[key] instanceof netModule.BlockList))
+                throw invalidArgType("options." + key, "net.BlockList", options[key]);
+        this._lookup = lookup;
+        this._sendBlockList = sendBlockList;
+        this._receiveBlockList = receiveBlockList;
+        this._queuedBytes = 0;
+        this._queuedCount = 0;
         if (callback !== undefined && typeof callback !== "function") {
             throw new TypeError("The 'callback' argument must be a function");
         }
@@ -340,8 +318,19 @@ class Socket extends EventEmitter {
         this._remote = null;
         this._closeEmitted = false;
         this.__reuseAddr = options.reuseAddr;
+        subscribed("udp.socket")?.publish({ socket: this });
 
         if (typeof callback === "function") this.on("message", callback);
+        if (signal) {
+            const abort = () => {
+                if (!this._closed) this.close();
+            };
+            if (signal.aborted) process.nextTick(abort);
+            else {
+                signal.addEventListener("abort", abort, { once: true });
+                this.once("close", () => signal.removeEventListener("abort", abort));
+            }
+        }
     }
 
     _defaultAddress() {
@@ -403,7 +392,7 @@ class Socket extends EventEmitter {
                 port: info.port,
             };
             this.emit("listening");
-            if (typeof callback === "function") callback();
+            if (typeof callback === "function") callback.call(this);
             internalStartReceiving.call(this);
             settle.resolve();
         };
@@ -420,14 +409,19 @@ class Socket extends EventEmitter {
             settle.reject(error);
         };
 
-        try {
+        lookup(this, address).then((ip) => {
+            if (this._closed || id !== this.__handleId) {
+                settle.reject(notRunning());
+                return;
+            }
             const udp = clusterOptions.get(this);
-            const request =
-                udp && emitError ? clusterIO.listen(this, address, port, options, udp) : 0;
-            nativeCall(native._bind, [id, address, port, request], done, failed);
-        } catch (error) {
-            failed(error);
-        }
+            const request = udp && emitError ? clusterIO.listen(this, ip, port, options, udp) : 0;
+            if (this._closed) {
+                settle.reject(notRunning());
+                return;
+            }
+            nativeCall(native._bind, [id, ip, port, request], done, failed);
+        }, failed);
         return promise;
     }
 
@@ -452,6 +446,8 @@ class Socket extends EventEmitter {
                 continue;
             }
             if (this._closed || this.__handleId !== id || !this._receiving) break;
+            if (this._receiveBlockList?.check(message.address, message.family.toLowerCase()))
+                continue;
             const data = BufferCtor.from(message.data);
             const rinfo = {
                 address: message.address,
@@ -470,7 +466,7 @@ class Socket extends EventEmitter {
         if (this._bound || this._binding) {
             throw dgramError("ERR_SOCKET_ALREADY_BOUND", "Socket is already bound");
         }
-        const port = normalizeBindPort(parsed.port);
+        const port = validatePort(parsed.port);
         let address = parsed.address;
         if (address === undefined || address === null || address === "") {
             address = internalWildcardAddress.call(this);
@@ -489,9 +485,7 @@ class Socket extends EventEmitter {
         if (this._bound || this._binding) throw alreadyBound();
 
         const port =
-            options.port === undefined || options.port === null
-                ? 0
-                : normalizeBindPort(options.port);
+            options.port === undefined || options.port === null ? 0 : validatePort(options.port);
         let address = options.address;
         if (address === undefined || address === null || address === "") {
             address = internalWildcardAddress.call(this);
@@ -537,7 +531,7 @@ class Socket extends EventEmitter {
     address() {
         if (this._closed) throw notRunning();
         if (!this._bound || this._address === null) {
-            throw dgramError("EBADF", "Bad file descriptor");
+            throw socketError("getsockname", "EBADF", -9);
         }
         return {
             address: this._address.address,
@@ -557,45 +551,18 @@ class Socket extends EventEmitter {
     }
 
     send() {
-        const parsed = parseSendArgs(arguments);
-        const message = arguments[0];
-        if (this._closed) throw notRunning();
-
-        const payload =
-            Array.isArray(message) && parsed.offset === undefined
-                ? BufferCtor.concat(Array.from(message, toBuffer))
-                : toBuffer(message);
-        const data = slicePayload(payload, parsed.offset, parsed.length);
-
-        if (parsed.port !== undefined && this._connected) throw alreadyConnected();
-        if (parsed.port === undefined && !this._connected) {
-            throw badPort(undefined, false);
-        }
-
-        let port = null;
-        let address = null;
-        if (parsed.port !== undefined) {
-            port = normalizeSendPort(parsed.port);
-            address =
-                parsed.address === undefined || parsed.address === null
-                    ? internalDefaultAddress.call(this)
-                    : String(parsed.address);
-        }
-
-        const callback = parsed.callback;
-        internalSendAsync.call(this, data, address, port).then(
+        const { data, callback, port, address } = parseSendArgs(arguments, this._connected);
+        healthCheck(this);
+        const target = this._connected ? null : address || internalDefaultAddress.call(this);
+        internalSendAsync.call(this, data, target, port).then(
             (count) => {
-                if (typeof callback === "function") callback(null, count);
+                if (count !== undefined && callback) process.nextTick(callback, null, count);
             },
             (error) => {
-                if (typeof callback === "function") {
-                    callback(error);
-                } else {
-                    this.emit("error", error);
-                }
+                if (callback) callback(error);
+                else this.emit("error", error);
             }
         );
-        return undefined;
     }
 
     sendto(buffer, offset, length, port, address, callback) {
@@ -607,10 +574,33 @@ class Socket extends EventEmitter {
     }
 
     async _sendAsync(data, address, port) {
-        await internalEnsureBound.call(this);
+        if (!this._bound) {
+            try {
+                await internalEnsureBound.call(this);
+            } catch (error) {
+                if (this._closed && error.code === "ERR_SOCKET_DGRAM_NOT_RUNNING") return;
+                throw error;
+            }
+        }
+        if (this._closed) return;
+        if (address !== null) {
+            address = await lookup(this, address);
+            if (this._closed) return;
+            checkDestination(this, address);
+        } else checkDestination(this, this._remote.address);
         const id = this.__handleId;
-        if (id === null || this._closed) throw notRunning();
-        return await nativePromise(native._send, [id, data, address, port === null ? 0 : port]);
+        if (!runtime.udpNoTrySend) {
+            const count = syncNative(native._trySend, [id, data, address, port]);
+            if (count >= 0) return count;
+        }
+        this._queuedBytes += data.length;
+        this._queuedCount++;
+        try {
+            return await nativePromise(native._send, [id, data, address, port]);
+        } finally {
+            this._queuedBytes -= data.length;
+            this._queuedCount--;
+        }
     }
 
     connect() {
@@ -637,7 +627,7 @@ class Socket extends EventEmitter {
                     };
                 }
                 this.emit("connect");
-                if (typeof callback === "function") callback();
+                if (typeof callback === "function") callback.call(this);
             },
             (error) => {
                 this._connecting = false;
@@ -672,6 +662,7 @@ class Socket extends EventEmitter {
             }
         }
 
+        checkDestination(this, remoteAddress);
         if (!this._bound && !this._binding) {
             this.bindSync();
         } else if (!this._bound) {
@@ -711,7 +702,10 @@ class Socket extends EventEmitter {
         await internalEnsureBound.call(this);
         const id = this.__handleId;
         if (id === null || this._closed) throw notRunning();
-        return await nativePromise(native._connect, [id, address, port]);
+        address = await lookup(this, address);
+        if (this._closed) throw notRunning();
+        checkDestination(this, address);
+        return nativePromise(native._connect, [id, address, port]);
     }
 
     disconnect() {
@@ -723,11 +717,11 @@ class Socket extends EventEmitter {
         return undefined;
     }
 
+    async [Symbol.asyncDispose]() {
+        if (!this._closed) await new Promise((resolve) => this.close(resolve));
+    }
     close(callback) {
-        if (this._closed) throw notRunning();
-        if (callback !== undefined && typeof callback !== "function") {
-            throw new TypeError("The 'callback' argument must be a function");
-        }
+        healthCheck(this);
         this._closed = true;
         this._bound = false;
         this._receiving = false;
@@ -737,11 +731,7 @@ class Socket extends EventEmitter {
         this.__handleId = null;
         this.__handleView = null;
         if (id !== null) {
-            try {
-                native._close(id);
-            } catch (_) {
-                // The native handle is already gone.
-            }
+            native._close(id);
         }
         if (typeof callback === "function") this.once("close", callback);
         if (!this._closeEmitted) {
@@ -767,7 +757,7 @@ class Socket extends EventEmitter {
 
     _requireBoundOption(syscall) {
         if (this._closed) throw notRunning();
-        if (!this._bound) throw dgramError("EBADF", syscall + " EBADF");
+        if (!this._bound) throw socketError(syscall, "EBADF", -9);
     }
 
     _healthCheck() {
@@ -785,25 +775,39 @@ class Socket extends EventEmitter {
     }
 
     setTTL(ttl) {
+        validateNumber(ttl, "ttl");
+        const value = ttl | 0;
+        if (value < 1 || value > 255) throw socketError("setTTL", "EINVAL", -22);
         internalRequireBoundOption.call(this, "setTTL");
-        return syncNative(native._setTTL, [this.__handleId, Number(ttl)]);
+        syncNative(native._setTTL, [this.__handleId, value]);
+        return ttl;
     }
 
     setMulticastTTL(ttl) {
+        validateNumber(ttl, "ttl");
+        const value = ttl | 0;
+        if (value < 0 || value > 255) throw socketError("setMulticastTTL", "EINVAL", -22);
         internalRequireBoundOption.call(this, "setMulticastTTL");
-        return syncNative(native._setMulticastTTL, [this.__handleId, Number(ttl)]);
+        syncNative(native._setMulticastTTL, [this.__handleId, value]);
+        return ttl;
     }
 
     setMulticastLoopback(flag) {
         internalRequireBoundOption.call(this, "setMulticastLoopback");
-        return syncNative(native._setMulticastLoopback, [this.__handleId, Boolean(flag)]);
+        syncNative(native._setMulticastLoopback, [this.__handleId, Boolean(flag)]);
+        return flag;
     }
 
     addMembership(group, interfaceAddress) {
-        internalRequireBoundOption.call(this, "addMembership");
-        if (typeof group !== "string") {
-            throw dgramError("EINVAL", "addMembership EINVAL");
-        }
+        healthCheck(this);
+        if (!group)
+            throw dgramError(
+                "ERR_MISSING_ARGS",
+                'The "multicastAddress" argument must be specified',
+                TypeError
+            );
+        if (!isIP(group)) throw socketError("addMembership", "EINVAL", -22);
+        if (!this._bound) this.bindSync();
         syncNative(native._addMembership, [
             this.__handleId,
             group,
@@ -815,10 +819,15 @@ class Socket extends EventEmitter {
     }
 
     dropMembership(group, interfaceAddress) {
-        internalRequireBoundOption.call(this, "dropMembership");
-        if (typeof group !== "string") {
-            throw dgramError("EINVAL", "dropMembership EINVAL");
-        }
+        healthCheck(this);
+        if (!group)
+            throw dgramError(
+                "ERR_MISSING_ARGS",
+                'The "multicastAddress" argument must be specified',
+                TypeError
+            );
+        if (!isIP(group)) throw socketError("dropMembership", "EINVAL", -22);
+        if (!this._bound) this.bindSync();
         syncNative(native._dropMembership, [
             this.__handleId,
             group,
@@ -893,14 +902,14 @@ class Socket extends EventEmitter {
         if (this.__handleId === null) {
             throw new TypeError("Cannot read properties of null (reading 'getSendQueueSize')");
         }
-        return 0;
+        return this._queuedBytes;
     }
 
     getSendQueueCount() {
         if (this.__handleId === null) {
             throw new TypeError("Cannot read properties of null (reading 'getSendQueueCount')");
         }
-        return 0;
+        return this._queuedCount;
     }
 
     _requireBufferBound() {
@@ -946,6 +955,14 @@ const internalWildcardAddress = Socket.prototype._wildcardAddress;
 const internalEnsureBound = Socket.prototype._ensureBound;
 const internalBindInternal = Socket.prototype._bindInternal;
 const internalStartReceiving = Socket.prototype._startReceiving;
+export function receiveDatagram(type, peerId) {
+    const socket = new Socket(type);
+    socket._address = native._receive(socket.__handleId, peerId);
+    socket._bound = true;
+    socket.__bindState = 2;
+    internalStartReceiving.call(socket);
+    return socket;
+}
 const internalRunReceiveLoop = Socket.prototype._runReceiveLoop;
 const internalSendAsync = Socket.prototype._sendAsync;
 const internalConnectAsync = Socket.prototype._connectAsync;
@@ -1178,9 +1195,6 @@ Object.defineProperty(deprecatedCreateSocketHandle, "length", {
 });
 
 function createSocket(options, callback) {
-    if (options === undefined) options = { type: "udp4" };
-    else if (typeof options === "string") options = { type: options };
-    else if (options === null || typeof options !== "object") throw badType();
     return new Socket(options, callback);
 }
 

@@ -134,7 +134,8 @@ assert.ok(heapStatistics.total_physical_size > 0);
 assert.ok(heapStatistics.used_heap_size > 0);
 assert.ok(heapStatistics.malloced_memory > 0);
 assert.equal(typeof heapStatistics.peak_malloced_memory, "number");
-assert.equal(heapStatistics.does_zap_garbage, false);
+assert.equal(heapStatistics.does_zap_garbage, 0);
+assert(!Object.keys(heapStatistics).includes('quickjs'));
 assert.ok(heapStatistics.number_of_native_contexts >= 1);
 assert.ok(heapStatistics.quickjs.mallocSize > 0);
 
@@ -256,6 +257,21 @@ try {
 }
 assert.equal(snapshotError.code, "ERR_NOT_BUILDING_SNAPSHOT");
 
+for (const ctor of [v8.Serializer, v8.Deserializer]) {
+    assert.equal(ctor.prototype.constructor, ctor);
+    assert.throws(() => ctor(), {
+        constructor: TypeError,
+        code: "ERR_CONSTRUCT_CALL_REQUIRED",
+        message: `Class constructor ${ctor.name} cannot be invoked without 'new'`,
+    });
+}
+for (const ctor of [v8.DefaultSerializer, v8.DefaultDeserializer]) {
+    assert.throws(() => ctor(), (error) => error instanceof TypeError &&
+        error.code === undefined &&
+        error.message === `Class constructor ${ctor.name} cannot be invoked without 'new'`);
+}
+assert.equal(Object.getPrototypeOf(v8.DefaultSerializer), v8.Serializer);
+assert.equal(Object.getPrototypeOf(v8.DefaultDeserializer), v8.Deserializer);
 const serializer = new v8.Serializer();
 assert.equal(serializer.writeHeader(), undefined);
 assert.equal(serializer.writeValue("first"), true);
@@ -287,7 +303,16 @@ assert.equal(typeof cpuProfile.stop(), "string");
 const gcProfiler = new v8.GCProfiler();
 assert.equal(gcProfiler.start(), undefined);
 assert.equal(gcProfiler.stop().version, 1);
-assert.equal(typeof v8.queryObjects, "function");
+class Base {}
+class Derived extends Base {}
+const instance = new Derived();
+assert.equal(v8.queryObjects(Base), 2);
+assert.equal(v8.queryObjects(Derived), 1);
+assert.deepEqual(v8.queryObjects(Derived, {format: 'summary'}), [require('util').inspect(instance, {depth: 0})]);
+assert.throws(()=>v8.queryObjects(Base,{format:'bad'}), {code:'ERR_INVALID_ARG_VALUE'});
+gcProfiler.start();
+gcProfiler[Symbol.dispose]();
+assert.equal(gcProfiler.stop(), undefined);
 assert.equal(typeof v8.setFlagsFromString, "function");
 assert.equal(v8.setFlagsFromString("--expose-gc"), undefined);
 

@@ -49,7 +49,7 @@ for (const name of STREAM_NAMES) {
     Object.defineProperty(webStreams, name, {
         enumerable: true,
         get() {
-            implementation ??= createStreams();
+            implementation ??= runtime.node ? runtime.load("node/stream_web.js").default : createStreams();
             const value = implementation[name];
             if (typeof value !== "function") {
                 throw new Error("nanojs:web-streams-polyfill is missing " + name);
@@ -61,7 +61,8 @@ for (const name of STREAM_NAMES) {
 export default Object.freeze(webStreams);
 
 if (runtime.web) {
-    for (const name of STREAM_NAMES.slice(0, 5)) {
+    for (const name of runtime.node ? STREAM_NAMES : STREAM_NAMES.slice(0, 5)) {
         lazyGlobal(name, () => webStreams[name]);
     }
+    if(runtime.node){for(const name of ["TextEncoderStream","TextDecoderStream","CompressionStream","DecompressionStream"])lazyGlobal(name,()=>runtime.load("node/stream_web.js").default[name]);}
 }

@@ -12,6 +12,27 @@ extern "C" {
 }
 
 #[rquickjs::function]
+fn proxy_field<'js>(ctx: Ctx<'js>, proxy: Value<'js>, handler: bool) -> Result<Value<'js>> {
+    // These APIs return owned references without invoking the proxy's traps.
+    unsafe {
+        let raw = ctx.as_raw().as_ptr();
+        let value = if handler {
+            rquickjs_sys::JS_GetProxyHandler(raw, proxy.as_raw())
+        } else {
+            rquickjs_sys::JS_GetProxyTarget(raw, proxy.as_raw())
+        };
+        if rquickjs_sys::JS_IsException(value) {
+            return Err(rquickjs::Error::Exception);
+        }
+        Ok(Value::from_raw(ctx, value))
+    }
+}
+#[rquickjs::function]
+fn is_promise(value: Value<'_>) -> bool {
+    unsafe { rquickjs_sys::JS_IsPromise(value.as_raw()) }
+}
+
+#[rquickjs::function]
 fn map_entries(value: Value<'_>) -> bool {
     // SAFETY: JS_GetOpaque checks the iterator brand.
     unsafe { njs_map_entries(value.as_raw()) }
@@ -75,13 +96,14 @@ fn find_bytes<'js>(
 pub(super) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
     bridge.set("isProxy", super::js_is_proxy)?;
+    bridge.set("proxyField", js_proxy_field)?;
+    bridge.set("isPromise", js_is_promise)?;
     bridge.set("plainTypedArray", js_plain_typed_array)?;
     bridge.set("protectBuffer", js_protect_buffer)?;
     bridge.set("equalBytes", js_equal_bytes)?;
     bridge.set("mapEntries", js_map_entries)?;
     bridge.set("detachedCtorName", js_detached_ctor_name)?;
     bridge.set("findBytes", js_find_bytes)?;
-    bridge.set("fileUrlToPath", super::js_file_url_to_path)?;
 
     let catalog = Array::new(ctx.clone())?;
     for (index, spec) in crate::builtins::catalog(ctx).enumerate() {

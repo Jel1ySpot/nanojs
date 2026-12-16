@@ -2,7 +2,8 @@ import unittest
 from pathlib import Path
 
 from report import render, summarize
-from run import classify, exclusion, group
+from run import address_space_limit, checkout, classify, exclusion, group
+from tempfile import TemporaryDirectory
 
 
 class SuiteTests(unittest.TestCase):
@@ -18,6 +19,34 @@ class SuiteTests(unittest.TestCase):
         ]:
             self.assertEqual(group(Path(filename)), module)
 
+    def test_memory_limits(self):
+        self.assertEqual(address_space_limit("// RLIMIT_AS: 21474836480\n'use strict';"), 20 << 30)
+        self.assertEqual(address_space_limit("// Flags: --use-strict\n// RLIMIT_AS: 3221225472"), 3 << 30)
+        self.assertEqual(address_space_limit("const text = '// RLIMIT_AS: 0';"), 1 << 30)
+
+    def test_checkout_layout(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "test/parallel/test-entry.js"
+            path.parent.mkdir(parents=True)
+            path.write_text("require('../common')")
+            (path.parents[1] / "common").mkdir()
+            fixture = path.parents[1] / "fixtures" / "entry.js"
+            fixture.parent.mkdir()
+            fixture.write_text("require('../common')")
+            manual = Path(root) / "doc/node.1"
+            manual.parent.mkdir()
+            manual.write_text("manual")
+            for _ in range(2):
+                with checkout(path) as (cwd, entry):
+                    self.assertEqual((entry.parent / "../../doc/node.1").read_text(), "manual")
+                    self.assertEqual(entry.resolve().relative_to(cwd), Path("test/parallel/test-entry.js"))
+                    self.assertTrue((entry.parents[1] / "common").is_dir())
+                    child = (entry.parents[1] / "fixtures" / "entry.js").resolve()
+                    self.assertEqual(child.parent.parent, entry.parents[1])
+                    self.assertEqual((child.parent / "../common").resolve(), entry.parents[1] / "common")
+                    self.assertFalse((Path(cwd) / "created").exists())
+                    (Path(cwd) / "created").touch()
+
     def test_exclusions(self):
         for source, reason in [
             ("require('internal/test/binding')", "private API"),
@@ -25,9 +54,21 @@ class SuiteTests(unittest.TestCase):
             ("process.binding('fs')", "private API"),
             ("// Flags: --max-old-space-size=64", "V8-specific"),
             ("// Flags: --expose_gc", "V8-specific"),
+            ("// Flags: --expose_externalize_string", "V8-specific"),
             ("// Flags: --harmony-shadow-realm", "V8-specific"),
             ("// Flags: --turbo-fast-api-calls", "V8-specific"),
+            ("// Flags: --enable-sharedarraybuffer-per-context", "V8-specific"),
+            ("// Flags: --debug-arraybuffer-allocations", None),
+            ("require('node:worker_threads'); worker.startHeapProfile()", "V8-specific"),
+            ("require('worker_threads'); worker.startCpuProfile()", "V8-specific"),
+            ("require('worker_threads'); worker.cpuUsage()", None),
+            ("require('node:v8').getHeapSpaceStatistics()", "V8-specific"),
+            ("app.startCpuProfile()", None),
             ("// Flags: --inspect=0", "V8-specific"),
+            ("require('../common/snapshot')", "V8-specific"),
+            ("require('../common/heap')", "V8-specific"),
+            ("require('./heap')", None),
+            ("require('./snapshot')", None),
             ("require('node:v8').writeHeapSnapshot()", "V8-specific"),
             ("import('node:inspector/promises')", "V8-specific"),
             ("require('trace_events')", "V8-specific"),
@@ -55,6 +96,9 @@ class SuiteTests(unittest.TestCase):
             (0, "", "passed"),
             (0, "1..0 # Skipped: missing crypto", "skipped"),
             (0, "not ok 1 - failed", "failed"),
+            (1, "not ok 1 - public\nnot ok 2 - Cannot find module 'internal/errors'", "failed"),
+            (1, "Cannot find module 'internal/errors'\n# fail 2", "failed"),
+            (1, "Cannot find module 'internal/test/binding'", "ignored"),
             (1, "1..0 # Skipped: missing crypto", "failed"),
             (1, 'The error property "message" does not match' + frame, "failed"),
             (1, 'The error property "code" does not match' + frame, "failed"),
@@ -64,6 +108,13 @@ class SuiteTests(unittest.TestCase):
             (-9, "Cannot find module 'internal/test/binding'", "failed"),
         ]:
             self.assertEqual(classify(code, log)[0], expected, log)
+
+    def test_single_failure_remains_visible_in_rate(self):
+        rows = [dict(file=str(i), module="fs", status="passed") for i in range(4910)]
+        rows[0]["status"] = "failed"
+        self.assertEqual(summarize(rows)["results"][0]["rate"], "99.98%")
+        rows[0]["status"] = "passed"
+        self.assertEqual(summarize(rows)["results"][0]["rate"], "100.0%")
 
     def test_report(self):
         rows = [dict(file=str(i), module="fs", status="skipped") for i in range(4910)]

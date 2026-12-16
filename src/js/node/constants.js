@@ -1,4 +1,4 @@
-import cryptoModule from "./crypto.js";
+import cryptoModule from "./crypto/index.js";
 import native from "njs:native/constants";
 import { fs as fsModule } from "./fs/index.js";
 import { os as osModule } from "./os.js";

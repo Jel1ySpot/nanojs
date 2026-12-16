@@ -138,8 +138,7 @@ class URLSearchParams {
     _resetFromSearch(search) {
         const input = search.startsWith("?") ? search.slice(1) : search;
         const parsed = native.url_params_parse(input);
-        paramsBrand.get(this).pairs = [];
-        for (const pair of parsed) paramsBrand.get(this).pairs.push([pair[0], pair[1]]);
+        paramsBrand.get(this).pairs = parsed;
     }
 
     _changed() {
@@ -255,7 +254,7 @@ class URLSearchParams {
 
     [custom](depth, options, inspect) {
         checkParams(this);
-        if (options.depth < 0) return "[Object]";
+        if (depth < 0) return "[Object]";
         if (!this.size) return "URLSearchParams {}";
         return inspectList(
             "URLSearchParams",
@@ -462,7 +461,7 @@ class URL {
         if (!(#data in this))
             throw typeError("ERR_INVALID_THIS", 'Value of "this" must be of type URL');
         const name = this.constructor.name;
-        if (depth > options.depth) return name + " {}";
+        if (depth < 0) return name + " {}";
         const parts = [
             "href",
             "origin",

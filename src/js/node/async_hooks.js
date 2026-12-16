@@ -1,714 +1,392 @@
 import native from "njs:native/async_hooks";
 import runtime from "njs:native/runtime";
-import nativeTimers from "njs:native/timers";
-import EventEmitter from "./events.js";
+import { installContext, resourceFailure } from "./async_context.js";
+import { domainState } from "./events.js";
+import { codedError, invalidArgType } from "./errors.js";
+import { validateFunction, validateString, validateObject } from "./validators.js";
 
-// Node-compatible `node:async_hooks` subset.
-//
-// Promise ids and INIT/BEFORE/AFTER/RESOLVE events come from QuickJS's
-// `JS_SetPromiseHook`; timers, `process.nextTick`, `queueMicrotask`,
-// `AsyncResource`, `AsyncLocalStorage` and EventEmitter listener scopes are
-// layered on top.  `executionAsyncResource()` returns the resource that was
-// reported by the matching `init` event (the promise itself for PROMISE).
-// QuickJS exposes no hook after a Promise reaction job and
-// never emits RESOLVE for rejected promises, so:
-//   * root-level `executionAsyncId()` may still name the most recently
-//     settled promise until the next callback (cleanup waiters limit, but
-//     cannot eliminate, this for combinators and rejected promises);
-//   * `destroy` is emitted for timers, ticks, microtasks and explicit
-//     `AsyncResource.emitDestroy()`, not on promise garbage collection.
-// The supported subset is deliberately narrower than Node's implementation,
-// but INIT/RESOLVE and ALS propagation through real async/await, timers and
-// promise jobs are functional.
-
-// Capture the primitives before any wrapper replaces them.  Error reporting
-// from hooks must not recurse through the async-hooks wrappers.
-const originalQueueMicrotask = typeof queueMicrotask === "function" ? queueMicrotask : null;
-const originalPromiseThen = Promise.prototype.then;
-const originalProcessNextTick =
-    typeof process !== "undefined" && process && typeof process.nextTick === "function"
-        ? process.nextTick
-        : null;
-const originalTimerStart =
-    typeof nativeTimers?.timer_start === "function" ? nativeTimers.timer_start : null;
-const originalTimerClear =
-    typeof nativeTimers?.timer_clear === "function" ? nativeTimers.timer_clear : null;
-
-let trackingEnabled = false;
-let wrappersInstalled = false;
-let thenPatched = false;
-let emitterPatched = false;
-let nextAsyncId = 1;
-let currentAsyncId = 0;
-let resolveEpoch = 0;
-const parentById = new Map();
-const promiseIds = new WeakMap();
-const cleanupWaiters = new Map();
-const timerIds = new Map();
 const enabledHooks = new Set();
-const asyncContextKey =
-    typeof Symbol === "function" ? Symbol("nanojs.asyncContext") : "__njsAsyncContext";
-
-// Resource objects keyed by async id.  Promises are held through WeakRef so
-// settling a promise does not keep it (or its reactions) alive forever.
-const resourceById = new Map();
-const rootResource = {};
-const supportsWeakRef = typeof WeakRef === "function";
-const promiseResourceFinalizer =
-    typeof FinalizationRegistry === "function"
-        ? new FinalizationRegistry((id) => {
-              const resource = resourceById.get(id);
-              if (supportsWeakRef && resource instanceof WeakRef) {
-                  resourceById.delete(id);
-              }
-          })
-        : null;
-
-function reportHookError(error) {
-    if (originalQueueMicrotask) {
-        originalQueueMicrotask(() => {
-            throw error;
-        });
-        return;
-    }
-    // QuickJS always provides queueMicrotask in practice; keep a fallback for
-    // a hypothetical minimal build.
-    originalPromiseThen.call(Promise.resolve(), () => {
-        throw error;
-    });
-}
-
-function invokeHook(name, args) {
+const promises = new WeakMap();
+const promiseStack = [];
+let tracking = false;
+let nextId = 2;
+let current = { id: 1, trigger: 0, resource: {}, stores: undefined };
+const hookNames = ["init", "before", "after", "destroy", "promiseResolve"];
+export const enabledHooksExist = () =>
+    enabledHooks.size > 0 || (runtime.noAsyncContextFrame && tracking);
+export const AsyncContextFrame = {
+    current: () => current,
+    set(frame) {
+        current = frame;
+    },
+    exchange(frame) {
+        const prior = current;
+        current = frame;
+        return prior;
+    },
+};
+function notify(name, ...args) {
+    if (!enabledHooks.size) return;
     for (const hook of Array.from(enabledHooks)) {
         const callback = hook[name];
-        if (typeof callback !== "function") continue;
+        if (!callback) continue;
         try {
-            callback.apply(undefined, args);
+            Reflect.apply(callback, hook, args);
         } catch (error) {
-            reportHookError(error);
+            process.stderr.write(
+                (error instanceof Error
+                    ? error.stack || String(error)
+                    : "Error: " + String(error)) + "\n"
+            );
+            process.exit(1);
         }
     }
 }
-
-function emitInit(asyncId, type, triggerAsyncId, resource) {
-    invokeHook("init", [asyncId, type, triggerAsyncId, resource]);
+function createFrame(resource, trigger = current.id) {
+    return { id: nextId++, trigger, resource, stores: current.stores };
 }
-
-function emitBefore(asyncId) {
-    if (asyncId > 0) invokeHook("before", [asyncId]);
+function init(type, resource, trigger) {
+    const frame = createFrame(resource, trigger);
+    if (domainState.active) frame.domain = domainState.active;
+    notify("init", frame.id, type, frame.trigger, resource);
+    return frame;
 }
-
-function emitAfter(asyncId) {
-    if (asyncId > 0) invokeHook("after", [asyncId]);
+function destroy(frame) {
+    notify("destroy", frame.id);
 }
-
-function emitDestroy(asyncId) {
-    if (asyncId > 0) invokeHook("destroy", [asyncId]);
-}
-
-function emitPromiseResolve(asyncId) {
-    if (asyncId > 0) invokeHook("promiseResolve", [asyncId]);
-}
-
-function allocateId(triggerAsyncId) {
-    const id = nextAsyncId;
-    nextAsyncId += 1;
-    if (nextAsyncId > Number.MAX_SAFE_INTEGER) nextAsyncId = 1;
-    parentById.set(id, triggerAsyncId === undefined ? currentAsyncId : triggerAsyncId);
-    return id;
-}
-
-function isThenable(value) {
-    if (value === null || (typeof value !== "object" && typeof value !== "function")) {
-        return false;
-    }
+function run(frame, callback, self, args, dispatch = false) {
+    const prior = current;
+    current = frame;
     try {
-        return typeof value.then === "function";
-    } catch (_) {
-        return false;
-    }
-}
-
-function scheduleTurnReset(previousAsyncId, tokenAsyncId) {
-    const reset = () => {
-        if (currentAsyncId === tokenAsyncId) currentAsyncId = previousAsyncId;
-    };
-    if (originalQueueMicrotask) {
-        originalQueueMicrotask(reset);
-    } else {
-        originalPromiseThen.call(Promise.resolve(), reset);
-    }
-}
-
-// QuickJS has no hook after a Promise reaction job.  When a callback settles
-// promises synchronously, its reaction jobs are already queued ahead of this
-// reset; when it does not, the caller can be restored immediately.  This keeps
-// root-level `executionAsyncId()` from retaining a completed callback forever
-// while preserving the context of the queued reactions.
-function finishAsyncTurn(previousAsyncId, epochBefore) {
-    if (resolveEpoch !== epochBefore) {
-        scheduleTurnReset(previousAsyncId, currentAsyncId);
-    } else {
-        currentAsyncId = previousAsyncId;
-    }
-}
-
-function registerContextCleanup(result, previousAsyncId) {
-    const resultId = promiseIds.get(result);
-    if (resultId !== undefined) {
-        cleanupWaiters.set(resultId, previousAsyncId);
-    }
-}
-
-function ensureTracking() {
-    if (!trackingEnabled) {
-        native.setPromiseTracking(true);
-        trackingEnabled = true;
-    }
-    installWrappers();
-}
-
-function installWrappers() {
-    if (wrappersInstalled) return;
-    wrappersInstalled = true;
-    installPromiseThenPatch();
-    installCombinatorPatches();
-    installTimerWrappers();
-    installNextTickWrapper();
-    installQueueMicrotaskWrapper();
-    installEmitterPatch();
-}
-
-function installCombinatorPatches() {
-    for (const name of ["all", "allSettled", "race", "any"]) {
-        const original = Promise[name];
-        if (typeof original !== "function") continue;
-        Promise[name] = function asyncHookCombinator(...args) {
-            const previous = currentAsyncId;
-            const result = original.apply(this, args);
-            if (result !== null && (typeof result === "object" || typeof result === "function")) {
-                registerContextCleanup(result, previous);
-            }
-            return result;
-        };
-    }
-}
-
-function installPromiseThenPatch() {
-    if (thenPatched) return;
-    thenPatched = true;
-    Promise.prototype.then = function then(onFulfilled, onRejected) {
-        const inherited = promiseIds.has(this) ? promiseIds.get(this) : currentAsyncId;
-        const wrap = (handler) => {
-            if (typeof handler !== "function") return handler;
-            return function wrappedPromiseHandler(value) {
-                const previous = currentAsyncId;
-                const epochBefore = resolveEpoch;
-                currentAsyncId = inherited;
-                emitBefore(inherited);
-                try {
-                    return handler.call(undefined, value);
-                } finally {
-                    emitAfter(inherited);
-                    finishAsyncTurn(previous, epochBefore);
-                }
-            };
-        };
-        return originalPromiseThen.call(this, wrap(onFulfilled), wrap(onRejected));
-    };
-}
-
-function installTimerWrappers() {
-    if (!originalTimerStart) return;
-    const originalRefresh = nativeTimers.timer_refresh;
-    function schedule(kind, delay, callback, existingId, refed) {
-        if (typeof callback !== "function") {
-            return originalTimerStart(kind, delay, callback);
-        }
-        ensureTracking();
-        const id = allocateId(currentAsyncId);
-        const trigger = parentById.get(id) || 0;
-        const resource = {
-            asyncId: id,
-            triggerAsyncId: trigger,
-            type: "Timeout",
-            _timerKind: kind,
-        };
-        resourceById.set(id, resource);
-        emitInit(id, "Timeout", trigger, resource);
-        let rawId = 0;
-        function asyncHookTimerCallback(...args) {
-            const previous = currentAsyncId;
-            const epochBefore = resolveEpoch;
-            currentAsyncId = id;
-            emitBefore(id);
-            try {
-                return callback.apply(this, args);
-            } finally {
-                emitAfter(id);
-                if (kind !== 1) {
-                    if (timerIds.get(rawId) === id) timerIds.delete(rawId);
-                    resourceById.delete(id);
-                    emitDestroy(id);
-                }
-                finishAsyncTurn(previous, epochBefore);
-            }
-        }
-        if (existingId === undefined) {
-            rawId = originalTimerStart(kind, delay, asyncHookTimerCallback);
-        } else {
-            rawId = existingId;
-            originalRefresh(rawId, kind, delay, asyncHookTimerCallback, refed);
-        }
-        timerIds.set(rawId, id);
-        return rawId;
-    }
-    nativeTimers.timer_start = schedule;
-    nativeTimers.timer_refresh = function refresh(rawId, kind, delay, callback, refed, active) {
-        if (active) return originalRefresh(rawId, kind, delay, callback, refed);
-        schedule(kind, delay, callback, rawId, refed);
-        return true;
-    };
-    if (originalTimerClear) {
-        nativeTimers.timer_clear = function asyncHookTimerClear(rawId) {
-            const id = timerIds.get(rawId);
-            if (id !== undefined) {
-                timerIds.delete(rawId);
-                resourceById.delete(id);
-                emitDestroy(id);
-            }
-            return originalTimerClear(rawId);
-        };
-    }
-}
-
-function installNextTickWrapper() {
-    if (!originalProcessNextTick) return;
-    process.nextTick = function nextTick(callback, ...args) {
-        if (typeof callback !== "function") {
-            return originalProcessNextTick.call(process, callback, ...args);
-        }
-        ensureTracking();
-        const id = allocateId(currentAsyncId);
-        const trigger = parentById.get(id) || 0;
-        const resource = { asyncId: id, triggerAsyncId: trigger, type: "TickObject" };
-        resourceById.set(id, resource);
-        emitInit(id, "TickObject", trigger, resource);
-        return originalProcessNextTick.call(process, function asyncHookTick() {
-            const previous = currentAsyncId;
-            const epochBefore = resolveEpoch;
-            currentAsyncId = id;
-            emitBefore(id);
-            try {
-                return callback(...args);
-            } finally {
-                emitAfter(id);
-                resourceById.delete(id);
-                emitDestroy(id);
-                finishAsyncTurn(previous, epochBefore);
-            }
-        });
-    };
-}
-
-function installQueueMicrotaskWrapper() {
-    if (!originalQueueMicrotask) return;
-    globalThis.queueMicrotask = function queueMicrotask(callback) {
-        if (typeof callback !== "function") {
-            return originalQueueMicrotask(callback);
-        }
-        ensureTracking();
-        const id = allocateId(currentAsyncId);
-        const trigger = parentById.get(id) || 0;
-        const resource = { asyncId: id, triggerAsyncId: trigger, type: "Microtask" };
-        resourceById.set(id, resource);
-        emitInit(id, "Microtask", trigger, resource);
-        return originalQueueMicrotask(function asyncHookMicrotask() {
-            const previous = currentAsyncId;
-            const epochBefore = resolveEpoch;
-            currentAsyncId = id;
-            emitBefore(id);
-            try {
-                return callback();
-            } finally {
-                emitAfter(id);
-                resourceById.delete(id);
-                emitDestroy(id);
-                finishAsyncTurn(previous, epochBefore);
-            }
-        });
-    };
-}
-
-function installEmitterPatch() {
-    if (emitterPatched) return;
-    emitterPatched = true;
-    const prototype = EventEmitter.prototype;
-
-    const originalOn = prototype.on;
-    if (typeof originalOn === "function") {
-        function taggedOn(type, listener) {
-            if (
-                currentAsyncId > 0 &&
-                this &&
-                (typeof this === "object" || typeof this === "function") &&
-                this[asyncContextKey] === undefined
-            ) {
-                try {
-                    Object.defineProperty(this, asyncContextKey, {
-                        value: currentAsyncId,
-                        configurable: true,
-                    });
-                } catch (_) {
-                    // Frozen or exotic emitters still work; only context
-                    // propagation through emit is unavailable.
-                }
-            }
-            return originalOn.call(this, type, listener);
-        }
-        prototype.on = taggedOn;
-        if (typeof prototype.addListener === "function") {
-            prototype.addListener = taggedOn;
-        }
-    }
-
-    const originalEmit = prototype.emit;
-    if (typeof originalEmit === "function") {
-        prototype.emit = function emit(type, ...args) {
-            const contextId = this ? this[asyncContextKey] : undefined;
-            if (contextId === undefined) {
-                return originalEmit.apply(this, [type, ...args]);
-            }
-            const previous = currentAsyncId;
-            currentAsyncId = contextId;
-            try {
-                return originalEmit.apply(this, [type, ...args]);
-            } finally {
-                currentAsyncId = previous;
-            }
-        };
-    }
-}
-
-function asyncPromiseEvent(kind, promise, parentPromise) {
-    if (!trackingEnabled) return;
-    let id = promiseIds.get(promise);
-    if (kind === 0) {
-        if (id !== undefined) return;
-        let trigger = currentAsyncId;
-        if (parentPromise !== undefined && parentPromise !== null) {
-            const parentId = promiseIds.get(parentPromise);
-            if (parentId !== undefined) trigger = parentId;
-        }
-        id = allocateId(trigger);
-        promiseIds.set(promise, id);
-        if (supportsWeakRef) {
-            resourceById.set(id, new WeakRef(promise));
-            if (promiseResourceFinalizer) promiseResourceFinalizer.register(promise, id);
-        }
-        emitInit(id, "PROMISE", trigger, promise);
-        return;
-    }
-    if (id === undefined) return;
-    if (kind === 1) {
-        emitBefore(id);
-        return;
-    }
-    if (kind === 2) {
-        emitAfter(id);
-        return;
-    }
-    if (kind === 3) {
-        // QuickJS has no job hook.  Moving the current id to the fulfilled
-        // promise gives the reaction jobs that are queued immediately after
-        // this event the promise's AsyncLocalStorage ancestry.  A reaction
-        // queue containing several settled promises can only retain the last
-        // one; this is the documented QuickJS limitation.
-        resolveEpoch += 1;
-        currentAsyncId = id;
-        emitPromiseResolve(id);
-        const cleanupPrevious = cleanupWaiters.get(id);
-        if (cleanupPrevious !== undefined) {
-            cleanupWaiters.delete(id);
-            currentAsyncId = cleanupPrevious;
-        }
-    }
-}
-
-runtime.setHook("asyncPromise", asyncPromiseEvent);
-
-function createHook(callbacks) {
-    if (callbacks === null || typeof callbacks !== "object") {
-        throw new TypeError('The "callbacks" argument must be an object');
-    }
-    const names = ["init", "before", "after", "destroy", "promiseResolve"];
-    for (const name of names) {
-        if (callbacks[name] !== undefined && typeof callbacks[name] !== "function") {
-            const error = new TypeError('The "' + name + '" callback must be a function');
-            error.code = "ERR_INVALID_ARG_TYPE";
+        notify("before", frame.id);
+        if (frame.domain) return frame.domain.bind(callback).apply(self, args);
+        return Reflect.apply(callback, self, args);
+    } catch (error) {
+        if (!resourceFailure(error)) {
+            if (dispatch) pendingException = current;
             throw error;
         }
+    } finally {
+        notify("after", frame.id);
+        current = prior;
     }
-    const hook = {};
-    for (const name of names) hook[name] = callbacks[name];
-    let enabled = false;
-    return {
-        enable() {
-            if (!enabled) {
-                enabled = true;
-                enabledHooks.add(hook);
-                ensureTracking();
+}
+function asyncPromiseEvent(kind, promise, parent) {
+    if (!tracking) return;
+    if (kind === 0) {
+        const frame = createFrame(promise, promises.get(parent)?.id);
+        promises.set(promise, frame);
+        notify("init", frame.id, "PROMISE", frame.trigger, promise);
+        return;
+    }
+    let frame = promises.get(promise);
+    if (!frame && (kind === 1 || kind === 2)) {
+        frame = createFrame(promise);
+        promises.set(promise, frame);
+    }
+    if (kind === 1) {
+        promiseStack.push(current);
+        if (frame) {
+            current = frame;
+            notify("before", frame.id);
+        }
+    } else if (kind === 2) {
+        if (frame) notify("after", frame.id);
+        if (promiseStack.length) current = promiseStack.pop();
+    } else if (frame) notify("promiseResolve", frame.id);
+}
+runtime.setHook("asyncPromise", asyncPromiseEvent);
+function wrapTask(schedule, type) {
+    return function queueMicrotask(callback) {
+        validateFunction(callback, "callback");
+        const frame = init(type, { callback });
+        return schedule(function () {
+            try {
+                return run(frame, callback, undefined, [], true);
+            } finally {
+                destroy(frame);
             }
+        });
+    };
+}
+function ensureTracking() {
+    if (tracking) return;
+    tracking = true;
+    native.setPromiseTracking(true);
+}
+function deliver(frame, callback, args) {
+    const prior = current;
+    current = frame;
+    try {
+        notify("before", frame.id);
+        try {
+            if (frame.domain) return frame.domain.bind(callback).apply(frame.resource, args);
+            return Reflect.apply(callback, frame.resource, args);
+        } catch (error) {
+            if (!resourceFailure(error) && !process._fatalException(error, false)) throw error;
+        }
+    } finally {
+        notify("after", frame.id);
+        current = prior;
+        destroy(frame);
+    }
+}
+function rejection(promise, callback, reason) {
+    const frame = promises.get(promise);
+    if (!frame) return callback(reason, promise);
+    const prior = current;
+    current = frame;
+    try {
+        return callback(reason, promise);
+    } finally {
+        current = prior;
+    }
+}
+installContext({ init, run, destroy, deliver, rejection, uncaught });
+let pendingException;
+function uncaught(callback, error) {
+    if (!pendingException) return callback(error);
+    const prior = current;
+    current = pendingException;
+    pendingException = undefined;
+    try {
+        return callback(error);
+    } finally {
+        current = prior;
+    }
+}
+runtime.tickContext = {
+    failed() {
+        pendingException = current;
+    },
+    init(callback) {
+        return init("TickObject", { callback });
+    },
+    enter(frame) {
+        const prior = current;
+        current = frame;
+        notify("before", frame.id);
+        return prior;
+    },
+    leave(frame, prior) {
+        notify("after", frame.id);
+        current = prior;
+        destroy(frame);
+    },
+};
+if (typeof queueMicrotask === "function")
+    globalThis.queueMicrotask = wrapTask(queueMicrotask, "Microtask");
+function createHook(callbacks) {
+    if (callbacks === null || typeof callbacks !== "object")
+        throw invalidArgType("callbacks", "object", callbacks);
+    const hook = {};
+    for (const name of hookNames) {
+        const callback = callbacks[name];
+        if (callback !== undefined && typeof callback !== "function")
+            throw codedError(
+                "ERR_ASYNC_CALLBACK",
+                "hook." + name + " must be a function",
+                TypeError
+            );
+        hook[name] = callback;
+    }
+    return Object.assign(hook, {
+        enable() {
+            ensureTracking();
+            enabledHooks.add(hook);
             return this;
         },
         disable() {
-            if (enabled) {
-                enabled = false;
-                enabledHooks.delete(hook);
-            }
+            enabledHooks.delete(hook);
             return this;
         },
-    };
+    });
 }
-
 function executionAsyncId() {
-    return currentAsyncId;
+    return current.id;
 }
-
 function triggerAsyncId() {
-    return parentById.get(currentAsyncId) || 0;
+    return current.trigger;
+}
+function executionAsyncResource() {
+    return current.resource;
 }
 
-function executionAsyncResource() {
-    if (!wrappersInstalled) ensureTracking();
-    const resource = resourceById.get(currentAsyncId);
-    if (resource !== undefined) {
-        if (supportsWeakRef && resource instanceof WeakRef) {
-            return resource.deref();
-        }
-        return resource;
+// Only expose stores, never the scheduler's resource or async IDs.
+export const StorageFrame = class AsyncContextFrame extends Map {
+    static get enabled() {
+        return !runtime.noAsyncContextFrame;
     }
-    return currentAsyncId === 0 ? rootResource : undefined;
-}
+    static current() {
+        if (StorageFrame.enabled) return current.stores;
+    }
+    static set(frame) {
+        if (StorageFrame.enabled) {
+            ensureTracking();
+            current = { ...current, stores: frame };
+        }
+    }
+    static exchange(frame) {
+        const prior = StorageFrame.current();
+        StorageFrame.set(frame);
+        return prior;
+    }
+    static disable(store) {
+        const frame = StorageFrame.current();
+        if (frame?.has(store)) {
+            frame.disable(store);
+            // A nested run must restore its own store without reviving this one.
+            StorageFrame.set(frame);
+        }
+    }
+    constructor(store, value) {
+        super(StorageFrame.current());
+        this.set(store, value);
+    }
+    disable(store) {
+        this.delete(store);
+    }
+};
 
 class AsyncLocalStorage {
+    #key = StorageFrame.enabled ? this : Symbol();
+    #name;
+    #default;
     constructor(options) {
-        this._stores = new Map();
-        if (options && typeof options === "object" && typeof options.name === "string") {
-            this.name = options.name;
-        }
+        if (options !== undefined) validateObject(options, "options");
+        this.#name = options?.name ?? "";
+        this.#default = options?.defaultValue;
+        ensureTracking();
     }
-
-    _lookup(id) {
-        let cursor = id;
-        let remaining = 10000;
-        while (cursor !== undefined && remaining > 0) {
-            if (this._stores.has(cursor)) {
-                return { found: true, value: this._stores.get(cursor) };
-            }
-            if (cursor === 0) break;
-            cursor = parentById.get(cursor);
-            remaining -= 1;
-        }
-        return { found: false, value: undefined };
+    get name() {
+        return this.#name;
     }
-
     getStore() {
-        return this._lookup(currentAsyncId).value;
+        return current.stores?.has(this.#key) ? current.stores.get(this.#key) : this.#default;
     }
-
-    run(store, callback, ...args) {
-        if (typeof callback !== "function") {
-            const error = new TypeError('The "callback" argument must be a function');
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
-        }
-        ensureTracking();
-        const id = allocateId(currentAsyncId);
-        this._stores.set(id, store);
-        resourceById.set(id, {});
-        const previous = currentAsyncId;
-        const epochBefore = resolveEpoch;
-        currentAsyncId = id;
-        let result;
-        try {
-            result = callback(...args);
-        } catch (error) {
-            currentAsyncId = previous;
-            throw error;
-        }
-        if (isThenable(result)) {
-            registerContextCleanup(result, previous);
-            if (resolveEpoch === epochBefore) {
-                currentAsyncId = previous;
-            } else {
-                // Synchronously settled awaits already queued their reaction
-                // jobs; a microtask queued now runs after them.
-                scheduleTurnReset(previous, currentAsyncId);
-            }
-        } else {
-            currentAsyncId = previous;
-        }
-        return result;
+    enterWith(value) {
+        if (StorageFrame.enabled) StorageFrame.set(new StorageFrame(this, value));
+        else current = { ...current, stores: new Map(current.stores).set(this.#key, value) };
     }
-
-    enterWith(store) {
-        ensureTracking();
-        this._stores.set(currentAsyncId, store);
-    }
-
-    exit(callback, ...args) {
-        if (typeof callback !== "function") {
-            const error = new TypeError('The "callback" argument must be a function');
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
-        }
-        const id = currentAsyncId;
-        const had = this._stores.has(id);
-        const saved = this._stores.get(id);
-        if (had) this._stores.delete(id);
+    run(value, callback, ...args) {
+        validateFunction(callback, "callback");
+        const key = this.#key;
+        const prior = current;
+        this.enterWith(value);
+        const active = current;
         try {
             return callback(...args);
         } finally {
-            if (had) this._stores.set(id, saved);
+            if (current === active) current = prior;
+            else if (StorageFrame.enabled)
+                this.enterWith(prior.stores?.has(key) ? prior.stores.get(key) : this.#default);
+            else {
+                const stores = new Map(current.stores);
+                if (prior.stores?.has(key)) stores.set(key, prior.stores.get(key));
+                else stores.delete(key);
+                current = { ...current, stores };
+            }
         }
     }
-
-    disable() {
-        this._stores.clear();
+    exit(callback, ...args) {
+        return this.run(undefined, callback, ...args);
     }
-
-    static snapshot() {
-        const id = currentAsyncId;
-        return function snapshotCallback(callback, ...args) {
-            if (typeof callback !== "function") {
-                throw new TypeError('The "callback" argument must be a function');
+    disable() {
+        if (StorageFrame.enabled) StorageFrame.disable(this);
+        else this.#key = Symbol();
+    }
+    withScope(value) {
+        const previous = this.getStore();
+        this.enterWith(value);
+        let active = true;
+        const dispose = () => {
+            if (active) {
+                this.enterWith(previous);
+                active = false;
             }
-            const previous = currentAsyncId;
-            const epochBefore = resolveEpoch;
-            currentAsyncId = id;
-            let result;
-            try {
-                result = callback(...args);
-            } catch (error) {
-                currentAsyncId = previous;
-                throw error;
-            }
-            if (isThenable(result)) {
-                registerContextCleanup(result, previous);
-                if (resolveEpoch === epochBefore) {
-                    currentAsyncId = previous;
-                } else {
-                    scheduleTurnReset(previous, currentAsyncId);
-                }
-            } else {
-                currentAsyncId = previous;
-            }
-            return result;
         };
+        return { dispose, [Symbol.dispose]: dispose };
+    }
+    static bind(callback) {
+        return AsyncResource.bind(callback);
+    }
+    static snapshot() {
+        return AsyncLocalStorage.bind((callback, ...args) => callback(...args));
     }
 }
-
+let collectedResources;
 class AsyncResource {
-    constructor(type, options) {
-        if (typeof type !== "string" || type.length === 0) {
-            const error = new TypeError('The "type" argument must be a non-empty string');
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
-        }
-        ensureTracking();
-        this.type = type;
-        this._id = allocateId(currentAsyncId);
-        this._trigger = parentById.get(this._id) || 0;
-        this._destroyed = false;
-        resourceById.set(this._id, this);
-        if (options && typeof options === "object" && options.requireManualDestroy) {
-            this._requireManualDestroy = true;
-        }
-        emitInit(this._id, type, this._trigger, this);
-    }
-
-    asyncId() {
-        return this._id;
-    }
-
-    triggerAsyncId() {
-        return this._trigger;
-    }
-
-    emitDestroy() {
-        if (this._destroyed) return;
-        this._destroyed = true;
-        resourceById.delete(this._id);
-        emitDestroy(this._id);
-    }
-
-    runInAsyncScope(callback, thisArg, ...args) {
-        if (typeof callback !== "function") {
-            const error = new TypeError('The "callback" argument must be a function');
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
-        }
-        const previous = currentAsyncId;
-        const epochBefore = resolveEpoch;
-        currentAsyncId = this._id;
-        emitBefore(this._id);
-        let result;
-        try {
-            result = callback.apply(thisArg, args);
-        } catch (error) {
-            emitAfter(this._id);
-            currentAsyncId = previous;
-            throw error;
-        }
-        emitAfter(this._id);
-        if (isThenable(result)) {
-            registerContextCleanup(result, previous);
-            if (resolveEpoch === epochBefore) {
-                currentAsyncId = previous;
-            } else {
-                scheduleTurnReset(previous, currentAsyncId);
+    #frame;
+    #destroyed = false;
+    #unregister;
+    constructor(type, options = {}) {
+        validateString(type, "type");
+        if (!type.length && enabledHooks.size)
+            throw codedError("ERR_ASYNC_TYPE", 'Invalid name for async "type": ' + type, TypeError);
+        const trigger =
+            typeof options === "number" ? options : (options.triggerAsyncId ?? current.id);
+        if (!Number.isSafeInteger(trigger) || trigger < -1)
+            throw codedError(
+                "ERR_INVALID_ASYNC_ID",
+                "Invalid triggerAsyncId value: " + trigger,
+                RangeError
+            );
+        this.#frame = createFrame(this, trigger);
+        if (enabledHooks.size && !options.requireManualDestroy) {
+            for (const hook of enabledHooks) {
+                if (!hook.destroy) continue;
+                collectedResources ??= new FinalizationRegistry((id) => notify("destroy", id));
+                // QuickJS retains unregister tokens strongly, so use a separate object.
+                this.#unregister = {};
+                collectedResources.register(this, this.#frame.id, this.#unregister);
+                break;
             }
-        } else {
-            currentAsyncId = previous;
         }
-        return result;
+        notify("init", this.#frame.id, type, trigger, this);
     }
-
+    asyncId() {
+        return this.#frame.id;
+    }
+    triggerAsyncId() {
+        return this.#frame.trigger;
+    }
+    emitDestroy() {
+        if (!this.#destroyed) {
+            this.#destroyed = true;
+            if (this.#unregister) collectedResources.unregister(this.#unregister);
+            destroy(this.#frame);
+        }
+        return this;
+    }
+    runInAsyncScope(callback, thisArg, ...args) {
+        validateFunction(callback, "fn");
+        const prior = current;
+        current = this.#frame;
+        try {
+            if (enabledHooks.size) notify("before", current.id);
+            if (thisArg === undefined && !args.length) return callback();
+            return Reflect.apply(callback, thisArg, args);
+        } finally {
+            if (enabledHooks.size) notify("after", this.#frame.id);
+            current = prior;
+        }
+    }
     bind(callback, thisArg) {
-        if (typeof callback !== "function") {
-            const error = new TypeError('The "callback" argument must be a function');
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
-        }
-        const resource = this;
+        validateFunction(callback, "fn");
+        const owner = this;
         function bound(...args) {
-            return resource.runInAsyncScope(
-                callback,
-                thisArg === undefined ? this : thisArg,
-                ...args
-            );
+            return owner.runInAsyncScope(callback, thisArg === undefined ? this : thisArg, ...args);
         }
-        bound.asyncResource = resource;
+        Object.defineProperty(bound, "length", { value: callback.length, configurable: true });
+        bound.asyncResource = owner;
         return bound;
     }
-
     static bind(callback, type, thisArg) {
-        if (typeof callback !== "function") {
-            const error = new TypeError('The "callback" argument must be a function');
-            error.code = "ERR_INVALID_ARG_TYPE";
-            throw error;
-        }
-        const resource = new AsyncResource(type || "bound");
-        function bound(...args) {
-            return resource.runInAsyncScope(
-                callback,
-                thisArg === undefined ? this : thisArg,
-                ...args
-            );
-        }
-        bound.asyncResource = resource;
-        return bound;
+        validateFunction(callback, "fn");
+        return new AsyncResource(type ?? (callback.name || "bound-anonymous-fn")).bind(
+            callback,
+            thisArg
+        );
     }
 }
 

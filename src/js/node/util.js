@@ -1,5 +1,7 @@
-import { ERRNO_TABLE, invalidArgValue } from "./errors.js";
+import { ERRNO_TABLE, invalidArgValue, codedError } from "./errors.js";
 import { formatters } from "./util/format.js";
+import { MIMEType, MIMEParams } from "./util/mime.js";
+import { parseArgs } from "./util/parse_args.js";
 import { parseEnv } from "./util/env.js";
 import { INSPECT_COLORS, styleText, stripVTControlCharacters } from "./util/styles.js";
 import { callbackify, promisify, promisifyCustom, inherits } from "./util/functions.js";
@@ -8,8 +10,10 @@ import { deepEqual, partialEqual } from "./util/comparisons.js";
 import { expanded } from "./util/expanded.js";
 import { getCallSites } from "./util/call_sites.js";
 import registry from "njs:native/registry";
+import runtime from "njs:native/runtime";
 import nativeTimers from "njs:native/timers";
 
+import { transferableSignals } from "../clone_state.js";
 import { isKeyObject } from "./key_object.js";
 import webPlatform, { isCryptoKey } from "../web_platform.js";
 import { getBuiltin } from "../registry.js";
@@ -25,7 +29,9 @@ function isObjectLike(value) {
 
 function enumerableKeys(value) {
     const keys = Object.keys(value);
-    for (const symbol of Object.getOwnPropertySymbols(value)) {
+    const symbols = Object.getOwnPropertySymbols(value);
+    for (let i = 0; i < symbols.length; i++) {
+        const symbol = symbols[i];
         if (Object.prototype.propertyIsEnumerable.call(value, symbol)) keys.push(symbol);
     }
     return keys;
@@ -163,9 +169,35 @@ function inspect(value, options) {
         if (kind === "bigint") return style(String(current) + "n", kind);
         if (kind === "boolean") return style(String(current), kind);
         if (kind === "symbol") return style(String(current), kind);
+        if (registry.isProxy(current)) {
+            let target;
+            try {
+                target = registry.proxyField(current, false);
+            } catch (error) {
+                if (error instanceof TypeError) return "<Revoked Proxy>";
+                throw error;
+            }
+            if (!options.showProxy) return formatWithDepth(target, depth);
+            const marker = circularMarker(context, current);
+            if (marker) return marker;
+            try {
+                return group(
+                    current,
+                    depth,
+                    "Proxy ",
+                    [
+                        formatWithDepth(target, depth + 1),
+                        formatWithDepth(registry.proxyField(current, true), depth + 1),
+                    ],
+                    true
+                );
+            } finally {
+                context.seen.delete(current);
+            }
+        }
         if (kind === "function") {
             const name = current.name ? ": " + current.name : " (anonymous)";
-            const label = "[Function" + name + "]";
+            const label = style("[Function" + name + "]", "special");
             if (
                 !context.showHidden ||
                 !current.prototype ||
@@ -181,15 +213,7 @@ function inspect(value, options) {
         }
         if (!isObjectLike(current)) return String(current);
 
-        if (registry.isProxy(current)) {
-            try {
-                Object.getPrototypeOf(current);
-            } catch (error) {
-                if (error instanceof TypeError) return "<Revoked Proxy>";
-                throw error;
-            }
-        }
-        if (tagOf(current) === "[object Module]") {
+        if (tagOf(current) === "[object Module]" && Object.getPrototypeOf(current) === null) {
             const parts = [];
             for (const key of Object.getOwnPropertyNames(current)) {
                 let item;
@@ -205,7 +229,11 @@ function inspect(value, options) {
             return "[Module: null prototype] { " + parts.join(", ") + " }";
         }
         if (context.customInspect && typeof current[inspectCustom] === "function") {
-            return String(current[inspectCustom](depth, options, inspect));
+            const remaining = options.depth === null ? null : context.depthLimit - depth;
+            const result = current[inspectCustom](remaining, options, inspect);
+            if (typeof result === "string")
+                return depth ? result.replaceAll("\n", "\n" + "  ".repeat(depth)) : result;
+            if (result !== current) return formatWithDepth(result, depth);
         }
 
         const marker = circularMarker(context, current);
@@ -235,7 +263,14 @@ function inspect(value, options) {
             if (tagOf(current) === "[object Error]") {
                 const header = (current.name || "Error") + ": " + (current.message || "");
                 const keys = enumerableKeys(current);
-                if (keys.length === 0) return header;
+                if (keys.length === 0) {
+                    const stack = current.stack;
+                    return typeof stack === "string" && stack
+                        ? stack.startsWith("    at ")
+                            ? header + "\n" + stack
+                            : stack
+                        : header;
+                }
                 const parts = keys.map(
                     (key) =>
                         formatKey(key, context) + ": " + formatWithDepth(current[key], depth + 1)
@@ -313,7 +348,11 @@ function inspect(value, options) {
                     cursor = Number(key) + 1;
                 }
                 if (cursor < current.length && parts.length >= context.maxArrayLength)
-                    parts.push("... " + (current.length - cursor) + " more items");
+                    parts.push(
+                        "... " +
+                            (current.length - cursor) +
+                            (current.length - cursor === 1 ? " more item" : " more items")
+                    );
                 else gap(current.length - cursor);
                 if (context.showHidden) parts.push("[length]: " + current.length);
                 for (const key of extra)
@@ -331,7 +370,16 @@ function inspect(value, options) {
             }
 
             const tag = tagOf(current);
-            if (tag === "[object Promise]") return "Promise { <pending> }";
+            if (current === Promise.prototype) return "Object [Promise] {}";
+            if (tag === "[object Promise]") {
+                const state = runtime.promiseDetails(current);
+                return state.length
+                    ? "Promise { " +
+                          (state[0] ? "<rejected> " : "") +
+                          formatWithDepth(state[1], depth + 1) +
+                          " }"
+                    : "Promise { <pending> }";
+            }
             if (tag === "[object WeakMap]") return "WeakMap { <items unknown> }";
             if (tag === "[object WeakSet]") return "WeakSet { <items unknown> }";
 
@@ -475,8 +523,7 @@ function deprecate(fn, message, code) {
     return deprecated;
 }
 
-const initialDebugEnv =
-    (typeof process !== "undefined" && process && process.env && process.env.NODE_DEBUG) || "";
+const initialDebugEnv = runtime.debugEnv ?? globalThis.process?.env?.NODE_DEBUG ?? "";
 
 function debuglogEnabled(section) {
     if (!initialDebugEnv) return false;
@@ -646,12 +693,15 @@ function makeTypes() {
     };
     const isAsyncFunction = (value) => {
         const source = functionSource(value);
-        if (source === null || !/^async\b/.test(source)) return false;
-        return !/^async\s+(?:function\s*)?\*/.test(source);
+        return (
+            source !== null &&
+            /^async\b/.test(source) &&
+            (!/^async\s*\(/.test(source) || source.includes("=>"))
+        );
     };
     const isGeneratorFunction = (value) => {
         const source = functionSource(value);
-        return source !== null && /^(?:function\s*)?\*/.test(source);
+        return source !== null && /^(?:async\s*)?(?:function\s*)?\*/.test(source);
     };
 
     const generatorPrototype = Object.getPrototypeOf(Object.getPrototypeOf((function* () {})()));
@@ -672,25 +722,8 @@ function makeTypes() {
             brand(symbolValueOf, value) ||
             (bigintValueOf !== null && brand(bigintValueOf, value)));
 
-    // Deliberately structural limits: QuickJS exposes no side-effect-free
-    // brand checks for every Web/Node class. `isProxy` uses the engine's
-    // JS_IsProxy predicate exposed by the native layer; the key predicates use
-    // the private brands installed by the WebCrypto and crypto bootstraps.
-    // `isPromise` has no side-effect-free QuickJS brand check, so
-    // `Object.create(Promise.prototype)` and a crafted object with the Promise
-    // prototype and class tag are reported true; isMapIterator/isSetIterator/
-    // isGeneratorObject and isModuleNamespaceObject likewise rely on
-    // prototype/brand structure and can be spoofed by a crafted object that
-    // copies the internal class tag.
-    const isPromise = (value) => {
-        if (!isObjectLike(value) || typeof value !== "object") return false;
-        if (tagOf(value) !== "[object Promise]") return false;
-        return value instanceof Promise;
-    };
-    const isProxy = (value) => {
-        const predicate = registry.isProxy;
-        return typeof predicate === "function" ? Boolean(predicate(value)) : false;
-    };
+    const isPromise = registry.isPromise;
+    const isProxy = registry.isProxy;
 
     const types = {
         isAnyArrayBuffer(value) {
@@ -859,205 +892,6 @@ function makeTypes() {
 
 const types = makeTypes();
 
-function parseArgs(config) {
-    config = config || {};
-    const args = config.args === undefined ? [] : Array.from(config.args, String);
-    const options = config.options || {};
-    const strict = config.strict !== false;
-    const allowPositionals = config.allowPositionals === true;
-    const collectTokens = config.tokens === true;
-
-    const longOptions = new Map();
-    const shortOptions = new Map();
-    const values = {};
-
-    for (const name of Object.keys(options)) {
-        const definition = options[name] || {};
-        if (name.startsWith("-")) {
-            const error = new TypeError("Option name must not start with a dash");
-            error.code = "ERR_INVALID_ARG_VALUE";
-            throw error;
-        }
-        if (definition.type !== "string" && definition.type !== "boolean") {
-            const error = new TypeError(
-                'Option "' + name + '" must have type "string" or "boolean"'
-            );
-            error.code = "ERR_INVALID_ARG_VALUE";
-            throw error;
-        }
-        const entry = {
-            name,
-            type: definition.type,
-            multiple: definition.multiple === true,
-        };
-        longOptions.set(name, entry);
-        if (definition.short !== undefined) {
-            if (
-                typeof definition.short !== "string" ||
-                definition.short.length !== 1 ||
-                definition.short.startsWith("-")
-            ) {
-                const error = new TypeError(
-                    'Option "' + name + '" must have a single-character short option'
-                );
-                error.code = "ERR_INVALID_ARG_VALUE";
-                throw error;
-            }
-            shortOptions.set(definition.short, entry);
-        }
-        if (definition.default !== undefined) {
-            values[name] = entry.multiple
-                ? Array.isArray(definition.default)
-                    ? definition.default.slice()
-                    : [definition.default]
-                : definition.default;
-        } else if (entry.multiple) {
-            values[name] = [];
-        }
-    }
-
-    const positionals = [];
-    const tokens = [];
-    let index = 0;
-    let terminated = false;
-
-    function assign(entry, value, rawName, inlineValue, at) {
-        if (entry.multiple) {
-            if (!Array.isArray(values[entry.name])) values[entry.name] = [];
-            values[entry.name].push(value);
-        } else {
-            values[entry.name] = value;
-        }
-        if (collectTokens) {
-            if (entry.type === "string") {
-                tokens.push({
-                    kind: "option",
-                    name: entry.name,
-                    rawName,
-                    index: at,
-                    value,
-                    inlineValue,
-                });
-            } else {
-                tokens.push({ kind: "option", name: entry.name, rawName, index: at });
-            }
-        }
-    }
-
-    function unknownOption(option) {
-        if (strict) {
-            const error = new TypeError("Unknown option '" + option + "'");
-            error.code = "ERR_PARSE_ARGS_UNKNOWN_OPTION";
-            throw error;
-        }
-        const name = option.replace(/^-+/, "").split("=")[0];
-        values[name] = true;
-        if (collectTokens) {
-            tokens.push({ kind: "option", name, rawName: option, index: index });
-        }
-    }
-
-    function invalidValue(entry, rawName) {
-        const error = new TypeError("Option '" + rawName + "' argument is missing");
-        error.code = "ERR_PARSE_ARGS_INVALID_OPTION_VALUE";
-        throw error;
-    }
-
-    while (index < args.length) {
-        const argument = args[index];
-        if (terminated) {
-            positionals.push(argument);
-            if (collectTokens) {
-                tokens.push({ kind: "positional", index, value: argument });
-            }
-            index += 1;
-            continue;
-        }
-        if (argument === "--") {
-            if (collectTokens) tokens.push({ kind: "option-terminator", index });
-            terminated = true;
-            index += 1;
-            continue;
-        }
-        if (argument.startsWith("--") && argument.length > 2) {
-            const at = index;
-            const body = argument.slice(2);
-            const equals = body.indexOf("=");
-            const name = equals >= 0 ? body.slice(0, equals) : body;
-            const inline = equals >= 0 ? body.slice(equals + 1) : null;
-            const entry = longOptions.get(name);
-            if (!entry) {
-                unknownOption(argument);
-                index += 1;
-                continue;
-            }
-            if (entry.type === "boolean") {
-                if (inline !== null) invalidValue(entry, argument);
-                assign(entry, true, argument, false, at);
-                index += 1;
-                continue;
-            }
-            if (inline !== null) {
-                assign(entry, inline, "--" + name, true, at);
-                index += 1;
-                continue;
-            }
-            if (index + 1 >= args.length) invalidValue(entry, argument);
-            assign(entry, args[index + 1], "--" + name, false, at);
-            index += 2;
-            continue;
-        }
-        if (argument.startsWith("-") && argument.length > 1) {
-            const at = index;
-            const cluster = argument.slice(1);
-            let consumedNext = false;
-            for (let offset = 0; offset < cluster.length; offset += 1) {
-                const character = cluster[offset];
-                const entry = shortOptions.get(character);
-                if (!entry) {
-                    unknownOption("-" + character);
-                    continue;
-                }
-                if (entry.type === "boolean") {
-                    assign(entry, true, "-" + character, false, at);
-                    continue;
-                }
-                let value = cluster.slice(offset + 1);
-                let inline = true;
-                if (value.startsWith("=")) value = value.slice(1);
-                if (value === "") {
-                    if (index + 1 >= args.length) invalidValue(entry, "-" + character);
-                    value = args[index + 1];
-                    consumedNext = true;
-                    inline = false;
-                }
-                assign(entry, value, "-" + character, inline, at);
-                break;
-            }
-            index += consumedNext ? 2 : 1;
-            continue;
-        }
-        if (!allowPositionals && strict) {
-            const error = new TypeError(
-                "Unexpected argument '" +
-                    argument +
-                    "'. This command does not take positional arguments"
-            );
-            error.code = "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL";
-            throw error;
-        }
-        positionals.push(argument);
-        if (collectTokens) {
-            tokens.push({ kind: "positional", index, value: argument });
-        }
-        index += 1;
-    }
-
-    const result = { values, positionals };
-    if (collectTokens) result.tokens = tokens;
-    return result;
-}
-
 const INSPECT_STYLES = Object.assign(Object.create(null), {
     special: "cyan",
     number: "yellow",
@@ -1086,197 +920,6 @@ const INSPECT_DEFAULT_OPTIONS = {
     getters: false,
     numericSeparator: false,
 };
-
-// ---------------------------------------------------------------------------
-// MIME types (util.MIMEType / util.MIMEParams)
-// ---------------------------------------------------------------------------
-
-const MIME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const MIME_QUOTED = /^[\t\u0020-\u007e\u0080-\u00ff]*$/;
-
-function splitMimeSegments(input) {
-    const segments = [];
-    let current = "";
-    let quoted = false;
-    let escaped = false;
-    for (const character of input) {
-        if (escaped) {
-            current += character;
-            escaped = false;
-            continue;
-        }
-        if (character === "\\") {
-            current += character;
-            escaped = true;
-            continue;
-        }
-        if (character === '"') {
-            quoted = !quoted;
-            current += character;
-            continue;
-        }
-        if (character === ";" && !quoted) {
-            segments.push(current);
-            current = "";
-            continue;
-        }
-        current += character;
-    }
-    segments.push(current);
-    return segments;
-}
-
-function mimeSyntax(field, input, at) {
-    const suffix = at === undefined ? "" : " at " + at;
-    const error = new TypeError(
-        "The MIME syntax for " + field + " in " + JSON.stringify(input) + " is invalid" + suffix
-    );
-    error.code = "ERR_INVALID_MIME_SYNTAX";
-    return error;
-}
-
-function serializeMimeParamValue(value) {
-    if (value !== "" && MIME_TOKEN.test(value)) return value;
-    return '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
-}
-
-class MIMEParams {
-    constructor() {
-        this._params = new Map();
-    }
-
-    _validateName(name) {
-        const value = String(name).toLowerCase();
-        if (!MIME_TOKEN.test(value)) throw mimeSyntax("a parameter name", String(name));
-        return value;
-    }
-
-    _validateValue(value) {
-        const text = String(value);
-        if (!MIME_QUOTED.test(text)) throw mimeSyntax("a parameter value", text, 1);
-        return text;
-    }
-
-    get(name) {
-        const value = this._params.get(String(name).toLowerCase());
-        return value === undefined ? null : value;
-    }
-
-    has(name) {
-        return this._params.has(String(name).toLowerCase());
-    }
-
-    set(name, value) {
-        this._params.set(this._validateName(name), this._validateValue(value));
-    }
-
-    delete(name) {
-        this._params.delete(String(name).toLowerCase());
-    }
-
-    entries() {
-        return this._params.entries();
-    }
-
-    keys() {
-        return this._params.keys();
-    }
-
-    values() {
-        return this._params.values();
-    }
-
-    [Symbol.iterator]() {
-        return this._params[Symbol.iterator]();
-    }
-
-    toString() {
-        const parts = [];
-        for (const [name, value] of this._params) {
-            parts.push(name + "=" + serializeMimeParamValue(value));
-        }
-        return parts.join(";");
-    }
-
-    toJSON() {
-        return this.toString();
-    }
-}
-
-class MIMEType {
-    constructor(input) {
-        this._type = "";
-        this._subtype = "";
-        this._params = new MIMEParams();
-
-        const source = String(input);
-        const parts = splitMimeSegments(source);
-        const essence = parts[0].trim();
-        const slash = essence.indexOf("/");
-        if (slash <= 0 || slash === essence.length - 1) {
-            const field = slash < 0 || slash === 0 ? "a type" : "a subtype";
-            throw mimeSyntax(field, source, slash < 0 ? undefined : slash);
-        }
-        const type = essence.slice(0, slash);
-        const subtype = essence.slice(slash + 1);
-        if (!MIME_TOKEN.test(type)) throw mimeSyntax("a type", source);
-        if (!MIME_TOKEN.test(subtype)) throw mimeSyntax("a subtype", source, slash + 1);
-        this._type = type.toLowerCase();
-        this._subtype = subtype.toLowerCase();
-
-        for (let index = 1; index < parts.length; index += 1) {
-            const segment = parts[index].trim();
-            if (segment === "") continue;
-            const equals = segment.indexOf("=");
-            if (equals < 0) continue;
-            const name = segment.slice(0, equals).trim();
-            let value = segment.slice(equals + 1).trim();
-            if (!MIME_TOKEN.test(name)) continue;
-            if (value.startsWith('"')) {
-                if (!value.endsWith('"') || value.length < 2) continue;
-                value = value.slice(1, -1).replace(/\\(.)/g, "$1");
-            }
-            this._params.set(name, value);
-        }
-    }
-
-    get type() {
-        return this._type;
-    }
-
-    set type(value) {
-        const text = String(value);
-        if (!MIME_TOKEN.test(text)) throw mimeSyntax("a type", text);
-        this._type = text.toLowerCase();
-    }
-
-    get subtype() {
-        return this._subtype;
-    }
-
-    set subtype(value) {
-        const text = String(value);
-        if (!MIME_TOKEN.test(text)) throw mimeSyntax("a subtype", text);
-        this._subtype = text.toLowerCase();
-    }
-
-    get essence() {
-        return this._type + "/" + this._subtype;
-    }
-
-    get params() {
-        return this._params;
-    }
-
-    toString() {
-        const params = this._params.toString();
-        return params === "" ? this.essence : this.essence + ";" + params;
-    }
-
-    toJSON() {
-        return this.toString();
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Small util helpers shared by the Node facade
@@ -1444,11 +1087,14 @@ function transferableAbortSignal(signal) {
         error.code = "ERR_INVALID_ARG_TYPE";
         throw error;
     }
+    transferableSignals.add(signal);
     return signal;
 }
 
 function transferableAbortController() {
-    return new AbortController();
+    const controller = new AbortController();
+    transferableSignals.add(controller.signal);
+    return controller;
 }
 
 async function aborted(signal, resource) {
@@ -1468,23 +1114,39 @@ async function aborted(signal, resource) {
     });
 }
 
-let traceSigIntEnabled = false;
-
+function traceInterrupt() {
+    const process = getBuiltin("process");
+    if (process.listenerCount("SIGINT") > 1) return;
+    process.stderr.write(
+        "KEYBOARD_INTERRUPT: Script execution was interrupted by SIGINT\n" +
+            new Error().stack +
+            "\n"
+    );
+    process.off("SIGINT", traceInterrupt);
+    process.kill(process.pid, "SIGINT");
+}
 function setTraceSigInt(enable) {
-    traceSigIntEnabled = Boolean(enable);
+    if (runtime.workerEnv)
+        throw codedError(
+            "ERR_WORKER_UNSUPPORTED_OPERATION",
+            "Calling util.setTraceSigInt is not supported in workers"
+        );
+    const process = getBuiltin("process");
+    process.off("SIGINT", traceInterrupt);
+    if (enable) process.on("SIGINT", traceInterrupt);
 }
 
-// ---------------------------------------------------------------------------
-// parseEnv
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// diff
-// ---------------------------------------------------------------------------
-
 function diff(actual, expected) {
-    const left = String(actual);
-    const right = String(expected);
+    const left = actual,
+        right = expected;
+    for (const [name, items] of [
+        ["actual", left],
+        ["expected", right],
+    ]) {
+        if (Array.isArray(items)) {
+            for (let i = 0; i < items.length; i++) validateString(items[i], name + "[" + i + "]");
+        } else validateString(items, name);
+    }
     if (left === right) return [];
     const width = right.length + 1;
     const rows = new Array(left.length + 1);

@@ -448,29 +448,27 @@ check(
 );
 check(spinning.status === "errored", "timeout status");
 
-// Unsupported options are rejected explicitly rather than silently ignored.
-const dynamicOption = expectThrow(
-    () =>
-        new vm.SourceTextModule("export default 1;", {
-            importModuleDynamically: () => {},
-        }),
-    "dynamic import option",
-);
-check(
-    dynamicOption.code === "ERR_VM_MODULE_UNSUPPORTED_OPTION",
-    "dynamic option code",
-);
-const metaOption = expectThrow(
-    () =>
-        new vm.SourceTextModule("export default 1;", {
-            initializeImportMeta: () => {},
-        }),
-    "initialize import meta option",
-);
-check(
-    metaOption.code === "ERR_VM_MODULE_UNSUPPORTED_OPTION",
-    "meta option code",
-);
+const dynamicOption = new vm.SourceTextModule("export const load = () => import('x')", {
+    importModuleDynamically: () => depB,
+});
+await dynamicOption.link(() => {});
+await dynamicOption.evaluate();
+if (process.execArgv.includes('--experimental-vm-modules')) {
+    check(await dynamicOption.namespace.load() === depB.namespace, "dynamic import identity");
+} else {
+    const error = await expectReject(() => dynamicOption.namespace.load(), "missing flag");
+    check(error.code === "ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG", "dynamic option code");
+}
+const metaModule = new vm.SourceTextModule("export default import.meta;", {
+    initializeImportMeta(meta, owner) {
+        check(owner === metaModule, "metadata owner");
+        meta.key = 42;
+    },
+});
+metaModule.linkRequests([]);
+metaModule.instantiate();
+await metaModule.evaluate();
+check(metaModule.namespace.default.key === 42, "initialized import metadata");
 
 // ESM and CommonJS access the same vm object and constructor.
 const require = createRequire(import.meta.url);

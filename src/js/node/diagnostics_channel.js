@@ -1,33 +1,9 @@
 import { invalidArgType } from "./errors.js";
 import { validateFunction } from "./validators.js";
-// Node-compatible `node:diagnostics_channel` subset.
-//
-// Channel identity, subscription ordering, snapshot iteration, subscriber
-// exception isolation, store binding and the public TracingChannel helpers
-// follow Node 24.  Differences from Node are deliberate and limited:
-//   * the channel registry is a strong `Map`, so an unpublished channel keeps
-//     its identity for the lifetime of the process (Node uses weak references
-//     once the last subscriber/store is removed; identity is otherwise equal);
-//   * subscriber/transform failures are re-thrown through `process.nextTick`
-//     so they surface as an uncaught job, the native `process.on(
-//     "uncaughtException")` routing does not exist in nanojs;
-//   * native channel activation notifications and native system diagnostics
-//     events are not emitted: only channels created and published by user code
-//     are supported (see README).
-//
-// Store binding is intentionally stateless here: `bindStore` accepts the
-// caller's `AsyncLocalStorage` instance and `runStores` nests its `run`
-// calls, exactly like Node.  No ALS instance is created or owned internally.
-// Node keeps this registry weakly; a strong Map preserves identity for the
-// lifetime of the process, which is observable only after a channel has
-// become unreachable and been garbage-collected in Node.
-const channels = new Map();
-
-// Node reports subscriber and transform failures through
-// `triggerUncaughtException` on the next tick.  nanojs has no
-// `uncaughtException` listeners, so scheduling a throwing job is the closest
-// observable behavior: the current publish/runStores continues, and the error
-// surfaces as an uncaught job after the current turn.
+import { channels } from "./diagnostics.js";
+import runtime from "njs:native/runtime";
+import { cjsHooks } from "../core.js";
+import { getBuiltin } from "../registry.js";
 function rethrowAsync(error) {
     if (typeof process !== "undefined" && process && typeof process.nextTick === "function") {
         process.nextTick(function throwScheduledError() {
@@ -154,6 +130,7 @@ class Channel {
     static [Symbol.hasInstance](instance) {
         // Node performs Object.getPrototypeOf without an object check; this
         // propagates the same TypeError for null and undefined.
+        if (instance == null) throw new TypeError("Cannot convert undefined or null to object");
         const prototype = Object.getPrototypeOf(instance);
         return prototype === Channel.prototype || prototype === ActiveChannel.prototype;
     }
@@ -419,4 +396,13 @@ const diagnosticsChannel = {
     Channel,
 };
 
+cjsHooks.requireTrace = tracingChannel("module.require");
+const importTrace = tracingChannel("module.import");
+runtime.setHook("moduleImport", (parent, url, promise) => {
+    if (!importTrace.hasSubscribers) return promise;
+    const parentURL = parent?.startsWith("/")
+        ? getBuiltin("url").pathToFileURL(parent).href
+        : parent;
+    return importTrace.tracePromise(() => promise, { parentURL, url });
+});
 export default diagnosticsChannel;

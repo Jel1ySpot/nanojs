@@ -12,17 +12,30 @@ pub enum Resolution {
 
 pub(crate) fn catalog(ctx: &rquickjs::Ctx<'_>) -> impl Iterator<Item = &'static catalog::Builtin> {
     #[cfg(feature = "node")]
-    let stream_iter = ctx
+    let (stream_iter, no_sqlite, expose_internals) = ctx
         .userdata::<crate::engine::Startup>()
-        .is_some_and(|options| options.stream_iter);
+        .map(|options| {
+            (
+                options.stream_iter,
+                options.no_sqlite,
+                options.expose_internals,
+            )
+        })
+        .unwrap_or_default();
     #[cfg(not(feature = "node"))]
-    let stream_iter = {
+    let (stream_iter, no_sqlite, expose_internals) = {
         let _ = ctx;
-        false
+        (false, false, false)
     };
-    BUILTINS
-        .iter()
-        .filter(move |spec| spec.id != "node:stream/iter" || stream_iter)
+    BUILTINS.iter().filter(move |spec| {
+        if !expose_internals && spec.name.starts_with("internal/") {
+            return false;
+        }
+        if no_sqlite && spec.id == "node:sqlite" {
+            return false;
+        }
+        stream_iter || !matches!(spec.id, "node:stream/iter" | "node:zlib/iter")
+    })
 }
 
 pub fn resolve(ctx: &rquickjs::Ctx<'_>, specifier: &str) -> Resolution {

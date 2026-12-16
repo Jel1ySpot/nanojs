@@ -1,7 +1,10 @@
 import EventEmitter from "../events.js";
-import { getBuiltin } from "../../registry.js";
-import { markedUncloneable } from "../../clone_state.js";
+import { getBuiltin, isBuiltin } from "../../registry.js";
+import { installIterators, isLocked } from "./iter.js";
+import { markedUncloneable, fileTransfers } from "../../clone_state.js";
 import { codedError, outOfRange, invalidArgType } from "../errors.js";
+import { owner, modeBits } from "./inputs.js";
+import { validateEncoding } from "../validators.js";
 import native from "njs:native/std";
 import codec from "../../codec.js";
 import { Buffer } from "../buffer.js";
@@ -66,18 +69,58 @@ function bufferFromBytes(bytes) {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+const transferSymbol = Symbol("messaging_transfer_symbol");
 class FileHandle extends EventEmitter {
+    [transferSymbol]() {
+        return { data: this._path, deserializeInfo: "internal/fs/promises:FileHandle" };
+    }
     #closing;
     #pending = 0;
+    #transferred = false;
     #drained;
     #webStreamUsed = false;
+    #streamRefs = 0;
     #resource;
+    static {
+        if (isBuiltin("stream/iter"))
+            installIterators(this, (handle) => {
+                if (handle.#closing) return;
+                if (handle.#pending) {
+                    handle.close();
+                    return;
+                }
+                nativeFs._closeSync(handle.fd);
+                handle.fd = -1;
+                handle.#closing = Promise.resolve();
+                handle.#resource?.emitDestroy();
+                handle.emit("close");
+            });
+    }
 
     constructor(fd, path) {
         super();
         this.fd = fd;
         this._path = path;
         markedUncloneable.add(this);
+        fileTransfers.set(this, {
+            describe: () => this[transferSymbol](),
+            active: () =>
+                this.fd >= 0 &&
+                !this.#pending &&
+                !this.#closing &&
+                !this.#webStreamUsed &&
+                !this.#streamRefs &&
+                !isLocked(this),
+            attach: () => this.#streamRefs++,
+            detach: () => this.#streamRefs--,
+            move: () => {
+                nativeFs._closeSync(this.fd);
+                this.#transferred = true;
+                this.fd = -1;
+                this.#closing = Promise.resolve();
+                this.#resource?.emitDestroy();
+            },
+        });
     }
 
     getAsyncId() {
@@ -90,6 +133,10 @@ class FileHandle extends EventEmitter {
     }
 
     async #use(syscall, operation) {
+        if (this.#transferred)
+            throw Object.assign(codedError("EBADF", "The FileHandle has been transferred"), {
+                syscall,
+            });
         if (this.#closing || this.fd < 0)
             throw platformError("EBADF", "file handle is closed", syscall);
         this.#pending++;
@@ -229,8 +276,12 @@ class FileHandle extends EventEmitter {
             }
             if (offset && typeof offset === "object") ({ offset, length, position } = offset);
             const view = asView(buffer, "buffer");
-            const bounds = normalizeOffset(offset, length, view.length);
-            const bytesRead = await nativeFs._read(fd, bounds.length, normalizePosition(position));
+            const bounds = normalizeOffset(offset, length, view.length, buffer);
+            const bytesRead = await nativeFs._read(
+                fd,
+                bounds.length,
+                normalizePosition(position, bounds.length)
+            );
             if (bytesRead.length > 0) view.set(bytesRead, bounds.offset);
             return { bytesRead: bytesRead.length, buffer };
         });
@@ -243,6 +294,7 @@ class FileHandle extends EventEmitter {
                     length = offset;
                     offset = undefined;
                 }
+                validateEncoding(data, length);
                 const bytes = codec.encodeString(
                     data,
                     typeof length === "string" ? length : "utf8"
@@ -261,10 +313,14 @@ class FileHandle extends EventEmitter {
         });
     }
 
-    stat() {
+    stat(options) {
+        if (!(this instanceof FileHandle))
+            return Promise.reject(
+                codedError("ERR_INTERNAL_ASSERTION", "handle must be an instance of FileHandle")
+            );
         return this.#use("fstat", async (fd) => {
             const data = await nativeFs._fstat(fd);
-            return new Stats(data);
+            return new Stats(data, options);
         });
     }
 
@@ -288,13 +344,13 @@ class FileHandle extends EventEmitter {
 
     chmod(mode) {
         return this.#use("fchmod", async (fd) => {
-            await nativeFs._fchmod(fd, Number(mode) || 0);
+            await nativeFs._fchmod(fd, modeBits(mode));
         });
     }
 
     chown(uid, gid) {
         return this.#use("fchown", async (fd) => {
-            await nativeFs._fchown(fd, Number(uid) || 0, Number(gid) || 0);
+            await nativeFs._fchown(fd, owner(uid, "uid"), owner(gid, "gid"));
         });
     }
 

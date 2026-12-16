@@ -143,7 +143,8 @@ function helperTests() {
     assertEqual(DEFAULT_CIPHERS, require("crypto").constants.defaultCoreCipherList, "cipher defaults");
     assert(getCiphers().includes("tls_aes_128_gcm_sha256"), "TLS 1.3 suite");
     assert(getCiphers() !== getCiphers(), "cipher list mutation isolation");
-    assert(Array.isArray(getCertificateCompressionAlgorithms()), "certificate compression");
+    if (process.versions.nanojs) throws(getCertificateCompressionAlgorithms, "ERR_NANOJS_UNSUPPORTED");
+    else assert(Array.isArray(getCertificateCompressionAlgorithms()), "certificate compression");
     const out = {};
     convertALPNProtocols(["h2", "é"], out);
     assertEqual(out.ALPNProtocols.toString("hex"), "02683202c3a9", "ALPN byte lengths");

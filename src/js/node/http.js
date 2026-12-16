@@ -15,7 +15,6 @@ import {
 } from "./http/headers.js";
 import { callableConstructor } from "./compat_helpers.js";
 import { codedError } from "./errors.js";
-const settings = {};
 export function createHttpModule(config) {
     const secure = config.secure;
     if (!secure && process.env.NODE_DEBUG?.split(",").some((n) => n.toLowerCase() === "http"))
@@ -55,12 +54,7 @@ export function createHttpModule(config) {
     }
 
     function setGlobalProxyFromEnv() {
-        const env = globalThis.process && globalThis.process.env ? globalThis.process.env : {};
-        settings.proxy = {
-            http: env.HTTP_PROXY || env.http_proxy || null,
-            https: env.HTTPS_PROXY || env.https_proxy || null,
-            noProxy: env.NO_PROXY || env.no_proxy || null,
-        };
+        throw codedError("ERR_NANOJS_UNSUPPORTED", "Global HTTP proxy configuration is unavailable");
     }
 
     const moduleExports = secure

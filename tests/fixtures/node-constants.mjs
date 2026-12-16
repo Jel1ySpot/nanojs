@@ -153,8 +153,7 @@ for (const [name, value] of Object.entries(crypto.constants)) {
 check(crypto.constants.RSA_PKCS1_PSS_PADDING === 6, "crypto PSS padding");
 check(constants.RSA_PSS_SALTLEN_AUTO === -2, "RSA_PSS_SALTLEN_AUTO");
 
-// OpenSSL constants are part of Node's legacy table even though nanojs uses
-// ring/rustls.  The values follow the OpenSSL 3.x ABI Node 24 reports.
+// OpenSSL constants are part of Node's legacy table.
 check(
     OPENSSL_VERSION_NUMBER === constants.OPENSSL_VERSION_NUMBER,
     "named OPENSSL_VERSION_NUMBER export",

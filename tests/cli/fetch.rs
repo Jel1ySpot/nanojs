@@ -62,7 +62,7 @@ fn fetch_accepts_http10_close_delimited_and_gzip_responses() {
             let path = request_line.split_whitespace().nth(1).unwrap_or("/");
             match path {
                 "/http10" => {
-                    let _ = stream.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+                    let _ = stream.write_all(b"HTTP/1.0 200 OK\r\nx-name: x-name: literal\r\nContent-Length: 5\r\n\r\nhello");
                 }
                 "/close" => {
                     let _ =
@@ -88,6 +88,7 @@ fn fetch_accepts_http10_close_delimited_and_gzip_responses() {
 const base = {};
 const response=await fetch(base+"/http10");
 if(response.headers.has('content-type'))throw new Error('unexpected content type');
+if (response.headers.get("x-name") !== "x-name: literal") throw new Error("header value");
 if (await response.text() !== "hello") throw new Error("HTTP/1.0");
 if (await (await fetch(base + "/close")).text() !== "close body") throw new Error("close body");
 if (await (await fetch(base + "/gzip")).text() !== "gzip body") throw new Error("gzip");

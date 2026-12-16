@@ -11,8 +11,7 @@ import { os as osModule } from "./os.js";
 // facades do not carry yet (errno, signals, dlopen flags, and the stat mode
 // bits).  `zlib.constants` is intentionally absent: Node's legacy object does
 // not include it.  OpenSSL option/version constants come from
-// `crypto.constants`, which carries Node's OpenSSL ABI values even though the
-// crypto and TLS implementations are ring/rustls-based.
+// `crypto.constants`, backed by the linked OpenSSL library.
 
 const hasOwn = (object, name) => Object.prototype.hasOwnProperty.call(object, name);
 const isObject = (value) => value !== null && typeof value === "object";

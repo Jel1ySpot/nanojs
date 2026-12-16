@@ -3,9 +3,8 @@
 //! Responses resolve as soon as the response headers are parsed. The body is
 //! owned by a per-context handle table and pulled in bounded chunks by
 //! `fetch.read`, so callers see data as it arrives instead of waiting
-//! for a fully buffered response. HTTP framing (content-length, chunked) is
-//! handled by `async-h1`; TLS and certificate verification use rustls with
-//! the Mozilla root store from `webpki-roots`.
+//! for a fully buffered response. BodyReader handles HTTP framing.
+//! Fetch uses rustls with the context's trusted root certificates.
 
 use super::handle::{CancelToken, HandleTable};
 use std::cell::RefCell;
@@ -107,7 +106,6 @@ struct ExtraRoots(RefCell<Vec<CertificateDer<'static>>>);
 
 #[cfg(not(feature = "node"))]
 pub(crate) fn initialize(ctx: &Ctx) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     if let Some(bytes) =
         std::env::var_os("NODE_EXTRA_CA_CERTS").and_then(|path| std::fs::read(path).ok())
     {
@@ -1351,22 +1349,6 @@ async fn read_response_head(
     }
 }
 
-// async-h1 2.3 injects a synthetic Date header as `format!("date: {}\r\n", ...)`,
-// which puts the name and CRLF into the header value when the origin omits Date.
-// Normalize that malformed upstream representation before exposing it to JS.
-fn sanitize_header_value(name: &str, value: &str) -> String {
-    let mut value = value.trim_matches(|ch| matches!(ch, '\r' | '\n' | '\0' | ' ' | '\t'));
-    if let Some(rest) = value
-        .strip_prefix(name)
-        .and_then(|rest| rest.strip_prefix(':'))
-    {
-        value = rest.trim_start_matches(|ch| matches!(ch, ' ' | '\t'));
-    }
-    value
-        .trim_end_matches(|ch| matches!(ch, '\r' | '\n' | '\0' | ' ' | '\t'))
-        .replace(['\r', '\n', '\0'], "")
-}
-
 fn read_response(
     mut response: Response,
     url: Url,
@@ -1378,10 +1360,7 @@ fn read_response(
     let mut headers = Vec::new();
     for (name, values) in response.iter() {
         for value in values.iter() {
-            headers.push((
-                name.as_str().to_string(),
-                sanitize_header_value(name.as_str(), value.as_str()),
-            ));
+            headers.push((name.as_str().to_string(), value.as_str().to_owned()));
         }
     }
     let null_body = head || matches!(status, 204 | 205 | 304);

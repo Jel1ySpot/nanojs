@@ -23,7 +23,6 @@ struct State {
     ca: ca::Authorities,
 }
 pub(crate) fn initialize(ctx: &Ctx) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     super::state::<RefCell<State>>(ctx).borrow_mut().ca = ca::Authorities::new(ctx);
 }
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -32,7 +31,6 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     context::install(&tls)?;
     wire::install(&tls)?;
     tls.set("_canonicalIp", js_canonical_ip)?;
-    tls.set("_certificateCompression", js_certificate_compression)?;
     Ok(tls)
 }
 
@@ -76,11 +74,4 @@ fn ssl_error(ctx: &Ctx, errors: &openssl::error::ErrorStack) -> rquickjs::Error 
         return e;
     }
     error.throw()
-}
-#[rquickjs::function]
-pub fn certificate_compression() -> Vec<String> {
-    rustls::compress::default_cert_compressors()
-        .iter()
-        .map(|c| format!("{:?}", c.algorithm()).to_lowercase())
-        .collect()
 }

@@ -90,6 +90,25 @@ cargo test --locked --test node_compat -- --list
 
 The case list in `tests/node_compat.rs` covers paths, file URLs, module loading, file I/O, environment variables, subprocesses, OS constants and streams. It includes Windows drive and device paths and Linux directory creation errors. The runner verifies the archive SHA-256 and extracts the original tests, helpers and fixtures. Each ignored case includes a reason. To reproduce a known Windows difference, run `cargo test --locked --test node_compat test_fs_mkdir -- --ignored --exact`.
 
+### Full Windows suite
+
+On a disposable Windows x64 machine, use Python 3.12+, pywin32 and the Windows system `tar.exe`. The tests spawn processes, bind sockets and write temporary files. From the repository root in PowerShell, run
+
+```powershell
+python -m pip install pywin32
+cargo build --release --locked -p nanojs
+python tests/node-suite/run.py
+python tests/node-suite/report.py
+```
+
+The runner uses the same 4,910 Node.js v24.24.0 files, exclusion rules and skip classifications as the Linux report. Windows workers unpack separate copies of the verified archives. Each test runs in a fresh working directory and a Windows Job Object with a 30-second timeout and a default 1 GiB per-process memory limit. The runner honors upstream `// RLIMIT_AS:` overrides. Closing the job terminates remaining child processes.
+
+Find per-file progress in `target/node-suite/windows/progress.jsonl` and the completed run in `results.json` in the same directory. The report command writes `summary.md`, `summary.json` and `failures.json` there. The published Linux results stay separate. Use `python tests/node-suite/run.py test-path-win32` for a filtered run. To check the Cargo-built binary and return a failing exit code on test failures while preserving the reports, run
+
+```powershell
+cargo test --release --locked --test node_compat windows_full_suite -- --ignored --exact --nocapture
+```
+
 ### Full Linux suite
 
 The [Node.js test report](../node-suite/) runs every JavaScript file in Node.js v24.24.0's `test/parallel`, `test/sequential`, `test/wasi`, and `test/wasm-allocation` from the [vendored archive](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node).
@@ -122,7 +141,7 @@ In the same disposable Linux environment, use Cargo to check the full suite agai
 cargo test --release --locked --test node_compat linux_full_suite -- --ignored --exact --nocapture
 ```
 
-### Harness details
+### Linux harness details
 
 - As in Node’s `tools/test.py`, `TEST_PARALLEL` is `1` in `parallel` and `wasi`, and `0` elsewhere. Tests can use it to avoid concurrent access to a shared fixture.
 - Spawns a fresh nanojs process per test file (up to 8 in parallel, then the remaining suites one file at a time) with a 30-second timeout, 1 GiB default address-space cap (overridden by upstream `// RLIMIT_AS:` in bytes), and 2 GiB file-size limit to allow sparse file boundary tests. Timeouts, signals, and unsupported required CLI flags count as failures.

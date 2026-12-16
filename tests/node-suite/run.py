@@ -1,9 +1,9 @@
-"""Run upstream Node tests in isolated processes on Linux."""
+"""Run upstream Node tests in isolated processes on Linux or Windows."""
 import argparse
 import hashlib
 import threading
 import shutil
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 import re
@@ -19,7 +19,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "target/node-suite"
-BINARY = ROOT / "target/release/nanojs"
+WINDOWS = os.name == "nt"
+BINARY = ROOT / ("target/release/nanojs.exe" if WINDOWS else "target/release/nanojs")
+RESULT_DIR = OUT / "windows" if WINDOWS else OUT
 ARCHIVES = {
     "test.tar.xz": (HERE / "test.tar.xz.sha256").read_text(encoding="ascii").strip(),
     "support.tar.xz": "da6c26bbde3577f782646713bd0b2e6f858203ed13bee18be31bc5cb20f25bb2",
@@ -100,7 +102,9 @@ def exclusion(source):
                  if pattern.search(code)), None)
 
 
-def classify(status, log):
+def classify(status, log, *, windows=False):
+    if windows and status is not None and status < 0:
+        return "failed", f"Windows exit 0x{status & 0xffffffff:08X}"
     if status is None or status < 0:
         return "failed", "timeout" if status is None else f"signal {-status}"
     # A private dependency in one subtest cannot excuse a mixed suite failure.
@@ -149,13 +153,36 @@ def address_space_limit(source):
     return int(directive[1]) if directive else 1 << 30
 
 
+def execute(command, cwd, env, log, memory):
+    if WINDOWS:
+        import windows
+        return windows.execute(command, cwd, env, log, memory)
+    command = ["prlimit", "--core=0", f"--as={memory}", "--fsize=2147483648", "--", *command]
+    with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
+                          stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
+        try:
+            return proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 def run(path, binary=BINARY):
-    source = path.read_text()
+    source = path.read_text(encoding="utf-8")
     result = {"file": f"{path.parent.name}/{path.name}", "module": group(path)}
     reason = exclusion(source)
     if reason:
         return dict(result, status="ignored", reason=reason)
-    with checkout(path) as (cwd, path), tempfile.TemporaryFile() as log:
+    if WINDOWS:
+        import windows
+        directory = windows.checkout(path, [ROOT / "vendor/node" / name for name in ARCHIVES])
+    else:
+        directory = checkout(path)
+    with directory as (cwd, path), tempfile.TemporaryFile() as log:
         (Path(cwd) / "lib").mkdir()
         env = dict(PATH=os.environ["PATH"], HOME=cwd, TMPDIR=cwd,
                    NODE_SKIP_FLAG_CHECK="1", LANG="C.UTF-8",
@@ -167,26 +194,14 @@ def run(path, binary=BINARY):
                  for flag in shlex.split(line)]
         # Let upstream's hasQuic guard run on builds without QUIC support.
         enabled = [flag for flag in flags if flag != "--experimental-quic"]
-        command = ["prlimit", "--core=0", f"--as={address_space_limit(source)}", "--fsize=2147483648",
-                   "--", binary, *enabled, path]
-        with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
-                              stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
-            try:
-                status = proc.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                status = None
-            finally:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+        status = execute([binary, *enabled, path], cwd, env, log, address_space_limit(source))
         log.seek(0)
-        output = log.read(16384).decode(errors="replace")
-    state, reason = classify(status, output)
+        output = log.read(65536 if WINDOWS else 16384).decode(errors="replace").replace("\r\n", "\n")
+    state, reason = classify(status, output, windows=WINDOWS)
     if state == "passed" and enabled != flags:
         state, reason = "failed", "unsupported flag: --experimental-quic"
     if state == "failed":
-        result["output"] = output[:2000]
+        result["output"] = output if WINDOWS else output[:2000]
     return dict(result, status=state, reason=reason)
 
 
@@ -195,17 +210,31 @@ def main():
     parser.add_argument("filter", nargs="?", help="module name or test filename substring")
     parser.add_argument("--check", type=Path, metavar="BINARY",
                         help="test this binary and exit nonzero on failures, keeping reports intact")
+    parser.add_argument("--results-dir", type=Path,
+                        help="output directory for a full run, including Windows checkpoints")
     args = parser.parse_args()
     runner = partial(run, binary=(args.check or BINARY).resolve(strict=True))
+    output = args.results_dir if args.check else args.results_dir or RESULT_DIR
+    if args.filter:
+        output = None
+    if output:
+        output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         for name, digest in ARCHIVES.items():
             bundle = ROOT / "vendor/node" / name
             with bundle.open("rb") as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
                     raise ValueError(f"Unexpected Node.js archive: {name}")
-            with tarfile.open(bundle) as archive:
-                archive.extractall(work, filter="data")
+            if WINDOWS:
+                import windows
+                windows.extract(bundle, work)
+            else:
+                with tarfile.open(bundle) as archive:
+                    archive.extractall(work, filter="data")
         results = []
+        progress = output / "progress.jsonl" if WINDOWS and output else None
+        if progress:
+            progress.write_text("", encoding="utf-8")
         for suite, jobs in [("parallel", 8), ("sequential", 1), ("wasi", 1), ("wasm-allocation", 1)]:
             files = sorted((Path(work) / "test" / suite).glob("test-*.*js"))
             if not files:
@@ -213,13 +242,20 @@ def main():
             if args.filter:
                 files = [p for p in files if args.filter == group(p)
                          or args.filter in p.name and args.filter.startswith("test-")]
-            with ThreadPoolExecutor(jobs) as pool:
-                for index, row in enumerate(pool.map(runner, files)):
+            # Reuse one checkout across all sequential suites on Windows.
+            with (nullcontext() if WINDOWS and jobs == 1 else ThreadPoolExecutor(jobs)) as pool:
+                rows = pool.map(runner, files) if pool else map(runner, files)
+                for index, row in enumerate(rows):
                     results.append(row)
+                    if progress:
+                        with progress.open("a", encoding="utf-8") as stream:
+                            stream.write(json.dumps(row) + "\n")
                     if not args.filter and index % 250 == 0:
                         print(suite, index, len(files), flush=True)
     if not results:
         parser.error("no matching tests")
+    if output:
+        (output / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     if args.check:
         failures = [row for row in results if row["status"] == "failed"]
         print(json.dumps(failures, indent=2))
@@ -229,8 +265,6 @@ def main():
     if args.filter:
         print(json.dumps(results, indent=2))
         raise SystemExit(int(any(r["status"] == "failed" for r in results)))
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
 if __name__ == "__main__":

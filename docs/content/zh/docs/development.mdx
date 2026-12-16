@@ -96,6 +96,25 @@ cargo test --locked --test node_compat -- --list
 
 `tests/node_compat.rs` 中的用例清单覆盖路径、文件 URL、模块加载、文件读写、环境变量、子进程、系统常量和流，包括 Windows 盘符与设备路径和 Linux 目录创建错误。执行器会校验归档的 SHA-256，并解压上游原版用例、辅助脚本和测试数据。每个忽略的用例都注明了原因。执行 `cargo test --locked --test node_compat test_fs_mkdir -- --ignored --exact` 可复现一个已知的 Windows 差异。
 
+### Windows 全量测试
+
+在可清理的 Windows x64 环境中使用 Python 3.12+、pywin32 和系统自带的 `tar.exe`。测试会启动子进程、监听端口并读写临时文件。在仓库根目录用 PowerShell 执行以下命令。
+
+```powershell
+python -m pip install pywin32
+cargo build --release --locked -p nanojs
+python tests/node-suite/run.py
+python tests/node-suite/report.py
+```
+
+执行器与 Linux 报告使用相同的 4,910 个 Node.js v24.24.0 测试文件、排除规则和跳过判定。Windows 的每个工作线程分别解压已校验的归档。每个测试使用独立的工作目录和 Windows 作业对象，超时为 30 秒，默认每进程内存上限为 1 GiB。上游的 `// RLIMIT_AS:` 可覆盖默认上限。关闭作业对象时会终止剩余的子进程。
+
+在 `target/node-suite/windows/progress.jsonl` 中查看逐文件进度，全部完成后的结果存入同目录的 `results.json`。报告命令在该目录生成 `summary.md`、`summary.json` 和 `failures.json`，与已发布的 Linux 结果分开保存。可用 `python tests/node-suite/run.py test-path-win32` 筛选用例。如需直接检查 Cargo 构建的二进制、在测试失败时返回非零退出码并保留已有报告，执行以下命令。
+
+```powershell
+cargo test --release --locked --test node_compat windows_full_suite -- --ignored --exact --nocapture
+```
+
 ### Linux 全量测试
 
 [Node.js 测试结果](../node-suite/)覆盖 [vendored 归档](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node)中 Node.js v24.24.0 `test/parallel`、`test/sequential`、`test/wasi` 与 `test/wasm-allocation` 下的全部 JS 测试文件。
@@ -128,7 +147,7 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 cargo test --release --locked --test node_compat linux_full_suite -- --ignored --exact --nocapture
 ```
 
-### 執行器機制
+### Linux 执行器机制
 
 - 比照 Node 的 `tools/test.py`，`parallel` 和 `wasi` 目錄中的 `TEST_PARALLEL` 為 `1`，其餘目錄為 `0`。測試可據此避免同時存取同一份測試資料。
 - 每個測試檔案都在獨立的 nanojs 行程中執行。`parallel` 目錄最多同時執行 8 個檔案，其餘目錄逐一執行。每個行程限時 30 秒，位址空間上限預設為 1 GiB（上游 `// RLIMIT_AS:` 可用位元組指定上限），檔案大小上限為 2 GiB，以支援稀疏檔案的邊界測試。逾時、因訊號終止或不支援必要的 CLI 參數均計為失敗。

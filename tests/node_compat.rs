@@ -187,14 +187,25 @@ node_tests! {
     test_url_pathtofileurl => "test/parallel/test-url-pathtofileurl.js",
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-#[ignore = "full upstream suite requires a disposable Linux environment, Python 3.12+ and prlimit"]
-fn linux_full_suite() {
-    let status = Command::new("python3")
+fn full_suite(python: &str) {
+    let status = Command::new(python)
         .args(["tests/node-suite/run.py", "--check"])
         .arg(env!("CARGO_BIN_EXE_nanojs"))
         .status()
         .expect("run upstream Node.js suite");
     assert!(status.success(), "Node.js suite failed ({status})");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "full upstream suite requires a disposable Linux environment, Python 3.12+ and prlimit"]
+fn linux_full_suite() {
+    full_suite("python3");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "full upstream suite requires a disposable Windows environment, Python 3.12+ and pywin32"]
+fn windows_full_suite() {
+    full_suite("python");
 }

@@ -1,12 +1,15 @@
 import io
+import json
+import os
+import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
 from unittest.mock import patch
 
-from report import render, summarize
+from report import render, summarize, windows_report
 from run import address_space_limit, checkout, classify, exclusion, group, main
-from tempfile import TemporaryDirectory
 
 
 class SuiteTests(unittest.TestCase):
@@ -25,7 +28,7 @@ class SuiteTests(unittest.TestCase):
             for state, expected in [("passed", 0), ("failed", 1), ("skipped", 1)]:
                 with (self.subTest(state=state),
                       patch("sys.argv", ["run.py", "--check", str(binary)]),
-                      patch("run.OUT", root), patch("run.ARCHIVES", {}),
+                      patch("run.RESULT_DIR", root), patch("run.ARCHIVES", {}),
                       patch("run.tempfile.TemporaryDirectory") as temp,
                       patch("run.run", return_value={"status": state}) as execute,
                       redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exit_code):
@@ -54,6 +57,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(address_space_limit("// Flags: --use-strict\n// RLIMIT_AS: 3221225472"), 3 << 30)
         self.assertEqual(address_space_limit("const text = '// RLIMIT_AS: 0';"), 1 << 30)
 
+    @unittest.skipIf(os.name == "nt", "Linux checkout uses symbolic links")
     def test_checkout_layout(self):
         with TemporaryDirectory() as root:
             path = Path(root) / "test/parallel/test-entry.js"
@@ -76,6 +80,39 @@ class SuiteTests(unittest.TestCase):
                     self.assertEqual((child.parent / "../common").resolve(), entry.parents[1] / "common")
                     self.assertFalse((Path(cwd) / "created").exists())
                     (Path(cwd) / "created").touch()
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows Job Objects")
+    def test_windows_job(self):
+        from windows import execute
+        with TemporaryDirectory() as cwd, TemporaryFile() as log:
+            code = "import os; print(os.environ['TEMP'], end='')"
+            status = execute([sys.executable, "-X", "utf8", "-c", code], cwd, {}, log, 1 << 30)
+            self.assertEqual(status, 0)
+            log.seek(0)
+            self.assertEqual(log.read().decode(), cwd)
+            cmd = [sys.executable, "-c", "import time; time.sleep(60)"]
+            self.assertIsNone(execute(cmd, cwd, {}, log, 1 << 30, timeout=1))
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows checkout")
+    def test_windows_checkout(self):
+        import windows
+
+        def extract(bundle, cache):
+            (cache / "test/parallel").mkdir(parents=True)
+            (cache / "test/parallel/test-entry.js").write_text("require('../common')")
+            (cache / "doc").mkdir()
+            (cache / "doc/node.1").write_text("manual")
+
+        with TemporaryDirectory() as root, patch("windows.extract", side_effect=extract) as unpack:
+            path = Path(root) / "test/parallel/test-entry.js"
+            for _ in range(2):
+                with windows.checkout(path, ["test.tar.xz"]) as (cwd, entry):
+                    self.assertEqual(entry.read_text(), "require('../common')")
+                    self.assertEqual((entry.parents[2] / "doc/node.1").read_text(), "manual")
+                    scratch = entry.parents[1] / ".tmp.0"
+                    self.assertFalse(scratch.exists())
+                    scratch.mkdir()
+            unpack.assert_called_once()
 
     def test_exclusions(self):
         for source, reason in [
@@ -121,6 +158,8 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(exclusion(source), reason, source)
 
     def test_result(self):
+        self.assertEqual(classify(-1073741571, "", windows=True), ("failed", "Windows exit 0xC00000FD"))
+        self.assertEqual(classify(-9, ""), ("failed", "signal 9"))
         frame = "\n    at validateExpected (njs:internal/node/assert.js:29:1)"
         for code, log, expected in [
             (0, "", "passed"),
@@ -157,6 +196,15 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(summary["results"][2]["rate"], "—")
         report = render(summary)
         self.assertIn("| **Total** | 1 | 1 | 1 | 4907 | 50.0% |", report)
+        with TemporaryDirectory() as work, redirect_stdout(io.StringIO()):
+            directory = Path(work)
+            (directory / "results.json").write_text(json.dumps(rows))
+            windows_report(directory)
+            markdown = (directory / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("Windows x64", markdown)
+            self.assertNotIn("Linux x64", markdown)
+            self.assertEqual(json.loads((directory / "failures.json").read_text()), [rows[1]])
+            self.assertEqual(json.loads((directory / "summary.json").read_text()), summary)
         self.assertIn("| `tls` | 0 | 0 | 0 | 1 | — |", report)
         with self.assertRaises(ValueError):
             summarize(rows[:-1])

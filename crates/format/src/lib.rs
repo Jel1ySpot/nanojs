@@ -4,6 +4,16 @@ pub mod archive;
 pub mod index;
 pub mod njc;
 pub mod signatures;
+
+/// Archive keys always use '/', including files enumerated on Windows.
+pub fn archive_path(path: &std::path::Path) -> Option<std::borrow::Cow<'_, str>> {
+    let name = path.to_str()?;
+    if cfg!(windows) && name.contains('\\') {
+        return Some(name.replace('\\', "/").into());
+    }
+    Some(name.into())
+}
+
 /// Module format chosen for the entry point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {

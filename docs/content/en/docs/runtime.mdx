@@ -99,7 +99,7 @@ The default build enables five features. Disable default features to produce a s
 | Preset | Features | Intl backend |
 | --- | --- | --- |
 | `minimal` | `async-io`, `std-api` | None |
-| `no-node` | `minimal`, `winter-tc` | System ICU4C by default; embedded ICU4X with `no-node,icu4x` |
+| `no-node` | `minimal`, `winter-tc` | Embedded ICU4X on Windows or with `no-node,icu4x`, system ICU4C elsewhere |
 | `full` | All 5 defaults + `icu4x` | Embedded ICU4X (matches prebuilt releases) |
 
 ```sh

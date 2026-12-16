@@ -208,7 +208,7 @@ fn entry_directory() -> Result<PathBuf, EngineError> {
 
 impl Engine {
     pub fn new(options: EngineOptions) -> Result<Self, EngineError> {
-        let entry = std::fs::canonicalize(&options.entry).map_err(|error| {
+        let entry = dunce::canonicalize(&options.entry).map_err(|error| {
             EngineError::new(format!(
                 "cannot open entry '{}': {error}",
                 options.entry.display()
@@ -632,6 +632,9 @@ fn configure_stack(runtime: &Runtime) {
 fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
     use internal::import;
     import(ctx, "core.js")?;
+    // std_api can install permission hooks before the Node bootstrap.
+    #[cfg(all(windows, feature = "node"))]
+    import(ctx, "node/path_win32.js")?;
     #[cfg(feature = "wasm")]
     import(ctx, "wasm.js")?
         .get::<_, Function>("install")?

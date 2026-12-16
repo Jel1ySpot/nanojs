@@ -270,8 +270,9 @@ function findPackageJSON(specifier, base = "data:") {
     }
 
     const first = specifier[0];
-    const isURLSpecifier = /^[A-Za-z][A-Za-z0-9+.-]*:/.test(specifier);
-    const isBare = specifier !== "" && first !== "." && first !== "/" && !isURLSpecifier;
+    const absolute = path.isAbsolute(specifier);
+    const isURLSpecifier = !absolute && /^[A-Za-z][A-Za-z0-9+.-]*:/.test(specifier);
+    const isBare = specifier !== "" && first !== "." && !absolute && !isURLSpecifier;
     if (!isBare && !isURLSpecifier && base === "data:") {
         throw moduleError(
             "ERR_UNSUPPORTED_RESOLVE_REQUEST",
@@ -311,7 +312,7 @@ function findPackageJSON(specifier, base = "data:") {
 
     let target;
     if (specifier.startsWith("file:")) target = fileHrefToPath(specifier);
-    else if (specifier.startsWith("/")) target = specifier;
+    else if (path.isAbsolute(specifier)) target = specifier;
     else target = path.resolve(baseDirectory, specifier);
     if (!fileExists(target)) {
         throw moduleError(
@@ -396,8 +397,7 @@ function ensureHookSync(result, name) {
 
 function hookUrl(value) {
     const text = String(value);
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(text)) return text;
-    if (text.startsWith("/")) return pathToFileHref(text);
+    if (path.isAbsolute(text)) return pathToFileHref(text);
     return text;
 }
 

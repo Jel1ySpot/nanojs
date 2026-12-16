@@ -41,7 +41,7 @@ pub mod runtime_info {
         if cfg!(feature = "wasm-simd") {
             features.push("wasm-simd".into());
         }
-        if cfg!(feature = "icu4x") {
+        if cfg!(nanojs_icu4x) {
             features.push("icu4x".to_string());
         }
         features

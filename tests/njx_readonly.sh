@@ -12,7 +12,7 @@ echo 'export const answer = 42' > src/dep.mjs
 cat > src/entry.ts <<'TS'
 import { answer } from "./dep.mjs";
 const value: number = answer;
-if (!process.argv[1].endsWith("/src/entry.ts") || !import.meta.url.endsWith("/src/entry.ts"))
+if (!process.argv[1].replaceAll("\\", "/").endsWith("/src/entry.ts") || !import.meta.url.endsWith("/src/entry.ts"))
     throw new Error("incorrect entry path");
 console.log(value, process.argv[2]);
 TS
@@ -22,7 +22,7 @@ for ext in tsx jsx; do
     cat > "src/view.$ext" <<'JSX'
 import { answer } from "./dep.mjs";
 const React = { createElement: (tag, options) => tag + options.value };
-console.log(<item value={answer} />, process.argv[1].split("/").pop());
+console.log(<item value={answer} />, process.argv[1].split(/[\\/]/).pop());
 JSX
 done
 chmod -R a-w .
@@ -35,7 +35,7 @@ for ext in tsx jsx; do
 done
 if njx run src/fail.ts 2>"$work/error"; then exit 1; fi
 grep -q 'typed failure' "$work/error"
-grep -q 'src/fail.ts' "$work/error"
+grep -Eq 'src[\\/]fail\.ts' "$work/error"
 test "$before" = "$(stat -c %y src 2>/dev/null || stat -f %m src)"
 test ! -e nano.lock && test ! -e deps
 test "$(find . -type f | wc -l)" -eq 7

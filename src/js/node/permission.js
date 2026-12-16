@@ -43,13 +43,13 @@ function paths(values) {
                 if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
             }
         }
-        const nested = prefix.endsWith("/") ? prefix : prefix + "/";
+        const nested = prefix.endsWith(path.sep) ? prefix : prefix + path.sep;
+        const boundary = value[index - 1] === "/" || value[index - 1] === path.sep;
         list.set(
             canonical(value),
             index < 0
                 ? (file) => file === prefix || (directory && file.startsWith(nested))
-                : (file) =>
-                      file === prefix || file.startsWith(value[index - 1] === "/" ? nested : prefix)
+                : (file) => file === prefix || file.startsWith(boundary ? nested : prefix)
         );
     }
     return list;

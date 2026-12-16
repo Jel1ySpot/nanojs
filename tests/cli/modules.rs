@@ -163,7 +163,7 @@ import assert from 'node:assert/strict';
 import data from './data.json' with {type:'json'};
 assert.equal(data.answer,42);
 assert.equal(data.__proto__,true);
-assert.equal(import.meta.filename,import.meta.dirname+'/entry.mjs');
+assert.equal(import.meta.filename,process.getBuiltinModule('path').join(import.meta.dirname,'entry.mjs'));
 assert.equal(import.meta.resolve('fs'),'node:fs');
 assert.equal(import.meta.resolve('./entry.mjs'),import.meta.url);
 assert.equal((await import('data:text/javascript,export%20default%2042')).default,42);
@@ -365,9 +365,9 @@ if (require("./dep.cjs") !== dep) throw new Error("require cache identity");
 const data = require("./data.json");
 if (data.answer !== 42 || require("./data.json") !== data) throw new Error("JSON require");
 const resolved = require.resolve("./dep.cjs");
-if (!resolved.endsWith("/dep.cjs") || !require.cache[resolved]) throw new Error("require.resolve/cache");
+if (require("node:path").basename(resolved) !== "dep.cjs" || !require.cache[resolved]) throw new Error("require.resolve/cache");
 if (require.resolve("node:path") !== "node:path") throw new Error("builtin resolve");
-if (require("path/posix") !== require("node:path")) throw new Error("builtin alias");
+if (require("path/posix") !== require("node:path").posix) throw new Error("builtin alias");
 
 const absoluteRequire = createRequire(__DEP__);
 if (absoluteRequire("./dep.cjs") !== dep) throw new Error("absolute path base");
@@ -391,7 +391,7 @@ const codes = [
     errorCode(() => createRequire(42)),
     errorCode(() => createRequire(null)),
 ];
-if (!codes.every(code => code === "ERR_INVALID_ARG_VALUE")) throw new Error("createRequire validation: "+codes);
+if (!codes.every((code, i) => code === (i === 2 && process.platform === "win32" ? null : "ERR_INVALID_ARG_VALUE"))) throw new Error("createRequire validation: "+codes);
 
 const fsPromises = builtinModules.includes("fs/promises");
 if (isBuiltin("fs/promises") !== fsPromises) throw new Error("fs/promises introspection");
@@ -493,7 +493,10 @@ const codes = [
     errorCode(() => createRequire("./x")),
     errorCode(() => createRequire(42)),
 ];
-if (codes.join() !== ["ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE", null, null, "ERR_INVALID_ARG_VALUE", "ERR_INVALID_ARG_VALUE"].join()) throw new Error("createRequire URL handling: "+codes);
+const invalid = "ERR_INVALID_ARG_VALUE";
+const windows = process.platform === "win32";
+const expected = [invalid, invalid, windows ? null : invalid, invalid, windows ? invalid : null, windows ? invalid : null, invalid, invalid];
+if (codes.join() !== expected.join()) throw new Error("createRequire URL handling: "+codes);
 
 process.stdout.write("module-url-ok\n");
 "#,
@@ -512,7 +515,8 @@ fn import_meta_url_tracks_entry_nested_and_dynamic_modules() {
     let child = dir.write(
         "meta #% ü/nested/child.mjs",
         r#"
-const decoded = decodeURIComponent(new URL(import.meta.url).pathname);
+import { fileURLToPath } from 'node:url';
+const decoded = fileURLToPath(import.meta.url);
 if (import.meta.main !== false) throw new Error('static import marked main');
 if (typeof import.meta.url !== "string" || !import.meta.url.startsWith("file://")) {
     throw new Error("child import.meta.url type");
@@ -526,7 +530,8 @@ export const value = 7;
     let dynamic = dir.write(
         "meta #% ü/dyn.mjs",
         r#"
-const decoded = decodeURIComponent(new URL(import.meta.url).pathname);
+import { fileURLToPath } from 'node:url';
+const decoded = fileURLToPath(import.meta.url);
 if (import.meta.main !== false) throw new Error('dynamic import marked main');
 if (decoded !== process.argv[3]) {
     throw new Error("dynamic import.meta.url: " + decoded + " != " + process.argv[3]);
@@ -540,7 +545,8 @@ export const value = 8;
 import { value } from "./nested/child.mjs";
 
 if (import.meta.main !== true) throw new Error('entry not marked main');
-const decoded = decodeURIComponent(new URL(import.meta.url).pathname);
+import { fileURLToPath } from 'node:url';
+const decoded = fileURLToPath(import.meta.url);
 if (decoded !== process.argv[4]) {
     throw new Error("entry import.meta.url: " + decoded + " != " + process.argv[4]);
 }
@@ -549,9 +555,9 @@ if (value !== 7 || module.value !== 8) throw new Error("module values");
 process.stdout.write("meta-ok\n");
 "#,
     );
-    let child = fs::canonicalize(&child).expect("canonical child");
-    let dynamic = fs::canonicalize(&dynamic).expect("canonical dynamic");
-    let entry = fs::canonicalize(&entry).expect("canonical entry");
+    let child = dunce::canonicalize(&child).expect("canonical child");
+    let dynamic = dunce::canonicalize(&dynamic).expect("canonical dynamic");
+    let entry = dunce::canonicalize(&entry).expect("canonical entry");
     let output = run_with(
         &entry,
         &[

@@ -46,7 +46,7 @@ export function copyOptions(options = {}) {
 }
 function contains(parent, child) {
     const rel = path.relative(parent, child);
-    return rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel);
+    return rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 function* copyLink(io, src, dest, target, options) {
     const link = yield io.readlink(src);
@@ -158,8 +158,7 @@ function* copyTree(io, src, dest, options) {
     while (true) {
         try {
             const canonical = yield io.realpath(ancestor);
-            const relative = path.relative(source, canonical);
-            if (!relative || (relative !== ".." && !relative.startsWith("../"))) {
+            if (contains(source, canonical)) {
                 throw copyError("ERR_FS_CP_EINVAL", "Destination is inside source", dest);
             }
             break;

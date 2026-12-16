@@ -1,6 +1,5 @@
 import { getBuiltin } from "../../registry.js";
 import runtime from "njs:native/runtime";
-import std from "njs:native/std";
 import { Buffer } from "../buffer.js";
 import { codedError, invalidArgType, invalidArgValue, outOfRange, ERRNO } from "../errors.js";
 import {
@@ -175,40 +174,6 @@ function validateExecOptions(options, sync = false) {
         throw outOfRange("options.maxBuffer", "a positive number", maxBuffer);
     return { encoding, maxBuffer, timeout: options.timeout ?? 0 };
 }
-function quoteShellArg(argument) {
-    const text = String(argument);
-    if (text.length === 0) return "''";
-    return "'" + text.replace(/'/g, "'\\''") + "'";
-}
-
-function shellInvocation(shell) {
-    const platform =
-        std.process && typeof std.process.platform === "function"
-            ? std.process.platform()
-            : "linux";
-    const windows = platform === "windows" || platform === "win32";
-    if (typeof shell === "string" && shell.length > 0) {
-        if (windows) return { file: shell, args: ["/d", "/s", "/c"] };
-        return { file: shell, args: ["-c"] };
-    }
-    if (windows) {
-        const comspec = process.env && process.env.ComSpec ? process.env.ComSpec : "cmd.exe";
-        return { file: comspec, args: ["/d", "/s", "/c"] };
-    }
-    return { file: "/bin/sh", args: ["-c"] };
-}
-
-function shellLine(file, args) {
-    const parts = [file, ...args];
-    return parts.map(quoteShellArg).join(" ");
-}
-
-function shellSpawnLine(file, args) {
-    // spawn(..., { shell: true }) treats the command itself as shell source;
-    // only the argument list is quoted.
-    if (args.length === 0) return file;
-    return file + " " + args.map(quoteShellArg).join(" ");
-}
 
 export {
     asPath,
@@ -227,8 +192,5 @@ export {
     valueError,
     codeError,
     checkNul,
-    shellLine,
-    shellSpawnLine,
-    shellInvocation,
     STDIO_MODES,
 };

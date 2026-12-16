@@ -106,6 +106,7 @@ fn setsockopt_raw<T>(
     Ok(())
 }
 
+#[cfg(unix)]
 fn invalid_input(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
@@ -143,7 +144,9 @@ pub(super) fn set_interface(socket: &UdpSocket, family: u8, value: &str) -> io::
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(super) use super::windows::set_interface;
+#[cfg(not(any(unix, windows)))]
 pub(super) fn set_interface(_socket: &UdpSocket, _family: u8, _value: &str) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -326,7 +329,9 @@ fn source_membership_socket(
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+use super::windows::source_membership_socket;
+#[cfg(not(any(target_os = "linux", windows)))]
 fn source_membership_socket(
     _socket: &UdpSocket,
     _family: u8,

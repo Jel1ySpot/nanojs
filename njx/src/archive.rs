@@ -173,7 +173,8 @@ pub fn attach(bytes: &mut Vec<u8>) -> Result<bool> {
 
 fn commonjs(files: &Files, name: &str) -> Result<Option<bool>> {
     for dir in Path::new(name).ancestors().skip(1) {
-        if let Some(bytes) = files.get(dir.join("package.json").to_str().unwrap()) {
+        let manifest = dir.join("package.json");
+        if let Some(bytes) = files.get(nanojs_format::archive_path(&manifest).unwrap().as_ref()) {
             #[derive(serde::Deserialize)]
             struct PackageType {
                 r#type: Option<String>,

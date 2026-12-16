@@ -132,7 +132,7 @@ const decode = function (input) {
         }
         output.push(input.charCodeAt(j));
     }
-    for (let index = basic > 0 ? basic + 1 : 0; index < inputLength;) {
+    for (let index = basic > 0 ? basic + 1 : 0; index < inputLength; ) {
         const oldi = i;
         for (let w = 1, k = base; ; k += base) {
             if (index >= inputLength) {

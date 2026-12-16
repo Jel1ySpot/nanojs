@@ -107,7 +107,7 @@ interface UserInfo {
 
 ## `node:path`, `node:path/posix`, `node:path/win32`
 
-Import via `node:path`, `path`, `node:path/posix`, `path/posix`, `node:path/win32`, or `path/win32`. `path === path.posix` shares the default object with `node:path/posix`; `path.win32` equals `node:path/win32` and provides Windows semantics on every host.
+Import via `node:path`, `path`, `node:path/posix`, `path/posix`, `node:path/win32`, or `path/win32`. On Windows, `path === path.win32`. On Unix, `path === path.posix`. Both implementations are available on every platform. File URL conversions in `node:url` use host rules unless overridden with `options.windows`.
 
 ### Functions
 

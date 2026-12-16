@@ -26,7 +26,10 @@ function normalizeParts(path) {
 }
 
 function currentDirectory() {
-    return globalThis.process?.cwd?.() ?? std.process.cwd();
+    const cwd = globalThis.process?.cwd?.() ?? std.process.cwd();
+    if (std?.os.platform() !== "windows") return cwd;
+    const normalized = cwd.replace(/\\/g, "/");
+    return normalized.slice(normalized.indexOf("/"));
 }
 
 function isAbsolute(path) {
@@ -600,7 +603,12 @@ const posixPath = {
 };
 posixPath._makeLong = posixPath.toNamespacedPath;
 posixPath.posix = posixPath;
-export { posixPath as path, matchesGlobPath };
+export { posixPath, matchesGlobPath };
+export let path = posixPath;
+export function installWin32Path(win32) {
+    posixPath.win32 = win32;
+    if (std.os.platform() === "windows") path = win32;
+}
 
 // ---------------------------------------------------------------------------
 // CommonJS loader. The Rust loader resolves built-ins and bridges; this layer
@@ -776,7 +784,7 @@ function cjsMakeRequire(filename, dirname) {
 }
 
 function cjsEvaluate(module, source, parent) {
-    const dirname = dirnamePath(module.filename);
+    const dirname = path.dirname(module.filename);
     const require = cjsMakeRequire(module.filename, dirname);
     module.require = require;
     module.parent = parent || null;
@@ -857,7 +865,7 @@ function cjsLoadResolved(filename, parentFilename) {
         if (cached.loaded === false) cjsHooks.circular?.(cached);
         return cached.exports;
     }
-    let ext = extnamePath(filename);
+    let ext = path.extname(filename);
     const hooked = typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined;
     if (hooked && typeof hooked.format === "string") ext = "." + hooked.format;
     else if (ext === ".js" && cjsHooks.isModule?.(filename)) ext = ".mjs";

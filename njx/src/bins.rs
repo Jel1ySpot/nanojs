@@ -72,10 +72,11 @@ pub fn execute(mut g: Graph, requested: &str, args: Option<&[String]>) -> Result
         if !install && name != *requested {
             continue;
         }
+        let executable = crate::toolchain::executable_name(&name);
         let dest = if install {
-            setup::bin_dir()?.join(&name)
+            setup::bin_dir()?.join(&executable)
         } else {
-            temp.path().join(&name)
+            temp.path().join(&executable)
         };
         app::build(&g, &dir, &dir.join(&path), &dest, false, &[])?;
         if let Some(args) = args {

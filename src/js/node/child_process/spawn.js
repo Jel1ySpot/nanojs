@@ -1,3 +1,4 @@
+import { spawnCommand } from "./shell.js";
 import runtime from "njs:native/runtime";
 import { check as checkPermission } from "../permission.js";
 import { subscribed } from "../diagnostics.js";
@@ -25,8 +26,6 @@ import {
     typeError,
     valueError,
     codeError,
-    shellSpawnLine,
-    shellInvocation,
     STDIO_MODES,
 } from "./options.js";
 import { normalizeStdio, modeNumber, pipeReadable, pipeWritable } from "./stdio.js";
@@ -133,13 +132,7 @@ class ChildProcess extends EventEmitter {
             }
             config.env = env;
         }
-        let spawnFile = file;
-        let spawnArgs = argv;
-        if (config.shell != null && config.shell !== false) {
-            const shell = shellInvocation(config.shell);
-            spawnFile = shell.file;
-            spawnArgs = shell.args.concat([shellSpawnLine(file, argv)]);
-        }
+        const [spawnFile, spawnArgs] = spawnCommand(file, argv, config);
         spawnInternal(spawnFile, spawnArgs, config, false, file, [file, ...argv], this);
     }
 
@@ -381,6 +374,8 @@ function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, 
     const spawnOptions = {
         file: spawnFile,
         argv0: config.argv0,
+        windowsHide: !!config.windowsHide,
+        windowsVerbatimArguments: !!config.windowsVerbatimArguments,
         uid: config.uid,
         gid: config.gid,
         args: launchArgs(spawnFile, spawnArgs, config),
@@ -531,13 +526,7 @@ function spawn(command, args, options) {
     const argv = normalizeArgv(normalized.args);
     const config = normalizeSpawnOptions(normalized.options);
 
-    let spawnFile = file;
-    let spawnArgs = argv;
-    if (config.shell != null && config.shell !== false) {
-        const shell = shellInvocation(config.shell);
-        spawnFile = shell.file;
-        spawnArgs = shell.args.concat([shellSpawnLine(file, argv)]);
-    }
+    const [spawnFile, spawnArgs] = spawnCommand(file, argv, config);
 
     return spawnInternal(spawnFile, spawnArgs, config, false, file, [file, ...argv]);
 }

@@ -1,17 +1,7 @@
 import njs from "njs:native/std";
 import { invalidArgType } from "./errors.js";
 import { validateString } from "./validators.js";
-import { path as posix } from "../core.js";
-import { matchesGlobPath } from "../core.js";
-
-// Windows path semantics on every host. The implementation follows Node's
-// lib/path.js win32 branch, but keeps the default `node:path` object POSIX
-// shaped: `path === path.posix`, while `path.win32` and the canonical
-// `node:path/win32` built-in expose this object.
-
-if (!posix || typeof posix.dirname !== "function") {
-    throw new Error("nanojs:node:path/win32 requires node:path");
-}
+import { posixPath as posix, matchesGlobPath, installWin32Path } from "../core.js";
 
 const CHAR_UPPERCASE_A = 65;
 const CHAR_LOWERCASE_A = 97;
@@ -842,8 +832,6 @@ const win32 = {
 win32.win32 = win32;
 win32.posix = posix;
 win32._makeLong = win32.toNamespacedPath;
-posix.win32 = win32;
-if (posix.posix === undefined) posix.posix = posix;
-if (posix._makeLong === undefined) posix._makeLong = posix.toNamespacedPath;
+installWin32Path(win32);
 
 export default win32;

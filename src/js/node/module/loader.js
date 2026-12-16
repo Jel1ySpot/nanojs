@@ -39,7 +39,7 @@ export async function createLoader(modules) {
         const resolving = type === "resolve";
         const context = resolving
             ? {
-                  parentURL: base.startsWith("/") ? urls.pathToFileURL(base).href : base,
+                  parentURL: path.isAbsolute(base) ? urls.pathToFileURL(base).href : base,
                   conditions: ["node", "import", "module-sync"],
                   importAttributes: {},
               }

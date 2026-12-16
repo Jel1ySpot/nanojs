@@ -20,15 +20,16 @@ pub(crate) struct SysError {
     pub message: String,
     pub path: String,
     pub syscall: &'static str,
+    #[cfg(not(windows))]
     raw_errno: Option<i32>,
 }
 
 impl SysError {
     pub(crate) fn io(syscall: &'static str, path: &str, error: io::Error) -> Self {
         let raw_errno = error.raw_os_error();
-        let mut message = match raw_errno {
-            Some(17) => "file already exists".to_owned(),
-            Some(21) => "illegal operation on a directory".to_owned(),
+        let mut message = match error.kind() {
+            io::ErrorKind::AlreadyExists => "file already exists".to_owned(),
+            io::ErrorKind::IsADirectory => "illegal operation on a directory".to_owned(),
             _ => error.to_string(),
         };
         if raw_errno.is_some() {
@@ -44,6 +45,7 @@ impl SysError {
             message,
             path: path.to_string(),
             syscall,
+            #[cfg(not(windows))]
             raw_errno,
         }
     }
@@ -59,6 +61,7 @@ impl SysError {
             message: message.into(),
             path: path.into(),
             syscall,
+            #[cfg(not(windows))]
             raw_errno: None,
         }
     }
@@ -82,12 +85,16 @@ impl SysError {
         }
         object.set("syscall", self.syscall)?;
         // Node reports errno as the negative platform error number.
+        #[cfg(not(windows))]
         let errno = self.raw_errno.unwrap_or_else(|| error_number(self.code));
+        #[cfg(windows)]
+        let errno = super::windows::errno::number(self.code);
         object.set("errno", -errno)?;
         Ok(object.clone().into_value())
     }
 }
 
+#[cfg(not(windows))]
 fn error_number(code: &str) -> i32 {
     match code {
         "EPERM" => 1,
@@ -174,6 +181,9 @@ fn error_code(error: &io::Error) -> &'static str {
 
     match error.kind() {
         io::ErrorKind::NotFound => "ENOENT",
+        io::ErrorKind::NotADirectory => "ENOTDIR",
+        io::ErrorKind::IsADirectory => "EISDIR",
+        io::ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
         io::ErrorKind::PermissionDenied => "EACCES",
         io::ErrorKind::AlreadyExists => "EEXIST",
         io::ErrorKind::WouldBlock => "EAGAIN",
@@ -234,7 +244,12 @@ impl StatData {
             metadata.blksize(),
             metadata.blocks(),
         );
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        let (mode, uid, gid, dev, ino, nlink, rdev, blksize, blocks) = {
+            let mode = super::windows::file::mode(metadata, is_symlink);
+            (mode, 0, 0, 0, 0, 1, 0, 4096, metadata.len().div_ceil(512))
+        };
+        #[cfg(not(any(unix, windows)))]
         let (mode, uid, gid, dev, ino, nlink, rdev, blksize, blocks) = (0, 0, 0, 0, 0, 0, 0, 0, 0);
 
         #[cfg(unix)]
@@ -243,6 +258,7 @@ impl StatData {
         #[cfg(not(unix))]
         let ctime_ms = system_time_ms(metadata.created());
 
+        #[cfg(unix)]
         let file_type = metadata.file_type();
         #[cfg(unix)]
         use std::os::unix::fs::FileTypeExt;
@@ -556,7 +572,11 @@ pub(crate) fn copy_file(from: &str, to: &str, mode: u32) -> std::result::Result<
             return Ok(());
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    if super::windows::file::same_file(&source, &dest).map_err(dest_error)? {
+        return Ok(());
+    }
+    #[cfg(not(any(unix, windows)))]
     if fs::canonicalize(from).map_err(source_error)? == fs::canonicalize(to).map_err(dest_error)? {
         return Ok(());
     }
@@ -598,20 +618,28 @@ pub(crate) fn copy_file(from: &str, to: &str, mode: u32) -> std::result::Result<
 }
 
 pub(crate) fn stat(path: &str, follow: bool) -> std::result::Result<StatData, SysError> {
-    let metadata = if follow {
-        fs::metadata(path)
-    } else {
-        fs::symlink_metadata(path)
+    #[cfg(windows)]
+    {
+        super::windows::file::stat(path, follow)
+            .map_err(|error| SysError::io(if follow { "stat" } else { "lstat" }, path, error))
     }
-    .map_err(|error| SysError::io(if follow { "stat" } else { "lstat" }, path, error))?;
-    Ok(StatData::from_metadata(
-        &metadata,
-        metadata.file_type().is_symlink(),
-    ))
+    #[cfg(not(windows))]
+    {
+        let metadata = if follow {
+            fs::metadata(path)
+        } else {
+            fs::symlink_metadata(path)
+        }
+        .map_err(|error| SysError::io(if follow { "stat" } else { "lstat" }, path, error))?;
+        Ok(StatData::from_metadata(
+            &metadata,
+            metadata.file_type().is_symlink(),
+        ))
+    }
 }
 
 pub(crate) fn realpath(path: &str) -> std::result::Result<String, SysError> {
-    match fs::canonicalize(path) {
+    match dunce::canonicalize(path) {
         Ok(path) => Ok(path.to_string_lossy().into_owned()),
         Err(error) => {
             #[cfg(unix)]
@@ -646,6 +674,19 @@ pub(crate) fn access(path: &str) -> std::result::Result<(), SysError> {
 }
 
 pub(crate) fn access_mode(path: &str, mode: i32) -> std::result::Result<(), SysError> {
+    #[cfg(windows)]
+    if mode & 2 != 0 {
+        let metadata = fs::metadata(path).map_err(|error| SysError::io("access", path, error))?;
+        if metadata.is_file() && metadata.permissions().readonly() {
+            return Err(SysError::new(
+                "EPERM",
+                "operation not permitted",
+                path,
+                "access",
+            ));
+        }
+        return Ok(());
+    }
     #[cfg(unix)]
     {
         let c_path = c_string(path, "access")?;
@@ -664,13 +705,19 @@ pub(crate) fn access_mode(path: &str, mode: i32) -> std::result::Result<(), SysE
 }
 
 pub(crate) fn chmod(path: &str, mode: u32) -> std::result::Result<(), SysError> {
+    #[cfg(windows)]
+    {
+        let metadata = fs::metadata(path).map_err(|e| SysError::io("chmod", path, e))?;
+        let permissions = super::windows::file::permissions(&metadata, mode);
+        fs::set_permissions(path, permissions).map_err(|e| SysError::io("chmod", path, e))
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777))
             .map_err(|error| SysError::io("chmod", path, error))
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = mode;
         Err(SysError::new(
@@ -762,7 +809,12 @@ pub(crate) fn utimes(
             Err(SysError::io(syscall, path, io::Error::last_os_error()))
         }
     }
-    #[cfg(not(all(unix, any(feature = "async-io", feature = "node"))))]
+    #[cfg(windows)]
+    {
+        super::windows::file::utimes(path, follow, atime, mtime)
+            .map_err(|e| SysError::io(if follow { "utime" } else { "lutime" }, path, e))
+    }
+    #[cfg(not(any(windows, all(unix, any(feature = "async-io", feature = "node")))))]
     {
         let _ = (path, atime, mtime, follow);
         Err(SysError::new(

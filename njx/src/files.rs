@@ -31,8 +31,9 @@ pub fn files(dir: &Path) -> Result<Files> {
             if ty.is_dir() {
                 visit(root, &p, out)?
             } else if ty.is_file() {
-                let name = p.strip_prefix(root)?.to_str().context("non-UTF8 path")?;
-                ensure!(safe(name), "invalid path {name}");
+                let name =
+                    nanojs_format::archive_path(p.strip_prefix(root)?).context("non-UTF8 path")?;
+                ensure!(safe(&name), "invalid path {name}");
                 out.insert(name.into(), fs::read(p)?);
             }
         }

@@ -1,4 +1,5 @@
 import { getBuiltin } from "../registry.js";
+import nativeConstants from "njs:native/constants";
 
 function errorString() {
     return this.name + " [" + this.code + "]: " + this.message;
@@ -243,6 +244,11 @@ const ERRNO_ENTRIES = [
     [-8, "ENOEXEC", "exec format error"],
 ];
 
+if (nativeConstants.uvErrno) {
+    for (const entry of ERRNO_ENTRIES) {
+        if (entry[0] > -3000) entry[0] = nativeConstants.uvErrno(entry[1]);
+    }
+}
 export const ERRNO_TABLE = new Map(ERRNO_ENTRIES.map((entry) => [entry[0], [entry[1], entry[2]]]));
 
 export const ERRNO = Object.fromEntries(ERRNO_ENTRIES.map(([number, name]) => [name, number]));

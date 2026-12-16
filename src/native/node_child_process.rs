@@ -437,7 +437,26 @@ pub(super) fn received_socket(ctx: &Ctx, id: Option<f64>) -> Result<OwnedFd> {
 fn command<'js>(ctx: &Ctx<'js>, file: &str, options: &Object<'js>) -> Result<StdCommand> {
     let mut cmd = StdCommand::new(file);
     let args: Array = options.get("args")?;
+    #[cfg(windows)]
+    let verbatim = {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{
+            CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+        };
+        if options.get::<_, bool>("detached")? {
+            cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        } else if options.get::<_, bool>("windowsHide")? {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        options.get::<_, bool>("windowsVerbatimArguments")?
+    };
     for arg in args.iter::<String>() {
+        #[cfg(windows)]
+        if verbatim {
+            use std::os::windows::process::CommandExt;
+            cmd.raw_arg(arg?);
+            continue;
+        }
         cmd.arg(arg?);
     }
     if let Some(cwd) = options.get::<_, Option<String>>("cwd")? {

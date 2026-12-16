@@ -209,8 +209,9 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         net.set("_receiveServer", bound::js_receive_server)?;
         net.set("_openPipe", js_open_pipe)?;
         net.set("_descriptor", options::js_descriptor)?;
-        net.set("_peerEnded", options::js_peer_ended)?;
     }
+    #[cfg(any(unix, windows))]
+    net.set("_peerEnded", options::js_peer_ended)?;
     net.set("_detachSocket", js_detach_socket)?;
     net.set("_createSocket", js_create_socket)?;
     net.set("_connect", js_connect)?;
@@ -256,6 +257,7 @@ pub fn create_socket(ctx: Ctx<'_>) -> f64 {
     id as f64
 }
 
+#[cfg(unix)]
 fn adopt_stream(ctx: &Ctx, stream: Stream) -> u64 {
     let state = super::state::<RefCell<State>>(ctx);
     {
@@ -668,10 +670,13 @@ pub fn set_keep_alive<'js>(
             })?;
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (ctx, enable, initial_delay_ms, stream);
+    #[cfg(windows)]
+    if let Some(Stream::Tcp(tcp)) = stream {
+        super::windows::net::keep_alive(&tcp, enable, initial_delay_ms)
+            .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
     }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _ = (interval, count);
     Ok(())
 }
 
@@ -1136,7 +1141,9 @@ async fn connect_bound(address: SocketAddr, local: SocketAddr) -> io::Result<Tcp
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+use super::windows::net::connect_bound;
+#[cfg(not(any(unix, windows)))]
 async fn connect_bound(_address: SocketAddr, _local: SocketAddr) -> io::Result<TcpStream> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -1276,6 +1283,7 @@ fn bound_delivery(address: SocketAddr) -> TaskDelivery {
     })
 }
 
+#[cfg(unix)]
 fn bound_path_delivery(path: String) -> TaskDelivery {
     TaskDelivery::resolve(move |ctx| Ok(path.into_js(ctx)?))
 }

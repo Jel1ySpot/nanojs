@@ -1,14 +1,14 @@
 //! Shared per-realm bindings for the selected ECMA-402 backend.
 use rquickjs::Ctx;
 
-#[cfg_attr(feature = "icu4x", path = "icu4x/mod.rs")]
-#[cfg_attr(not(feature = "icu4x"), path = "icu4c/mod.rs")]
+#[cfg_attr(nanojs_icu4x, path = "icu4x/mod.rs")]
+#[cfg_attr(not(nanojs_icu4x), path = "icu4c/mod.rs")]
 mod backend;
 
-#[cfg(all(feature = "node", not(feature = "icu4x")))]
+#[cfg(all(feature = "node", not(nanojs_icu4x)))]
 pub(crate) use backend::versions;
 
-#[cfg(all(feature = "node", not(feature = "icu4x")))]
+#[cfg(all(feature = "node", not(nanojs_icu4x)))]
 pub(super) fn configure_data(options: &crate::engine::Startup) {
     backend::configure_data(options);
 }

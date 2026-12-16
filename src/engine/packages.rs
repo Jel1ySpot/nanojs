@@ -120,8 +120,8 @@ impl Package {
             data,
         })
     }
-    fn relative<'a>(&self, path: &'a Path) -> Option<&'a str> {
-        path.strip_prefix(&self.root).ok()?.to_str()
+    fn relative<'a>(&self, path: &'a Path) -> Option<std::borrow::Cow<'a, str>> {
+        nanojs_format::archive_path(path.strip_prefix(&self.root).ok()?)
     }
 }
 impl Packages {
@@ -136,7 +136,9 @@ impl Packages {
             .or_else(|| std::env::var_os("NJX_SRC_CACHE").map(PathBuf::from))
             .or(j.src_cache_hint)
             .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache/njx/src")
+                std::env::home_dir()
+                    .unwrap_or_default()
+                    .join(".cache/njx/src")
             });
         let src = std::path::absolute(src).map_err(|e| e.to_string())?;
         let root = j.root_deps.into_iter().collect();
@@ -212,7 +214,7 @@ impl Packages {
     fn get(&self, name: &str) -> Option<(&File, &[u8])> {
         let path = Path::new(name);
         let p = self.owner(path)?;
-        let f = p.files.get(p.relative(path)?)?;
+        let f = p.files.get(p.relative(path)?.as_ref())?;
         Some((f, &p.data[f.range.clone()]))
     }
     // A flattened npm install can expose a dependency of a child package.
@@ -247,6 +249,7 @@ impl Packages {
         if matches!(s, "." | "..")
             || s.starts_with("./")
             || s.starts_with("../")
+            || cfg!(windows) && (s.starts_with(".\\") || s.starts_with("..\\"))
             || Path::new(s).is_absolute()
         {
             let path = normalize_lexical(&base.parent().unwrap_or(Path::new("")).join(s));

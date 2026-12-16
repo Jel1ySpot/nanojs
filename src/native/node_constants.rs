@@ -7,14 +7,23 @@
 //! missing `stat` mode bits).  Reading them from libc keeps the legacy object
 //! aligned with the host ABI instead of duplicating a large numeric table.
 //!
-//! Non-Linux targets get empty objects. The JavaScript module still exposes
-//! the `fs`/`os`/`crypto` facades, but the repository's tested platform is
-//! Linux.
+//! Windows exposes the CRT and Winsock constants independently of libuv
+//! error numbers used by JavaScript exceptions.
+
+#[cfg(windows)]
+use super::windows::constants::{errno_object, signals_object};
 
 use rquickjs::{Ctx, Object, Result};
 
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
+    #[cfg(windows)]
+    bridge.set(
+        "uvErrno",
+        rquickjs::Function::new(ctx.clone(), |code: String| {
+            -super::windows::errno::number(&code)
+        })?,
+    )?;
     bridge.set("errno", errno_object(ctx)?)?;
     bridge.set("signals", signals_object(ctx)?)?;
     bridge.set("dlopen", dlopen_object(ctx)?)?;
@@ -22,6 +31,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
     Ok(bridge)
 }
 
+#[cfg(target_os = "linux")]
 macro_rules! set_fields {
     ($object:expr; $($name:literal => $value:expr),* $(,)?) => {{
         $( $object.set($name, $value as i32)?; )*
@@ -115,7 +125,7 @@ fn errno_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     Ok(object)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn errno_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     Object::new(ctx.clone())
 }
@@ -161,7 +171,7 @@ fn signals_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     Ok(object)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn signals_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     Object::new(ctx.clone())
 }

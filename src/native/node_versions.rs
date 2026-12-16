@@ -24,9 +24,9 @@ pub(super) fn install(runtime: &Object) -> Result<()> {
         Property::from(env!("CARGO_PKG_VERSION")).configurable(),
     )?;
     add("brotli", &BROTLI)?;
-    #[cfg(not(feature = "icu4x"))]
+    #[cfg(not(nanojs_icu4x))]
     let intl = crate::engine::intl::versions();
-    #[cfg(not(feature = "icu4x"))]
+    #[cfg(not(nanojs_icu4x))]
     {
         if let Some(cldr) = &intl.cldr {
             add("cldr", cldr)?;
@@ -48,7 +48,7 @@ pub(super) fn install(runtime: &Object) -> Result<()> {
         &format!("{}.{}.{}", ssl >> 28, (ssl >> 20) & 0xff, (ssl >> 4) & 0xff),
     )?;
     add("sqlite", rusqlite::version())?;
-    #[cfg(not(feature = "icu4x"))]
+    #[cfg(not(nanojs_icu4x))]
     {
         if let Some(tz) = &intl.tz {
             add("tz", tz)?;

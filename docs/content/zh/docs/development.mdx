@@ -52,6 +52,8 @@ set +a
 
 ## 代码格式化
 
+在 Windows 上使用 Git Bash 运行格式化脚本。Git 检出 Rust、参与格式化的 JavaScript 和 Bash 脚本时使用 LF 换行，与 Unix CI 保持一致。
+
 运行 `./scripts/format.sh` 格式化运行时代码，或运行 `./scripts/format.sh --check` 仅作检查。脚本会自动格式化：
 
 - Rust 代码：`rustfmt`（`rustfmt.toml`）
@@ -152,6 +154,24 @@ node tests/frameworks.mjs ./target/release/nanojs
 
 ## 不使用 Nix 构建
 
+### Windows (MSVC)
+
+在 Windows x64 上，安装 Rust 1.89+ 的 MSVC 工具链、Visual Studio 的“使用 C++ 的桌面开发”工作负载、Windows SDK、LLVM（含 `libclang.dll`）、CMake 和 Strawberry Perl。在 PowerShell 中确认 `perl` 指向原生 Windows 版本，然后在仓库根目录运行以下命令。
+
+```powershell
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+cargo build --locked
+.\target\debug\nanojs.exe -p "process.platform"
+cargo test --locked --test cli windows::
+.\tests\windows.ps1
+```
+
+表达式应输出 `win32`。最后一步在临时项目中测试 TypeScript、参数传递和独立可执行文件。运行 `.\tests\windows.ps1 -CheckSetup` 可额外验证重复安装及 TypeScript 编译器的声明文件。这些检查可能通过 `curl` 下载 esbuild 和 tsgo。
+
+发布构建使用 `cargo build --release --locked`，输出位于 `target\release`。Windows 使用内嵌 ICU4X。MSVC 生成的程序需要 x64 Visual C++ 运行库（`VCRUNTIME140.dll`）。Unix 域套接字、基于文件描述符的 IPC 和 `child_process.fork()` 需要 Unix。文件监视需要 Linux。
+
+### Linux 和 macOS
+
 基础环境：Rust 1.89+、Cargo、C/C++ 工具链、`pkg-config`、CMake、Perl、GNU Make（macOS 还需 `libiconv`）。运行格式化与测试还需 `rustfmt`、Clippy、Prettier 3.8.3、clang-format 21、Node.js 与 esbuild。`njx` 另需 `curl`（注册表下载）与 `git`（commit 快照），包管理测试见 [njx 验证测试](../njx/#verification)。
 
 | 常见问题 | 排查方向 |
@@ -164,7 +184,7 @@ Node TLS、HTTPS 與 HTTP/2 使用 OpenSSL，Fetch 使用 rustls。
 
 ## Intl 后端
 
-默认构建使用 C++17 桥接层和 ICU4C 75+。默认 Nix 开发环境提供 ICU 78.3。手动构建时安装 ICU 开发包，并运行 `pkg-config --modversion icu-i18n icu-uc` 核对版本。部署环境需要兼容的 ICU 动态库。
+Linux 和 macOS 默认构建使用 C++17 桥接层和 ICU4C 75+。默认 Nix 开发环境提供 ICU 78.3。手动构建时安装 ICU 开发包，并运行 `pkg-config --modversion icu-i18n icu-uc` 核对版本。部署环境需要兼容的 ICU 动态库。
 
 可选特性 `icu4x` 会启用内嵌数据的 Rust 后端。`full` 会启用所有默认特性和 `icu4x`，与 `--no-default-features` 一起使用时也如此。运行 `nix develop path:./nix#icu4x` 可进入不含系统 ICU 开发包的环境。只有启用 `node` 或 `winter-tc` 才会安装 `Intl`。
 

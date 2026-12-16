@@ -28,20 +28,9 @@ fn base() -> Result<PathBuf> {
     Ok(p)
 }
 
-fn local(name: &str) -> Option<PathBuf> {
-    if let Some(p) = env::var_os(name.to_uppercase()) {
-        return Some(p.into());
-    }
-    if name == "nanojs" {
-        let p = env::current_exe().ok()?.with_file_name(name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    env::split_paths(&env::var_os("PATH")?)
-        .map(|p| p.join(name))
-        .find(|p| p.is_file())
-}
+mod platform;
+pub(crate) use platform::executable_name;
+use platform::local;
 
 fn executable(path: &Path) -> Result<()> {
     ensure!(path.is_file(), "missing tool {}", path.display());
@@ -67,28 +56,26 @@ fn install_cached(dir: &Path, create: impl FnOnce(&Path) -> Result<()>) -> Resul
     Ok(())
 }
 
-fn platform() -> Result<String> {
-    let os = match env::consts::OS {
-        "macos" => "darwin",
-        "linux" => "linux",
-        _ => bail!("unsupported managed tool platform"),
-    };
-    let cpu = match env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        _ => bail!("unsupported managed tool CPU"),
-    };
-    Ok(format!("{os}-{cpu}"))
-}
-
 fn npm(name: &str) -> Result<PathBuf> {
-    let target = platform()?;
+    let target = platform::npm_target()?;
     let (pkg, version, path) = match name {
-        "esbuild" => (format!("@esbuild/{target}"), ESBUILD, "bin/esbuild"),
+        "esbuild" => (
+            format!("@esbuild/{target}"),
+            ESBUILD,
+            if cfg!(windows) {
+                "esbuild.exe"
+            } else {
+                "bin/esbuild"
+            },
+        ),
         "tsgo" => (
             format!("@typescript/native-preview-{target}"),
             TSGO,
-            "lib/tsgo",
+            if cfg!(windows) {
+                "lib/tsgo.exe"
+            } else {
+                "lib/tsgo"
+            },
         ),
         _ => bail!("unknown tool {name}"),
     };
@@ -444,5 +431,5 @@ pub fn profile(profile: Profile) -> Result<PathBuf> {
         .status()
         .context("profile builds require cargo")?;
     ensure!(status.success(), "failed building profile {name}");
-    Ok(target.join("release/nanojs"))
+    Ok(target.join("release").join(executable_name("nanojs")))
 }

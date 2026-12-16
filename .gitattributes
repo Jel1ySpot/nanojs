@@ -1,1 +1,17 @@
 vendor/node/LICENSE -whitespace
+
+# Keep formatter inputs and Bash scripts consistent with Unix CI on Windows.
+build.rs text eol=lf
+build/**/*.rs text eol=lf
+crates/**/*.rs text eol=lf
+njx/**/*.rs text eol=lf
+quickjs/**/*.rs text eol=lf
+src/**/*.rs text eol=lf
+wasm/**/*.rs text eol=lf
+tests/*.rs text eol=lf
+tests/cli/**/*.rs text eol=lf
+src/js/**/*.js text eol=lf
+src/js/web_streams.js !text !eol
+tests/*.mjs text eol=lf
+scripts/*.sh text eol=lf
+tests/*.sh text eol=lf

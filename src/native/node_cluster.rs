@@ -5,7 +5,9 @@ use async_channel::{Receiver, Sender};
 #[cfg(unix)]
 use async_net::unix::{UnixListener, UnixStream};
 use async_net::{TcpListener, TcpStream, UdpSocket};
-use rquickjs::{Ctx, Exception, Object, Result};
+#[cfg(unix)]
+use rquickjs::Exception;
+use rquickjs::{Ctx, Object, Result};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -137,6 +139,8 @@ pub(super) fn reuse_port(fd: &impl std::os::fd::AsFd) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+#[cfg(windows)]
+pub(super) use super::windows::net::tcp_listener;
 #[cfg(unix)]
 pub(super) fn tcp_listener(
     addr: SocketAddr,
@@ -182,7 +186,7 @@ pub(super) fn bind_tcp(
     });
     async move {
         match pending {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             None => {
                 let mut last = io::ErrorKind::AddrNotAvailable.into();
                 for addr in async_net::resolve((host, port)).await? {
@@ -193,9 +197,9 @@ pub(super) fn bind_tcp(
                 }
                 Err(last)
             }
-            #[cfg(not(unix))]
+            #[cfg(not(any(unix, windows)))]
             None if ipv6_only || reuse => Err(io::ErrorKind::Unsupported.into()),
-            #[cfg(not(unix))]
+            #[cfg(not(any(unix, windows)))]
             None => TcpListener::bind((host, port))
                 .await
                 .map(ServerListener::Local),

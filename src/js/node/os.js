@@ -7,13 +7,16 @@ import { getBuiltin } from "../registry.js";
 const nativeOs = native.os;
 const os = {
     devNull: nativeOs.devNull(),
-    platform: nativeOs.platform,
+    platform: () => process.platform,
     arch: nativeOs.arch,
     type: nativeOs.type,
     release: nativeOs.release,
     hostname: nativeOs.hostname,
     homedir() {
-        return process.env.HOME || nativeOs.userInfo().homedir;
+        return (
+            (process.platform === "win32" ? process.env.USERPROFILE : process.env.HOME) ||
+            nativeOs.userInfo().homedir
+        );
     },
     tmpdir() {
         if (process.platform === "win32") return nativeOs.tmpdir();
@@ -156,41 +159,44 @@ os.constants = {
     dlopen: { ...nativeConstants.dlopen },
     errno: { ...nativeConstants.errno },
 };
-os.constants.signals = {
-    SIGHUP: 1,
-    SIGINT: 2,
-    SIGQUIT: 3,
-    SIGILL: 4,
-    SIGTRAP: 5,
-    SIGABRT: 6,
-    SIGIOT: 6,
-    SIGBUS: 7,
-    SIGFPE: 8,
-    SIGKILL: 9,
-    SIGUSR1: 10,
-    SIGSEGV: 11,
-    SIGUSR2: 12,
-    SIGPIPE: 13,
-    SIGALRM: 14,
-    SIGTERM: 15,
-    SIGSTKFLT: 16,
-    SIGCHLD: 17,
-    SIGCONT: 18,
-    SIGSTOP: 19,
-    SIGTSTP: 20,
-    SIGTTIN: 21,
-    SIGTTOU: 22,
-    SIGURG: 23,
-    SIGXCPU: 24,
-    SIGXFSZ: 25,
-    SIGVTALRM: 26,
-    SIGPROF: 27,
-    SIGWINCH: 28,
-    SIGIO: 29,
-    SIGPOLL: 29,
-    SIGPWR: 30,
-    SIGSYS: 31,
-};
+os.constants.signals =
+    process.platform === "win32"
+        ? nativeConstants.signals
+        : {
+              SIGHUP: 1,
+              SIGINT: 2,
+              SIGQUIT: 3,
+              SIGILL: 4,
+              SIGTRAP: 5,
+              SIGABRT: 6,
+              SIGIOT: 6,
+              SIGBUS: 7,
+              SIGFPE: 8,
+              SIGKILL: 9,
+              SIGUSR1: 10,
+              SIGSEGV: 11,
+              SIGUSR2: 12,
+              SIGPIPE: 13,
+              SIGALRM: 14,
+              SIGTERM: 15,
+              SIGSTKFLT: 16,
+              SIGCHLD: 17,
+              SIGCONT: 18,
+              SIGSTOP: 19,
+              SIGTSTP: 20,
+              SIGTTIN: 21,
+              SIGTTOU: 22,
+              SIGURG: 23,
+              SIGXCPU: 24,
+              SIGXFSZ: 25,
+              SIGVTALRM: 26,
+              SIGPROF: 27,
+              SIGWINCH: 28,
+              SIGIO: 29,
+              SIGPOLL: 29,
+              SIGPWR: 30,
+              SIGSYS: 31,
+          };
 os.constants.priority = {
     PRIORITY_LOW: 19,
     PRIORITY_BELOW_NORMAL: 10,

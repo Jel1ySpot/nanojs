@@ -79,7 +79,7 @@ pub const BUILTINS: &[Builtin] = &[
     builtin!("net", "node/net/index").io(),
     builtin!("os", "node/os"),
     builtin!("path", "core").binding("path"),
-    builtin!("path/posix", "core").binding("path"),
+    builtin!("path/posix", "core").binding("posixPath"),
     builtin!("path/win32", "node/path_win32"),
     builtin!("perf_hooks", "node/perf_hooks"),
     builtin!("process", "node/process"),

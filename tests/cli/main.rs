@@ -29,3 +29,5 @@ mod tls;
 #[cfg(all(feature = "node", feature = "async-io", unix))]
 mod tty;
 mod wasm;
+#[cfg(all(windows, feature = "node"))]
+mod windows;

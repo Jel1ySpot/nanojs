@@ -121,7 +121,7 @@ assert.equal(await fs.promises.stat(new URL('./absent',root),{throwIfNoEntry:fal
 assert.equal(await fs.promises.lstat(new URL('./absent',root),{throwIfNoEntry:false}),undefined);
 fs.mkdirSync(new URL('child/',root),{recursive:true});
 fs.writeFileSync(new URL('child/entry',root),'value');
-assert.deepEqual(fs.readdirSync(root,{recursive:true}),['child','child/entry']);
+assert.deepEqual(fs.readdirSync(root,{recursive:true}),['child',process.getBuiltinModule('path').join('child','entry')]);
 const handle=await fs.promises.opendir(root,{recursive:true});
 const reading=handle.read();
 assert.throws(()=>handle.readSync(),{code:'ERR_DIR_CONCURRENT_OPERATION'});
@@ -197,7 +197,7 @@ if (names !== "a.txt,b.bin,nested") throw new Error("readdir: " + names);
 if (path.join("a", "..", "b") !== "b") throw new Error("path join");
 if (path.extname("x.cjs") !== ".cjs") throw new Error("path ext");
 if (os.platform() !== process.platform) throw new Error("os platform");
-if (os.EOL !== "\n") throw new Error("os eol");
+if (os.EOL !== (process.platform === "win32" ? "\r\n" : "\n")) throw new Error("os eol");
 process.env.NANOJS_TEST = "yes";
 if (process.env.NANOJS_TEST !== "yes") throw new Error("env set");
 delete process.env.NANOJS_TEST;

@@ -101,14 +101,17 @@ pub fn inline(path: &Path) -> Result<Option<(Manifest, String, String)>> {
         .and_then(|s| s.split_once('\n'))
         .map_or(source.as_str(), |x| x.1);
     let text = text.trim_start_matches(['\n', '\r']);
-    let Some(body) = text.strip_prefix("/* --- nano\n") else {
+    let Some(body) = text
+        .strip_prefix("/* --- nano\n")
+        .or_else(|| text.strip_prefix("/* --- nano\r\n"))
+    else {
         return Ok(None);
     };
     let (toml, code) = body
         .split_once("\n--- */")
         .context("unterminated inline manifest")?;
     ensure!(
-        code.is_empty() || code.starts_with('\n'),
+        code.is_empty() || code.starts_with('\n') || code.starts_with("\r\n"),
         "invalid inline terminator"
     );
     let raw: toml::Table =
@@ -135,7 +138,7 @@ pub fn inline(path: &Path) -> Result<Option<(Manifest, String, String)>> {
         format!(
             "{}{}",
             &source[..source.len() - text.len()],
-            code.trim_start_matches('\n')
+            code.trim_start_matches(['\r', '\n'])
         ),
     )))
 }

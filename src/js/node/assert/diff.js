@@ -76,7 +76,7 @@ function edits(a, b) {
 
 function collapse(lines) {
     const out = [];
-    for (let i = 0; i < lines.length;) {
+    for (let i = 0; i < lines.length; ) {
         if (!lines[i].startsWith("  ")) {
             out.push(lines[i++]);
             continue;

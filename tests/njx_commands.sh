@@ -40,7 +40,10 @@ echo 'module.exports = new Error().stack' >pkg/err.cjs
 echo 'import {value} from "lib";console.log(value)' >app.mjs
 test "$(njx task echo 'a b; exit 1')" = 'a b; exit 1'
 test "$(njx bin local-cli)" = 42
-printf 'import value from "%s";console.log(value)\n' "$(find "$NJX_CACHE_DIR/src" -name asset.txt)" >absolute.mjs
+asset=$(find "$NJX_CACHE_DIR/src" -name asset.txt)
+# Git Bash translates command arguments, but paths written into JS are literal.
+if command -v cygpath >/dev/null; then asset=$(cygpath -m "$asset"); fi
+printf 'import value from "%s";console.log(value)\n' "$asset" >absolute.mjs
 test "$(nanojs absolute.mjs)" = 9
 test "$(njx bin hello world)" = '42 world'
 test "$(njx bin hello --help)" = '42 --help'

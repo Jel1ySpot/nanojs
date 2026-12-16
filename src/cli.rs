@@ -7,6 +7,7 @@ use std::path::PathBuf;
 #[derive(Parser, Debug)]
 #[command(
     name = "nanojs",
+    bin_name = "nanojs",
     version,
     about = "A compact QuickJS runtime",
     args_conflicts_with_subcommands = true,

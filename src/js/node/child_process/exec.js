@@ -1,11 +1,10 @@
+import { shellCommand } from "./shell.js";
 import { spawn } from "./spawn.js";
 import {
     normalizeArgv,
     normalizeCommand,
     normalizeSpawnOptions,
     validateExecOptions,
-    shellLine,
-    shellInvocation,
 } from "./options.js";
 import { validateFunction } from "../validators.js";
 import { codedError } from "../errors.js";
@@ -83,14 +82,8 @@ function execFile(file, args, options, callback) {
     const command = normalizeCommand(file);
     const argv = normalizeArgv(args ?? []);
     if (settings.shell) {
-        const shell = shellInvocation(settings.shell);
-        return runExec(
-            shell.file,
-            shell.args.concat([shellLine(command, argv)]),
-            settings,
-            callback,
-            [command, ...argv].join(" ")
-        );
+        const [program, shellArgs] = shellCommand(command, argv, settings, true);
+        return runExec(program, shellArgs, settings, callback, [command, ...argv].join(" "));
     }
     return runExec(command, argv, settings, callback);
 }
@@ -101,8 +94,8 @@ function exec(command, options, callback) {
     }
     normalizeCommand(command, "command");
     const settings = normalizeSpawnOptions(options ?? {});
-    const shell = shellInvocation(settings.shell);
-    return runExec(shell.file, shell.args.concat([command]), settings, callback, command);
+    const [program, shellArgs] = shellCommand(command, [], settings);
+    return runExec(program, shellArgs, settings, callback, command);
 }
 for (const fn of [exec, execFile]) {
     const custom = function (...args) {

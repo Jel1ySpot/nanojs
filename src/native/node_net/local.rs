@@ -60,9 +60,13 @@ fn tcp(
             .map(|tcp| Listener::Tcp(ServerListener::Local(tcp)));
     }
     let address = endpoint(host, port, 0).ok_or(io::ErrorKind::InvalidInput)?;
-    #[cfg(unix)]
-    let listener = crate::native::node_cluster::tcp_listener(address, backlog, ipv6_only, reuse)?;
     #[cfg(not(unix))]
+    if fd.is_some() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    #[cfg(any(unix, windows))]
+    let listener = crate::native::node_cluster::tcp_listener(address, backlog, ipv6_only, reuse)?;
+    #[cfg(not(any(unix, windows)))]
     let listener = {
         if fd.is_some() || reuse || ipv6_only {
             return Err(io::ErrorKind::Unsupported.into());
@@ -95,6 +99,7 @@ pub(super) fn bind_local<'js>(
         }
         #[cfg(not(unix))]
         {
+            let _ = (path, readable, writable);
             Err(io::ErrorKind::Unsupported.into())
         }
     } else {

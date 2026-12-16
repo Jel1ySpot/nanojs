@@ -5,15 +5,20 @@ pub use rquickjs_sys::*;
 #[cfg(feature = "compiler")]
 pub fn hash_sources(hash: &mut sha2::Sha256) {
     use sha2::Digest;
+    macro_rules! source {
+        ($name:literal) => {
+            include_bytes!(concat!("../", env!("NJS_ENGINE"), "/", $name))
+        };
+    }
     for bytes in [
-        &include_bytes!("../upstream-build.rs")[..],
-        include_bytes!("../engine/quickjs.c"),
-        include_bytes!("../engine/quickjs.h"),
-        include_bytes!("../engine/quickjs-atom.h"),
-        include_bytes!("../engine/quickjs-opcode.h"),
-        include_bytes!("../engine/builtin-array-fromasync.h"),
-        include_bytes!("../engine/builtin-iterator-zip-keyed.h"),
-        include_bytes!("../engine/builtin-iterator-zip.h"),
+        &include_bytes!(concat!("../", env!("NJS_UPSTREAM_BUILD")))[..],
+        source!("quickjs.c"),
+        source!("quickjs.h"),
+        source!("quickjs-atom.h"),
+        source!("quickjs-opcode.h"),
+        source!("builtin-array-fromasync.h"),
+        source!("builtin-iterator-zip-keyed.h"),
+        source!("builtin-iterator-zip.h"),
     ] {
         hash.update(bytes);
     }

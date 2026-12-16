@@ -6,11 +6,12 @@ use anyhow::{ensure, Context, Result};
 
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn home() -> Result<PathBuf> {
-    Ok(env::var_os("HOME").context("missing HOME")?.into())
+    env::home_dir().context("missing home directory")
 }
 
 pub fn bin_dir() -> Result<PathBuf> {
@@ -34,7 +35,11 @@ pub fn setup() -> Result<()> {
         ("esbuild", tool("esbuild")?),
         ("tsgo", tool("tsc")?),
     ] {
-        let dest = bin.join(name);
+        let dest = bin.join(toolchain::executable_name(name));
+        #[cfg(windows)]
+        if name == "tsgo" {
+            install_declarations(&path, &bin)?;
+        }
         if dest.canonicalize().ok().as_ref() == Some(&path.canonicalize()?) {
             continue;
         }
@@ -50,8 +55,54 @@ pub fn setup() -> Result<()> {
             fs::rename(tmp.path().join(name), dest)?;
         }
         #[cfg(not(unix))]
-        fs::copy(path, dest)?;
+        install_file(&path, &dest)?;
     }
+    configure_path(&bin)
+}
+
+#[cfg(windows)]
+fn install_declarations(compiler: &Path, bin: &Path) -> Result<()> {
+    // The native TypeScript compiler resolves its standard library beside the executable.
+    let lib = compiler.parent().context("missing compiler directory")?;
+    if !lib.join("lib.d.ts").is_file() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(lib)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|s| s.starts_with("lib.") && s.ends_with(".d.ts"))
+            && entry.file_type()?.is_file()
+        {
+            install_file(&entry.path(), &bin.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn install_file(source: &Path, dest: &Path) -> Result<()> {
+    if dest.is_file() && fs::read(dest)? == fs::read(source)? {
+        return Ok(());
+    }
+    let tmp = tempfile::NamedTempFile::new_in(dest.parent().context("missing bin directory")?)?;
+    fs::copy(source, tmp.path())?;
+    tmp.persist_noclobber(dest)
+        .with_context(|| format!("installing {}", dest.display()))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn configure_path(bin: &Path) -> Result<()> {
+    let path = bin.to_str().context("invalid PATH")?;
+    ensure!(!path.contains([';', '\n', '\r']), "invalid PATH");
+    println!("$env:Path = '{};' + $env:Path", path.replace('\'', "''"));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn configure_path(bin: &Path) -> Result<()> {
     let profile = home()?.join(
         match env::var("SHELL").unwrap_or_default().rsplit('/').next() {
             Some("zsh") => ".zshrc",

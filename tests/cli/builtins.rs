@@ -394,11 +394,11 @@ for (const [bare, prefixed] of [["test", "node:test"], ["sqlite", "node:sqlite"]
 }
 if (require("node:fs") !== require("fs") || !isBuiltin("fs")) throw new Error("ordinary fs alias changed");
 const path = require("node:path");
-if (require("node:path/posix") !== path) throw new Error("path/posix canonical identity");
-if (path.posix !== path) throw new Error("path.posix identity");
+if (require("node:path/posix") !== path.posix) throw new Error("path/posix canonical identity");
+if (path !== (process.platform === "win32" ? path.win32 : path.posix)) throw new Error("platform path identity");
 if (path.win32 !== require("node:path/win32")) throw new Error("path.win32 identity");
-if (path.win32.posix !== path || path.posix.win32 !== path.win32) throw new Error("path cross links");
-if ((await import("node:path/posix")).default !== path) throw new Error("node:path/posix facade");
+if (path.win32.posix !== path.posix || path.posix.win32 !== path.win32) throw new Error("path cross links");
+if ((await import("node:path/posix")).default !== path.posix) throw new Error("node:path/posix facade");
 if (typeof path.win32.join !== "function" || path.win32.sep !== "\\") throw new Error("win32 behavior");
 process.stdout.write("builtin-identity-ok\n");
 "#,
@@ -465,7 +465,7 @@ if (isBuiltin("https")) {
     check(timers.clearTimeout !== timers.clearInterval, "timer identities");
 }
 check(Object.isFrozen(builtinModules), "mutable builtin list");
-check(path !== posix && path.default === posix.default, "alias namespace");
+check(path !== posix && path.posix === posix.default, "alias namespace");
 check(fs === await import("fs"), "fs namespace");
 check(fs.default === process.getBuiltinModule("fs"), "fs object");
 for (const name of ["__njs_register_builtin", "__njs_get_builtin", "__njs_try_builtin",

@@ -17,13 +17,19 @@
 
 mod multicast;
 mod socket;
-use super::socket_addr::{display_ip, endpoint, scope_id, sockaddr_storage};
+#[cfg(windows)]
+mod windows;
+use super::socket_addr::{display_ip, endpoint};
+#[cfg(unix)]
+use super::socket_addr::{scope_id, sockaddr_storage};
 use multicast::{membership, set_interface, source_membership};
 use socket::*;
 use std::cell::RefCell;
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+#[cfg(target_os = "linux")]
+use std::net::SocketAddrV6;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::str::FromStr;
 
 use async_net::UdpSocket;

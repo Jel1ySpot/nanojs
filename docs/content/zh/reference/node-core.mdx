@@ -107,7 +107,7 @@ interface UserInfo {
 
 ## `node:path`、`node:path/posix`、`node:path/win32`
 
-支持 `node:path`、`path`、`node:path/posix`、`path/posix`、`node:path/win32`、`path/win32`。`path === path.posix` 并与 `node:path/posix` 共享默认导出对象；`path.win32` 与 `node:path/win32` 等价，在任意平台上提供 Windows 路径语义。
+支持 `node:path`、`path`、`node:path/posix`、`path/posix`、`node:path/win32`、`path/win32`。Windows 上 `path === path.win32`，Unix 上 `path === path.posix`。两种实现均可在任意平台显式导入。`node:url` 的文件路径转换默认采用主机规则，可通过 `options.windows` 指定。
 
 ### 函数
 

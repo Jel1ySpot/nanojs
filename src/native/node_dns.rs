@@ -442,8 +442,12 @@ fn family_matches(family: i32, is_v4: bool) -> bool {
     family == 0 || (family == 4 && is_v4) || (family == 6 && !is_v4)
 }
 
-fn lookup_error(error: io::Error, hostname: &str) -> DnsError {
-    let code = match error.raw_os_error() {
+fn lookup_code(error: &io::Error) -> &'static str {
+    match error.raw_os_error() {
+        #[cfg(windows)]
+        Some(11001 | 11004) => "ENOTFOUND", // WSAHOST_NOT_FOUND, WSANO_DATA
+        #[cfg(windows)]
+        Some(11002) => "EAI_AGAIN", // WSATRY_AGAIN
         #[cfg(unix)]
         Some(libc::EAI_NONAME) | Some(libc::EAI_NODATA) => "ENOTFOUND",
         #[cfg(unix)]
@@ -465,7 +469,11 @@ fn lookup_error(error: io::Error, hostname: &str) -> DnsError {
                 "EAI_FAIL"
             }
         }
-    };
+    }
+}
+
+fn lookup_error(error: io::Error, hostname: &str) -> DnsError {
+    let code = lookup_code(&error);
     DnsError::new(
         code,
         format!("getaddrinfo {code} {hostname}: {error}"),
@@ -547,7 +555,26 @@ fn lookup_service_blocking(
     Ok((hostname, service))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn lookup_service_blocking(
+    address: &str,
+    port: u16,
+) -> std::result::Result<(String, String), DnsError> {
+    let ip = IpAddr::from_str(address).map_err(|_| {
+        DnsError::new(
+            "ERR_INVALID_IP_ADDRESS",
+            format!("Invalid IP address: {address}"),
+            "getnameinfo",
+        )
+    })?;
+    super::windows::dns::lookup_service(std::net::SocketAddr::new(ip, port)).map_err(|error| {
+        let code = lookup_code(&error);
+        DnsError::new(code, format!("getnameinfo {code}: {error}"), "getnameinfo")
+            .with_errno(error.raw_os_error())
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
 fn lookup_service_blocking(
     _address: &str,
     _port: u16,

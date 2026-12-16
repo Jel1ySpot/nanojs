@@ -1,3 +1,4 @@
+import { shellCommand, spawnCommand } from "./shell.js";
 import {
     launchArgs,
     normalizeArguments,
@@ -11,8 +12,6 @@ import {
     spawnError,
     nativeError,
     typeError,
-    shellInvocation,
-    shellSpawnLine,
 } from "./options.js";
 import { check as checkPermission } from "../permission.js";
 import { normalizeStdio, modeNumber } from "./stdio.js";
@@ -42,6 +41,8 @@ function spawnSyncInternal(file, argv, settings) {
     const raw = native.spawnSync({
         file,
         argv0: settings.argv0,
+        windowsHide: !!settings.windowsHide,
+        windowsVerbatimArguments: !!settings.windowsVerbatimArguments,
         uid: settings.uid,
         gid: settings.gid,
         detached: !!settings.detached,
@@ -126,13 +127,7 @@ function spawnSync(command, args, options) {
     const file = normalizeCommand(command);
     const argv = normalizeArgv(normalized.args);
     const config = normalizeSpawnOptions(normalized.options);
-    let spawnFile = file;
-    let spawnArgs = argv;
-    if (config.shell != null && config.shell !== false) {
-        const shell = shellInvocation(config.shell);
-        spawnFile = shell.file;
-        spawnArgs = shell.args.concat([shellSpawnLine(file, argv)]);
-    }
+    const [spawnFile, spawnArgs] = spawnCommand(file, argv, config);
     return spawnSyncInternal(spawnFile, spawnArgs, config);
 }
 
@@ -144,11 +139,7 @@ function execFileSync(file, args, options) {
 function execSync(command, options) {
     normalizeCommand(command, "command");
     const settings = normalizeSpawnOptions(options ?? {});
-    const shell = shellInvocation(settings.shell);
-    return throwSyncFailure(
-        command,
-        [],
-        spawnSyncInternal(shell.file, shell.args.concat([command]), settings)
-    ).stdout;
+    const [program, shellArgs] = shellCommand(command, [], settings);
+    return throwSyncFailure(command, [], spawnSyncInternal(program, shellArgs, settings)).stdout;
 }
 export { execSync, execFileSync, spawnSync };

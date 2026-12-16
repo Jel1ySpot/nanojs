@@ -121,7 +121,8 @@ impl NanoResolver {
         if name.starts_with("data:") {
             return Ok(name.to_owned());
         }
-        if has_url_scheme(name) {
+        let is_absolute = Path::new(name).is_absolute();
+        if !is_absolute && has_url_scheme(name) {
             return Err(Error::new_resolving_message(
                 base,
                 name,
@@ -129,8 +130,9 @@ impl NanoResolver {
             ));
         }
 
-        let is_relative = name.starts_with("./") || name.starts_with("../");
-        let is_absolute = Path::new(name).is_absolute();
+        let is_relative = name.starts_with("./")
+            || name.starts_with("../")
+            || cfg!(windows) && (name.starts_with(".\\") || name.starts_with("..\\"));
         if !is_relative && !is_absolute {
             #[cfg(feature = "node")]
             if Path::new(base).is_absolute() {
@@ -427,7 +429,7 @@ fn resolve_file(path: &Path, preserve: bool) -> Option<PathBuf> {
         if preserve {
             path.to_owned()
         } else {
-            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+            dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned())
         }
     };
     if path.is_file() {

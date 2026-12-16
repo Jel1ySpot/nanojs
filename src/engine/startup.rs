@@ -103,7 +103,7 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for Startup {
 
 impl Engine {
     pub fn with_startup(self, options: Startup) -> Result<Self, String> {
-        #[cfg(not(feature = "icu4x"))]
+        #[cfg(not(nanojs_icu4x))]
         super::intl::configure_data(&options);
         crate::native::configure_crypto(&options)?;
         self.context.as_ref().unwrap().with(|ctx| {

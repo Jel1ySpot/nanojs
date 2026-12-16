@@ -11,9 +11,7 @@ pub fn cache_dir() -> Result<PathBuf> {
     let cache = std::path::absolute(
         env::var_os("NJX_CACHE_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".cache/njx")
-            }),
+            .unwrap_or_else(|| env::home_dir().unwrap_or_default().join(".cache/njx")),
     )?;
     Ok(cache)
 }

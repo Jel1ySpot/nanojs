@@ -202,7 +202,7 @@ for await (const value of iterator) {
 if (order.join(",") !== "value,tick") throw new Error("timers: " + order.join(","));
 if (timersPromises.setTimeout !== undefined && typeof timersPromises.setTimeout !== "function") throw new Error("default");
 if (typeof fs.readFileSync !== "function" || typeof readFileSync !== "function") throw new Error("fs facade");
-if (path.sep !== "/") throw new Error("path facade");
+if (path.sep !== (process.platform === "win32" ? "\\" : "/")) throw new Error("path facade");
 process.stdout.write("timers-ok\n");
 "#,
     );
@@ -218,7 +218,8 @@ fn node_checkpoint_and_unref_immediate() {
     let entry = dir.write(
         "entry.cjs",
         r#"
-if (njs.process.platform() !== process.platform || njs.process.pid() !== process.pid)
+const host = njs.process.platform();
+if ((host === "windows" ? "win32" : host) !== process.platform || njs.process.pid() !== process.pid)
     throw new Error("njs.process primitive changed");
 Promise.resolve().then(() => process.nextTick(() => process.stdout.write("tick\n")));
 Promise.resolve().then(() => process.stdout.write("promise\n"));

@@ -22,7 +22,7 @@ assert.equal(Object.getPrototypeOf(parse('/x',true).query),null);
 assert.equal(parse('x://0.0,1.1/').hostname,'0.0,1.1');
 assert.equal(parse('http://host:80/?').search,'?');
 assert.equal(resolve('a/b','../../../x'),'../../x');
-assert.equal(pathToFileURL('/x#%').href,'file:///x%23%25');
+assert.equal(pathToFileURL('/x#%', {windows:false}).href,'file:///x%23%25');
 "#,
     );
     let output = run(&entry);
@@ -42,7 +42,7 @@ fn url_pattern_dictionary_and_options() {
     let entry=dir.write("entry.cjs",r#"
 const a=require('node:assert/strict');
 const {URLPattern,fileURLToPathBuffer}=require('node:url');
-a.deepEqual([...fileURLToPathBuffer('file:///x%ff%20y')],[47,120,255,32,121]);
+a.deepEqual([...fileURLToPathBuffer('file:///x%ff%20y',{windows:false})],[47,120,255,32,121]);
 const visited=[];
 const init=new Proxy({pathname:'/A/:id'},{get(obj,key){visited.push(key);return obj[key]}});
 const p=new URLPattern(init,{ignoreCase:true});

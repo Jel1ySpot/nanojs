@@ -64,7 +64,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-Add `--features full` to embed ICU4X data (matching prebuilt releases) instead of linking system ICU4C. See the [Development Guide](./development/#build-without-nix) for native build prerequisites without Nix.
+Windows builds embed ICU4X by default. On other platforms, add `--features full` to embed ICU4X data (matching prebuilt releases) instead of linking system ICU4C. See the [Development Guide](./development/#build-without-nix) for native build prerequisites without Nix.
 
 ## Next steps
 

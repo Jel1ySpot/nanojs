@@ -56,16 +56,13 @@ pub fn build(
         for k in graph.inputs.keys() {
             let file = cwd.join(k).canonicalize()?;
             root.insert(
-                file.strip_prefix(&cwd)?
-                    .to_str()
+                nanojs_format::archive_path(file.strip_prefix(&cwd)?)
                     .context("invalid path")?
                     .into(),
                 fs::read(file)?,
             );
         }
-        path.canonicalize()?
-            .strip_prefix(&cwd)?
-            .to_str()
+        nanojs_format::archive_path(path.canonicalize()?.strip_prefix(&cwd)?)
             .context("invalid path")?
             .into()
     };

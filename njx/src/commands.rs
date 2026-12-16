@@ -82,7 +82,7 @@ pub fn execute(command: Cli) -> Result<()> {
             let graph = sync::prepare(Project::entry(&build.file)?, build.options, build.profile)?;
             let output = build
                 .output
-                .unwrap_or_else(|| build.file.with_extension(""));
+                .unwrap_or_else(|| build.file.with_extension(env::consts::EXE_EXTENSION));
             app::build(
                 &graph,
                 &env::current_dir()?,
@@ -114,7 +114,7 @@ fn script(
     let mut cmd = Command::new(runtime);
     cmd.arg("--deps-dir").arg(deps);
     if transformed {
-        let path = file.canonicalize()?;
+        let path = dunce::canonicalize(file)?;
         let source = compiler::transform(&path, true)?;
         let mut child = cmd
             .arg("--entry-path")
@@ -143,11 +143,7 @@ fn script(
 fn task(name: &str, rest: &[String]) -> Result<()> {
     let m = manifest::load(Path::new("."))?;
     let script = m.tasks.get(name).context("unknown task")?;
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(format!("{script} \"$@\""))
-        .arg(name)
-        .args(rest);
+    let mut cmd = task_command(name, script, rest);
     let path = env::var_os("PATH").unwrap_or_default();
     cmd.env(
         "PATH",
@@ -161,4 +157,28 @@ fn task(name: &str, rest: &[String]) -> Result<()> {
         )?,
     );
     run(&mut cmd)
+}
+
+#[cfg(windows)]
+fn task_command(_name: &str, script: &str, rest: &[String]) -> Command {
+    let mut cmd = Command::new("powershell.exe");
+    // Keep forwarded arguments out of the task source, even for shell metacharacters.
+    let mut line = script.to_owned();
+    for (i, arg) in rest.iter().enumerate() {
+        let key = format!("NJX_TASK_ARG_{i}");
+        cmd.env(&key, arg);
+        line.push_str(&format!(" $env:{key}"));
+    }
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &line]);
+    cmd
+}
+
+#[cfg(not(windows))]
+fn task_command(name: &str, script: &str, rest: &[String]) -> Command {
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(format!("{script} \"$@\""))
+        .arg(name)
+        .args(rest);
+    cmd
 }

@@ -9,8 +9,18 @@ mod javascript;
 fn main() {
     engine_fingerprint();
     javascript::build();
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    println!("cargo:rustc-check-cfg=cfg(nanojs_icu4x)");
+    if cfg!(feature = "icu4x") || windows && cfg!(any(feature = "node", feature = "winter-tc")) {
+        println!("cargo:rustc-cfg=nanojs_icu4x");
+    }
+    if windows && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bin=nanojs=/STACK:8388608");
+    }
     #[cfg(all(not(feature = "icu4x"), any(feature = "node", feature = "winter-tc")))]
-    icu4c::build();
+    if !windows {
+        icu4c::build();
+    }
 }
 
 // Include local engine patches even when the upstream version stays fixed.

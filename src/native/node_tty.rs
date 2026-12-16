@@ -39,6 +39,8 @@ struct TtyState {
     reads: HashMap<i32, ReadSlot>,
     #[cfg(unix)]
     saved_termios: HashMap<i32, libc::termios>,
+    #[cfg(windows)]
+    input_mode: super::windows::console::InputMode,
 }
 
 impl Drop for TtyState {
@@ -165,7 +167,19 @@ pub fn get_window_size<'js>(ctx: Ctx<'js>, fd: f64) -> Result<Object<'js>> {
     Ok(object)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[rquickjs::function]
+pub fn get_window_size<'js>(ctx: Ctx<'js>, fd: f64) -> Result<Object<'js>> {
+    let fd = require_fd(&ctx, fd)?;
+    let (columns, rows) = super::windows::console::window_size(fd)
+        .map_err(|e| throw_tt(&ctx, TtyError::new("ENOTTY", e.to_string(), "ioctl")))?;
+    let object = Object::new(ctx.clone())?;
+    object.set("columns", columns)?;
+    object.set("rows", rows)?;
+    Ok(object)
+}
+
+#[cfg(not(any(unix, windows)))]
 #[rquickjs::function]
 pub fn get_window_size<'js>(ctx: Ctx<'js>, _fd: f64) -> Result<Object<'js>> {
     Err(throw_tt(
@@ -230,7 +244,27 @@ pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[rquickjs::function]
+pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
+    if require_fd(&ctx, fd)? != 0 || !is_tty(fd) {
+        return Err(throw_tt(
+            &ctx,
+            TtyError::new(
+                "ERR_TTY_INVALID_FD",
+                "Expected a console input handle",
+                "setRawMode",
+            ),
+        ));
+    }
+    super::state::<RefCell<TtyState>>(&ctx)
+        .borrow_mut()
+        .input_mode
+        .set_raw(enabled)
+        .map_err(|e| throw_tt(&ctx, TtyError::from_io("setRawMode", e)))
+}
+
+#[cfg(not(any(unix, windows)))]
 #[rquickjs::function]
 pub fn set_raw_mode<'js>(ctx: Ctx<'js>, _fd: f64, _enabled: bool) -> Result<()> {
     Err(throw_tt(
@@ -616,7 +650,31 @@ fn is_nonpollable_error(error: &io::Error) -> bool {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+async fn read_fd(
+    fd: i32,
+    limit: usize,
+    cancel: &CancelToken,
+) -> std::result::Result<Option<Vec<u8>>, TtyError> {
+    use std::io::Read;
+    if fd != 0 {
+        return Err(TtyError::new("EBADF", "bad file descriptor", "read"));
+    }
+    let read = blocking::unblock(move || {
+        let mut buffer = vec![0; limit];
+        let count = std::io::stdin()
+            .read(&mut buffer)
+            .map_err(|e| TtyError::from_io("read", e))?;
+        buffer.truncate(count);
+        Ok((count != 0).then_some(buffer))
+    });
+    match futures_util::future::select(Box::pin(read), Box::pin(cancel.cancelled())).await {
+        futures_util::future::Either::Right(_) => Err(TtyError::cancelled()),
+        futures_util::future::Either::Left((result, _)) => result,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 async fn read_fd(
     _fd: i32,
     _limit: usize,

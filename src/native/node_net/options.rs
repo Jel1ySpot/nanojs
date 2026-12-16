@@ -27,7 +27,11 @@ pub(super) fn reset(ctx: Ctx<'_>, id: u64) -> Result<()> {
             #[cfg(unix)]
             rustix::net::sockopt::set_socket_linger(&socket, Some(std::time::Duration::ZERO))
                 .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
-            #[cfg(not(unix))]
+            #[cfg(windows)]
+            socket2::SockRef::from(&socket)
+                .set_linger(Some(std::time::Duration::ZERO))
+                .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
+            #[cfg(not(any(unix, windows)))]
             return Err(Exception::throw_message(&ctx, "reset requires Unix"));
         }
     }
@@ -67,8 +71,30 @@ pub(super) fn peer_ended(ctx: Ctx<'_>, id: u64) -> bool {
     n == 0
 }
 
+#[cfg(windows)]
+fn peek(ctx: &Ctx, id: u64) -> io::Result<Option<usize>> {
+    let state = crate::native::state::<RefCell<State>>(ctx);
+    let state = state.borrow();
+    let Some(Stream::Tcp(stream)) = state.sockets.get(&id).and_then(|s| s.stream.as_ref()) else {
+        return Ok(None);
+    };
+    crate::native::windows::net::peek(stream)
+}
+
+#[cfg(windows)]
+#[rquickjs::function]
+pub(super) fn peer_ended(ctx: Ctx<'_>, id: u64) -> bool {
+    matches!(peek(&ctx, id), Ok(Some(0)))
+}
+
 #[rquickjs::function]
 pub(super) fn has_pending_read(ctx: Ctx<'_>, id: u64) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        peek(&ctx, id)
+            .map(|n| n.is_some_and(|n| n > 0))
+            .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))
+    }
     #[cfg(unix)]
     {
         let Some(fd) = descriptor(ctx.clone(), id) else {
@@ -83,7 +109,7 @@ pub(super) fn has_pending_read(ctx: Ctx<'_>, id: u64) -> Result<bool> {
         }
         Ok(count > 0)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     Err(Exception::throw_message(
         &ctx,
         "pending read inspection requires Unix",

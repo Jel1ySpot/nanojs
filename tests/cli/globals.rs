@@ -112,12 +112,17 @@ const file = {};
 fs.writeFileSync(file, Buffer.from("sync-node", "utf8"));
 if (fs.readFileSync(file, "utf8") !== "sync-node") throw new Error("sync fs");
 if (path.join("a", "..", "b") !== "b") throw new Error("path");
-if (processModule.platform !== "linux") throw new Error("platform");
+if (processModule.platform !== "{}") throw new Error("platform");
 if (typeof os.EOL !== "string") throw new Error("os");
 fs.rmSync(file, {{ force: true }});
 process.stdout.write("node-sync-ok\n");
 "#,
-            js_path(&target)
+            js_path(&target),
+            if cfg!(windows) {
+                "win32"
+            } else {
+                std::env::consts::OS
+            }
         ),
     );
     let output = run(&entry);

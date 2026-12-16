@@ -110,11 +110,7 @@ class Stats {
     }
 }
 
-// `O_NONBLOCK` is the one open flag callers combine with a numeric mask to
-// keep a read from blocking; its value differs across Unix releases. The
-// native descriptor layer reports the host value so this table cannot drift
-// from the flags `openSync`/`open` accept. Every other entry stays a fixed
-// Linux ABI value until the table is generated from native constants.
+// Numeric flags must agree with the masks accepted by the descriptor layer.
 const nativeOpenFlags =
     nativeFs._nativeOpenFlags && typeof nativeFs._nativeOpenFlags === "object"
         ? nativeFs._nativeOpenFlags
@@ -127,11 +123,11 @@ const constants = {
     O_RDONLY: 0,
     O_WRONLY: 1,
     O_RDWR: 2,
-    O_CREAT: 0o100,
-    O_EXCL: 0o200,
+    O_CREAT: nativeOpenFlags?.O_CREAT ?? 0o100,
+    O_EXCL: nativeOpenFlags?.O_EXCL ?? 0o200,
     O_NOCTTY: 0o400,
-    O_TRUNC: 0o1000,
-    O_APPEND: 0o2000,
+    O_TRUNC: nativeOpenFlags?.O_TRUNC ?? 0o1000,
+    O_APPEND: nativeOpenFlags?.O_APPEND ?? 0o2000,
     O_NONBLOCK:
         nativeOpenFlags && typeof nativeOpenFlags.O_NONBLOCK === "number"
             ? nativeOpenFlags.O_NONBLOCK

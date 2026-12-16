@@ -60,7 +60,7 @@ pub fn to_file_path(href: &str) -> Result<PathBuf, FileUrlError> {
     if url.scheme() != "file" {
         return Err(FileUrlError::NotFile);
     }
-    if url.host_str().is_some() {
+    if !cfg!(windows) && url.host_str().is_some() {
         return Err(FileUrlError::Host);
     }
     if has_encoded_separator(url.path()) {

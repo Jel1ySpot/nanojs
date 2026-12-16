@@ -48,6 +48,8 @@ set +a
 
 ## Formatting
 
+On Windows, use Git Bash for the formatting scripts. Git checks out Rust, formatted JavaScript and Bash scripts with LF line endings so the checks match Unix CI.
+
 Run `./scripts/format.sh` to format runtime code, or `./scripts/format.sh --check` to verify without modifying files. It formats:
 
 - Rust via `rustfmt` (`rustfmt.toml`)
@@ -142,6 +144,24 @@ Set `ESBUILD` to override the esbuild binary; omit the binary argument to test `
 
 ## Build without Nix
 
+### Windows (MSVC)
+
+On Windows x64, install Rust 1.89+ for MSVC, the Visual Studio Desktop development with C++ workload, the Windows SDK, LLVM with `libclang.dll`, CMake and Strawberry Perl. In PowerShell, check that `perl` resolves to native Windows Perl and run these commands from the checkout.
+
+```powershell
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+cargo build --locked
+.\target\debug\nanojs.exe -p "process.platform"
+cargo test --locked --test cli windows::
+.\tests\windows.ps1
+```
+
+The expression prints `win32`. The last command tests TypeScript, argument forwarding and a standalone executable in a temporary project. Use `.\tests\windows.ps1 -CheckSetup` to test repeated tool installation and the TypeScript compiler's declaration files. These checks may download esbuild and tsgo using `curl`.
+
+For release binaries in `target\release`, use `cargo build --release --locked`. Windows uses embedded ICU4X. The MSVC binaries require the x64 Visual C++ runtime (`VCRUNTIME140.dll`). Unix domain sockets, descriptor-based IPC and `child_process.fork()` require Unix. File watching requires Linux.
+
+### Linux and macOS
+
 Requirements: Rust 1.89+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU Make (plus `libiconv` on macOS). For formatting and tests, install `rustfmt`, Clippy, Prettier 3.8.3, clang-format 21, Node.js, and esbuild. `njx` also uses `curl` for registry transfers and `git` for commit snapshots; see [njx verification](../njx/#verification) for package tests.
 
 | Issue | Fix |
@@ -152,7 +172,7 @@ Node TLS, HTTPS and HTTP/2 use OpenSSL. Fetch uses rustls.
 
 ## Intl backends
 
-The default build uses the C++17 bridge and ICU4C 75+. The default Nix shell supplies ICU 78.3. Outside Nix, install the ICU development files and check `pkg-config --modversion icu-i18n icu-uc`. Deploy matching shared libraries with the runtime.
+Default Linux and macOS builds use the C++17 bridge and ICU4C 75+. The default Nix shell supplies ICU 78.3. Outside Nix, install the ICU development files and check `pkg-config --modversion icu-i18n icu-uc`. Deploy matching shared libraries with the runtime.
 
 The optional `icu4x` feature selects the embedded Rust backend. The `full` feature enables all default features plus `icu4x`, even with `--no-default-features`. Use `nix develop path:./nix#icu4x` for a shell without the system ICU development package. Only `node` and `winter-tc` install `Intl`.
 

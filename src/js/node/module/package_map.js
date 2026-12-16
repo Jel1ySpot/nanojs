@@ -26,7 +26,11 @@ export function loadMap(filename) {
         if (!record(config) || typeof config.url !== "string" || !config.url)
             invalid("Missing package URL for " + id);
         const target = config.url;
-        if (/^[a-z][a-z0-9+.-]*:/i.test(target) && !target.startsWith("file:"))
+        if (
+            !path.isAbsolute(target) &&
+            /^[a-z][a-z0-9+.-]*:/i.test(target) &&
+            !target.startsWith("file:")
+        )
             invalid("unsupported URL scheme in " + target);
         const dir = path.resolve(
             base,

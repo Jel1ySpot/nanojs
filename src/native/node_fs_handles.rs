@@ -197,7 +197,10 @@ pub(crate) fn open_options(
     Ok(options)
 }
 
-/// Translate a numeric `O_*` mask (Linux/POSIX values) into `OpenOptions`.
+#[cfg(windows)]
+const WINDOWS_FLAGS: [i32; 4] = [0x100, 0x400, 0x200, 0x8];
+
+/// Translate a numeric open mask into platform file options.
 ///
 /// Only compiled where `libc::open` is unavailable. Unix builds with libc pass
 /// the caller's mask through unchanged in [`open_numeric`], because
@@ -209,10 +212,10 @@ pub(crate) fn open_options_numeric(
     mode: Option<u32>,
 ) -> std::result::Result<OpenOptions, SysError> {
     const O_ACCMODE: i32 = 0o3;
-    const O_CREAT: i32 = 0o100;
-    const O_EXCL: i32 = 0o200;
-    const O_TRUNC: i32 = 0o1000;
-    const O_APPEND: i32 = 0o2000;
+    #[cfg(windows)]
+    let [create, exclusive, truncate, append] = WINDOWS_FLAGS;
+    #[cfg(not(windows))]
+    let [create, exclusive, truncate, append] = [0o100, 0o200, 0o1000, 0o2000];
 
     let mut options = OpenOptions::new();
     match flags & O_ACCMODE {
@@ -232,16 +235,16 @@ pub(crate) fn open_options_numeric(
             ))
         }
     }
-    if flags & O_CREAT != 0 {
+    if flags & create != 0 {
         options.create(true);
     }
-    if flags & O_EXCL != 0 {
+    if flags & exclusive != 0 {
         options.create_new(true);
     }
-    if flags & O_TRUNC != 0 {
+    if flags & truncate != 0 {
         options.truncate(true);
     }
-    if flags & O_APPEND != 0 {
+    if flags & append != 0 {
         options.append(true);
     }
     #[cfg(unix)]
@@ -341,6 +344,21 @@ pub(crate) fn close(fd: u32) -> std::result::Result<(), SysError> {
     Ok(())
 }
 
+// Handle::with_file holds the lock across the operation and cursor restoration.
+#[cfg(not(unix))]
+fn positioned(
+    file: &mut File,
+    position: u64,
+    operation: impl FnOnce(&mut File) -> io::Result<usize>,
+) -> io::Result<usize> {
+    use std::io::{Seek, SeekFrom};
+    let cursor = file.stream_position()?;
+    file.seek(SeekFrom::Start(position))?;
+    let result = operation(file);
+    file.seek(SeekFrom::Start(cursor))?;
+    result
+}
+
 fn read_file_at(file: &mut File, buffer: &mut [u8], position: u64) -> io::Result<usize> {
     #[cfg(unix)]
     {
@@ -349,9 +367,7 @@ fn read_file_at(file: &mut File, buffer: &mut [u8], position: u64) -> io::Result
     }
     #[cfg(not(unix))]
     {
-        use std::io::{Seek, SeekFrom};
-        file.seek(SeekFrom::Start(position))?;
-        file.read(buffer)
+        positioned(file, position, |file| file.read(buffer))
     }
 }
 
@@ -363,9 +379,7 @@ fn write_file_at(file: &mut File, data: &[u8], position: u64) -> io::Result<usiz
     }
     #[cfg(not(unix))]
     {
-        use std::io::{Seek, SeekFrom};
-        file.seek(SeekFrom::Start(position))?;
-        file.write(data)
+        positioned(file, position, |file| file.write(data))
     }
 }
 
@@ -480,6 +494,9 @@ pub(crate) fn write(fd: u32, data: &[u8], position: i64) -> std::result::Result<
 
 pub(crate) fn fstat(fd: u32) -> std::result::Result<StatData, SysError> {
     if let Some(handle) = lookup_optional(fd) {
+        #[cfg(windows)]
+        return handle.with_file("fstat", |file| crate::native::windows::file::fstat(file));
+        #[cfg(not(windows))]
         return handle
             .with_file("fstat", |file| file.metadata())
             .map(|metadata| StatData::from_metadata(&metadata, false));
@@ -527,10 +544,15 @@ pub(crate) fn fchmod(fd: u32, mode: u32) -> std::result::Result<(), SysError> {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            let permissions = crate::native::windows::file::permissions(&file.metadata()?, mode);
+            file.set_permissions(permissions)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = mode;
-            Ok(())
+            Err(io::ErrorKind::Unsupported.into())
         }
     })
 }
@@ -572,7 +594,13 @@ pub(crate) fn futimes(fd: u32, atime: f64, mtime: f64) -> std::result::Result<()
             }
         })
     }
-    #[cfg(not(all(unix, any(feature = "async-io", feature = "node"))))]
+    #[cfg(windows)]
+    {
+        lookup(fd, "futimes")?.with_file("futimes", |file| {
+            crate::native::windows::file::futimes(file, atime, mtime)
+        })
+    }
+    #[cfg(not(any(windows, all(unix, any(feature = "async-io", feature = "node")))))]
     {
         let _ = (fd, atime, mtime);
         Err(SysError::new(
@@ -774,6 +802,17 @@ pub fn fchown_sync(ctx: Ctx<'_>, fd: f64, uid: f64, gid: f64) -> Result<()> {
 }
 
 pub(crate) fn install<'js>(ctx: &Ctx<'js>, fs_object: &Object<'js>) -> Result<()> {
+    #[cfg(windows)]
+    {
+        let open_flags = Object::new(ctx.clone())?;
+        for (name, value) in ["O_CREAT", "O_EXCL", "O_TRUNC", "O_APPEND"]
+            .into_iter()
+            .zip(WINDOWS_FLAGS)
+        {
+            open_flags.set(name, value)?;
+        }
+        fs_object.set("_nativeOpenFlags", open_flags)?;
+    }
     // The JavaScript facade owns the public `fs.constants` table. Expose the
     // host value of the flags that select actual `open(2)` behavior so that
     // table cannot disagree with the masks this module accepts.

@@ -93,7 +93,7 @@ export function alpn(options) {
     const bytes = out.ALPNProtocols;
     const protocols = [];
     if (bytes)
-        for (let i = 0; i < bytes.length;) {
+        for (let i = 0; i < bytes.length; ) {
             const n = bytes[i++];
             protocols.push(bytes.toString("utf8", i, i + n));
             i += n;

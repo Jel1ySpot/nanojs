@@ -243,9 +243,9 @@ fn inline_builtins_and_path_boundaries() {
             r#"
 const a=require('assert/strict');
 a.equal(os,require('os'));
-a.equal(path.dirname('//host'),'//');
+a.equal(path.posix.dirname('//host'),'//');
 a.equal(path.basename('.js','.js'),'');
-a.equal(path.format(path.parse('/a//b.ext')),'/a//b.ext');
+a.equal(path.posix.format(path.posix.parse('/a//b.ext')),'/a//b.ext');
 a.equal(path.extname('..'),'');
 a.throws(()=>path.resolve(12),{code:'ERR_INVALID_ARG_TYPE'});
 a.throws(()=>os.getPriority(NaN),{code:'ERR_OUT_OF_RANGE'});

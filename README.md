@@ -33,12 +33,14 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 ## Quick start
 
-Install the runtime and the package manager separately with [the native build prerequisites](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix). The default runtime also requires ICU4C 75+.
+Install the runtime and the package manager separately with [the native build prerequisites](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix). Default Linux and macOS builds require ICU4C 75+. Windows uses embedded ICU4X.
 
 ```sh
 cargo install nanojs --locked
 cargo install njx --locked
 ```
+
+On Windows x64, follow the [MSVC build instructions](docs/content/en/docs/development.mdx#windows-msvc). Run `cargo build --locked` to produce `target\debug\nanojs.exe` and `target\debug\njx.exe`.
 
 To build from a checkout on Linux or macOS, use the pinned [Nix devShell](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run), or follow the [manual build guide](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) for the Rust and native build prerequisites.
 
@@ -157,7 +159,7 @@ njx build service.mjs -o service
 ./service
 ```
 
-Run only trusted entries and dependency archives. nanojs checks the NJC version, engine fingerprint, payload checksum and signature record structure. The runtime does not authenticate signatures. When deploying binaries to another host, ship any external asset files alongside the executable. Binaries built with the default features need compatible ICU4C shared libraries on the target host. Builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
+Run only trusted entries and dependency archives. nanojs checks the NJC version, engine fingerprint, payload checksum and signature record structure. The runtime does not authenticate signatures. When deploying binaries to another host, ship any external asset files alongside the executable. ICU4C builds need compatible shared libraries on the target host. Windows builds and builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
 
 <!-- node-suite:start -->
 ## Node.js test results

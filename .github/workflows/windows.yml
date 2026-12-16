@@ -1,0 +1,38 @@
+name: Windows
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  msvc:
+    runs-on: windows-2025
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select native Perl for OpenSSL
+        run: |
+          if (!(Test-Path C:\Strawberry\perl\bin\perl.exe)) {
+            choco install strawberryperl --yes --no-progress
+          }
+          "C:\Strawberry\perl\bin" >> $env:GITHUB_PATH
+      - name: Test source modules
+        env:
+          NANOJS_BYTECODE: 0
+        run: |
+          cargo test --locked --test cli -- windows:: builtins::native_builtin_facades_and_lazy_loading node_fixture_http node_fixture_dgram
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p njx
+      - name: Test bytecode and package tools
+        env:
+          NANOJS_BYTECODE: 1
+        run: |
+          cargo test --locked --features full --test cli windows::
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --features full
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/windows.ps1 -CheckSetup

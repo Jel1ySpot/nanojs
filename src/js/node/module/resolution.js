@@ -32,7 +32,8 @@ const preserveSymlinks =
     runtime.preserveSymlinks || processObject.env.NODE_PRESERVE_SYMLINKS === "1";
 const currentDirectory = () => processObject.cwd();
 const moduleError = (code, message, Type = TypeError) => Object.assign(new Type(message), { code });
-const isRelative = (request) => /^(?:\.{1,2})(?:\/|$)/.test(request);
+const relativePattern = path.sep === "\\" ? /^\.{1,2}(?:[\\/]|$)/ : /^\.{1,2}(?:\/|$)/;
+const isRelative = (request) => relativePattern.test(request);
 function nodeModulePaths(from) {
     validateString(from, "from");
     let directory = path.resolve(from);
@@ -46,7 +47,6 @@ function nodeModulePaths(from) {
         if (parent === directory) break;
         directory = parent;
     }
-    if (!paths.includes("/node_modules")) paths.push("/node_modules");
     return paths;
 }
 
@@ -60,13 +60,16 @@ function initializeGlobalPaths() {
             if (entry) paths.push(entry);
         }
     }
-    if (env && typeof env.HOME === "string" && env.HOME) {
-        paths.push(path.join(env.HOME, ".node_modules"));
-        paths.push(path.join(env.HOME, ".node_libraries"));
+    const home = path.sep === "\\" ? env?.USERPROFILE : env?.HOME;
+    if (home) {
+        paths.push(path.join(home, ".node_modules"));
+        paths.push(path.join(home, ".node_libraries"));
     }
     const execPath = processObject && processObject.execPath;
-    if (typeof execPath === "string" && execPath.startsWith("/")) {
-        paths.push(path.resolve(path.dirname(execPath), "..", "lib", "node"));
+    if (typeof execPath === "string" && path.isAbsolute(execPath)) {
+        paths.push(
+            path.resolve(path.dirname(execPath), path.sep === "\\" ? "." : "..", "lib", "node")
+        );
     }
 
     globalPaths.length = 0;
@@ -87,12 +90,7 @@ function resolveLookupPaths(request, parent) {
                   : null;
         if (parentFile) parentPath = path.dirname(parentFile);
     }
-    if (
-        request === "." ||
-        request === ".." ||
-        request.startsWith("./") ||
-        request.startsWith("../")
-    ) {
+    if (isRelative(request)) {
         return [parentPath || "."];
     }
     const paths = [];

@@ -165,6 +165,15 @@ njs.process.exit = function exit(code) {
 
 function makeEnv() {
     const target = runtime.workerEnv ?? nativeProcess.envSnapshot();
+    // Windows preserves spelling when enumerating environment variables.
+    // A worker's private copy is case-sensitive on every platform.
+    const names =
+        !runtime.workerEnv && nativeProcess.platform() === "windows"
+            ? new Map(Object.keys(target).map((name) => [name.toUpperCase(), name]))
+            : null;
+    function lookup(key) {
+        return names && typeof key === "string" ? (names.get(key.toUpperCase()) ?? key) : key;
+    }
     const trace = runtime.traceEnv;
     const proxy = new Proxy(target, {
         get(object, key, receiver) {
@@ -174,7 +183,7 @@ function makeEnv() {
                     runtime.sharedEnv.envGet(key) ??
                     Reflect.get(Object.getPrototypeOf(object), key, receiver)
                 );
-            return Reflect.get(object, key, receiver);
+            return Reflect.get(object, lookup(key), receiver);
         },
         has(object, key) {
             if (trace && typeof key === "string") trace("query", key);
@@ -182,7 +191,7 @@ function makeEnv() {
                 return (
                     runtime.sharedEnv.envGet(key) != null || key in Object.getPrototypeOf(object)
                 );
-            return key in object;
+            return lookup(key) in object;
         },
         ownKeys(object) {
             trace?.("enumerate");
@@ -191,7 +200,7 @@ function makeEnv() {
         getOwnPropertyDescriptor(object, key) {
             if (trace && typeof key === "string") trace("query", key);
             if (!runtime.sharedEnv || typeof key !== "string")
-                return Object.getOwnPropertyDescriptor(object, key);
+                return Object.getOwnPropertyDescriptor(object, lookup(key));
             const value = runtime.sharedEnv.envGet(key);
             if (value != null)
                 return { value, enumerable: true, writable: true, configurable: true };
@@ -202,6 +211,8 @@ function makeEnv() {
                 throw new TypeError("Cannot convert a Symbol value to a string");
             if (!key || key.includes("=") || key.includes("\0")) return true;
             const text = String(value).split("\0", 1)[0];
+            key = lookup(key);
+            names?.set(key.toUpperCase(), key);
             object[key] = text;
             runtime.sharedEnv?.envSet(key, text);
             if (!runtime.workerEnv) nativeProcess.setEnv(key, text);
@@ -211,6 +222,8 @@ function makeEnv() {
             if (trace && typeof key === "string") trace("delete", key);
             if (typeof key !== "string" || !key || key.includes("=") || key.includes("\0"))
                 return true;
+            key = lookup(key);
+            names?.delete(key.toUpperCase());
             delete object[key];
             runtime.sharedEnv?.envSet(key, null);
             if (!runtime.workerEnv) nativeProcess.unsetEnv(key);
@@ -240,6 +253,8 @@ function makeEnv() {
                 );
             const value = descriptor.value;
             const text = String(value);
+            key = lookup(key);
+            names?.set(key.toUpperCase(), key);
             Object.defineProperty(object, key, {
                 enumerable: true,
                 configurable: true,

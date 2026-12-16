@@ -35,7 +35,7 @@ function createFileURL(href) {
 
 function pathToFileURLPosix(filepath) {
     const pathModule = getBuiltin("node:path");
-    let resolved = pathModule.resolve(filepath);
+    let resolved = pathModule.posix.resolve(filepath);
     if (filepath.endsWith("/") && !resolved.endsWith("/")) resolved += "/";
     if (!resolved.startsWith("/")) resolved = "/" + resolved;
     return createFileURL("file://" + encodeFilePath(resolved));
@@ -56,7 +56,7 @@ function pathToFileURLWindows(filepath) {
             ? filepath.replace(/\//g, "\\")
             : filepath
         : win32.resolve(filepath);
-    if ((filepath.endsWith("\\") || filepath.endsWith("/")) && !resolved.endsWith("/")) {
+    if (/[\\/]$/.test(filepath) && !/[\\/]$/.test(resolved)) {
         resolved += "/";
     }
 
@@ -92,7 +92,7 @@ function pathToFileURL(path, options) {
     if (typeof path !== "string") {
         throw invalidArgType("path", "of type string", path);
     }
-    const windows = Boolean(options && options.windows);
+    const windows = options?.windows ?? process.platform === "win32";
     return windows ? pathToFileURLWindows(path) : pathToFileURLPosix(path);
 }
 
@@ -163,7 +163,7 @@ function filePath(value, options, bytes) {
     if (url.protocol !== "file:") {
         throw typeError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
     }
-    if (!options?.windows) return getPathFromURLPosix(url, bytes);
+    if (!(options?.windows ?? process.platform === "win32")) return getPathFromURLPosix(url, bytes);
     const filename = getPathFromURLWindows(url);
     return bytes ? getBuiltin("node:buffer").Buffer.from(filename, "utf8") : filename;
 }

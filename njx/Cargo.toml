@@ -12,6 +12,7 @@ keywords = ["nanojs", "javascript", "typescript", "package-manager", "quickjs"]
 categories = ["command-line-utilities", "development-tools::build-utils"]
 
 [dependencies]
+dunce = "1.0.5"
 nanojs-format = { version = "=0.1.0", path = "../crates/format" }
 serde = { version = "1", features = ["derive"] }
 nanojs = { version = "=0.1.0", path = "..", default-features = false }

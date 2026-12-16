@@ -1,5 +1,8 @@
 //! Process, environment, stdio, and OS primitives.
 
+#[cfg(windows)]
+use super::windows::metrics::{cpu_micros, rss_bytes};
+#[cfg(unix)]
 use std::ffi::CString;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -306,6 +309,10 @@ pub fn hostname() -> String {
 
 #[rquickjs::function]
 pub fn homedir() -> String {
+    #[cfg(windows)]
+    if let Some(home) = std::env::home_dir() {
+        return home.to_string_lossy().into_owned();
+    }
     std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string())
@@ -313,16 +320,13 @@ pub fn homedir() -> String {
 
 #[rquickjs::function]
 pub fn tmpdir() -> String {
+    if cfg!(windows) {
+        return std::env::temp_dir().to_string_lossy().into_owned();
+    }
     std::env::var("TMPDIR")
         .or_else(|_| std::env::var("TEMP"))
         .or_else(|_| std::env::var("TMP"))
-        .unwrap_or_else(|_| {
-            if cfg!(windows) {
-                "C:\\Windows\\Temp".to_string()
-            } else {
-                "/tmp".to_string()
-            }
-        })
+        .unwrap_or_else(|_| "/tmp".to_string())
 }
 
 #[rquickjs::function]
@@ -346,7 +350,7 @@ pub fn eol() -> String {
 #[rquickjs::function]
 pub fn dev_null() -> String {
     if cfg!(windows) {
-        "nul".to_string()
+        r"\\.\nul".to_string()
     } else {
         "/dev/null".to_string()
     }
@@ -441,6 +445,7 @@ pub fn process_uptime() -> f64 {
     PROCESS_START.elapsed().as_secs_f64()
 }
 
+#[cfg(not(windows))]
 fn rss_bytes() -> u64 {
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status.lines() {
@@ -514,6 +519,7 @@ fn read_proc_stat(pid: f64) -> Option<ProcStat> {
     })
 }
 
+#[cfg(not(windows))]
 fn cpu_micros() -> (u64, u64) {
     let ticks = clock_ticks_per_second().max(1);
     match read_proc_stat(0.0) {
@@ -1060,7 +1066,7 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
     }
     #[cfg(not(unix))]
     {
-        let _ = (ctx, pid, signal);
+        let _ = (pid, signal);
         Err(Exception::throw_message(
             &ctx,
             "process.kill is only supported on Unix",
@@ -1103,6 +1109,7 @@ pub fn available_parallelism() -> f64 {
         .unwrap_or(1.0)
 }
 
+#[cfg(not(windows))]
 fn meminfo_kilobytes(key: &str) -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     for line in text.lines() {
@@ -1116,21 +1123,40 @@ fn meminfo_kilobytes(key: &str) -> Option<u64> {
 
 #[rquickjs::function]
 pub fn totalmem() -> f64 {
-    meminfo_kilobytes("MemTotal:")
-        .unwrap_or(0)
-        .saturating_mul(1024) as f64
+    #[cfg(windows)]
+    {
+        super::windows::metrics::physical_memory().ullTotalPhys as f64
+    }
+    #[cfg(not(windows))]
+    {
+        meminfo_kilobytes("MemTotal:")
+            .unwrap_or(0)
+            .saturating_mul(1024) as f64
+    }
 }
 
 #[rquickjs::function]
 pub fn freemem() -> f64 {
-    meminfo_kilobytes("MemAvailable:")
-        .or_else(|| meminfo_kilobytes("MemFree:"))
-        .unwrap_or(0)
-        .saturating_mul(1024) as f64
+    #[cfg(windows)]
+    {
+        super::windows::metrics::physical_memory().ullAvailPhys as f64
+    }
+    #[cfg(not(windows))]
+    {
+        meminfo_kilobytes("MemAvailable:")
+            .or_else(|| meminfo_kilobytes("MemFree:"))
+            .unwrap_or(0)
+            .saturating_mul(1024) as f64
+    }
 }
 
 #[rquickjs::function]
 pub fn os_uptime() -> f64 {
+    #[cfg(windows)]
+    {
+        super::windows::metrics::uptime()
+    }
+    #[cfg(not(windows))]
     std::fs::read_to_string("/proc/uptime")
         .ok()
         .and_then(|text| {
@@ -1144,6 +1170,9 @@ pub fn os_uptime() -> f64 {
 #[rquickjs::function]
 pub fn loadavg<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
     let values = Array::new(ctx.clone())?;
+    #[cfg(windows)]
+    let parsed = [0.0; 3];
+    #[cfg(not(windows))]
     let parsed = std::fs::read_to_string("/proc/loadavg")
         .ok()
         .map(|text| {
@@ -1290,9 +1319,9 @@ pub fn user_info<'js>(ctx: Ctx<'js>) -> Result<Object<'js>> {
     {
         object.set("uid", -1.0)?;
         object.set("gid", -1.0)?;
-        object.set("username", "unknown")?;
+        object.set("username", std::env::var("USERNAME").unwrap_or_default())?;
         object.set("homedir", homedir())?;
-        object.set("shell", "")?;
+        object.set("shell", rquickjs::Null)?;
     }
     Ok(object)
 }

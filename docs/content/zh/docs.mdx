@@ -64,7 +64,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-如需与预构建版本一致、内嵌 ICU4X 数据（无需宿主机安装系统 ICU4C 动态库），可在构建命令中添加 `--features full`。不使用 Nix 时的系统依赖清单请参考[开发指南](./development/#build-without-nix)。
+Windows 默认内嵌 ICU4X 数据。其他平台如需与预构建版本一致、内嵌 ICU4X 数据（无需宿主机安装系统 ICU4C 动态库），可在构建命令中添加 `--features full`。不使用 Nix 时的系统依赖清单请参考[开发指南](./development/#build-without-nix)。
 
 ## 下一步
 

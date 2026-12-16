@@ -85,7 +85,8 @@ Object.defineProperty(process, "title", {
     },
 });
 if (runtime.title != null) process.title = runtime.title;
-process.platform = njs.process.platform();
+const hostPlatform = njs.process.platform();
+process.platform = hostPlatform === "windows" ? "win32" : hostPlatform;
 process.arch = njs.process.arch();
 process.pid = njs.process.pid();
 process.ppid = njs.process.ppid();

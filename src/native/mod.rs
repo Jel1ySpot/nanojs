@@ -9,6 +9,8 @@ pub mod fs;
 pub mod heap;
 #[cfg(feature = "std-api")]
 pub mod process;
+#[cfg(all(windows, feature = "std-api"))]
+mod windows;
 
 #[cfg(all(feature = "async-io", feature = "std-api"))]
 mod async_fs;

@@ -30,6 +30,7 @@ icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]
 wasm = ["dep:nanojs-wasm"]
 wasm-simd = ["wasm", "nanojs-wasm/simd"]
 async-io = [
+    "dep:socket2",
     "dep:idna_adapter",
     "dep:async-io",
     "dep:async-net",
@@ -104,10 +105,6 @@ rquickjs-sys = { package = "nanojs-quickjs", version = "=0.1.0", path = "quickjs
 encoding_rs = {version="0.8.35", optional=true}
 nanojs-format = { version = "=0.1.0", path = "crates/format" }
 clap = { version = "4.5", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
-icu = { version = "=2.4.0", features = ["unstable"], optional = true }
-fixed_decimal = { version = "0.7", features = ["ryu"], optional = true }
-writeable = { version = "0.6", optional = true }
-jiff = { version = "1", features = ["tzdb-bundle-always"], optional = true }
 nanojs-wasm = { version = "=0.1.0", path = "wasm", optional = true }
 memmap2 = "0.9"
 serde_json = "1"
@@ -157,6 +154,29 @@ brotlic = { version = "0.8.4", optional = true }
 brotlic-sys = { version = "0.2.5", optional = true }
 zstd = { version = "0.14.4", default-features = false, features = ["zstdmt"], optional = true }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache", "column_decltype", "column_metadata", "functions", "hooks", "load_extension", "serialize", "session", "window"], optional = true }
+dunce = "1.0.5"
+
+# Windows uses the bundled Intl backend even in default builds.
+[target.'cfg(windows)'.dependencies]
+socket2 = { version = "0.4.10", optional = true }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+icu = { version = "=2.4.0", features = ["unstable"] }
+fixed_decimal = { version = "0.7", features = ["ryu"] }
+writeable = "0.6"
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
+
+[target.'cfg(not(windows))'.dependencies]
+icu = { version = "=2.4.0", features = ["unstable"], optional = true }
+fixed_decimal = { version = "0.7", features = ["ryu"], optional = true }
+writeable = { version = "0.6", optional = true }
+jiff = { version = "1", features = ["tzdb-bundle-always"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", optional = true, features = ["net"] }

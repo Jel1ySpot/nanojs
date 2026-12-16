@@ -1,6 +1,6 @@
 use super::common::*;
 
-#[cfg(all(feature = "node", not(feature = "icu4x"), target_os = "linux"))]
+#[cfg(all(feature = "node", not(nanojs_icu4x), target_os = "linux"))]
 #[test]
 fn date_zone_names_follow_the_startup_locale() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
@@ -35,7 +35,7 @@ fn intl_feature_and_api_selection() {
             r#"import {{ features }} from "nanojs:runtime-info";
 if (features().includes("icu4x") !== {}) throw new Error("wrong ICU4X feature flag");
 if ((typeof Intl === "object") !== {}) throw new Error("wrong Intl exposure");"#,
-            cfg!(feature = "icu4x"),
+            cfg!(nanojs_icu4x),
             cfg!(any(feature = "node", feature = "winter-tc")),
         ),
     );
@@ -46,7 +46,7 @@ if ((typeof Intl === "object") !== {}) throw new Error("wrong Intl exposure");"#
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 fn run_intl_fixture(name: &str, source: &str) {
     // Select the expectations from the build, independently of the observed output.
-    let icu4x = cfg!(feature = "icu4x");
+    let icu4x = cfg!(nanojs_icu4x);
     run_node_fixture(name, &format!("globalThis.testICU4X = {icu4x};\n{source}"));
 }
 

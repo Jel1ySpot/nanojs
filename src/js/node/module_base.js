@@ -5,7 +5,7 @@ import { builtinModules, isBuiltin } from "../registry.js";
 
 function createRequire(filename) {
     let target = filename;
-    if (typeof target !== "string" || !target.startsWith("/")) {
+    if (typeof target !== "string" || !path.isAbsolute(target)) {
         try {
             target = urlModule.fileURLToPath(filename);
         } catch (error) {
@@ -17,7 +17,7 @@ function createRequire(filename) {
             );
         }
     }
-    if (target.endsWith("/")) target += ".nanojs-createRequire.js";
+    if (target.endsWith("/") || target.endsWith(path.sep)) target += ".nanojs-createRequire.js";
     return cjsMakeRequire(target, path.dirname(target));
 }
 

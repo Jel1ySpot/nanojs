@@ -378,7 +378,7 @@ class TLSSocket extends Socket {
                     continue;
                 }
                 if (this._readView) {
-                    for (let offset = 0; offset < data.length;) {
+                    for (let offset = 0; offset < data.length; ) {
                         const view = this._readView;
                         if (!view.byteLength)
                             throw invalidArgType("onread.buffer", "non-empty Uint8Array", view);

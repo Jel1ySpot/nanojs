@@ -570,7 +570,7 @@ fn resolve_worker_path(ctx: &Ctx<'_>, filename: &str) -> Result<PathBuf> {
 }
 
 fn resolve_lexical(path: PathBuf) -> PathBuf {
-    if let Ok(canonical) = std::fs::canonicalize(&path) {
+    if let Ok(canonical) = dunce::canonicalize(&path) {
         return canonical;
     }
     let mut output = PathBuf::new();

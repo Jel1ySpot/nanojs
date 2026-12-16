@@ -99,7 +99,7 @@ nanojs run app.njc --port 8080
 | 预设 | 包含特性 | Intl 后端 |
 | --- | --- | --- |
 | `minimal` | `async-io`、`std-api` | 无 |
-| `no-node` | `minimal`、`winter-tc` | 默认系统 ICU4C；搭配 `no-node,icu4x` 内嵌 ICU4X |
+| `no-node` | `minimal`、`winter-tc` | Windows 或 `no-node,icu4x` 使用内嵌 ICU4X，其他构建使用系统 ICU4C |
 | `full` | 全部 5 项默认特性 + `icu4x` | 内嵌 ICU4X（与预构建发布版一致） |
 
 ```sh

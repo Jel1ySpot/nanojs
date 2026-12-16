@@ -32,12 +32,14 @@ njx check src/main.ts
 ```
 
 - **nanojs**：`njx` 优先查找同目录或 `PATH` 中版本兼容的 `nanojs`，未找到时依次查询托管缓存和带签名的 GitHub Release（支持 Linux GNU 与 macOS 的 `x86_64`、`aarch64`）。在 `nano.toml` 中设置 `[toolchain].release = "alpha-VERSION-SHA"` 可锁定指定发行版，也可以用 `njx toolchain install nanojs` 或 `njx toolchain install nanojs@TAG` 提前填充缓存。下载前会校验 `SOURCE_COMMIT` 与 `provenance.intoto.jsonl`，并将标签与完整提交哈希写入 `nano.lock`。
-- **esbuild 与 tsgo**：`PATH` 中已有 `esbuild` 0.27.2 时直接复用，否则按需下载。`njx check` 调用原生 TypeScript 编译器 `tsgo` 7.0.0-dev.20260707.2（`--noEmit`），沿用项目自身的 TypeScript 配置。两款工具均支持 Linux 与 macOS（`x86_64`、`arm64`），下载后按[内置 SHA-512 摘要清单](https://github.com/Jel1ySpot/nanojs/blob/main/njx/toolchains.json)校验，并原子安装到 `$NJX_CACHE_DIR/toolchains`。
+- **esbuild 与 tsgo**：`PATH` 中已有 `esbuild` 0.27.2 时直接复用，否则按需下载。`njx check` 调用原生 TypeScript 编译器 `tsgo` 7.0.0-dev.20260707.2（`--noEmit`），沿用项目自身的 TypeScript 配置。两款工具均支持 Windows、Linux 与 macOS（`x86_64`、`arm64`），下载后按[内置 SHA-512 摘要清单](https://github.com/Jel1ySpot/nanojs/blob/main/njx/toolchains.json)校验，并原子安装到 `$NJX_CACHE_DIR/toolchains`。
 - **本地覆盖与镜像**：设置 `NANOJS`、`ESBUILD` 或 `TSC` 可指向本地二进制（若配置了 `[toolchain].release`，锁定发行版优先于本地 `nanojs`）。静态镜像分别在 `toolchains/nanojs/releases.json`、`toolchains/nanojs/<tag>/<filename>` 提供运行时元数据与归档，原生 npm 工具沿用标准 npm 镜像布局。
 
 ## 命令与任务
 
-运行 `njx setup` 可初始化缓存目录，并将 `njx`、`nanojs`、`esbuild` 与 `tsgo` 链接至 `$NJX_ROOT/bin`（默认 `~/.njx/bin`），同时按当前 Shell 向 `.bashrc`、`.zshrc` 或 `.profile` 追加一次 `PATH` 导出语句。
+在 Windows 上，将本地构建的 `nanojs.exe` 放在 `njx.exe` 旁或加入 `PATH`。`njx build src/main.ts` 默认生成 `src/main.exe`。`njx task` 使用 Windows PowerShell。`njx setup` 将工具复制到 `$NJX_ROOT/bin` 并打印用于当前 PowerShell 会话的 `PATH` 命令。
+
+在 Unix 上运行 `njx setup` 可初始化缓存目录，并将 `njx`、`nanojs`、`esbuild` 与 `tsgo` 链接至 `$NJX_ROOT/bin`（默认 `~/.njx/bin`），同时按当前 Shell 向 `.bashrc`、`.zshrc` 或 `.profile` 追加一次 `PATH` 导出语句。
 
 ```toml
 schema = 1

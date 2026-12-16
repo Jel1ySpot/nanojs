@@ -1,3 +1,5 @@
+#[cfg(windows)]
+pub(super) use super::windows::{connect_socket, disconnect_socket};
 use super::*;
 pub(super) fn bind_socket(address: SocketAddr, options: BindOptions) -> io::Result<UdpSocket> {
     #[cfg(unix)]
@@ -45,7 +47,11 @@ pub(super) fn bind_socket(address: SocketAddr, options: BindOptions) -> io::Resu
         }
         UdpSocket::try_from(owned)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::bind(address, options)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = options;
         let socket = std::net::UdpSocket::bind(address)?;
@@ -129,7 +135,16 @@ pub(super) fn set_ipv6_option(socket: &UdpSocket, name: libc::c_int, value: u32)
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(super) fn set_ipv6_option(socket: &UdpSocket, name: i32, value: u32) -> io::Result<()> {
+    let socket = socket2::SockRef::from(socket);
+    if name == libc_ipv6_unicast_hops() {
+        socket.set_unicast_hops_v6(value)
+    } else {
+        socket.set_multicast_hops_v6(value)
+    }
+}
+#[cfg(not(any(unix, windows)))]
 pub(super) fn set_ipv6_option(_socket: &UdpSocket, _name: i32, _value: u32) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -175,7 +190,7 @@ pub(super) fn disconnect_socket(socket: &UdpSocket) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(super) fn disconnect_socket(_socket: &UdpSocket) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -201,7 +216,7 @@ pub(super) fn connect_socket(socket: &UdpSocket, target: SocketAddr) -> io::Resu
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(super) fn connect_socket(_socket: &UdpSocket, _target: SocketAddr) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -259,7 +274,20 @@ pub(super) fn buffer_size<'js>(ctx: &Ctx<'js>, id: f64, receive: bool) -> Result
             ),
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let socket = socket2::SockRef::from(&socket);
+        let result = if receive {
+            socket.recv_buffer_size()
+        } else {
+            socket.send_buffer_size()
+        };
+        match result {
+            Ok(value) => sync_ok(ctx, value as f64),
+            Err(error) => sync_io_error(ctx, &error, syscall),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = socket;
         sync_error(
@@ -350,7 +378,20 @@ pub(super) fn set_buffer_size<'js>(
             )
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let socket = socket2::SockRef::from(&socket);
+        let result = if receive {
+            socket.set_recv_buffer_size(size as usize)
+        } else {
+            socket.set_send_buffer_size(size as usize)
+        };
+        match result {
+            Ok(()) => sync_ok(ctx, ()),
+            Err(error) => sync_io_error(ctx, &error, syscall),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = socket;
         sync_error(

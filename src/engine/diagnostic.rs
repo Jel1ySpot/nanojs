@@ -203,8 +203,8 @@ pub(super) fn report(ctx: &Ctx, mut text: String) -> EngineError {
         .userdata::<Startup>()
         .is_some_and(|s| s.no_extra_info_on_fatal_exception)
     {
-        text.push_str("\n\nNode.js v");
-        text.push_str(super::NODE_COMPATIBILITY_VERSION);
+        text.push_str("\n\nnanojs v");
+        text.push_str(env!("CARGO_PKG_VERSION"));
     }
     EngineError::diagnostic(text)
 }

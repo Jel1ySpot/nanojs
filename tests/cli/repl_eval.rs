@@ -59,8 +59,11 @@ fn syntax_check_and_forced_prompt() {
     let prompt = cli(&["-i"], "6 * 7\n.exit\n");
     assert!(stdout(&prompt).contains("> 42"), "{}", stdout(&prompt));
     #[cfg(all(feature = "node", feature = "async-io"))]
-    assert!(stdout(&prompt)
-        .starts_with("Welcome to Node.js v24.24.0.\nType \".help\" for more information.\n"));
+    assert!(stdout(&prompt).starts_with(concat!(
+        "Welcome to nanojs v",
+        env!("CARGO_PKG_VERSION"),
+        ".\nType \".help\" for more information.\n"
+    )));
 }
 
 #[cfg(feature = "node")]
@@ -420,7 +423,7 @@ fn preload_parent_and_intrinsic_freeze() {
             "--frozen-intrinsics",
             "--no-warnings",
             "-e",
-            r#"const a=require('assert/strict');a.equal(pre.isPreloading,false);a.equal(module.isPreloading,false);a.equal([].probe,42);a.ok(Object.isFrozen(Array.prototype));a.ok(Object.isFrozen(Map));const x=[];x.map=123;a.equal(x.map,123);a.equal(String(process.config.variables.node_module_version),process.versions.modules);"#,
+            r#"const a=require('assert/strict');a.equal(pre.isPreloading,false);a.equal(module.isPreloading,false);a.equal([].probe,42);a.ok(Object.isFrozen(Array.prototype));a.ok(Object.isFrozen(Map));const x=[];x.map=123;a.equal(x.map,123);a.ok(!('node_module_version' in process.config.variables));"#,
         ],
         "",
     );
@@ -484,16 +487,22 @@ fn fatal_diagnostics_preserve_values_and_frame_names() {
         "{log}"
     );
     assert!(
-        log.ends_with(
-            "--trace-uncaught ...` to show where the exception was thrown)\n\nNode.js v24.24.0\n"
-        ),
+        log.ends_with(concat!(
+            "--trace-uncaught ...` to show where the exception was thrown)\n\nnanojs v",
+            env!("CARGO_PKG_VERSION"),
+            "\n"
+        )),
         "{log}"
     );
     let dir = TempDir::new("throw-site");
     let object = dir.write("object.cjs", "throw { toString() { throw 1 } };");
     let log = stderr(&run(&object));
     assert!(
-        log.ends_with("\n^\n{ toString: [Function: toString] }\n\nNode.js v24.24.0\n"),
+        log.ends_with(concat!(
+            "\n^\n{ toString: [Function: toString] }\n\nnanojs v",
+            env!("CARGO_PKG_VERSION"),
+            "\n"
+        )),
         "{log}"
     );
     let names = cli(
@@ -592,8 +601,9 @@ class Log extends require('console').Console { log(){return this.tag} }
 const logger=new Log(process.stdout);logger.tag=42;
 const {log}=logger;a.equal(log(),42);
 const err=Error('example');a.equal(require('util').format(err),err.stack);
-a.equal(process.release.lts,'Krypton');
-a.equal(Object.getOwnPropertyDescriptor(process.release,'lts').writable,false);
+a.equal(process.release.name,'nanojs');
+a.ok(!('lts' in process.release));
+a.equal(Object.getOwnPropertyDescriptor(process.release,'name').writable,false);
 for(const [fn,code] of [[()=>process.loadEnvFile('/not-allowed'),'ERR_ACCESS_DENIED'],[()=>new Storage(),'ERR_ILLEGAL_CONSTRUCTOR']]) {
     a.throws(fn,e=>e.code===code && String(e)==='Error: '+e.message);
 }
@@ -609,11 +619,10 @@ for(const [fn,code] of [[()=>process.loadEnvFile('/not-allowed'),'ERR_ACCESS_DEN
 fn aggregate_errors_and_assertions_preserve_user_frames() {
     let out = cli(
         &[
-            "--expose-internals",
             "-e",
             r#"
 const a=require('assert/strict');
-const {aggregateTwoErrors}=require('internal/errors');
+a.throws(()=>require('node:internal/errors'), {code:'ERR_UNKNOWN_BUILTIN_MODULE'});
 Error.stackTraceLimit=1;
 function check() { a.strictEqual(42,43) }
 try { check() } catch(error) {
@@ -621,7 +630,7 @@ try { check() } catch(error) {
 }
 const inner=Error('inside');
 const outer=Object.assign(Error('outside'),{code:'E_OUTER'});
-function combine() { return aggregateTwoErrors(inner,outer) }
+function combine() { return Object.assign(new AggregateError([outer,inner], outer.message), {code:outer.code}) }
 const error=combine();
 a.equal(error.code,outer.code);
 a.deepEqual(error.errors,[outer,inner]);
@@ -729,24 +738,16 @@ fn async_context_frame_visibility_and_collection() {
     for flag in ["--async-context-frame", "--no-async-context-frame"] {
         let output = cli(
             &[
-                "--expose-internals",
                 "--expose-gc",
                 flag,
                 "-e",
                 r#"
 const a = require('assert/strict');
-const Frame = require('internal/async_context_frame');
 const hooks = require('async_hooks');
-a.equal(Frame, require('node:internal/async_context_frame'));
-a.equal(Frame.enabled, process.execArgv.includes('--async-context-frame'));
 const store = new hooks.AsyncLocalStorage();
 store.run(123, () => {
-    const before = Frame.current();
-    if (Frame.enabled) a.equal(before.get(store),123);
-    else a.equal(before,undefined);
-    a.equal(Frame.exchange(new Frame(store,456)),before);
-    a.equal(store.getStore(), Frame.enabled ? 456 : 123);
-    Frame.set(before);
+    a.equal(store.getStore(),123);
+    store.run(456, () => a.equal(store.getStore(),456));
     a.equal(store.getStore(),123);
 });
 a.equal(store.getStore(),undefined);

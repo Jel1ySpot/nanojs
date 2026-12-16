@@ -122,7 +122,7 @@ fn unhandled_promise_rejection_fails_the_process() {
     assert!(
         message.contains("Error: rejected on purpose")
             && message.contains("entry.mjs:1:16")
-            && message.contains("Node.js v24.24.0"),
+            && message.contains(concat!("nanojs v", env!("CARGO_PKG_VERSION"))),
         "stderr: {message}"
     );
     #[cfg(not(feature = "node"))]
@@ -278,14 +278,17 @@ fn js_entry_detects_commonjs_and_preserves_esm_overrides() {
 #[test]
 fn strict_proxy_assignment_reports_the_rejected_operation() {
     let dir = TempDir::new("proxy-set");
-    let entry = dir.write("entry.mjs", r#"
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
 const obj = new Proxy({}, { set() { return false; } });
 if (Reflect.set(obj, 'key', 1)) throw Error('Reflect.set succeeded');
 try { obj.key = 1; throw Error('assignment succeeded'); }
 catch (e) {
     if (!(e instanceof TypeError) || /Cannot redefine property/.test(e.message)) throw e;
 }
-"#);
+"#,
+    );
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }

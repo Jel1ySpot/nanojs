@@ -557,7 +557,7 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
         }
         let inline = options.eval.pop();
         let mut source = String::new();
-        source.push_str("require('node:console').log('Welcome to Node.js '+process.version+'.');require('node:console').log('Type \\\".help\\\" for more information.');require('node:repl').start({useGlobal:true,standalone:true,breakEvalOnSigint:true});");
+        source.push_str("require('node:console').log('Welcome to nanojs v'+process.versions.nanojs+'.');require('node:console').log('Type \\\".help\\\" for more information.');require('node:repl').start({useGlobal:true,standalone:true,breakEvalOnSigint:true});");
         if let Some(code) = inline {
             source.push_str("require('node:vm').runInThisContext(");
             source.push_str(&serde_json::to_string(&code).unwrap());

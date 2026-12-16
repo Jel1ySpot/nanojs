@@ -415,9 +415,6 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if options.async_context_frame {
                     flags.push("--async-context-frame".to_owned());
                 }
-                if options.expose_internals {
-                    flags.push("--expose-internals".to_owned());
-                }
                 if options.no_async_context_frame {
                     flags.push("--no-async-context-frame".to_owned());
                 }

@@ -96,15 +96,7 @@ function versionField(value) {
 Object.defineProperties(process, {
     version: versionField("v" + versions.node),
     versions: versionField(versions),
-    release: versionField(
-        Object.defineProperties(
-            {},
-            {
-                name: versionField("node"),
-                lts: versionField("Krypton"),
-            }
-        )
-    ),
+    release: versionField(Object.defineProperty({}, "name", versionField("nanojs"))),
 });
 process.getBuiltinModule = getBuiltinModule;
 process.moduleLoadList = moduleLoadList;
@@ -506,7 +498,7 @@ for (const name of ["ref", "unref"])
     };
 
 process.features = {
-    inspector: false,
+    inspector: isBuiltin("inspector"),
     debug: false,
     uv: false,
     ipv6: true,
@@ -532,7 +524,6 @@ process.config = {
         node_shared: false,
         node_use_node_snapshot: false,
         node_use_amaro: false,
-        node_module_version: Number(versions.modules),
         ...(versions.icu ? { icu_ver_major: versions.icu.split(".", 1)[0] } : {}),
         node_use_node_code_cache: false,
         node_use_openssl: true,

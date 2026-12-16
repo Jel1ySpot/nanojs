@@ -433,9 +433,7 @@ function queryObjects(constructor, options = {}) {
 
 function setFlagsFromString(flags) {
     validateString(flags, "flags");
-    // QuickJS has no V8 flag table.  Accepting the call is the accurate
-    // behavior for an engine with no V8 flags to set; nothing is hidden.
-    return undefined;
+    throw codedError("ERR_NANOJS_UNSUPPORTED", "QuickJS cannot apply V8 flags");
 }
 
 function setHeapSnapshotNearHeapLimit(limit) {
@@ -589,71 +587,13 @@ function stopCoverage() {
     return coverageUnsupported("stopCoverage");
 }
 
-function emptyCpuProfile(startTime, endTime) {
-    return JSON.stringify({
-        nodes: [
-            {
-                id: 1,
-                hitCount: 0,
-                callFrame: {
-                    functionName: "(root)",
-                    lineNumber: -1,
-                    columnNumber: -1,
-                    scriptId: 0,
-                    url: "",
-                },
-                children: [],
-            },
-        ],
-        startTime,
-        endTime,
-        samples: [],
-        timeDeltas: [],
-    });
-}
-
 function startCpuProfile() {
-    const started = Date.now() * 1000;
-    let active = true;
-    return {
-        stop() {
-            if (!active) {
-                throw new Error("CPU profile has already been stopped");
-            }
-            active = false;
-            return emptyCpuProfile(started, Date.now() * 1000);
-        },
-    };
+    throw codedError("ERR_NANOJS_UNSUPPORTED", "QuickJS CPU profiling is unavailable");
 }
 
 class GCProfiler {
     constructor() {
-        this._started = false;
-        this._startTime = 0;
-    }
-
-    start() {
-        if (this._started) return;
-        this._started = true;
-        this._startTime = Date.now();
-        return undefined;
-    }
-
-    [Symbol.dispose]() {
-        this._started = false;
-    }
-
-    stop() {
-        if (!this._started) return;
-        this._started = false;
-        // QuickJS reports allocator totals but has no GC event callback, so
-        // the profile contains timing only and an empty event list.
-        return {
-            version: 1,
-            startTime: this._startTime,
-            statistics: [],
-            endTime: Date.now(),
-        };
+        throw codedError("ERR_NANOJS_UNSUPPORTED", "QuickJS GC event profiling is unavailable");
     }
 }
 

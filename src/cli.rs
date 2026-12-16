@@ -361,10 +361,6 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long, alias = "expose_gc")]
     pub expose_gc: bool,
-    /// Expose supported Node internal modules.
-    #[cfg(feature = "node")]
-    #[arg(long, alias = "expose_internals")]
-    pub expose_internals: bool,
     /// Write a heap snapshot on receipt of this signal.
     #[cfg(all(feature = "node", feature = "async-io", unix))]
     #[arg(long)]
@@ -526,7 +522,6 @@ impl Startup {
             trace_exit: self.trace_exit,
             trace_env: self.trace_env,
             expose_gc: self.expose_gc,
-            expose_internals: self.expose_internals,
             #[cfg(all(feature = "async-io", unix))]
             heapsnapshot_signal: self.heapsnapshot_signal.clone(),
             diagnostic_dir: self.diagnostic_dir.clone(),

@@ -49,8 +49,6 @@ pub const BUILTINS: &[Builtin] = &[
     builtin!("assert", "node/assert"),
     builtin!("assert/strict", "node/assert").binding("strict"),
     builtin!("async_hooks", "node/async_hooks"),
-    builtin!("internal/async_context_frame", "node/async_hooks").binding("StorageFrame"),
-    builtin!("internal/errors", "node/stream/errors"),
     builtin!("buffer", "node/buffer"),
     builtin!("child_process", "node/child_process").io(),
     builtin!("cluster", "node/cluster").io(),

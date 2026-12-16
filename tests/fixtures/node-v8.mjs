@@ -297,11 +297,9 @@ try {
 assert.ok(exhausted);
 assert.equal(typeof new v8.DefaultSerializer().writeValue, "function");
 assert.equal(typeof new v8.DefaultDeserializer(serialized).readValue, "function");
-const cpuProfile = v8.startCpuProfile();
-assert.equal(typeof cpuProfile.stop(), "string");
-const gcProfiler = new v8.GCProfiler();
-assert.equal(gcProfiler.start(), undefined);
-assert.equal(gcProfiler.stop().version, 1);
+for (const operation of [() => v8.startCpuProfile(), () => new v8.GCProfiler(), () => v8.setFlagsFromString("--expose-gc")]) {
+    assert.throws(operation, {code: "ERR_NANOJS_UNSUPPORTED"});
+}
 class Base {}
 class Derived extends Base {}
 const instance = new Derived();
@@ -309,12 +307,6 @@ assert.equal(v8.queryObjects(Base), 2);
 assert.equal(v8.queryObjects(Derived), 1);
 assert.deepEqual(v8.queryObjects(Derived, {format: 'summary'}), [require('util').inspect(instance, {depth: 0})]);
 assert.throws(()=>v8.queryObjects(Base,{format:'bad'}), {code:'ERR_INVALID_ARG_VALUE'});
-gcProfiler.start();
-gcProfiler[Symbol.dispose]();
-assert.equal(gcProfiler.stop(), undefined);
-assert.equal(typeof v8.setFlagsFromString, "function");
-assert.equal(v8.setFlagsFromString("--expose-gc"), undefined);
-
 const snapshotPath = join(tmpdir(), "nanojs-v8-" + process.pid + ".heapsnapshot");
 assert.equal(v8.writeHeapSnapshot(snapshotPath), snapshotPath);
 unlinkSync(snapshotPath);

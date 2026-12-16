@@ -24,7 +24,6 @@ pub struct Startup {
     pub trace_exit: bool,
     pub trace_env: bool,
     pub expose_gc: bool,
-    pub expose_internals: bool,
     pub diagnostic_dir: Option<String>,
     #[cfg(all(feature = "async-io", unix))]
     pub heapsnapshot_signal: Option<String>,

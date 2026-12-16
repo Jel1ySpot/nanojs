@@ -170,15 +170,16 @@ assert(Number(p.version.slice(1).split(".")[0]) >= 18, "process.version major");
 assertEqual(p.versions.node, p.version.slice(1), "process.versions.node matches process.version");
 if (typeof p.versions.nanojs === "string") {
     assertEqual(p.version, "v24.24.0", "process.version compatibility baseline");
-    assertEqual(p.versions.modules, "137", "Node 24 module version");
+    assert(!("modules" in p.versions), "no native addon ABI");
+    assert(p.features.inspector, "in-process inspector sessions");
     assert(Array.isArray(p.config.variables.node_builtin_shareable_builtins), "shared builtins");
-    assertEqual(p.release.name, "node", "process.release.name");
+    assertEqual(p.release.name, "nanojs", "process.release.name");
     assert(p.versions.nanojs.length > 0, "process.versions.nanojs");
-    assert(!Object.keys(p.versions).includes("nanojs"), "runtime identity is separate from dependency versions");
+    assert(Object.keys(p.versions).includes("nanojs"), "runtime identity is enumerable");
     assertEqual(p.config.variables.napi_build_version, p.versions.napi, "native addon version");
     assertEqual(p.config.variables.node_use_amaro, false, "Amaro availability");
 }
-for (const [obj, key] of [[p, "version"], [p, "versions"], [p, "release"], [p.versions, "node"], [p.versions, "modules"]]) {
+for (const [obj, key] of [[p, "version"], [p, "versions"], [p, "release"], [p.versions, "node"], [p.versions, p.versions.nanojs ? "nanojs" : "modules"]]) {
     const descriptor = Object.getOwnPropertyDescriptor(obj, key);
     assert(!descriptor.writable && descriptor.enumerable && descriptor.configurable, key + " descriptor");
 }

@@ -63,7 +63,7 @@ node tests/node_builtin_parity.mjs ./target/release/nanojs
 
 ## 测试覆盖概览
 
-- **特性组合矩阵**：全部 16 种 Cargo 特性组合编译通过；集成测试覆盖默认构建、零特性、各单项特性以及 `node,async-io`。依赖树不含 Tokio 与 libuv（核心依赖为 `async-io`、`async-net`、`async-dup`、`blocking`、`futures-lite`、`rustls`、`futures-rustls`、`async-h1`、`url`、`webpki-roots`、`rusqlite`/`libsqlite3-sys`）。
+- **特性组合矩阵**　五个核心特性按依赖关系合并后共有 18 种构建。`node` 包含 `std-api`，`winter-tc` 包含 `async-io`，`wasm` 可独立启用。用 `cargo tree -p nanojs` 检查各组合。只有 `node` 引入系统 OpenSSL，Fetch 使用 rustls。
 - **Fetch**：本地回环测试覆盖文本/分块传输、重定向、字符串/字节/流式请求体、单次消费语义、网络错误与 `AbortSignal` 取消（含上传过程中断）。
 - **HTTPS 与 TLS**：本地回环 GET/POST、自定义 `ca`（字符串/Buffer/数组）、`SecureContext` 复用、SNI 与主机名校验、拒絕無效 PEM 與明確設定 `rejectUnauthorized: false` 的連線、ALPN 协商、TLSv1.2/1.3 版本控制、双工回显、`secureConnect` 前队列写入、`ref`/`unref`、空闲超时、半关闭、多客户端并发、静默明文客户端阻塞隔离、`tlsClientError`、握手中 `server.close()`，以及 Node 24 ↔ nanojs 双向 TLS 互操作测试。
 - **HTTP/2**：h2c 与 TLS（ALPN `h2`）客户端/服务端测试、自定义 `ca` 与默认信任拒绝、流/会话关闭顺序，以及连续 10 轮稳定性测试。

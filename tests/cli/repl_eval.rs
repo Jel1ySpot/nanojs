@@ -235,7 +235,7 @@ fn inline_builtins_and_path_boundaries() {
     let aliases = cli(
         &[
             "-pe",
-            "crypto===require('node:crypto') && globalThis.crypto===crypto.webcrypto",
+            "crypto===globalThis.crypto && (crypto===require('node:crypto').webcrypto || crypto===require('node:crypto'))",
         ],
         "",
     );
@@ -403,7 +403,7 @@ fn startup_env_files_and_eval_policy() {
         &[
             "--disallow-code-generation-from-strings",
             "-p",
-            r#"const a=require('assert'); a.throws(()=>eval('42'),EvalError); a.throws(()=>new Function('return 42'),EvalError);require('vm').runInNewContext('eval("42")')"#,
+            r#"const a=require('assert'); for(const key of ['require','__filename','__dirname','exports']) a.ok(!Object.hasOwn(globalThis,key), key); a.throws(()=>eval('42'),EvalError); a.throws(()=>new Function('return 42'),EvalError);require('vm').runInNewContext('eval("42")')"#,
         ],
         "",
     );

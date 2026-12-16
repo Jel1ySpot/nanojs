@@ -1,5 +1,5 @@
 import { singleton as consoleObject, bindConsoleMethods } from "./console/global.js";
-import { displayError, displayFrames } from "./stack_trace.js";
+import { displayError, displayFrames } from "./stack_hooks.js";
 import { codedError } from "./errors.js";
 import { validateInteger, validateOneOf, validateArray, validateObject } from "./validators.js";
 import processObject from "./process.js";

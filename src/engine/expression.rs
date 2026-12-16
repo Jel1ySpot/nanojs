@@ -37,13 +37,10 @@ impl Engine {
                     .userdata::<super::Startup>()
                     .is_some_and(|s| s.disable_eval)
                 {
-                    // Compile the CLI input as a script, leaving application eval disabled.
-                    execute.call::<_,Value>(("Object.assign(globalThis,{require,module,exports,__filename,__dirname})",filename)).and_then(|_|{
- let mut options=rquickjs::context::EvalOptions::default();
- options.strict=false;
- options.filename=Some(filename.to_owned());
- ctx.eval_with_options(source.as_str(),options)
- })
+                    let scope: Function = ctx.eval("(exports, require, module, __filename, __dirname) => { module.exports = {exports, require, module, __filename, __dirname}; }").map_err(|e| caught(ctx,e))?;
+                    execute
+                        .call::<_, Value>((scope, filename))
+                        .and_then(|bindings| evaluate_script(ctx, bindings, filename, &source))
                 } else {
                     let wrapped = format!(
                         "module.exports = eval({})",
@@ -92,6 +89,38 @@ impl Engine {
         Ok(result.0)
     }
 }
+
+/// Evaluate a script for its completion value while leaving eval disabled.
+/// Bind the CommonJS arguments in a lexical block, including on abrupt exit.
+#[cfg(feature = "node")]
+fn evaluate_script<'js>(
+    ctx: &Ctx<'js>,
+    bindings: Value<'js>,
+    filename: &str,
+    source: &str,
+) -> rquickjs::Result<Value<'js>> {
+    use rquickjs::qjs;
+    let filename = std::ffi::CString::new(filename)?;
+    let input =
+        format!("{{let {{require,module,exports,__filename,__dirname}} = this;\n{source}\n}}\0");
+    // SAFETY: both inputs are NUL terminated. The receiver belongs to this
+    // context and remains rooted until QuickJS returns its owned result.
+    unsafe {
+        let raw = qjs::JS_EvalThis(
+            ctx.as_raw().as_ptr(),
+            bindings.as_raw(),
+            input.as_ptr().cast(),
+            (input.len() - 1) as _,
+            filename.as_ptr(),
+            qjs::JS_EVAL_TYPE_GLOBAL as _,
+        );
+        if qjs::JS_IsException(raw) {
+            return Err(rquickjs::Error::Exception);
+        }
+        Ok(Value::from_raw(ctx.clone(), raw))
+    }
+}
+
 fn display_value<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String, EngineError> {
     #[cfg(feature = "node")]
     if value.is_object()

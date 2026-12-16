@@ -1,7 +1,7 @@
 import native from "njs:native/std";
 import { permission, check as checkPermission } from "./permission.js";
 import { parseEnv } from "./util/env.js";
-import { displayError } from "./stack_trace.js";
+import { displayError } from "./stack_hooks.js";
 import { enhanceError } from "./fatal_error.js";
 import { invalidArgType, invalidArgValue, codedError } from "./errors.js";
 import {

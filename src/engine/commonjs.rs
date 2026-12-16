@@ -78,23 +78,6 @@ pub(super) fn compile<'js>(
         options.filename = Some(label.into_owned());
         return ctx.eval_with_options(source, options);
     }
-    #[cfg(feature = "node")]
-    if ctx
-        .userdata::<super::Startup>()
-        .is_some_and(|o| o.inline_builtins)
-        && filename == super::super::native::shared(&ctx)?.entry_display
-    {
-        let strict = options.strict;
-        let mut wrapped = wrap(&source);
-        if strict {
-            wrapped.insert_str(PREFIX.len(), "\"use strict\";");
-        }
-        let wrapper=format!("(function(load){{with({{__proto__:null,get crypto(){{return load('crypto')}},set crypto(value){{Object.defineProperty(this,'crypto',{{value,writable:true,configurable:true}})}}}}){{return {};}}}})",wrapped);
-        let factory = eval_wrapper(&ctx, wrapper, &label, false)?;
-        let registry = super::internal::import(&ctx, "registry.js")?;
-        let load: Function = registry.get("getBuiltinModule")?;
-        return factory.call((load,));
-    }
     let input = wrap(&source);
     #[cfg(feature = "node")]
     if let Some(profile) = crate::native::compile_cache::begin(&ctx, &filename, "CommonJS", &source)

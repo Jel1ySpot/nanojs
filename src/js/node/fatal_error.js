@@ -1,5 +1,5 @@
 import { getBuiltin, loadedBuiltin } from "../registry.js";
-import { displayError, displayFrames } from "./stack_trace.js";
+import { displayError, displayFrames } from "./stack_hooks.js";
 import runtime from "njs:native/runtime";
 
 function indent(text, depth) {

@@ -1,4 +1,4 @@
-import { displayError } from "../stack_trace.js";
+import { displayError } from "../stack_hooks.js";
 import { getSourceMapsSupport } from "../module/source_map_cache.js";
 import { validateObject } from "../validators.js";
 export function formatters(inspect) {

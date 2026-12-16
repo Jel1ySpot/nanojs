@@ -1,4 +1,4 @@
-import { ErrorPrepareStackTrace } from "../stack_trace.js";
+import { ErrorPrepareStackTrace } from "../stack_hooks.js";
 import native from "njs:native/worker_threads";
 import { encodeProcessMessage, decodeProcessMessage } from "../../structured_clone.js";
 import { Buffer } from "../buffer.js";

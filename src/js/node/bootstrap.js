@@ -1,5 +1,4 @@
 import "../node.js";
-import "./stack_trace.js";
 import { configurePrototype } from "./prototype.js";
 import "./async_hooks.js";
 import "./compat_module.js";

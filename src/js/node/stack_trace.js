@@ -1,15 +1,10 @@
 import runtime from "njs:native/runtime";
-import {
-    findSourceMap,
-    getSourceMapsSupport,
-    mappedExcerpt,
-    stackMapping,
-} from "./module/source_map_cache.js";
+import { findSourceMap, getSourceMapsSupport, mappedExcerpt } from "./module/source_map_cache.js";
 import url from "./url.js";
 import { getBuiltin } from "../registry.js";
 import { getErrorEventOrigin } from "./events.js";
 
-runtime.setHook("inspectThrown", (value) => {
+export function inspectThrown(value) {
     if (value === null || (typeof value !== "object" && typeof value !== "function"))
         return { text: typeof value === "symbol" ? "" : String(value), hint: true };
     if (!runtime.isProxy(value)) {
@@ -22,20 +17,20 @@ runtime.setHook("inspectThrown", (value) => {
         text: getBuiltin("util").inspect(value, { customInspect: false, getters: false }),
         hint: false,
     };
-});
+}
 
 const mappedOrigins = new WeakMap();
-runtime.setHook("mappedRejection", (error) => {
+export function mappedRejection(error) {
     const origin = mappedOrigins.get(error);
     if (!origin) return;
     const excerpt = mappedExcerpt(origin.file, origin.line, origin.column);
     if (excerpt) return excerpt + "\n" + displayError(error);
-});
+}
 const nativeErrors = new WeakMap();
 export function rememberDiagnostic(error, text) {
     nativeErrors.set(error, text);
 }
-runtime.setHook("errorDiagnostic", (error) => {
+export function errorDiagnostic(error) {
     const origin = getErrorEventOrigin(error);
     const diagnostic = nativeErrors.get(error);
     if (!origin)
@@ -53,7 +48,7 @@ runtime.setHook("errorDiagnostic", (error) => {
             ),
         hasExcerpt: diagnostic !== undefined,
     };
-});
+}
 
 function mappedFrame(frame, caller) {
     const file = frame?.getFileName?.();
@@ -111,7 +106,10 @@ export function displayFrames(stack) {
             "(" + (runtime.mainURL ?? "[eval]") + ":"
         );
     return stack
-        .replace(/^(    at (?:.+? \()?)njs:internal\/(?:node\/)?/gm, "$1node:internal/")
+        .replace(
+            /^(    at (?:.+? \()?)njs:internal\/(?:node\/(?:internal\/)?)?/gm,
+            "$1node:internal/"
+        )
         .replace(/^    at <eval> \((.+:\d+:\d+)\)$/gm, "    at $1")
         .trimEnd();
 }
@@ -125,8 +123,6 @@ export function displayError(error) {
     );
 }
 
-// Preserve the native fast path when source maps are off.
-const native = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
 export function ErrorPrepareStackTrace(error, frames) {
     if (frames.length && getSourceMapsSupport().enabled && Error.isError(error)) {
         const first = frames[0];
@@ -143,23 +139,3 @@ export function ErrorPrepareStackTrace(error, frames) {
         frames.map((frame, i) => "\n    at " + mappedFrame(frame, frames[i + 1])).join("")
     );
 }
-runtime.setHook("defaultPrepare", ErrorPrepareStackTrace);
-let prepare = ErrorPrepareStackTrace;
-function refresh() {
-    native.set.call(
-        Error,
-        prepare === ErrorPrepareStackTrace && !getSourceMapsSupport().enabled ? undefined : prepare
-    );
-}
-stackMapping.refresh = refresh;
-if (getSourceMapsSupport().enabled) refresh();
-Object.defineProperty(Error, "prepareStackTrace", {
-    configurable: true,
-    get() {
-        return prepare;
-    },
-    set(value) {
-        prepare = value;
-        refresh();
-    },
-});

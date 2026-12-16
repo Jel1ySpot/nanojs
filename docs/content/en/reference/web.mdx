@@ -41,6 +41,7 @@ interface RequestInit {
 
 Capabilities & scope:
 - Supports HTTP/1.0 and HTTP/1.1 over HTTP and HTTPS (`rustls` with Mozilla roots + `NODE_EXTRA_CA_CERTS`), `gzip`/`deflate`/`br`/`zstd` decompression (64 MiB cap), streaming `ReadableStream` responses (default & BYOB readers), and redirects (max 10).
+- Fetch verifies server certificates with rustls. With `node` enabled, Fetch reads the default trust roots for the same context. Calling `tls.setDefaultCACertificates()` invalidates its cached TLS configuration.
 - Requires absolute URLs; request bodies are buffered prior to dispatch.
 
 ## Timers, Events & Abort

@@ -41,6 +41,7 @@ interface RequestInit {
 
 能力与边界：
 - 支持 HTTP/HTTPS 上的 HTTP/1.0 与 HTTP/1.1（基于 `rustls`、Mozilla 根证书与 `NODE_EXTRA_CA_CERTS`）、`gzip`/`deflate`/`br`/`zstd` 解压（上限 64 MiB）、流式 `ReadableStream` 响应（默认与 BYOB 读取器）及重定向（最多 10 次）。
+- Fetch 使用 rustls 校验服务器证书。启用 `node` 时，Fetch 会读取同一上下文中的默认信任根。更新 `tls.setDefaultCACertificates()` 会清除缓存的 Fetch TLS 配置。
 - 需要绝对 URL；请求体在发送前缓冲。
 
 ## 定时器、事件与中止信号

@@ -193,6 +193,8 @@ node tests/frameworks.mjs ./target/release/nanojs
 
 ### Windows (MSVC)
 
+默认的 `node` 构建需要 x64 OpenSSL 开发文件和运行时 DLL。Windows CI 通过 `vcpkg install openssl:x64-windows` 安装，设置 `VCPKGRS_DYNAMIC=1`，并把 `installed\x64-windows\bin` 加入 `PATH`。
+
 在 Windows x64 上，安装 Rust 1.89+ 的 MSVC 工具链、Visual Studio 的“使用 C++ 的桌面开发”工作负载、Windows SDK、LLVM（含 `libclang.dll`）、CMake 和 Strawberry Perl。在 PowerShell 中确认 `perl` 指向原生 Windows 版本，然后在仓库根目录运行以下命令。
 
 ```powershell

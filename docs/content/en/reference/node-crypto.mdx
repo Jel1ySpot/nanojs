@@ -46,7 +46,7 @@ Cryptographic primitives backed by `ring` and `OpenSSL`. Import via `node:crypto
 - `createDiffieHellman(prime, primeEncoding?, generator?, generatorEncoding?): DiffieHellman`
 - `createECDH(curveName: "prime256v1" | "secp224r1" | "secp256k1" | "secp384r1" | "secp521r1"): ECDH`, `getCurves(): string[]`
 - `diffieHellman({ privateKey, publicKey }, callback?): Buffer | undefined`
-- `secureHeapUsed()` reports OpenSSL secure heap usage. `getFips()` and `setFips()` query and change OpenSSL’s default FIPS property. Enabling the property requires a FIPS provider for subsequent OpenSSL operations. `setEngine()` is unsupported.
+- `secureHeapUsed()` reports OpenSSL secure heap usage. With the secure heap disabled, `utilization` is zero. `getFips()` and `setFips()` query and change OpenSSL’s default FIPS property. Enabling the property requires a FIPS provider for subsequent OpenSSL operations. `setEngine()` is unsupported.
 - `parsePKCS12(bundle, { passphrase }?)` → `{ privateKey, certificate, additionalCertificates }`
 - `encapsulate(publicKey, callback?)` / `decapsulate(privateKey, ciphertext, callback?)`
 

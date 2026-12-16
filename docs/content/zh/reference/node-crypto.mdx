@@ -46,7 +46,7 @@
 - `createDiffieHellman(prime, primeEncoding?, generator?, generatorEncoding?): DiffieHellman`
 - `createECDH(curveName: "prime256v1" | "secp224r1" | "secp256k1" | "secp384r1" | "secp521r1"): ECDH`、`getCurves(): string[]`
 - `diffieHellman({ privateKey, publicKey }, callback?): Buffer | undefined`
-- `secureHeapUsed()` 回報 OpenSSL 安全堆積用量。`getFips()` 和 `setFips()` 讀取或設定 OpenSSL 預設 FIPS 屬性。啟用後的 OpenSSL 運算需要 FIPS 提供者。尚未支援 `setEngine()`。
+- `secureHeapUsed()` 回報 OpenSSL 安全堆積用量。停用安全堆时，`utilization` 返回 0。`getFips()` 和 `setFips()` 讀取或設定 OpenSSL 預設 FIPS 屬性。啟用後的 OpenSSL 運算需要 FIPS 提供者。尚未支援 `setEngine()`。
 - `parsePKCS12(bundle, { passphrase }?)` → `{ privateKey, certificate, additionalCertificates }`
 - `encapsulate(publicKey, callback?)` / `decapsulate(privateKey, ciphertext, callback?)`
 

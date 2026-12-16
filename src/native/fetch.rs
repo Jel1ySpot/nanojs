@@ -417,14 +417,7 @@ fn build_client_config(
     };
     #[cfg(feature = "node")]
     if credentials.is_none() {
-        let (config, _) = super::tls_config::make_client(
-            roots,
-            rustls::DEFAULT_VERSIONS,
-            true,
-            false,
-            Vec::new(),
-        );
-        return Ok(Arc::new(config));
+        return Ok(Arc::new(super::tls_config::make_client(roots)));
     }
     let config = super::tls_config::client(roots, rustls::DEFAULT_VERSIONS, credentials)
         .map_err(|error| format!("invalid client credentials: {error}"))?;

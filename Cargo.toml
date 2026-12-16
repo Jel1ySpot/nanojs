@@ -42,10 +42,7 @@ async-io = [
     "dep:futures-util",
     "dep:http-types",
     "dep:libc",
-    "dep:futures-rustls",
     "dep:rustls",
-    "dep:rustls-webpki",
-    "dep:x509-cert",
     "dep:webpki-roots",
     "dep:webpki-root-certs",
     "dep:rustls-native-certs",
@@ -55,6 +52,9 @@ async-io = [
 ]
 std-api = ["rquickjs-sys/nanojs-heap"]
 winter-tc = [
+    "dep:x509-cert",
+    "dep:rustls-webpki",
+    "dep:futures-rustls",
     "dep:k12",
     "dep:sha3",
     "dep:encoding_rs",

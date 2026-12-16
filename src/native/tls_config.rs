@@ -1,4 +1,4 @@
-//! Shared trust roots and rustls policy. Callers supply protocol-specific ALPN.
+//! Fetch trust roots and rustls policy.
 use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore, SupportedProtocolVersion};
 #[cfg(feature = "node")]

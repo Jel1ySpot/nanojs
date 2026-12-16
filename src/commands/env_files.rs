@@ -49,67 +49,45 @@ pub(super) fn load(matches: &ArgMatches) -> Result<Vec<String>, String> {
     Ok(flags)
 }
 
-pub(super) fn apply_options(startup: &mut crate::cli::Startup) -> Result<(), String> {
-    let Ok(options) = env::var("NODE_OPTIONS") else {
-        return Ok(());
-    };
-    for option in options.split_ascii_whitespace() {
-        let (flag, value) = option.split_once('=').unwrap_or((option, ""));
-        if option.contains('=')
-            && (flag.starts_with("--allow-")
-                || flag == "--permission"
-                || flag == "--permission-audit")
-            && !matches!(flag, "--allow-fs-read" | "--allow-fs-write")
-        {
-            return Err(format!("invalid value in NODE_OPTIONS: {option}"));
+pub(super) fn apply_options(
+    value: &str,
+    argv: &mut Vec<std::ffi::OsString>,
+    start: usize,
+) -> Result<ArgMatches, String> {
+    use crate::cli::Cli;
+    use clap::CommandFactory;
+    use nanojs::engine::node_options;
+    let options = node_options::split(value)?;
+    // Parse separately so an incomplete option cannot consume a command-line argument.
+    let command = Cli::command().args_override_self(true);
+    let mut tokens = options.iter();
+    while let Some(token) = tokens.next() {
+        let name = token.split('=').next().unwrap();
+        let canonical = match name {
+            "-r" => "--require",
+            "--expose_gc" => "--expose-gc",
+            name => name,
+        };
+        if !node_options::ALLOWED.contains(&canonical) {
+            return Err(format!("{name} is not allowed in NODE_OPTIONS"));
         }
-        match flag {
-            "--experimental-package-map" if startup.experimental_package_map.is_none() => {
-                startup.experimental_package_map = Some(if value.starts_with('"') {
-                    serde_json::from_str(value).map_err(|err| err.to_string())?
-                } else {
-                    value.to_owned()
-                });
+        if super::separate_value(&command, name) {
+            let value = token
+                .split_once('=')
+                .map(|(_, v)| v)
+                .or_else(|| tokens.next().map(String::as_str));
+            if value.is_none_or(|v| v.is_empty() || v.starts_with('-')) {
+                return Err(format!("missing value for {name} in NODE_OPTIONS"));
             }
-            "--title" if startup.title.is_none() => startup.title = Some(value.to_owned()),
-            "--trace-exit" => startup.trace_exit = true,
-            "--trace-uncaught" => startup.trace_uncaught = true,
-            "--no-extra-info-on-fatal-exception" => startup.no_extra_info_on_fatal_exception = true,
-            "--expose-gc" | "--expose_gc" => startup.expose_gc = true,
-            "--diagnostic-dir" if startup.diagnostic_dir.is_none() => {
-                startup.diagnostic_dir = Some(value.to_owned())
-            }
-            #[cfg(all(feature = "async-io", unix))]
-            "--heapsnapshot-signal" if startup.heapsnapshot_signal.is_none() => {
-                startup.heapsnapshot_signal = Some(value.to_owned())
-            }
-            "--trace-env" => startup.trace_env = true,
-            "--trace-env-js-stack" => startup.trace_env_js_stack = true,
-            "--trace-env-native-stack" => startup.trace_env_native_stack = true,
-            "--use-largepages" if startup.use_largepages.is_none() => {
-                startup.use_largepages = Some(value.to_owned())
-            }
-            "--permission" => startup.permission = true,
-            "--permission-audit" => startup.permission_audit = true,
-            "--allow-fs-read" if !value.is_empty() => startup.allow_fs_read.push(value.to_owned()),
-            "--allow-fs-write" if !value.is_empty() => {
-                startup.allow_fs_write.push(value.to_owned())
-            }
-            "--allow-child-process" => startup.allow_child_process = true,
-            "--allow-worker" => startup.allow_worker = true,
-            "--allow-wasi" => startup.allow_wasi = true,
-            "--allow-addons" => startup.allow_addons = true,
-            "--allow-inspector" => startup.allow_inspector = true,
-            "--allow-net" => startup.allow_net = true,
-            "--allow-openssl-store" => startup.allow_openssl_store = true,
-            "--disallow-code-generation-from-strings" => {
-                startup.disallow_code_generation_from_strings = true
-            }
-            _ if flag.starts_with("--allow-") => {
-                return Err(format!("invalid option in NODE_OPTIONS: {option}"))
-            }
-            _ => {}
         }
     }
-    Ok(())
+    command
+        .clone()
+        .no_binary_name(true)
+        .try_get_matches_from(&options)
+        .map_err(|e| format!("invalid NODE_OPTIONS: {e}"))?;
+    argv.splice(start..start, options.into_iter().map(Into::into));
+    command
+        .try_get_matches_from(argv.iter())
+        .map_err(|e| format!("invalid NODE_OPTIONS: {e}"))
 }

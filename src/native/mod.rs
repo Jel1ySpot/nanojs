@@ -138,38 +138,26 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if options.internal_loader {
                     obj.set("internalLoader", true)?;
                 }
-                if options.test_only
-                    || options.test_randomize
-                    || options.test_rerun_failures.is_some()
-                    || options.test_random_seed.is_some()
-                    || options.test_local
-                    || options.test_force_exit
-                    || options.test_destination.is_some()
-                    || options.test_timeout.is_some()
-                    || options.test_reporter.is_some()
-                    || !options.test_names.is_empty()
-                    || !options.test_skip.is_empty()
-                    || !options.test_tags.is_empty()
-                {
+                if options.test != Default::default() {
                     let test = Object::new(ctx.clone())?;
-                    test.set("local", options.test_local)?;
-                    test.set("forceExit", options.test_force_exit)?;
-                    test.set("destination", options.test_destination.as_deref())?;
-                    test.set("only", options.test_only)?;
-                    test.set("randomize", options.test_randomize)?;
-                    if let Some(path) = &options.test_rerun_failures {
+                    test.set("local", options.test.local)?;
+                    test.set("forceExit", options.test.force_exit)?;
+                    test.set("destination", options.test.destination.as_deref())?;
+                    test.set("only", options.test.only)?;
+                    test.set("randomize", options.test.randomize)?;
+                    if let Some(path) = &options.test.rerun_failures {
                         test.set("rerunFailuresFilePath", path.as_str())?;
                     }
-                    if let Some(seed) = options.test_random_seed {
+                    if let Some(seed) = options.test.random_seed {
                         test.set("randomSeed", f64::from(seed))?;
                     }
-                    if let Some(timeout) = options.test_timeout {
+                    if let Some(timeout) = options.test.timeout {
                         test.set("timeout", timeout)?;
                     }
-                    test.set("tags", options.test_tags.clone())?;
-                    test.set("testNamePatterns", options.test_names.clone())?;
-                    test.set("testSkipPatterns", options.test_skip.clone())?;
-                    test.set("reporter", options.test_reporter.as_deref())?;
+                    test.set("tags", options.test.tags.clone())?;
+                    test.set("testNamePatterns", options.test.names.clone())?;
+                    test.set("testSkipPatterns", options.test.skip.clone())?;
+                    test.set("reporter", options.test.reporter.as_deref())?;
                     obj.set("testOptions", test)?;
                 }
                 obj.set("noWarnings", options.no_warnings)?;
@@ -385,10 +373,6 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if options.stream_iter {
                     flags.push("--experimental-stream-iter".to_owned());
                 }
-                #[cfg(feature = "wasm")]
-                if options.wasi_preview1 {
-                    flags.push("--experimental-wasi-unstable-preview1".to_owned());
-                }
                 if options.no_auto_select_family {
                     obj.set("noAutoSelectFamily", true)?;
                     flags.push("--no-network-family-autoselection".to_owned());
@@ -445,6 +429,11 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             obj.set("entry", shared.entry_display.clone())?;
             #[cfg(feature = "node")]
             node_versions::install(&obj)?;
+            #[cfg(feature = "node")]
+            obj.set(
+                "environmentFlags",
+                crate::engine::node_options::ALLOWED.to_vec(),
+            )?;
             obj.set("web", cfg!(feature = "winter-tc"))?;
             obj.set("io", cfg!(feature = "async-io"))?;
             #[cfg(all(feature = "node", feature = "async-io"))]

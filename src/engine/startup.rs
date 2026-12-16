@@ -2,20 +2,25 @@ use super::{caught, internal, Engine, EngineError, Shared};
 use rquickjs::{Ctx, Function, Module};
 use std::rc::Rc;
 
+#[derive(Clone, Default, PartialEq)]
+pub struct TestOptions {
+    pub local: bool,
+    pub force_exit: bool,
+    pub destination: Option<String>,
+    pub only: bool,
+    pub randomize: bool,
+    pub rerun_failures: Option<String>,
+    pub random_seed: Option<u32>,
+    pub timeout: Option<u32>,
+    pub tags: Vec<String>,
+    pub names: Vec<String>,
+    pub skip: Vec<String>,
+    pub reporter: Option<String>,
+}
+
 #[derive(Clone, Default)]
 pub struct Startup {
-    pub test_local: bool,
-    pub test_force_exit: bool,
-    pub test_destination: Option<String>,
-    pub test_only: bool,
-    pub test_randomize: bool,
-    pub test_rerun_failures: Option<String>,
-    pub test_random_seed: Option<u32>,
-    pub test_timeout: Option<u32>,
-    pub test_tags: Vec<String>,
-    pub test_names: Vec<String>,
-    pub test_skip: Vec<String>,
-    pub test_reporter: Option<String>,
+    pub test: TestOptions,
     pub permission: bool,
     pub permission_audit: bool,
     pub trace_warnings: bool,
@@ -56,8 +61,6 @@ pub struct Startup {
     #[cfg(feature = "async-io")]
     pub internal_loader: bool,
     pub stream_iter: bool,
-    #[cfg(feature = "wasm")]
-    pub wasi_preview1: bool,
     pub no_sqlite: bool,
     pub web_storage: bool,
     pub local_storage_file: Option<String>,

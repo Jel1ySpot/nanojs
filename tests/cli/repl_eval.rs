@@ -1313,3 +1313,42 @@ fn test_discovery_combines_files_directories_and_exit_status() {
     assert!(!out.status.success() && stderr(&out).contains("failed test"));
     assert_eq!(stdout(&out), "acb");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn node_options_are_validated_before_merging_with_the_cli() {
+    let run = |options: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_nanojs"))
+            .env("NODE_OPTIONS", options)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(r#"--title="two words""#, &["-p", "process.title"]);
+    assert_eq!(stdout(&out).trim(), "two words", "{}", stderr(&out));
+    let out = run(
+        "--title first",
+        &["run", "--title", "second", "-pe", "process.title"],
+    );
+    assert_eq!(stdout(&out).trim(), "second", "{}", stderr(&out));
+    for value in [
+        "--title",
+        "--title=\"oops",
+        "--unknown",
+        "--trace-exit=yes",
+        "--eval 42",
+    ] {
+        let out = run(value, &["-p", "42"]);
+        assert_eq!(out.status.code(), Some(9), "{value}");
+        assert!(stderr(&out).contains("NODE_OPTIONS"));
+    }
+    for flag in [
+        "--experimental-test-coverage",
+        "--test-coverage-exclude=x",
+        "--experimental-wasi-unstable-preview1",
+        "--expose-internals",
+    ] {
+        let out = run("", &[flag, "-p", "42"]);
+        assert!(!out.status.success(), "{flag}");
+    }
+}

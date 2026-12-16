@@ -20,6 +20,8 @@ mod jobs;
 pub mod loader;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod loader_thread;
+#[cfg(feature = "node")]
+pub mod node_options;
 mod packages;
 mod specifier;
 #[cfg(feature = "node")]
@@ -27,7 +29,7 @@ mod startup;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(crate) mod worker_heap;
 #[cfg(feature = "node")]
-pub use startup::Startup;
+pub use startup::{Startup, TestOptions};
 #[cfg(feature = "node")]
 pub(crate) const NODE_COMPATIBILITY_VERSION: &str = "24.24.0";
 #[cfg(all(test, feature = "node", feature = "async-io"))]

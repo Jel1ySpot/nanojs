@@ -640,14 +640,23 @@ fn create_worker<'js>(
     startup.preserve_symlinks |= process_env
         .get("NODE_PRESERVE_SYMLINKS")
         .is_some_and(|v| v == "1");
-    if let Some(options) = process_env.get("NODE_OPTIONS") {
-        for option in options.split_ascii_whitespace() {
-            match option {
+    // Inherited settings already live in the cloned startup configuration.
+    if let Some(options) = process_env
+        .get("NODE_OPTIONS")
+        .filter(|v| std::env::var("NODE_OPTIONS").as_ref().ok() != Some(*v))
+    {
+        let invalid = |message: String| throw_code(&ctx, "ERR_WORKER_INVALID_EXEC_ARGV", message);
+        for flag in crate::engine::node_options::split(options).map_err(invalid)? {
+            match flag.as_str() {
                 "--trace-exit" => startup.trace_exit = true,
                 "--trace-warnings" => startup.trace_warnings = true,
                 "--no-warnings" => startup.no_warnings = true,
                 "--enable-source-maps" => startup.enable_source_maps = true,
-                _ => {}
+                _ => {
+                    return Err(invalid(format!(
+                        "{flag} is not supported in worker NODE_OPTIONS"
+                    )))
+                }
             }
         }
     }
@@ -656,10 +665,6 @@ fn create_worker<'js>(
         startup.require.clear();
         startup.import.clear();
         startup.frozen_intrinsics = false;
-        #[cfg(feature = "wasm")]
-        {
-            startup.wasi_preview1 = false;
-        }
         startup.system_ca = None;
         startup.openssl_ca = false;
         let mut flags = flags.into_iter();
@@ -671,8 +676,6 @@ fn create_worker<'js>(
                             "ERR_WORKER_INVALID_EXEC_ARGV", "Near-limit snapshots require a worker heap limit and a non-negative count"))?;
                 }
                 "--frozen-intrinsics" => startup.frozen_intrinsics = true,
-                #[cfg(feature = "wasm")]
-                "--experimental-wasi-unstable-preview1" => startup.wasi_preview1 = true,
                 "--input-type=module" if eval == Some(true) => {
                     entry = PathBuf::from("[worker eval].mjs")
                 }

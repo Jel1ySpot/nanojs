@@ -18,6 +18,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Only the Node short forms need normalization. Clap owns option arity and aliases.
+fn separate_value(command: &clap::Command, flag: &str) -> bool {
+    command.get_arguments().any(|arg| {
+        if arg.is_require_equals_set() || !arg.get_action().takes_values() {
+            return false;
+        }
+        if let Some(name) = flag.strip_prefix("--") {
+            return arg.get_long() == Some(name)
+                || arg.get_all_aliases().is_some_and(|a| a.contains(&name));
+        }
+        flag.strip_prefix('-')
+            .filter(|s| s.len() == 1)
+            .is_some_and(|s| {
+                let ch = s.as_bytes()[0] as char;
+                arg.get_short() == Some(ch)
+                    || arg.get_all_short_aliases().is_some_and(|a| a.contains(&ch))
+            })
+    })
+}
+
 pub fn run() -> Result<i32, String> {
     let mut args = std::env::args_os();
     let program = args
@@ -55,91 +75,53 @@ pub fn run() -> Result<i32, String> {
     let mut args = std::env::args_os().peekable();
     let mut prefix = Vec::new();
     prefix.extend(args.next());
+    let command = Cli::command();
+    let explicit_run = args.peek().is_some_and(|arg| arg == "run");
+    if explicit_run {
+        prefix.extend(args.next());
+    }
+    #[cfg(feature = "node")]
+    let first_option = prefix.len();
+    let mut inline = Vec::new();
     while let Some(arg) = args.peek() {
         let Some(flag) = arg.to_str() else {
             break;
         };
-        if flag.is_empty() {
-            args.next();
-            continue;
-        }
-        if !flag.starts_with('-') || matches!(flag, "-" | "--" | "-e" | "--eval" | "-p" | "--print")
-        {
+        if !flag.starts_with('-') || matches!(flag, "-" | "--") {
             break;
         }
         if let Some((name, source)) = flag
             .split_once('=')
             .filter(|(name, _)| matches!(*name, "--eval" | "--print"))
         {
+            inline.push(arg.clone());
             prefix.push(name.into());
             prefix.push(source.into());
             args.next();
-            break;
+            continue;
         }
         #[cfg(feature = "node")]
         if let Some(id) = flag.strip_prefix("--security-revert=") {
             eprintln!("{program}: Error: Attempt to revert an unknown CVE [{id}]");
             return Ok(12);
         }
-        if matches!(flag, "-pe" | "-ep") {
-            args.next();
-            prefix.push("-p".into());
-            break;
+        let combined = matches!(flag, "-pe" | "-ep");
+        let takes_value = separate_value(&command, flag);
+        let expression = combined || matches!(flag, "-e" | "--eval" | "-p" | "--print");
+        let original = args.next().unwrap();
+        inline.push(original.clone());
+        if !expression {
+            prefix.push(original);
+            if takes_value {
+                if let Some(value) = args.next() {
+                    inline.push(value.clone());
+                    prefix.push(value);
+                }
+            }
+            continue;
         }
-        let takes_value = matches!(
-            flag,
-            "--require"
-                | "-r"
-                | "--import"
-                | "--loader"
-                | "--experimental-loader"
-                | "--unhandled-rejections"
-                | "--test-concurrency"
-                | "--test-isolation"
-                | "--test-reporter"
-                | "--test-reporter-destination"
-                | "--test-global-setup"
-                | "--test-name-pattern"
-                | "--test-skip-pattern"
-                | "--test-timeout"
-                | "--test-random-seed"
-                | "--test-rerun-failures"
-                | "--test-coverage-exclude"
-                | "--experimental-test-tag-filter"
-                | "--format"
-                | "--input-type"
-                | "--deps-dir"
-                | "--entry-path"
-                | "--tls-cipher-list"
-                | "--config-file"
-                | "--experimental-package-map"
-                | "--title"
-                | "--diagnostic-dir"
-                | "--heapsnapshot-signal"
-                | "--use-largepages"
-                | "--redirect-warnings"
-                | "--disable-warning"
-                | "--disable-proto"
-                | "--env-file"
-                | "--env-file-if-exists"
-                | "--localstorage-file"
-                | "--stack-trace-limit"
-                | "--watch-path"
-                | "--watch-kill-signal"
-                | "--allow-fs-read"
-                | "--allow-fs-write"
-        );
-        prefix.extend(args.next());
-        if takes_value {
-            prefix.extend(args.next());
-        }
-    }
-    #[cfg(feature = "node")]
-    if args
-        .peek()
-        .is_some_and(|s| s == "-e" || s == "--eval" || s == "-p" || s == "--print")
-    {
-        let flag = args.next().unwrap();
+        let flag = if combined { "-p".into() } else { original };
+        #[cfg(feature = "node")]
         if (flag == "-e" || flag == "--eval")
             && prefix.iter().any(|arg| arg == "--check" || arg == "-c")
         {
@@ -150,6 +132,7 @@ pub fn run() -> Result<i32, String> {
             return Ok(9);
         }
         let mut source = args.next();
+        inline.extend(source.iter().cloned());
         if source.is_none() && (flag == "-e" || flag == "--eval") {
             eprintln!(
                 "{}: {} requires an argument",
@@ -161,6 +144,7 @@ pub fn run() -> Result<i32, String> {
         if flag == "-p" || flag == "--print" {
             if source.as_ref().is_some_and(|s| s == "-e" || s == "--eval") {
                 source = args.next();
+                inline.extend(source.iter().cloned());
             }
             if let Some(text) = source.as_ref().and_then(|s| s.to_str()) {
                 if let Some(value) = text
@@ -181,7 +165,8 @@ pub fn run() -> Result<i32, String> {
         prefix.push(flag);
         prefix.extend(source);
     }
-    let mut matches = match Cli::command().try_get_matches_from(prefix.into_iter().chain(args)) {
+    prefix.extend(args);
+    let mut matches = match command.try_get_matches_from(&prefix) {
         Ok(matches) => matches,
         Err(error) => {
             #[cfg(feature = "node")]
@@ -216,31 +201,36 @@ pub fn run() -> Result<i32, String> {
             return Ok(9);
         }
     };
+    #[cfg(feature = "node")]
+    if matches.subcommand_name() != Some("compile") {
+        if let Some(value) = std::env::var_os("NODE_OPTIONS") {
+            let parsed = value
+                .to_str()
+                .ok_or_else(|| "NODE_OPTIONS must be UTF-8".to_owned())
+                .and_then(|value| env_files::apply_options(value, &mut prefix, first_option));
+            match parsed {
+                Ok(parsed) => matches = parsed,
+                Err(error) => {
+                    eprintln!("{program}: {error}");
+                    return Ok(9);
+                }
+            }
+        }
+    }
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit());
     #[cfg(feature = "node")]
     let cli = {
         let mut cli = cli;
-        let subcommand = matches!(&cli.command, Some(Command::Run(_)));
         let run = match &mut cli.command {
             Some(Command::Run(run)) => run,
             _ => &mut cli.run,
         };
         run.startup.env_flags = env_flags;
         if let Some(source) = run.eval.last().or_else(|| run.print.last()) {
-            // Preserve the spelling and order of flags, separate from fork's inherited options.
-            let mut args = std::env::args_os();
-            args.next();
-            if subcommand {
-                args.next();
-            }
-            let count = args.len() - run.argv.len();
-            let mut inline_args: Vec<_> = args
-                .take(count)
+            let inline_args: Vec<_> = inline
+                .into_iter()
                 .map(|s| s.to_string_lossy().into_owned())
                 .collect();
-            if inline_args.last().is_some_and(|s| s == "--") && source != "--" {
-                inline_args.pop();
-            }
             if !run.print.is_empty()
                 && matches!(run.format, Some(ModuleFormat::Esm))
                 && inline_args
@@ -255,7 +245,6 @@ pub fn run() -> Result<i32, String> {
             run.startup.inline_args = inline_args;
             run.startup.inline_source = Some(source.clone());
         }
-        env_files::apply_options(&mut run.startup)?;
         match run.startup.use_largepages.as_deref() {
             None | Some("off") => {}
             Some(mode @ ("on" | "silent")) => {
@@ -429,9 +418,6 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
             if startup.watch {
                 return Err(format!("{mode} mode is unavailable in this build"));
             }
-        }
-        if startup.experimental_test_coverage {
-            eprintln!("Warning: coverage could not be collected: the V8 inspector is unavailable");
         }
         if startup.use_openssl_ca && (startup.use_system_ca || startup.use_bundled_ca) {
             let other = if startup.use_system_ca {

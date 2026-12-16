@@ -460,20 +460,6 @@ function validateWorkerOptions(options) {
         );
     if (options.execArgv !== undefined && !Array.isArray(options.execArgv))
         throw invalidArgType("options.execArgv", "Array", options.execArgv);
-    if (options.env?.NODE_OPTIONS) {
-        for (const flag of String(options.env.NODE_OPTIONS).split(/\s+/)) {
-            if (
-                flag.startsWith("-") &&
-                !process.allowedNodeEnvironmentFlags.has(flag.split("=")[0])
-            )
-                throw codedError(
-                    "ERR_WORKER_INVALID_EXEC_ARGV",
-                    "Initiated Worker with invalid NODE_OPTIONS env variable: " +
-                        flag +
-                        " is not allowed in NODE_OPTIONS"
-                );
-        }
-    }
     let memoryMb;
     if (options.resourceLimits != null) {
         const limits = options.resourceLimits;

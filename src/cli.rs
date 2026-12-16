@@ -130,12 +130,6 @@ pub struct Startup {
     #[arg(long, help_heading = "Testing", value_name = "FILE")]
     pub test_rerun_failures: Option<String>,
     #[cfg(feature = "node")]
-    #[arg(long, hide = true)]
-    pub experimental_test_coverage: bool,
-    #[cfg(feature = "node")]
-    #[arg(long, hide = true, requires = "experimental_test_coverage")]
-    pub test_coverage_exclude: Vec<String>,
-    #[cfg(feature = "node")]
     #[arg(long, help_heading = "Testing")]
     pub test_name_pattern: Vec<String>,
     #[cfg(feature = "node")]
@@ -322,10 +316,6 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long)]
     pub experimental_stream_iter: bool,
-    /// Record Node's explicit WASI Preview 1 opt-in in process.execArgv.
-    #[cfg(all(feature = "node", feature = "wasm"))]
-    #[arg(long)]
-    pub experimental_wasi_unstable_preview1: bool,
     #[cfg(feature = "node")]
     #[arg(long)]
     pub no_experimental_sqlite: bool,
@@ -498,22 +488,24 @@ impl Startup {
         #[cfg(feature = "node")]
         let engine = engine.with_startup(nanojs::engine::Startup {
             require: self.require.clone(),
-            test_local: self.test_isolation.as_deref() == Some("none"),
-            test_force_exit: self.test_force_exit,
-            test_destination: self.test_reporter_destination.first().cloned(),
-            test_only: self.test_only,
-            test_randomize: self.test_randomize,
-            test_rerun_failures: self.test_rerun_failures.clone(),
-            test_random_seed: self
-                .test_random_seed
-                .map(u32::try_from)
-                .transpose()
-                .map_err(|_| "Invalid test seed")?,
-            test_timeout: self.test_timeout,
-            test_tags: self.experimental_test_tag_filter.clone(),
-            test_names: self.test_name_pattern.clone(),
-            test_skip: self.test_skip_pattern.clone(),
-            test_reporter: self.test_reporter.first().cloned(),
+            test: nanojs::engine::TestOptions {
+                local: self.test_isolation.as_deref() == Some("none"),
+                force_exit: self.test_force_exit,
+                destination: self.test_reporter_destination.first().cloned(),
+                only: self.test_only,
+                randomize: self.test_randomize,
+                rerun_failures: self.test_rerun_failures.clone(),
+                random_seed: self
+                    .test_random_seed
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| "Invalid test seed")?,
+                timeout: self.test_timeout,
+                tags: self.experimental_test_tag_filter.clone(),
+                names: self.test_name_pattern.clone(),
+                skip: self.test_skip_pattern.clone(),
+                reporter: self.test_reporter.first().cloned(),
+            },
             permission: self.permission || self.permission_audit,
             permission_audit: self.permission_audit,
             trace_warnings: self.trace_warnings,
@@ -628,8 +620,6 @@ impl Startup {
             abort_on_uncaught_exception: self.abort_on_uncaught_exception,
             unhandled_rejections: self.unhandled_rejections.clone(),
             stream_iter: self.experimental_stream_iter,
-            #[cfg(feature = "wasm")]
-            wasi_preview1: self.experimental_wasi_unstable_preview1,
             no_sqlite: self.no_experimental_sqlite,
             web_storage: self.experimental_webstorage,
             local_storage_file: self.localstorage_file.clone(),

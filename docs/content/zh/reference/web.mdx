@@ -105,10 +105,10 @@ interface RequestInit {
 
 ## WebCrypto（`globalThis.crypto`）
 
-启用 `node` 或 `winter-tc` 后可用。Node 构建与 `node:crypto.webcrypto` 共享对象，并增加 TurboSHAKE、KT128/KT256、SHA-3、无自定义参数的 cSHAKE、KMAC、AES-CBC/CTR/GCM/KW/OCB、ChaCha20-Poly1305、对称密钥 `wrapKey` 和 `unwrapKey`、HKDF、PBKDF2、Argon2 和 P-256/P-384 上的 ECDH。使用 `SubtleCrypto.supports(operation, algorithm, lengthOrAlgorithm?)` 检查支持情况。
+`node` 或 `winter-tc` 提供 WebCrypto。单独启用 `winter-tc` 时，ring 提供 SHA-1/256/384/512、HMAC、HKDF、PBKDF2、AES-GCM（128 和 256 位）、Ed25519 和 ECDSA P-256/P-384。启用 `node` 时，与 `node:crypto.webcrypto` 共享对象，并通过系统 OpenSSL 提供更多算法，包括 RSA、ECDH、Ed448、Argon2 和 ML-KEM。具体算法取决于提供程序，使用 `SubtleCrypto.supports(operation, algorithm, lengthOrAlgorithm?)` 检查构建支持的操作。
 
 ### 变量与接口
 
 - **`crypto`**：`subtle`（`SubtleCrypto`）、`getRandomValues(typedArray)`、`randomUUID()`
 - **`CryptoKey`**：`type`、`extractable`、`algorithm`、`usages`。结构化克隆保留密钥材料和权限。修改公开元数据不会改变内部密钥。
-- **`SubtleCrypto`**：`digest`、`generateKey`、`importKey`、`exportKey`、`sign`、`verify`、`encrypt`、`decrypt`、`deriveBits`、`deriveKey`（支持 SHA-1/256/384/512、HMAC、AES-GCM、ECDSA P-256/P-384/P-521、Ed25519、Ed448、X25519、X448、RSA-PSS、RSASSA-PKCS1-v1_5、RSA-OAEP、MLKEM768-P256、MLKEM768-X25519、MLKEM1024-P384、ML-DSA、ML-KEM）
+- **`SubtleCrypto`**：`digest`、`generateKey`、`importKey`、`exportKey`、`sign`、`verify`、`encrypt`、`decrypt`、`deriveBits`、`deriveKey`（启用 `node` 时包括 SHA-1/256/384/512、HMAC、AES-GCM、ECDSA P-256/P-384/P-521、Ed25519、Ed448、X25519、X448、RSA-PSS、RSASSA-PKCS1-v1_5、RSA-OAEP、MLKEM768-P256、MLKEM768-X25519、MLKEM1024-P384、ML-DSA、ML-KEM）

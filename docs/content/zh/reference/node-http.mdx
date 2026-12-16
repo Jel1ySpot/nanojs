@@ -21,7 +21,7 @@ HTTP/1.1、HTTPS（OpenSSL）与 HTTP/2（`nghttp2` + OpenSSL）客户端与服�
 - `isValidHeaderValue(value: unknown, options?: { httpValidation?: "strict" | "relaxed" }): boolean`
 - `validateHeaderName(name: string): void`
 - `validateHeaderValue(name: string, value: unknown): void`
-- `setGlobalProxyFromEnv()`
+- `setGlobalProxyFromEnv()` 抛出 `ERR_NANOJS_UNSUPPORTED`。
 - `setMaxIdleHTTPParsers(max: number)`
 
 ### 类与接口

@@ -21,7 +21,7 @@ On Unix, a plain HTTP/1.1 server can listen on a Unix socket with `server.listen
 - `isValidHeaderValue(value: unknown, options?: { httpValidation?: "strict" | "relaxed" }): boolean`
 - `validateHeaderName(name: string): void`
 - `validateHeaderValue(name: string, value: unknown): void`
-- `setGlobalProxyFromEnv()`
+- `setGlobalProxyFromEnv()` throws `ERR_NANOJS_UNSUPPORTED`.
 - `setMaxIdleHTTPParsers(max: number)`
 
 ### Classes & Interfaces

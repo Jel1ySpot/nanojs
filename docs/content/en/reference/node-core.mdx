@@ -4,11 +4,11 @@ Core Node.js runtime, platform, path, URL, and query string modules. All modules
 
 ## `node:process`
 
-`process.version`, `process.versions` and `process.release` are read-only. The non-enumerable `process.versions.nanojs` identifies the runtime separately from dependency versions.
+`process.version`, `process.versions` and `process.release` are read-only. The enumerable `process.versions.nanojs` identifies the runtime.
 
-Use `process.versions.nanojs` to identify nanojs. `process.release.name` (`node`) and `process.release.lts` (`Krypton`) describe the Node 24 compatibility line. `getActiveResourcesInfo()` lists referenced timers, sockets, file watchers and pending file opens.
+`process.release.name` is `"nanojs"`. `process.versions.node` reports the compatibility target. `getActiveResourcesInfo()` lists referenced timers, sockets, file watchers and pending file opens.
 
-`process.config.variables.node_module_version` and `process.versions.modules` describe the Node 24 compatibility baseline (137). Native Node addons remain unsupported.
+Native Node addons are unavailable. Both `process.versions.modules` and `process.config.variables.node_module_version` are absent.
 
 `process.versions` lists linked dependencies in alphabetical order after `node`. `nghttp2` requires `async-io`. ICU4C builds expose `icu`, `unicode` and the available `cldr` and `tz` data versions. `process.config.variables.icu_ver_major` is the ICU4C major version as a string.
 
@@ -29,7 +29,6 @@ Unix signal listeners alone do not keep the event loop alive.
 ```ts
 interface ProcessVersions {
   readonly node: string;   // "24.24.0"
-  readonly modules: string; // "137"
   readonly nanojs: string; // e.g. "0.1.0"
   readonly brotli: string;
   readonly cldr?: string;
@@ -44,8 +43,7 @@ interface ProcessVersions {
 }
 
 interface ProcessRelease {
-  readonly name: "node";
-  readonly lts: "Krypton";
+  readonly name: "nanojs";
   [key: string]: string | undefined;
 }
 

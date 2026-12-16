@@ -60,7 +60,7 @@ set +a
 - 运行时 JS（`src/js/**/*.js`、`tests/*.mjs`）：Prettier（`.prettierrc.json`）
 - ICU4C 后端的 C++ 代码（`src/native/intl/icu4c/`）使用 clang-format 21（`.clang-format`）
 
-第三方代码（`vendor/`、`src/js/web_streams.js`）、测试夹具与 `docs/` 保持原样。
+第三方代码（`vendor/`）、测试夹具与 `docs/` 保持原样。
 
 ## 运行测试
 
@@ -216,7 +216,7 @@ cargo test --locked --test node_compat
 | --- | --- |
 | SQLite 绑定生成失败 | 安装 `libclang` 并将 `LIBCLANG_PATH` 指向包含 `libclang.so` / `libclang.dylib` 的目录。 |
 
-Node TLS、HTTPS 與 HTTP/2 使用 OpenSSL，Fetch 使用 rustls。
+只有 `node` 功能链接系统 OpenSSL，用于加密、TLS、HTTPS 和 HTTP/2。构建时需安装开发头文件和 `pkg-config`，例如 Ubuntu 的 `libssl-dev`。动态链接的发行版运行时需要相应共享库。Fetch 使用 rustls，单独启用 `winter-tc` 时 WebCrypto 使用 ring。
 
 <span id="intl-backends" />
 

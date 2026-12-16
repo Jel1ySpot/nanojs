@@ -105,10 +105,10 @@ Capabilities & scope:
 
 ## WebCrypto (`globalThis.crypto`)
 
-Available with `node` or `winter-tc`. Node builds share `node:crypto.webcrypto` and add TurboSHAKE, KT128/KT256, SHA-3, cSHAKE without customization, KMAC, AES-CBC/CTR/GCM/KW/OCB, ChaCha20-Poly1305, symmetric `wrapKey` and `unwrapKey`, HKDF, PBKDF2, Argon2 and ECDH on P-256 and P-384. Use `SubtleCrypto.supports(operation, algorithm, lengthOrAlgorithm?)` to check support.
+Available with `node` or `winter-tc`. Standalone `winter-tc` uses ring for SHA-1/256/384/512, HMAC, HKDF, PBKDF2, AES-GCM (128 and 256 bits), Ed25519 and ECDSA P-256/P-384. Node builds share `node:crypto.webcrypto` and use system OpenSSL for additional algorithms including RSA, ECDH, Ed448, Argon2 and ML-KEM. Availability depends on the provider. Use `SubtleCrypto.supports(operation, algorithm, lengthOrAlgorithm?)` to check operations in this build.
 
 ### Variables & Interfaces
 
 - **`crypto`**: `subtle` (`SubtleCrypto`), `getRandomValues(typedArray)`, `randomUUID()`
 - **`CryptoKey`**: `type`, `extractable`, `algorithm`, `usages`. Structured cloning preserves key material and permissions. Changing the public metadata leaves the internal key unchanged.
-- **`SubtleCrypto`**: `digest`, `generateKey`, `importKey`, `exportKey`, `sign`, `verify`, `encrypt`, `decrypt`, `deriveBits`, `deriveKey` (SHA-1/256/384/512, HMAC, AES-GCM, ECDSA P-256/P-384/P-521, Ed25519, Ed448, X25519, X448, RSA-PSS, RSASSA-PKCS1-v1_5, RSA-OAEP, MLKEM768-P256, MLKEM768-X25519, MLKEM1024-P384, ML-DSA, ML-KEM)
+- **`SubtleCrypto`**: `digest`, `generateKey`, `importKey`, `exportKey`, `sign`, `verify`, `encrypt`, `decrypt`, `deriveBits`, `deriveKey` (with `node`, includes SHA-1/256/384/512, HMAC, AES-GCM, ECDSA P-256/P-384/P-521, Ed25519, Ed448, X25519, X448, RSA-PSS, RSASSA-PKCS1-v1_5, RSA-OAEP, MLKEM768-P256, MLKEM768-X25519, MLKEM1024-P384, ML-DSA, ML-KEM)

@@ -49,7 +49,7 @@ interface AddressInfo {
 - `createServer(options: TlsServerOptions, secureConnectionListener?): Server`
 - `createSecureContext(options?): SecureContext`
 - `getCiphers(): string[]`
-- `getCertificateCompressionAlgorithms(): object`
+- `getCertificateCompressionAlgorithms()` 抛出 `ERR_NANOJS_UNSUPPORTED`。
 - `getCACertificates(type?: "default" | "system" | "bundled" | "extra"): string[]`
 - `setDefaultCACertificates(certs: string[]): void`
 - `convertALPNProtocols(protocols, out)`

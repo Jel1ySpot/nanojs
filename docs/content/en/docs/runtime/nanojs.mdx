@@ -4,7 +4,7 @@ This page explains how `nanojs` is implemented internally: its Rust and QuickJS 
 
 ## Architecture
 
-- **Rust + QuickJS layering.** Rust handles OS system calls, networking, TLS (`rustls`), HTTP/2 (`nghttp2`), SQLite (`rusqlite`), cryptography (`ring`), and async I/O (`async-io` + `blocking`), with zero Tokio or libuv dependencies. QuickJS executes JavaScript on a single thread per engine instance through `rquickjs`.
+- **Rust + QuickJS layering.** Rust handles OS system calls, networking, TLS (rustls for Fetch, system OpenSSL for Node), HTTP/2 (`nghttp2`), SQLite (`rusqlite`), cryptography (`ring`), and async I/O (`async-io` + `blocking`), with zero Tokio or libuv dependencies. QuickJS executes JavaScript on a single thread per engine instance through `rquickjs`.
 - **Single-threaded JS ownership.** Rust background tasks return owned values (bytes, strings, metadata, responses) via `TaskDelivery`. The event loop converts payloads into QuickJS values strictly on the JS thread; `Persistent` JS handles never cross threads.
 - **Native bindings.** Rust primitives are exposed using `rquickjs` `#[function]` and `#[module]` macros and adapted by the JavaScript compatibility layer under `src/js/` for argument overloads, error shapes, and Node/Web object behavior.
 - **Unhandled rejections.** Promise jobs execute through QuickJS's raw job entry point so throwing reactions propagate cleanly. The runtime tracks rejected promises by identity; once `nextTick` and microtasks drain, any remaining rejection emits `unhandledRejection` or terminates the process if unhandled.

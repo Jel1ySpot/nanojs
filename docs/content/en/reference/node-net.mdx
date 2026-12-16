@@ -49,7 +49,7 @@ Import via `node:tls` or `tls`. Backed by `OpenSSL` over `async-net`.
 - `createServer(options: TlsServerOptions, secureConnectionListener?): Server`
 - `createSecureContext(options?): SecureContext`
 - `getCiphers(): string[]`
-- `getCertificateCompressionAlgorithms(): object`
+- `getCertificateCompressionAlgorithms()` throws `ERR_NANOJS_UNSUPPORTED`.
 - `getCACertificates(type?: "default" | "system" | "bundled" | "extra"): string[]`
 - `setDefaultCACertificates(certs: string[]): void`
 - `convertALPNProtocols(protocols, out)`

@@ -4,7 +4,7 @@
 
 ## 整体架构
 
-- **Rust + QuickJS 分层**：Rust 负责操作系统调用、网络、TLS（`rustls`）、HTTP/2（`nghttp2`）、SQLite（`rusqlite`）、密码学（`ring`）与异步 I/O（`async-io` + `blocking`），完全不引入 Tokio 或 libuv。每个引擎实例通过 `rquickjs` 在单线程上运行 QuickJS。
+- **Rust + QuickJS 分层**：Rust 负责操作系统调用、网络、TLS（Fetch 使用 `rustls`，Node 使用系统 OpenSSL）、HTTP/2（`nghttp2`）、SQLite（`rusqlite`）、密码学（`ring`）与异步 I/O（`async-io` + `blocking`），完全不引入 Tokio 或 libuv。每个引擎实例通过 `rquickjs` 在单线程上运行 QuickJS。
 - **单线程 JS 所有权**：Rust 后台任务产出的均为 Rust 拥有的数据（字节、字符串、元数据、响应），经由 `TaskDelivery` 投递回事件循环，并严格在 JS 线程上转换为 QuickJS 值；`Persistent` 句柄从不跨线程传递。
 - **原生绑定与兼容层**：Rust 原语通过 `rquickjs` 的 `#[function]` 与 `#[module]` 宏暴露，参数重载、错误格式与 Node/Web 对象行为由 `src/js/` 下的 JavaScript 兼容层统一适配。
 - **未处理拒绝（Unhandled Rejections）**：Promise 任务通过 QuickJS 底层任务入口执行以保证异常正确传播。运行时按对象标识追踪被拒绝的 Promise，在 `nextTick` 与微任务排空后，对仍未处理的拒绝触发 `unhandledRejection` 或直接终止进程。

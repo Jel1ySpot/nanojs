@@ -4,11 +4,11 @@ Node.js 核心行程、作業系統、路徑、URL 與查詢字串模組。本�
 
 ## `node:process`
 
-`process.version`、`process.versions` 與 `process.release` 為唯讀屬性。`process.versions.nanojs` 可直接讀取，用來辨識執行環境，不會列入相依元件版本的列舉結果。
+`process.version`、`process.versions` 和 `process.release` 为只读属性。`process.versions.nanojs` 是可枚举的运行时版本。
 
-請用 `process.versions.nanojs` 辨識 nanojs。`process.release.name`（`node`）和 `process.release.lts`（`Krypton`）代表相容的 Node 24 版本系列。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
+`process.release.name` 为 `"nanojs"`。`process.versions.node` 表示兼容目标。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
 
-`process.config.variables.node_module_version` 和 `process.versions.modules` 表示 Node 24 相容基準的模組版本（137）。目前不支援 Node 原生附加元件。
+目前不支持 Node 原生扩展，`process.versions.modules` 和 `process.config.variables.node_module_version` 均未定义。
 
 `process.versions` 先列出 `node`，再依字母順序列出實際連結的相依元件。`nghttp2` 需要啟用 `async-io`。ICU4C 建置提供 `icu`、`unicode` 和可取得的 `cldr`、`tz` 資料版本。`process.config.variables.icu_ver_major` 是字串形式的 ICU4C 主版本號。
 
@@ -29,7 +29,6 @@ Node.js 核心行程、作業系統、路徑、URL 與查詢字串模組。本�
 ```ts
 interface ProcessVersions {
   readonly node: string;   // "24.24.0"
-  readonly modules: string; // "137"
   readonly nanojs: string; // 例如 "0.1.0"
   readonly brotli: string;
   readonly cldr?: string;
@@ -44,8 +43,7 @@ interface ProcessVersions {
 }
 
 interface ProcessRelease {
-  readonly name: "node";
-  readonly lts: "Krypton";
+  readonly name: "nanojs";
   [key: string]: string | undefined;
 }
 

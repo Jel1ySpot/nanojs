@@ -78,7 +78,7 @@ nanojs 與 NJSAP2 封裝程式的 `isSea()` 會傳回 `false`。Node SEA 資產�
 
 `inspector` 和 `inspector/promises` 提供本機 QuickJS `Session` 物件，使用 `connect()`、`post(method, params)` 和 `disconnect()` 操作。啟用 `--permission` 時，連線需要 `--allow-inspector`。`Runtime.evaluate` 在目前的全域環境中執行可信任的程式碼，支援 `awaitPromise`、`returnByValue` 和 `objectGroup`。使用 `Runtime.getProperties` 檢視屬性描述子，使用 `Runtime.releaseObject` 或 `Runtime.releaseObjectGroup` 釋放控制代碼，使用 `Runtime.getHeapUsage` 查看 QuickJS 記憶體配置量。
 
-`Runtime.enable` 可訂閱 `inspector.console` 訊息。`Network` 和 `DOMStorage` 接受手動發布的事件。不支援遠端偵錯、跨執行緒連線、V8 效能分析和中斷點。代表 V8 後端的 `process.features.inspector` 維持 `false`。不支援的協定方法會傳回 `ERR_INSPECTOR_COMMAND`。
+`Runtime.enable` 可訂閱 `inspector.console` 訊息。`Network` 和 `DOMStorage` 接受手動發布的事件。不支援遠端偵錯、跨執行緒連線、V8 效能分析和中斷點。`process.features.inspector` 为 `true`，表示支持本地会话。不支援的協定方法會傳回 `ERR_INSPECTOR_COMMAND`。
 
 ## `node:v8`
 
@@ -94,8 +94,8 @@ QuickJS 未限制配置器時，`getHeapStatistics().heap_size_limit` 會依實�
 
 - **堆统计与快照**：`getHeapStatistics()`、`getHeapSpaceStatistics()`、`getHeapSnapshot(options?): Readable`、`writeHeapSnapshot(filename?, options?): string | Buffer`、`getHeapCodeStatistics()`、`getCppHeapStatistics(type?)`、`cachedDataVersionTag(): number`、`isStringOneByteRepresentation(content: string): boolean`
 - **序列化**：`serialize(value: unknown): Buffer`、`deserialize(buffer: ArrayBufferView): unknown`
-- **堆積查詢**：`queryObjects(constructor, { format })` 統計原型鏈含有該建構函式原型的存活物件。`"summary"` 回傳淺層描述，預設 `"count"` 回傳數量。查詢前會回收循環參照，查詢時略過 Proxy 物件。`GCProfiler` 支援釋放資源。
-- **控制**：`setFlagsFromString(flags)`、`startCpuProfile()`、`takeCoverage()`、`stopCoverage()`。設有堆積上限的 Worker 可用 `setHeapSnapshotNearHeapLimit(count)` 或 `execArgv: ["--heapsnapshot-near-heap-limit=1"]` 在用量增加時於事件迴圈檢查點寫入快照。單次配置可能在下一個檢查點前超過上限。未設定 Worker 堆積上限時，API 會拋出 `ERR_NANOJS_UNSUPPORTED`。
+- `setFlagsFromString`、`startCpuProfile` 和 `new GCProfiler()` 抛出 `ERR_NANOJS_UNSUPPORTED`。启用 `NODE_V8_COVERAGE` 时，`takeCoverage` 和 `stopCoverage` 也会报错。
+- 設有堆積上限的 Worker 可用 `setHeapSnapshotNearHeapLimit(count)` 或 `execArgv: ["--heapsnapshot-near-heap-limit=1"]` 在用量增加時於事件迴圈檢查點寫入快照。單次配置可能在下一個檢查點前超過上限。未設定 Worker 堆積上限時，API 會拋出 `ERR_NANOJS_UNSUPPORTED`。
 
 ### 类与接口
 
@@ -112,9 +112,9 @@ QuickJS 未限制配置器時，`getHeapStatistics().heap_size_limit` 會依實�
 
 可透過 `node:async_hooks` 或 `async_hooks` 匯入。需要時才安裝 QuickJS `JS_SetPromiseHook`。
 
-建立資源時若已啟用 `destroy` 掛鉤，資源回收時會發出通知。傳入 `{ requireManualDestroy: true }` 可改由 `emitDestroy()` 手動通知。使用 `--expose-internals` 可透過 `internal/async_context_frame` 檢視或交換目前的儲存框架。使用 `--no-async-context-frame` 會停用框架存取，`AsyncLocalStorage` 改用掛鉤傳遞狀態。
+建立資源時若已啟用 `destroy` 掛鉤，資源回收時會發出通知。傳入 `{ requireManualDestroy: true }` 可改由 `emitDestroy()` 手動通知。`--no-async-context-frame` 让 `AsyncLocalStorage` 通过挂钩传递状态。
 
-`--expose-internals` 也會啟用 `internal/errors`，提供 `AbortError`、`aggregateTwoErrors(inner, outer)` 和串流使用的錯誤建構子。合併時會保留外層錯誤的代碼，並將外層錯誤排在第一位。
+Node 私有的 `internal/*` 模块不对外开放。
 
 ### 函数
 

@@ -78,7 +78,7 @@ On Unix with async I/O, `breakOnSigint: true` interrupts a running script withou
 
 `inspector` and `inspector/promises` expose local QuickJS `Session` objects. Use `connect()`, `post(method, params)` and `disconnect()`. With `--permission`, connecting requires `--allow-inspector`. `Runtime.evaluate` runs trusted code in the current global context and supports `awaitPromise`, `returnByValue` and `objectGroup`. Use `Runtime.getProperties` to inspect descriptors, `Runtime.releaseObject` or `Runtime.releaseObjectGroup` to release handles and `Runtime.getHeapUsage` for QuickJS allocation counts.
 
-`Runtime.enable` subscribes to `inspector.console` messages. `Network` and `DOMStorage` accept manually published events. Remote debugging, cross-thread connections, V8 profiling and breakpoints are unavailable. `process.features.inspector` remains `false` for the V8 backend. Unsupported protocol methods return `ERR_INSPECTOR_COMMAND`.
+`Runtime.enable` subscribes to `inspector.console` messages. `Network` and `DOMStorage` accept manually published events. Remote debugging, cross-thread connections, V8 profiling and breakpoints are unavailable. `process.features.inspector` is `true` for local sessions. Unsupported protocol methods return `ERR_INSPECTOR_COMMAND`.
 
 ## `node:v8`
 
@@ -94,8 +94,8 @@ Calling `Serializer` or `Deserializer` without `new` throws a `TypeError` with c
 
 - **Heap & snapshots**: `getHeapStatistics()`, `getHeapSpaceStatistics()`, `getHeapSnapshot(options?): Readable`, `writeHeapSnapshot(filename?, options?): string | Buffer`, `getHeapCodeStatistics()`, `getCppHeapStatistics(type?)`, `cachedDataVersionTag(): number`, `isStringOneByteRepresentation(content: string): boolean`
 - **Serialization**: `serialize(value: unknown): Buffer`, `deserialize(buffer: ArrayBufferView): unknown`
-- **Heap queries**: `queryObjects(constructor, { format })` counts live objects whose prototype chain contains the constructor's prototype. Choose `"summary"` for shallow descriptions, or `"count"` (default). Queries collect cycles first and skip proxies. `GCProfiler` supports disposal.
-- **Controls**: `setFlagsFromString(flags)`, `startCpuProfile()`, `takeCoverage()`, `stopCoverage()`. In workers with a heap limit, `setHeapSnapshotNearHeapLimit(count)` or `execArgv: ["--heapsnapshot-near-heap-limit=1"]` requests snapshots at event-loop checkpoints as live allocations grow. A single allocation can exceed the limit before the next checkpoint. The API throws `ERR_NANOJS_UNSUPPORTED` without a worker heap limit.
+- `setFlagsFromString`, `startCpuProfile` and `new GCProfiler()` throw `ERR_NANOJS_UNSUPPORTED`. With `NODE_V8_COVERAGE` set, `takeCoverage` and `stopCoverage` also throw.
+- In workers with a heap limit, `setHeapSnapshotNearHeapLimit(count)` or `execArgv: ["--heapsnapshot-near-heap-limit=1"]` requests snapshots at event-loop checkpoints as live allocations grow. A single allocation can exceed the limit before the next checkpoint. The API throws `ERR_NANOJS_UNSUPPORTED` without a worker heap limit.
 
 ### Classes & Interfaces
 
@@ -112,9 +112,9 @@ Calling `Serializer` or `Deserializer` without `new` throws a `TypeError` with c
 
 Import via `node:async_hooks` or `async_hooks`. Lazily installs QuickJS `JS_SetPromiseHook`.
 
-Resources created with a `destroy` hook enabled notify it when collected. Pass `{ requireManualDestroy: true }` to manage cleanup with `emitDestroy()` alone. `--expose-internals` makes `internal/async_context_frame` available for inspecting and exchanging the current storage frame. With `--no-async-context-frame`, frame access is disabled and `AsyncLocalStorage` uses hook-based propagation.
+Resources created with a `destroy` hook enabled notify it when collected. Pass `{ requireManualDestroy: true }` to manage cleanup with `emitDestroy()` alone. With `--no-async-context-frame`, `AsyncLocalStorage` uses hook-based propagation.
 
-`--expose-internals` also enables `internal/errors` with `AbortError`, `aggregateTwoErrors(inner, outer)` and the error constructors used by streams. Aggregation keeps the outer error's code and lists the outer error first.
+Private Node `internal/*` modules are unavailable.
 
 ### Functions
 

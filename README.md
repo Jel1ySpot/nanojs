@@ -93,7 +93,7 @@ Read the [benchmark methodology](https://jel1yspot.github.io/nanojs/benchmarks/)
 
 ## Running & deploying services
 
-The Node compatibility baseline is 24.24.0. The Node REPL banner and fatal error footer show this compatibility version. Use `nanojs --version` or `process.versions.nanojs` to identify the runtime. File-based ES modules can check `import.meta.main` to identify the entry point. On Linux, `--use-largepages=on` requests transparent huge pages for executable code.
+The Node compatibility baseline is 24.24.0. The REPL banner and fatal error footer identify nanojs. `process.version` and `process.versions.node` indicate the compatibility target. Use `nanojs --version` or `process.versions.nanojs` to identify the runtime. File-based ES modules can check `import.meta.main` to identify the entry point. On Linux, `--use-largepages=on` requests transparent huge pages for executable code.
 
 [`process.versions`](docs/content/en/reference/node-core.mdx#nodeprocess) reports the linked OpenSSL, SQLite, Brotli and Zstandard versions. Builds with HTTP/2 also report nghttp2. ICU4C builds include the ICU, Unicode, CLDR and time zone data versions.
 
@@ -111,7 +111,7 @@ On POSIX, `nanojs --run NAME -- ARG...` runs a trusted `package.json` script in 
 
 Generate Bash completion with `nanojs --completion-bash`. Run `nanojs` in a terminal for a fresh context per line. With `node` and `async-io`, use `nanojs -i` for a persistent REPL. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. `--frozen-intrinsics` freezes JavaScript intrinsics after CommonJS preloads. Load startup settings with `--env-file=FILE` or `--env-file-if-exists=FILE`. Use `--disallow-code-generation-from-strings` to block `eval` and Function constructors in the main realm. See the [CLI guide](docs/content/en/docs/runtime.mdx).
 
-Node and WinterTC builds use OpenSSL for asymmetric keys. Node builds also include streaming hashes, HMAC and scrypt. They support JSON imports with `with { type: "json" }` and `Buffer.stringLength()`. With WinterTC enabled, the global `console` shares the Node console object and `TextDecoder` supports streaming WHATWG encodings.
+Only `node` links system OpenSSL for crypto and Node TLS. Install the development headers and `pkg-config` to build it. Dynamic builds require the matching shared libraries at runtime. Fetch uses rustls. Standalone `winter-tc` uses ring for WebCrypto. Node builds also include streaming hashes, HMAC and scrypt. They support JSON imports with `with { type: "json" }` and `Buffer.stringLength()`. With WinterTC enabled, the global `console` shares the Node console object and `TextDecoder` supports streaming WHATWG encodings.
 
 `--experimental-eventsource` enables server-sent events with `node` and `winter-tc`. Linux supports [abstract Unix sockets](docs/content/en/reference/node-net.mdx). On Unix, children with IPC can inherit a TCP listener through `stdio`.
 
@@ -127,7 +127,7 @@ The deprecated [`node:punycode`](docs/content/en/reference/node-core.mdx#nodepun
 
 [`node:inspector` and `node:inspector/promises`](docs/content/en/reference/node-internals.mdx#nodeinspector) support local QuickJS sessions for evaluating expressions, inspecting object properties and reading heap usage. Remote debugging and V8 profiling are unavailable.
 
-`--expose-internals` enables [async context frame access and error aggregation](docs/content/en/reference/node-internals.mdx#nodeasync_hooks). With `node` and `async-io`, [`_http_common`](docs/content/en/reference/node-http.mdx#nodehttp) exposes the HTTP/1 parser for buffer-based consumers.
+Private Node `internal/*` modules are unavailable. With `node` and `async-io`, [`_http_common`](docs/content/en/reference/node-http.mdx#nodehttp) exposes the HTTP/1 parser for buffer-based consumers.
 
 On Unix, workers can take ownership of [TCP sockets and listeners](docs/content/en/reference/node-runtime.mdx#nodeworker_threads). Worker startup and messages preserve cyclic data, shared memory and transferred file handles. Workers support JavaScript `data:` URLs, piped standard streams and `SHARE_ENV`. [Child process stdio](docs/content/en/reference/node-runtime.mdx) accepts open file descriptors.
 

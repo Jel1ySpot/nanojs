@@ -6,7 +6,7 @@ The independent `wasm` feature installs `globalThis.WebAssembly` backed by wasmi
 
 With `node` and `async-io`, set `shared: true` and specify `maximum`. Workers share the backing store and page count. After growth, read `memory.buffer` again for the larger view; existing views retain their length. The runtime caps each memory at 256 MiB.
 
-Modules with one shared wasm32 memory support scalar loads and stores, bulk memory, atomic operations and WASI Preview 1 pthreads with a host-provided `wasi.thread-spawn` import. The main process and workers accept `--experimental-wasi-unstable-preview1` in `process.execArgv`. Memory-only modules also support fixed-size shared memory64.
+Modules with one shared wasm32 memory support scalar loads and stores, bulk memory, atomic operations and WASI Preview 1 pthreads with a host-provided `wasi.thread-spawn` import. `node:wasi` requires the `node` and `wasm` features. Memory-only modules also support fixed-size shared memory64.
 
 On 64-bit Linux, standalone unshared memory reserves 8 GiB of virtual address space for wasm32 or 16 GiB for memory64. When the process address-space limit is at most that size, nanojs allocates only the current pages and copies them on growth. Exhausting the guarded address space raises `RangeError`.
 

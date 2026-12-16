@@ -56,7 +56,7 @@ Run `./scripts/format.sh` to format runtime code, or `./scripts/format.sh --chec
 - Runtime JS (`src/js/**/*.js`, `tests/*.mjs`) via Prettier (`.prettierrc.json`)
 - C++ (`src/native/intl/icu4c/`) via clang-format 21 (`.clang-format`)
 
-Vendored code (`vendor/`, `src/js/web_streams.js`), test fixtures, and `docs/` are left untouched.
+Vendored code (`vendor/`), test fixtures, and `docs/` are left untouched.
 
 ## Running tests
 
@@ -206,7 +206,7 @@ Requirements: Rust 1.89+, Cargo, C/C++ toolchain, `pkg-config`, CMake, Perl, GNU
 | --- | --- |
 | SQLite binding generation fails | Install `libclang` and set `LIBCLANG_PATH` to the directory containing `libclang.so` / `libclang.dylib`. |
 
-Node TLS, HTTPS and HTTP/2 use OpenSSL. Fetch uses rustls.
+Only `node` links system OpenSSL for crypto, TLS, HTTPS and HTTP/2. Install development headers and `pkg-config` to build it (on Ubuntu, use `libssl-dev`). Dynamically linked releases need matching shared libraries at runtime. Fetch uses rustls and standalone `winter-tc` uses ring for WebCrypto.
 
 ## Intl backends
 

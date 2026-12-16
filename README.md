@@ -169,29 +169,29 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3610 | 1 | 876 | 423 | 99.97% |
+| **Total** | 3607 | 4 | 876 | 423 | 99.9% |
 | `assert` | 13 | 0 | 6 | 0 | 100.0% |
 | `async_hooks` | 43 | 0 | 13 | 0 | 100.0% |
 | `buffer` | 47 | 0 | 22 | 2 | 100.0% |
-| `child_process` | 106 | 0 | 13 | 2 | 100.0% |
+| `child_process` | 105 | 1 | 13 | 2 | 99.1% |
 | `cluster` | 84 | 0 | 4 | 0 | 100.0% |
 | `console` | 21 | 0 | 1 | 0 | 100.0% |
 | `constants` | 0 | 0 | 1 | 0 | — |
 | `crypto` | 203 | 0 | 45 | 7 | 100.0% |
-| `dgram` | 71 | 0 | 12 | 1 | 100.0% |
+| `dgram` | 72 | 0 | 12 | 0 | 100.0% |
 | `diagnostics_channel` | 57 | 0 | 3 | 1 | 100.0% |
 | `dns` | 22 | 0 | 10 | 0 | 100.0% |
 | `domain` | 0 | 0 | 50 | 0 | — |
 | `events` | 40 | 0 | 7 | 0 | 100.0% |
 | `fs` | 342 | 0 | 44 | 10 | 100.0% |
 | `http` | 393 | 0 | 32 | 0 | 100.0% |
-| `http2` | 272 | 0 | 43 | 1 | 100.0% |
+| `http2` | 271 | 1 | 43 | 1 | 99.6% |
 | `https` | 71 | 0 | 4 | 1 | 100.0% |
 | `inspector` | 0 | 0 | 80 | 81 | — |
 | `module` | 68 | 0 | 12 | 7 | 100.0% |
 | `net` | 166 | 0 | 11 | 0 | 100.0% |
 | `os` | 6 | 0 | 2 | 0 | 100.0% |
-| `other` | 266 | 0 | 212 | 13 | 100.0% |
+| `other` | 265 | 0 | 212 | 14 | 100.0% |
 | `path` | 16 | 0 | 0 | 1 | 100.0% |
 | `perf_hooks` | 33 | 0 | 11 | 0 | 100.0% |
 | `process` | 143 | 1 | 35 | 4 | 99.3% |
@@ -206,7 +206,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
 | `test` | 70 | 0 | 12 | 4 | 100.0% |
 | `timers` | 40 | 0 | 21 | 0 | 100.0% |
-| `tls` | 217 | 0 | 16 | 15 | 100.0% |
+| `tls` | 216 | 1 | 16 | 15 | 99.5% |
 | `trace_events` | 0 | 0 | 29 | 0 | — |
 | `tty` | 2 | 0 | 1 | 0 | 100.0% |
 | `url` | 39 | 0 | 5 | 0 | 100.0% |

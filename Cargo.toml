@@ -148,7 +148,7 @@ k12 = { version = "0.5.1", optional = true }
 sha3 = { version = "0.10.9", optional = true }
 foreign-types = { version = "0.3.2", optional = true }
 openssl-sys = { version = "0.9.118", optional = true }
-openssl = { version = "0.10.82", features = ["vendored"], optional = true }
+openssl = { version = "0.10.82", optional = true }
 zlib-rs = { version = "=0.6.8", optional = true, features = ["__internal-api"] }
 brotlic = { version = "0.8.4", optional = true }
 brotlic-sys = { version = "0.2.5", optional = true }

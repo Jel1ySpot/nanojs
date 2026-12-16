@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
+            build-essential cmake libclang-dev libssl-dev libicu-dev perl pkg-config util-linux
       - run: bash tests/intl_features.sh
       - run: cargo build --release --locked
       - run: cargo test --release --locked --test node_compat

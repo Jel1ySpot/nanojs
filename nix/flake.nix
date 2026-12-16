@@ -39,6 +39,7 @@
               # Native build support for rquickjs and Rust TLS backends.
               stdenv.cc
               pkg-config
+              openssl
               cmake
               perl
               gnumake

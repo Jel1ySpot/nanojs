@@ -94,13 +94,13 @@ jobs:
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install pkg-config
+          brew install pkg-config openssl@3
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake libclang-dev perl pkg-config
+            build-essential cmake libclang-dev libssl-dev perl pkg-config
 
       - name: Build release binary
         run: |

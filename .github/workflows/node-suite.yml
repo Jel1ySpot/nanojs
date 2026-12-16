@@ -12,6 +12,7 @@ on:
       - vendor/node/**
       - vendor/rquickjs-sys/**
       - tests/node-suite/**
+      - tests/node_compat.rs
       - .github/workflows/node-suite.yml
   pull_request:
     paths: *paths
@@ -35,6 +36,7 @@ jobs:
             build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
       - run: bash tests/intl_features.sh
       - run: cargo build --release --locked
+      - run: cargo test --release --locked --test node_compat
       - run: python3 -m unittest discover -s tests/node-suite
       - run: python3 tests/node-suite/run.py
       - run: |

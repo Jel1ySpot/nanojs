@@ -1,12 +1,42 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from report import render, summarize
-from run import address_space_limit, checkout, classify, exclusion, group
+from run import address_space_limit, checkout, classify, exclusion, group, main
 from tempfile import TemporaryDirectory
 
 
 class SuiteTests(unittest.TestCase):
+    def test_cargo_check_uses_requested_binary_and_preserves_report(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            binary = root / "custom-runtime"
+            binary.touch()
+            report = root / "results.json"
+            report.write_text("existing report")
+            for suite in ("parallel", "sequential", "wasi", "wasm-allocation"):
+                entry = root / "test" / suite / "test-probe.js"
+                entry.parent.mkdir(parents=True)
+                entry.touch()
+
+            for state, expected in [("passed", 0), ("failed", 1), ("skipped", 1)]:
+                with (self.subTest(state=state),
+                      patch("sys.argv", ["run.py", "--check", str(binary)]),
+                      patch("run.OUT", root), patch("run.ARCHIVES", {}),
+                      patch("run.tempfile.TemporaryDirectory") as temp,
+                      patch("run.run", return_value={"status": state}) as execute,
+                      redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exit_code):
+                    temp.return_value.__enter__.return_value = work
+                    main()
+                self.assertEqual(exit_code.exception.code, expected)
+                self.assertEqual(execute.call_count, 4)
+                for call in execute.call_args_list:
+                    self.assertEqual(call.kwargs["binary"], binary.resolve())
+                self.assertEqual(report.read_text(), "existing report")
+
     def test_modules(self):
         for filename, module in [
             ("test-http2-server.js", "http2"),

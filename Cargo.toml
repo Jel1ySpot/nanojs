@@ -156,6 +156,9 @@ zstd = { version = "0.14.4", default-features = false, features = ["zstdmt"], op
 rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache", "column_decltype", "column_metadata", "functions", "hooks", "load_extension", "serialize", "session", "window"], optional = true }
 dunce = "1.0.5"
 
+[dev-dependencies]
+tempfile = "3"
+
 # Windows uses the bundled Intl backend even in default builds.
 [target.'cfg(windows)'.dependencies]
 socket2 = { version = "0.4.10", optional = true }

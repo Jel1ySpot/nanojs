@@ -80,6 +80,18 @@ NANOJS_BYTECODE=1 cargo test
 
 ## Node.js test suite
 
+On Windows and Linux, Cargo runs a selection of upstream Node.js v24.24.0 regression tests with the default features. Use a `tar` build with xz support. Each test runs the Cargo-built nanojs binary in a fresh temporary directory with a 30-second timeout.
+
+```sh
+cargo test --locked --test node_compat
+cargo test --locked --test node_compat test_path
+cargo test --locked --test node_compat -- --list
+```
+
+The case list in `tests/node_compat.rs` covers paths, file URLs, module loading, file I/O, environment variables, subprocesses, OS constants and streams. It includes Windows drive and device paths and Linux directory creation errors. The runner verifies the archive SHA-256 and extracts the original tests, helpers and fixtures. Each ignored case includes a reason. To reproduce a known Windows difference, run `cargo test --locked --test node_compat test_fs_mkdir -- --ignored --exact`.
+
+### Full Linux suite
+
 The [Node.js test report](../node-suite/) runs every JavaScript file in Node.js v24.24.0's `test/parallel`, `test/sequential`, `test/wasi`, and `test/wasm-allocation` from the [vendored archive](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node).
 
 `support.tar.xz` supplies benchmark scripts, tools, release metadata, bundled npm and documentation from the same upstream release. Both archives are SHA-256 checked before extraction.
@@ -103,6 +115,12 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 ```
 
 Filtered runs print JSON and exit nonzero on failure without overwriting `target/node-suite/results.json`.
+
+In the same disposable Linux environment, use Cargo to check the full suite against its release binary. This command preserves the report files and fails if any test fails or none pass.
+
+```sh
+cargo test --release --locked --test node_compat linux_full_suite -- --ignored --exact --nocapture
+```
 
 ### Harness details
 
@@ -153,6 +171,7 @@ $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo build --locked
 .\target\debug\nanojs.exe -p "process.platform"
 cargo test --locked --test cli windows::
+cargo test --locked --test node_compat
 .\tests\windows.ps1
 ```
 

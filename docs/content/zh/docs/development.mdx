@@ -86,6 +86,18 @@ NANOJS_BYTECODE=1 cargo test
 
 ## Node.js 官方测试集
 
+在 Windows 和 Linux 上，Cargo 使用默认功能运行精选的 Node.js v24.24.0 上游回归测试。请使用支持 xz 的 `tar`。每个用例在独立的临时目录中启动 Cargo 构建的 nanojs，超时时间为 30 秒。
+
+```sh
+cargo test --locked --test node_compat
+cargo test --locked --test node_compat test_path
+cargo test --locked --test node_compat -- --list
+```
+
+`tests/node_compat.rs` 中的用例清单覆盖路径、文件 URL、模块加载、文件读写、环境变量、子进程、系统常量和流，包括 Windows 盘符与设备路径和 Linux 目录创建错误。执行器会校验归档的 SHA-256，并解压上游原版用例、辅助脚本和测试数据。每个忽略的用例都注明了原因。执行 `cargo test --locked --test node_compat test_fs_mkdir -- --ignored --exact` 可复现一个已知的 Windows 差异。
+
+### Linux 全量测试
+
 [Node.js 测试结果](../node-suite/)覆盖 [vendored 归档](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node)中 Node.js v24.24.0 `test/parallel`、`test/sequential`、`test/wasi` 与 `test/wasm-allocation` 下的全部 JS 测试文件。
 
 `support.tar.xz` 提供同版上游的效能測試指令、工具、發行資訊、隨附的 npm 與文件。兩份封存檔在解壓縮前都會驗證 SHA-256。
@@ -109,6 +121,12 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 ```
 
 过滤运行会直接输出 JSON 并在失败时返回非零退出码，不会覆盖 `target/node-suite/results.json`。
+
+在同样的可清理 Linux 环境中，也可以通过 Cargo 对其构建的 Release 二进制运行全量测试。此命令保留已有报告文件。如果有用例失败或没有用例通过，命令会返回非零退出码。
+
+```sh
+cargo test --release --locked --test node_compat linux_full_suite -- --ignored --exact --nocapture
+```
 
 ### 執行器機制
 
@@ -163,6 +181,7 @@ $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo build --locked
 .\target\debug\nanojs.exe -p "process.platform"
 cargo test --locked --test cli windows::
+cargo test --locked --test node_compat
 .\tests\windows.ps1
 ```
 

@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -20,7 +21,7 @@ ROOT = HERE.parents[1]
 OUT = ROOT / "target/node-suite"
 BINARY = ROOT / "target/release/nanojs"
 ARCHIVES = {
-    "test.tar.xz": "6a6db8a4073b42b58a672c3d468a48160a6421388d10c8a2c1e2c538021109cf",
+    "test.tar.xz": (HERE / "test.tar.xz.sha256").read_text(encoding="ascii").strip(),
     "support.tar.xz": "da6c26bbde3577f782646713bd0b2e6f858203ed13bee18be31bc5cb20f25bb2",
 }
 SUPPORT = ("CHANGELOG.md", "benchmark", "deps", "doc", "src", "tools")
@@ -148,7 +149,7 @@ def address_space_limit(source):
     return int(directive[1]) if directive else 1 << 30
 
 
-def run(path):
+def run(path, binary=BINARY):
     source = path.read_text()
     result = {"file": f"{path.parent.name}/{path.name}", "module": group(path)}
     reason = exclusion(source)
@@ -167,7 +168,7 @@ def run(path):
         # Let upstream's hasQuic guard run on builds without QUIC support.
         enabled = [flag for flag in flags if flag != "--experimental-quic"]
         command = ["prlimit", "--core=0", f"--as={address_space_limit(source)}", "--fsize=2147483648",
-                   "--", BINARY, *enabled, path]
+                   "--", binary, *enabled, path]
         with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
                               stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
             try:
@@ -192,8 +193,10 @@ def run(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("filter", nargs="?", help="module name or test filename substring")
+    parser.add_argument("--check", type=Path, metavar="BINARY",
+                        help="test this binary and exit nonzero on failures, keeping reports intact")
     args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
+    runner = partial(run, binary=(args.check or BINARY).resolve(strict=True))
     with tempfile.TemporaryDirectory() as work:
         for name, digest in ARCHIVES.items():
             bundle = ROOT / "vendor/node" / name
@@ -211,15 +214,22 @@ def main():
                 files = [p for p in files if args.filter == group(p)
                          or args.filter in p.name and args.filter.startswith("test-")]
             with ThreadPoolExecutor(jobs) as pool:
-                for index, row in enumerate(pool.map(run, files)):
+                for index, row in enumerate(pool.map(runner, files)):
                     results.append(row)
                     if not args.filter and index % 250 == 0:
                         print(suite, index, len(files), flush=True)
+    if not results:
+        parser.error("no matching tests")
+    if args.check:
+        failures = [row for row in results if row["status"] == "failed"]
+        print(json.dumps(failures, indent=2))
+        passed = sum(row["status"] == "passed" for row in results)
+        print(f"{len(results)} files, {passed} passed, {len(failures)} failed")
+        raise SystemExit(int(bool(failures) or not passed))
     if args.filter:
-        if not results:
-            parser.error("no matching tests")
         print(json.dumps(results, indent=2))
         raise SystemExit(int(any(r["status"] == "failed" for r in results)))
+    OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
 

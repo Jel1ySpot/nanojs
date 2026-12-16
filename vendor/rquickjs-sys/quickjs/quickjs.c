@@ -6733,7 +6733,7 @@ static JSValue js_call_c_function_data(JSContext *ctx, JSValueConst func_obj,
                                        int argc, JSValueConst *argv, int flags)
 {
     JSRuntime *rt = ctx->rt;
-    JSStackFrame sf_s, *sf = &sf_s, *prev_sf;
+    JSStackFrame sf_s = { 0 }, *sf = &sf_s, *prev_sf;
     JSCFunctionDataRecord *s;
     JSValueConst *arg_buf;
     JSValue ret;
@@ -6763,6 +6763,7 @@ static JSValue js_call_c_function_data(JSContext *ctx, JSValueConst func_obj,
     sf->is_strict_mode = false;
     sf->is_constructor = (flags & JS_CALL_FLAG_CONSTRUCTOR) != 0;
     sf->cur_func = unsafe_unconst(func_obj);
+    sf->receiver = unsafe_unconst(this_val);
     sf->arg_count = argc;
     ret = s->func(ctx, this_val, argc, arg_buf, s->magic, vc(s->data));
     rt->current_stack_frame = sf->prev_frame;
@@ -6861,7 +6862,7 @@ static JSValue js_call_c_closure(JSContext *ctx, JSValueConst func_obj,
                                  int argc, JSValueConst *argv, int flags)
 {
     JSRuntime *rt = ctx->rt;
-    JSStackFrame sf_s, *sf = &sf_s, *prev_sf;
+    JSStackFrame sf_s = { 0 }, *sf = &sf_s, *prev_sf;
     JSCClosureRecord *s = JS_GetOpaque(func_obj, JS_CLASS_C_CLOSURE);
     JSValueConst *arg_buf;
     JSValue ret;
@@ -6889,6 +6890,7 @@ static JSValue js_call_c_closure(JSContext *ctx, JSValueConst func_obj,
     sf->is_strict_mode = false;
     sf->is_constructor = (flags & JS_CALL_FLAG_CONSTRUCTOR) != 0;
     sf->cur_func = unsafe_unconst(func_obj);
+    sf->receiver = unsafe_unconst(this_val);
     sf->arg_count = argc;
     ret = s->func(ctx, this_val, argc, arg_buf, s->magic, s->opaque);
     rt->current_stack_frame = sf->prev_frame;
@@ -7971,8 +7973,12 @@ JSValue njs_query_objects(JSContext *ctx, JSValueConst prototype, bool summary)
             if (summary) {
                 if (count == capacity) {
                     JSValue *next;
+                    if (capacity > UINT32_MAX / 2 || capacity > SIZE_MAX / sizeof(*values) / 2) {
+                        JS_ThrowOutOfMemory(ctx);
+                        goto fail;
+                    }
                     capacity = capacity ? 2 * capacity : 16;
-                    next = (realloc)(values, sizeof(*values) * capacity);
+                    next = js_realloc_rt(rt, values, sizeof(*values) * capacity);
                     if (!next) {
                         JS_ThrowOutOfMemory(ctx);
                         goto fail;
@@ -7997,12 +8003,12 @@ JSValue njs_query_objects(JSContext *ctx, JSValueConst prototype, bool summary)
             goto fail;
         }
     }
-    (free)(values);
+    js_free_rt(rt, values);
     return result;
  fail:
     while (i < count)
         JS_FreeValue(ctx, values[i++]);
-    (free)(values);
+    js_free_rt(rt, values);
     return JS_EXCEPTION;
 }
 
@@ -18604,7 +18610,7 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     JSRuntime *rt = ctx->rt;
     JSCFunctionType func;
     JSObject *p;
-    JSStackFrame sf_s, *sf = &sf_s, *prev_sf;
+    JSStackFrame sf_s = { 0 }, *sf = &sf_s, *prev_sf;
     JSValue ret_val;
     JSValueConst *arg_buf;
     int arg_count, i;
@@ -18626,6 +18632,7 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     sf->is_strict_mode = false;
     sf->is_constructor = (flags & JS_CALL_FLAG_CONSTRUCTOR) != 0;
     sf->cur_func = unsafe_unconst(func_obj);
+    sf->receiver = unsafe_unconst(this_obj);
     sf->arg_count = argc;
     arg_buf = argv;
 
@@ -18854,7 +18861,7 @@ static JSValue js_call_bytecode(JSContext *caller_ctx, JSValueConst func_obj,
     JSContext *ctx;
     JSObject *p;
     JSFunctionBytecode *b;
-    JSStackFrame sf_s, *sf = &sf_s;
+    JSStackFrame sf_s = { 0 }, *sf = &sf_s;
     uint8_t *pc;
     int opcode, arg_allocated_size, i;
     JSValue *local_buf, *stack_buf, *var_buf, *arg_buf, *sp, ret_val, *pval;

@@ -21,10 +21,10 @@ pub(super) fn install<'js>(
     options: &Startup,
     flags: &mut Vec<String>,
 ) -> Result<()> {
-    let js = options.trace_env_js_stack;
-    let native = options.trace_env_native_stack;
+    let js = options.diagnostics.trace_env_js_stack;
+    let native = options.diagnostics.trace_env_native_stack;
     for (enabled, flag) in [
-        (options.trace_env, "--trace-env"),
+        (options.diagnostics.trace_env, "--trace-env"),
         (js, "--trace-env-js-stack"),
         (native, "--trace-env-native-stack"),
     ] {

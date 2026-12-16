@@ -636,7 +636,7 @@ fn create_worker<'js>(
     startup.inline_args.clear();
     startup.inline_source = None;
     startup.internal_loader = false;
-    startup.abort_on_uncaught_exception = false;
+    startup.diagnostics.abort_on_uncaught_exception = false;
     startup.preserve_symlinks |= process_env
         .get("NODE_PRESERVE_SYMLINKS")
         .is_some_and(|v| v == "1");
@@ -648,10 +648,10 @@ fn create_worker<'js>(
         let invalid = |message: String| throw_code(&ctx, "ERR_WORKER_INVALID_EXEC_ARGV", message);
         for flag in crate::engine::node_options::split(options).map_err(invalid)? {
             match flag.as_str() {
-                "--trace-exit" => startup.trace_exit = true,
-                "--trace-warnings" => startup.trace_warnings = true,
-                "--no-warnings" => startup.no_warnings = true,
-                "--enable-source-maps" => startup.enable_source_maps = true,
+                "--trace-exit" => startup.diagnostics.trace_exit = true,
+                "--trace-warnings" => startup.diagnostics.trace_warnings = true,
+                "--no-warnings" => startup.diagnostics.no_warnings = true,
+                "--enable-source-maps" => startup.diagnostics.enable_source_maps = true,
                 _ => {
                     return Err(invalid(format!(
                         "{flag} is not supported in worker NODE_OPTIONS"
@@ -665,8 +665,8 @@ fn create_worker<'js>(
         startup.require.clear();
         startup.import.clear();
         startup.frozen_intrinsics = false;
-        startup.system_ca = None;
-        startup.openssl_ca = false;
+        startup.network.system_ca = None;
+        startup.network.openssl_ca = false;
         let mut flags = flags.into_iter();
         while let Some(flag) = flags.next() {
             match flag.as_str() {
@@ -682,13 +682,13 @@ fn create_worker<'js>(
                 "--input-type=commonjs" if eval == Some(true) => {
                     entry = PathBuf::from("[worker eval]")
                 }
-                "--no-warnings" => startup.no_warnings = true,
-                "--trace-warnings" => startup.trace_warnings = true,
-                "--trace-exit" => startup.trace_exit = true,
+                "--no-warnings" => startup.diagnostics.no_warnings = true,
+                "--trace-warnings" => startup.diagnostics.trace_warnings = true,
+                "--trace-exit" => startup.diagnostics.trace_exit = true,
                 "--preserve-symlinks" => startup.preserve_symlinks = true,
                 "--no-experimental-require-module" => startup.no_require_module = true,
                 "--no-addons" => startup.no_addons = true,
-                "--enable-source-maps" => startup.enable_source_maps = true,
+                "--enable-source-maps" => startup.diagnostics.enable_source_maps = true,
                 "--import" | "--require" | "-r" => {
                     let Some(name) = flags.next() else {
                         return Err(throw_code(
@@ -704,15 +704,16 @@ fn create_worker<'js>(
                     }
                 }
                 _ if flag.starts_with("--disable-warning=") => startup
+                    .diagnostics
                     .disable_warning
                     .push(flag["--disable-warning=".len()..].into()),
                 "--disable-proto=throw" | "--disable-proto=delete" => {
                     startup.disable_proto = Some(flag["--disable-proto=".len()..].to_owned())
                 }
-                "--use-system-ca" => startup.system_ca = Some(true),
-                "--no-use-system-ca" => startup.system_ca = Some(false),
-                "--use-openssl-ca" => startup.openssl_ca = true,
-                "--use-bundled-ca" => startup.openssl_ca = false,
+                "--use-system-ca" => startup.network.system_ca = Some(true),
+                "--no-use-system-ca" => startup.network.system_ca = Some(false),
+                "--use-openssl-ca" => startup.network.openssl_ca = true,
+                "--use-bundled-ca" => startup.network.openssl_ca = false,
                 _ => {
                     return Err(throw_code(
                         &ctx,
@@ -723,8 +724,8 @@ fn create_worker<'js>(
             }
         }
     }
-    if startup.system_ca.is_none() {
-        startup.system_ca = Some(
+    if startup.network.system_ca.is_none() {
+        startup.network.system_ca = Some(
             process_env
                 .get("NODE_USE_SYSTEM_CA")
                 .is_some_and(|s| s == "1"),

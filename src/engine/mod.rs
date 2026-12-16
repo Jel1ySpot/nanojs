@@ -29,7 +29,7 @@ mod startup;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(crate) mod worker_heap;
 #[cfg(feature = "node")]
-pub use startup::{Startup, TestOptions};
+pub use startup::{CryptoOptions, Diagnostics, NetworkOptions, Startup, TestOptions};
 #[cfg(feature = "node")]
 pub(crate) const NODE_COMPATIBILITY_VERSION: &str = "24.24.0";
 #[cfg(all(test, feature = "node", feature = "async-io"))]
@@ -286,7 +286,7 @@ impl Engine {
                             #[cfg(feature = "node")]
                             handled_stack: ctx
                                 .userdata::<Startup>()
-                                .filter(|s| s.trace_warnings)
+                                .filter(|s| s.diagnostics.trace_warnings)
                                 .map(|_| {
                                     extern "C" {
                                         fn njs_rejection_stack(

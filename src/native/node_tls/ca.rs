@@ -40,17 +40,17 @@ impl Authorities {
     pub(super) fn new(ctx: &Ctx) -> Self {
         let mut store = Self::default();
         let options = ctx.userdata::<crate::engine::Startup>();
-        store.openssl_only = options.as_ref().is_some_and(|o| o.openssl_ca);
+        store.openssl_only = options.as_ref().is_some_and(|o| o.network.openssl_ca);
         let system = options
             .as_ref()
-            .and_then(|o| o.system_ca)
+            .and_then(|o| o.network.system_ca)
             .unwrap_or_else(|| std::env::var_os("NODE_USE_SYSTEM_CA").is_some_and(|v| v == "1"));
         let path = match options.as_ref() {
             Some(options) => options.env("NODE_EXTRA_CA_CERTS"),
             None => std::env::var_os("NODE_EXTRA_CA_CERTS"),
         }
         .filter(|p| !p.is_empty());
-        if options.as_ref().is_some_and(|o| o.bundled_ca) {
+        if options.as_ref().is_some_and(|o| o.network.bundled_ca) {
             let debug = std::env::var("NODE_DEBUG_NATIVE")
                 .is_ok_and(|v| v.split(',').any(|s| s == "crypto"));
             let (bundled, extra, system_certs) = std::thread::scope(|scope| {

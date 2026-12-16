@@ -489,6 +489,69 @@ impl Startup {
         #[cfg(feature = "node")]
         let engine = engine.with_startup(nanojs::engine::Startup {
             require: self.require.clone(),
+            diagnostics: nanojs::engine::Diagnostics {
+                trace_warnings: self.trace_warnings,
+                trace_uncaught: self.trace_uncaught,
+                no_extra_info_on_fatal_exception: self.no_extra_info_on_fatal_exception,
+                trace_exit: self.trace_exit,
+                trace_env: self.trace_env,
+                trace_env_js_stack: self.trace_env_js_stack,
+                trace_env_native_stack: self.trace_env_native_stack,
+                stack_trace_limit: self.stack_trace_limit,
+                diagnostic_dir: self.diagnostic_dir.clone(),
+                #[cfg(all(feature = "async-io", unix))]
+                heapsnapshot_signal: self.heapsnapshot_signal.clone(),
+                redirect_warnings: self.redirect_warnings.clone(),
+                disable_warning: self.disable_warning.clone(),
+                no_warnings: self.no_warnings,
+                trace_sync_io: self.trace_sync_io,
+                debug_arraybuffer_allocations: self.debug_arraybuffer_allocations,
+                enable_source_maps: self.enable_source_maps,
+                abort_on_uncaught_exception: self.abort_on_uncaught_exception,
+                unhandled_rejections: self.unhandled_rejections.clone(),
+            },
+            network: nanojs::engine::NetworkOptions {
+                tls_min: if self.tls_min_v1_0 {
+                    Some("TLSv1")
+                } else if self.tls_min_v1_1 {
+                    Some("TLSv1.1")
+                } else if self.tls_min_v1_2 {
+                    Some("TLSv1.2")
+                } else if self.tls_min_v1_3 {
+                    Some("TLSv1.3")
+                } else {
+                    None
+                },
+                tls_max: if self.tls_max_v1_2 {
+                    Some("TLSv1.2")
+                } else if self.tls_max_v1_3 {
+                    Some("TLSv1.3")
+                } else {
+                    None
+                },
+                tls_ciphers: self.tls_cipher_list.clone(),
+                tls_keylog: self.tls_keylog.clone(),
+                system_ca: if self.use_system_ca {
+                    Some(true)
+                } else if self.no_use_system_ca {
+                    Some(false)
+                } else {
+                    None
+                },
+                bundled_ca: self.use_bundled_ca,
+                openssl_ca: self.use_openssl_ca,
+                max_http_header_size: self.max_http_header_size,
+                insecure_http_parser: self.insecure_http_parser,
+                no_auto_select_family: self.no_network_family_autoselection,
+                auto_select_family_timeout: self.network_family_autoselection_attempt_timeout,
+                no_websocket: self.no_experimental_websocket,
+                udp_no_try_send: self.test_udp_no_try_send,
+            },
+            crypto: nanojs::engine::CryptoOptions {
+                secure_heap: self.secure_heap,
+                secure_heap_min: self.secure_heap_min,
+                openssl_config: self.openssl_config.clone(),
+            },
             test: nanojs::engine::TestOptions {
                 local: self.test_isolation.as_deref() == Some("none"),
                 force_exit: self.test_force_exit,
@@ -509,18 +572,7 @@ impl Startup {
             },
             permission: self.permission || self.permission_audit,
             permission_audit: self.permission_audit,
-            trace_warnings: self.trace_warnings,
-            trace_uncaught: self.trace_uncaught,
-            no_extra_info_on_fatal_exception: self.no_extra_info_on_fatal_exception,
-            trace_exit: self.trace_exit,
-            trace_env: self.trace_env,
             expose_gc: self.expose_gc,
-            #[cfg(all(feature = "async-io", unix))]
-            heapsnapshot_signal: self.heapsnapshot_signal.clone(),
-            diagnostic_dir: self.diagnostic_dir.clone(),
-            trace_env_js_stack: self.trace_env_js_stack,
-            trace_env_native_stack: self.trace_env_native_stack,
-            stack_trace_limit: self.stack_trace_limit,
             use_strict: self.use_strict,
             inline_args: self.inline_args.clone(),
             inline_source: self.inline_source.clone(),
@@ -530,8 +582,6 @@ impl Startup {
             module_mocks: self.experimental_test_module_mocks,
             no_addons: self.no_addons,
             package_map: self.experimental_package_map.clone(),
-            redirect_warnings: self.redirect_warnings.clone(),
-            disable_warning: self.disable_warning.clone(),
             disable_proto: self.disable_proto.clone(),
             title: self.title.clone(),
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -564,9 +614,6 @@ impl Startup {
             loaders: self.loaders.clone(),
             #[cfg(feature = "async-io")]
             internal_loader: false,
-            no_warnings: self.no_warnings,
-            trace_sync_io: self.trace_sync_io,
-            debug_arraybuffer_allocations: self.debug_arraybuffer_allocations,
             #[cfg(feature = "wasm")]
             fast_api_calls: if self.turbo_fast_api_calls {
                 Some(true)
@@ -575,51 +622,10 @@ impl Startup {
             } else {
                 None
             },
-            secure_heap: self.secure_heap,
-            secure_heap_min: self.secure_heap_min,
-            openssl_config: self.openssl_config.clone(),
-            tls_min: if self.tls_min_v1_0 {
-                Some("TLSv1")
-            } else if self.tls_min_v1_1 {
-                Some("TLSv1.1")
-            } else if self.tls_min_v1_2 {
-                Some("TLSv1.2")
-            } else if self.tls_min_v1_3 {
-                Some("TLSv1.3")
-            } else {
-                None
-            },
-            tls_max: if self.tls_max_v1_2 {
-                Some("TLSv1.2")
-            } else if self.tls_max_v1_3 {
-                Some("TLSv1.3")
-            } else {
-                None
-            },
-            tls_ciphers: self.tls_cipher_list.clone(),
-            tls_keylog: self.tls_keylog.clone(),
-            max_http_header_size: self.max_http_header_size,
-            insecure_http_parser: self.insecure_http_parser,
-            system_ca: if self.use_system_ca {
-                Some(true)
-            } else if self.no_use_system_ca {
-                Some(false)
-            } else {
-                None
-            },
-            openssl_ca: self.use_openssl_ca,
-            bundled_ca: self.use_bundled_ca,
             no_async_context_frame: self.no_async_context_frame,
             async_context_frame: self.async_context_frame,
-            no_websocket: self.no_experimental_websocket,
             #[cfg(feature = "winter-tc")]
             event_source: self.experimental_eventsource,
-            udp_no_try_send: self.test_udp_no_try_send,
-            no_auto_select_family: self.no_network_family_autoselection,
-            auto_select_family_timeout: self.network_family_autoselection_attempt_timeout,
-            enable_source_maps: self.enable_source_maps,
-            abort_on_uncaught_exception: self.abort_on_uncaught_exception,
-            unhandled_rejections: self.unhandled_rejections.clone(),
             stream_iter: self.experimental_stream_iter,
             no_sqlite: self.no_experimental_sqlite,
             web_storage: self.experimental_webstorage,

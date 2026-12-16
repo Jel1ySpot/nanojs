@@ -27,8 +27,8 @@ unsafe extern "C" {
     fn OPENSSL_init_crypto(opts: u64, settings: *const ffi::OPENSSL_INIT_SETTINGS) -> c_int;
 }
 pub(crate) fn configure_crypto(options: &Startup) -> std::result::Result<(), String> {
-    let size = options.secure_heap.unwrap_or(0);
-    let minimum = options.secure_heap_min.unwrap_or(2);
+    let size = options.crypto.secure_heap.unwrap_or(0);
+    let minimum = options.crypto.secure_heap_min.unwrap_or(2);
     let mut errors = Vec::new();
     if size != 0 && !size.is_power_of_two() {
         errors.push("--secure-heap must be a power of 2");
@@ -54,7 +54,7 @@ pub(crate) fn configure_crypto(options: &Startup) -> std::result::Result<(), Str
             return Err("Secure heap already initialized with different settings".into());
         }
     }
-    let configured = options.openssl_config.clone().or_else(|| {
+    let configured = options.crypto.openssl_config.clone().or_else(|| {
         options
             .env("OPENSSL_CONF")
             .and_then(|p| p.into_string().ok())
@@ -86,7 +86,7 @@ pub(crate) fn configure_crypto(options: &Startup) -> std::result::Result<(), Str
         if !errors.errors().is_empty() {
             return Err(format!("OpenSSL configuration error: {errors}"));
         }
-        if options.openssl_config.is_none() {
+        if options.crypto.openssl_config.is_none() {
             return Ok(());
         }
         // A configured provider must supply a working CSPRNG before user code runs.

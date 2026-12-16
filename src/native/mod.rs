@@ -160,32 +160,38 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                     test.set("reporter", options.test.reporter.as_deref())?;
                     obj.set("testOptions", test)?;
                 }
-                obj.set("noWarnings", options.no_warnings)?;
+                obj.set("noWarnings", options.diagnostics.no_warnings)?;
                 obj.set("title", options.title.as_deref())?;
                 if let Some(set_title) = options.set_title {
                     obj.set("setTitle", rquickjs::Function::new(ctx.clone(), set_title)?)?;
                 }
-                obj.set("traceWarnings", options.trace_warnings)?;
-                obj.set("traceExit", options.trace_exit)?;
+                obj.set("traceWarnings", options.diagnostics.trace_warnings)?;
+                obj.set("traceExit", options.diagnostics.trace_exit)?;
                 obj.set("preserveSymlinks", options.preserve_symlinks)?;
                 obj.set("packageMap", options.package_map.as_deref())?;
                 obj.set("noRequireModule", options.no_require_module)?;
-                obj.set("redirectWarnings", options.redirect_warnings.as_deref())?;
-                obj.set("disableWarnings", options.disable_warning.clone())?;
+                obj.set(
+                    "redirectWarnings",
+                    options.diagnostics.redirect_warnings.as_deref(),
+                )?;
+                obj.set(
+                    "disableWarnings",
+                    options.diagnostics.disable_warning.clone(),
+                )?;
                 obj.set("disableProto", options.disable_proto.as_deref())?;
-                obj.set("tlsMin", options.tls_min)?;
-                obj.set("tlsMax", options.tls_max)?;
-                obj.set("tlsCiphers", options.tls_ciphers.as_deref())?;
+                obj.set("tlsMin", options.network.tls_min)?;
+                obj.set("tlsMax", options.network.tls_max)?;
+                obj.set("tlsCiphers", options.network.tls_ciphers.as_deref())?;
                 obj.set("noAsyncContextFrame", options.no_async_context_frame)?;
                 obj.set("inlineBuiltins", options.inline_builtins)?;
-                obj.set("enableSourceMaps", options.enable_source_maps)?;
+                obj.set("enableSourceMaps", options.diagnostics.enable_source_maps)?;
                 obj.set(
                     "abortOnUncaughtException",
-                    options.abort_on_uncaught_exception,
+                    options.diagnostics.abort_on_uncaught_exception,
                 )?;
                 obj.set(
                     "unhandledRejections",
-                    options.unhandled_rejections.as_deref(),
+                    options.diagnostics.unhandled_rejections.as_deref(),
                 )?;
                 let mut flags = options.env_flags.clone();
                 if options.frozen_intrinsics {
@@ -215,7 +221,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if options.no_require_module {
                     flags.push("--no-experimental-require-module".to_owned());
                 }
-                if let Some(limit) = options.stack_trace_limit {
+                if let Some(limit) = options.diagnostics.stack_trace_limit {
                     obj.set("stackTraceLimit", limit)?;
                     flags.push(format!("--stack-trace-limit={limit}"));
                 }
@@ -229,39 +235,39 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                     )?;
                     flags.push("--expose-gc".into());
                 }
-                if let Some(dir) = &options.diagnostic_dir {
+                if let Some(dir) = &options.diagnostics.diagnostic_dir {
                     obj.set("diagnosticDir", dir.as_str())?;
                     flags.push(format!("--diagnostic-dir={dir}"));
                 }
                 #[cfg(all(feature = "async-io", unix))]
-                if let Some(signal) = &options.heapsnapshot_signal {
+                if let Some(signal) = &options.diagnostics.heapsnapshot_signal {
                     obj.set("heapSnapshotSignal", signal.as_str())?;
                     flags.push(format!("--heapsnapshot-signal={signal}"));
                 }
                 if options.tracing_env() {
                     env_trace::install(ctx, &obj, &options, &mut flags)?;
                 }
-                if options.trace_uncaught {
+                if options.diagnostics.trace_uncaught {
                     flags.push("--trace-uncaught".into());
                 }
-                if options.no_extra_info_on_fatal_exception {
+                if options.diagnostics.no_extra_info_on_fatal_exception {
                     flags.push("--no-extra-info-on-fatal-exception".into());
                 }
-                if options.trace_exit {
+                if options.diagnostics.trace_exit {
                     flags.push("--trace-exit".to_owned());
                 }
-                if options.trace_warnings {
+                if options.diagnostics.trace_warnings {
                     flags.push("--trace-warnings".to_owned());
                 }
-                if let Some(size) = options.max_http_header_size {
+                if let Some(size) = options.network.max_http_header_size {
                     obj.set("maxHttpHeaderSize", size)?;
                     flags.push(format!("--max-http-header-size={size}"));
                 }
-                if options.insecure_http_parser {
+                if options.network.insecure_http_parser {
                     obj.set("insecureHTTPParser", true)?;
                     flags.push("--insecure-http-parser".to_owned());
                 }
-                if let Some(file) = &options.tls_keylog {
+                if let Some(file) = &options.network.tls_keylog {
                     obj.set("tlsKeylog", file.as_str())?;
                     flags.push(format!("--tls-keylog={file}"));
                 }
@@ -276,10 +282,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                         .to_owned(),
                     );
                 }
-                if options.debug_arraybuffer_allocations {
+                if options.diagnostics.debug_arraybuffer_allocations {
                     flags.push("--debug-arraybuffer-allocations".to_owned());
                 }
-                if options.trace_sync_io {
+                if options.diagnostics.trace_sync_io {
                     flags.push("--trace-sync-io".to_owned());
                     #[cfg(feature = "async-io")]
                     obj.set(
@@ -306,13 +312,13 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                         })?,
                     )?;
                 }
-                if let Some(size) = options.secure_heap {
+                if let Some(size) = options.crypto.secure_heap {
                     flags.push(format!("--secure-heap={size}"));
                 }
-                if let Some(min) = options.secure_heap_min {
+                if let Some(min) = options.crypto.secure_heap_min {
                     flags.push(format!("--secure-heap-min={min}"));
                 }
-                if let Some(path) = &options.openssl_config {
+                if let Some(path) = &options.crypto.openssl_config {
                     flags.push(format!("--openssl-config={path}"));
                 }
                 if options.permission {
@@ -343,10 +349,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                     }
                     flags.extend(options.grants.iter().map(|(_, flag)| flag.to_string()));
                 }
-                if options.enable_source_maps {
+                if options.diagnostics.enable_source_maps {
                     flags.push("--enable-source-maps".to_owned());
                 }
-                if options.abort_on_uncaught_exception {
+                if options.diagnostics.abort_on_uncaught_exception {
                     flags.push("--abort-on-uncaught-exception".to_owned());
                 }
                 if options.source_phase {
@@ -373,17 +379,17 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if options.stream_iter {
                     flags.push("--experimental-stream-iter".to_owned());
                 }
-                if options.no_auto_select_family {
+                if options.network.no_auto_select_family {
                     obj.set("noAutoSelectFamily", true)?;
                     flags.push("--no-network-family-autoselection".to_owned());
                 }
-                if let Some(timeout) = options.auto_select_family_timeout {
+                if let Some(timeout) = options.network.auto_select_family_timeout {
                     obj.set("autoSelectFamilyTimeout", timeout.max(10))?;
                     flags.push(format!(
                         "--network-family-autoselection-attempt-timeout={timeout}"
                     ));
                 }
-                if options.udp_no_try_send {
+                if options.network.udp_no_try_send {
                     obj.set("udpNoTrySend", true)?;
                     flags.push("--test-udp-no-try-send".to_string());
                 }
@@ -392,7 +398,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                     obj.set("eventSource", true)?;
                     flags.push("--experimental-eventsource".into());
                 }
-                if options.no_websocket {
+                if options.network.no_websocket {
                     obj.set("noWebsocket", true)?;
                     flags.push("--no-experimental-websocket".to_owned());
                 }
@@ -405,10 +411,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if let Some(mode) = &options.disable_proto {
                     flags.push(format!("--disable-proto={mode}"));
                 }
-                if options.no_warnings {
+                if options.diagnostics.no_warnings {
                     flags.push("--no-warnings".to_owned());
                 }
-                if let Some(mode) = &options.unhandled_rejections {
+                if let Some(mode) = &options.diagnostics.unhandled_rejections {
                     flags.push(format!("--unhandled-rejections={mode}"));
                 }
                 for (flag, names) in [
@@ -589,7 +595,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
     #[cfg(feature = "node")]
     if ctx
         .userdata::<crate::engine::Startup>()
-        .is_some_and(|s| s.debug_arraybuffer_allocations)
+        .is_some_and(|s| s.diagnostics.debug_arraybuffer_allocations)
     {
         extern "C" {
             fn njs_debug_arraybuffers(ctx: *mut rquickjs::qjs::JSContext);

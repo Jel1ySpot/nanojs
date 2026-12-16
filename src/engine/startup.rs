@@ -19,22 +19,61 @@ pub struct TestOptions {
 }
 
 #[derive(Clone, Default)]
-pub struct Startup {
-    pub test: TestOptions,
-    pub permission: bool,
-    pub permission_audit: bool,
+pub struct Diagnostics {
     pub trace_warnings: bool,
     pub trace_uncaught: bool,
     pub no_extra_info_on_fatal_exception: bool,
     pub trace_exit: bool,
     pub trace_env: bool,
-    pub expose_gc: bool,
-    pub diagnostic_dir: Option<String>,
-    #[cfg(all(feature = "async-io", unix))]
-    pub heapsnapshot_signal: Option<String>,
     pub trace_env_js_stack: bool,
     pub trace_env_native_stack: bool,
     pub stack_trace_limit: Option<u32>,
+    pub diagnostic_dir: Option<String>,
+    #[cfg(all(feature = "async-io", unix))]
+    pub heapsnapshot_signal: Option<String>,
+    pub redirect_warnings: Option<String>,
+    pub disable_warning: Vec<String>,
+    pub no_warnings: bool,
+    pub trace_sync_io: bool,
+    pub debug_arraybuffer_allocations: bool,
+    pub enable_source_maps: bool,
+    pub abort_on_uncaught_exception: bool,
+    pub unhandled_rejections: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct NetworkOptions {
+    pub tls_min: Option<&'static str>,
+    pub tls_max: Option<&'static str>,
+    pub tls_ciphers: Option<String>,
+    pub tls_keylog: Option<String>,
+    pub system_ca: Option<bool>,
+    pub bundled_ca: bool,
+    pub openssl_ca: bool,
+    pub max_http_header_size: Option<u32>,
+    pub insecure_http_parser: bool,
+    pub no_auto_select_family: bool,
+    pub auto_select_family_timeout: Option<u32>,
+    pub no_websocket: bool,
+    pub udp_no_try_send: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct CryptoOptions {
+    pub secure_heap: Option<usize>,
+    pub secure_heap_min: Option<usize>,
+    pub openssl_config: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct Startup {
+    pub crypto: CryptoOptions,
+    pub network: NetworkOptions,
+    pub diagnostics: Diagnostics,
+    pub test: TestOptions,
+    pub permission: bool,
+    pub permission_audit: bool,
+    pub expose_gc: bool,
     pub use_strict: bool,
     pub inline_args: Vec<String>,
     pub inline_source: Option<String>,
@@ -43,8 +82,6 @@ pub struct Startup {
     pub no_require_module: bool,
     pub module_mocks: bool,
     pub no_addons: bool,
-    pub redirect_warnings: Option<String>,
-    pub disable_warning: Vec<String>,
     pub disable_proto: Option<String>,
     pub title: Option<String>,
     pub set_title: Option<fn(String) -> String>,
@@ -68,34 +105,12 @@ pub struct Startup {
     pub shadow_realm: bool,
     pub source_phase: bool,
     pub inline_builtins: bool,
-    pub no_warnings: bool,
-    pub trace_sync_io: bool,
-    pub debug_arraybuffer_allocations: bool,
     #[cfg(feature = "wasm")]
     pub fast_api_calls: Option<bool>,
-    pub secure_heap: Option<usize>,
-    pub secure_heap_min: Option<usize>,
-    pub openssl_config: Option<String>,
-    pub tls_min: Option<&'static str>,
-    pub tls_max: Option<&'static str>,
-    pub tls_ciphers: Option<String>,
-    pub tls_keylog: Option<String>,
-    pub max_http_header_size: Option<u32>,
-    pub insecure_http_parser: bool,
-    pub system_ca: Option<bool>,
-    pub openssl_ca: bool,
-    pub bundled_ca: bool,
     pub no_async_context_frame: bool,
     pub async_context_frame: bool,
-    pub no_websocket: bool,
     #[cfg(feature = "winter-tc")]
     pub event_source: bool,
-    pub udp_no_try_send: bool,
-    pub no_auto_select_family: bool,
-    pub auto_select_family_timeout: Option<u32>,
-    pub enable_source_maps: bool,
-    pub abort_on_uncaught_exception: bool,
-    pub unhandled_rejections: Option<String>,
 }
 
 // SAFETY: startup options contain only owned Rust data.
@@ -119,12 +134,18 @@ impl Engine {
 
 impl Startup {
     pub(crate) fn tracing_env(&self) -> bool {
-        self.trace_env || self.trace_env_js_stack || self.trace_env_native_stack
+        self.diagnostics.trace_env
+            || self.diagnostics.trace_env_js_stack
+            || self.diagnostics.trace_env_native_stack
     }
 
     pub(crate) fn env(&self, key: &str) -> Option<std::ffi::OsString> {
         if self.tracing_env() {
-            crate::native::env_trace::log("get", Some(key), self.trace_env_native_stack);
+            crate::native::env_trace::log(
+                "get",
+                Some(key),
+                self.diagnostics.trace_env_native_stack,
+            );
         }
         std::env::var_os(key)
     }

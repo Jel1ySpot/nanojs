@@ -49,10 +49,12 @@ pub(super) fn uncaught<'js>(
     site: Option<Site>,
 ) -> Result<Option<EngineError>, EngineError> {
     let startup = ctx.userdata::<Startup>();
-    let trace = startup.as_ref().is_some_and(|s| s.trace_uncaught);
+    let trace = startup
+        .as_ref()
+        .is_some_and(|s| s.diagnostics.trace_uncaught);
     let footer = !startup
         .as_ref()
-        .is_some_and(|s| s.no_extra_info_on_fatal_exception);
+        .is_some_and(|s| s.diagnostics.no_extra_info_on_fatal_exception);
     let shared = crate::native::shared(ctx).map_err(js_error)?;
     let inline = startup.as_ref().is_some_and(|s| s.inline_builtins);
     let is_error = value.is_error();
@@ -201,7 +203,7 @@ pub(super) fn uncaught<'js>(
 pub(super) fn report(ctx: &Ctx, mut text: String) -> EngineError {
     if !ctx
         .userdata::<Startup>()
-        .is_some_and(|s| s.no_extra_info_on_fatal_exception)
+        .is_some_and(|s| s.diagnostics.no_extra_info_on_fatal_exception)
     {
         text.push_str("\n\nnanojs v");
         text.push_str(env!("CARGO_PKG_VERSION"));

@@ -1,3 +1,4 @@
+import { registerViewFactory } from "../streams/views.js";
 import { callableConstructor } from "./compat_helpers.js";
 import codec from "../codec.js";
 import { Blob, File, resolveObjectURL } from "../blob.js";
@@ -881,6 +882,7 @@ function warnConstructor() {
     );
 }
 const publicBuffer = callableConstructor(Buffer, warnConstructor);
+registerViewFactory(publicBuffer, Buffer.from);
 const bufferModule = {
     Buffer: publicBuffer,
     constants,

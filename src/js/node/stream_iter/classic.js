@@ -21,8 +21,8 @@ import depTypes from "./types.js";
 import depUtils from "./utils.js";
 import depBuffer from "../buffer.js";
 import destroyImpl from "../stream/destroy.js";
-import depReadable from "../stream/readable.js";
-import depWritable from "../stream/writable.js";
+import ReadableCtor from "../stream/readable.js";
+import WritableCtor from "../stream/writable.js";
 import depFrom from "./from.js";
 import { types as depUtilTypes } from "../util.js";
 
@@ -169,7 +169,6 @@ function toReadable(source, options = kNullPrototype) {
     const { highWaterMark = 64 * 1024, signal } = options;
     validateInteger(highWaterMark, "options.highWaterMark", 0);
 
-    const ReadableCtor = depReadable;
     const iterator = source[SymbolAsyncIterator]();
     let backpressure;
     let pumping = false;
@@ -246,7 +245,6 @@ function toReadableSync(source, options = kNullPrototype) {
     const { highWaterMark = 64 * 1024 } = options;
     validateInteger(highWaterMark, "options.highWaterMark", 0);
 
-    const ReadableCtor = depReadable;
     const iterator = source[SymbolIterator]();
     let hasBatch = false;
     let batch;
@@ -571,8 +569,6 @@ function toWritable(writer) {
     if (typeof writer?.write !== "function") {
         throw new ERR_INVALID_ARG_TYPE("writer", "Writer", writer);
     }
-
-    const WritableCtor = depWritable;
 
     const hasWriteSync = typeof writer.writeSync === "function";
     const hasWritev = typeof writer.writev === "function";

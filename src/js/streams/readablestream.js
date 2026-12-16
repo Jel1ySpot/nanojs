@@ -23,6 +23,7 @@ import {
     SymbolToStringTag,
     TypedArrayPrototypeGetLength,
 } from "./intrinsics.js";
+import { createView } from "./views.js";
 import * as errors from "./errors.js";
 import { isDataView, isSharedArrayBuffer } from "../brands.js";
 import symbols from "./symbols.js";
@@ -1852,7 +1853,7 @@ function readableByteStreamControllerConvertPullIntoDescriptor(desc) {
         throw new ERR_INVALID_STATE.RangeError("The buffer size is invalid");
     assert(!(bytesFilled % elementSize));
 
-    return new ctor(buffer, byteOffset, bytesFilled / elementSize);
+    return createView(ctor, buffer, byteOffset, bytesFilled / elementSize);
 }
 
 function isReadableStreamLocked(stream) {
@@ -2576,7 +2577,7 @@ function readableByteStreamControllerPullInto(controller, view, min, readIntoReq
         return;
     }
     if (stream[kState].state === "closed") {
-        const emptyView = new ctor(desc.buffer, byteOffset, 0);
+        const emptyView = createView(ctor, desc.buffer, byteOffset, 0);
         readIntoRequest[kClose](emptyView);
         return;
     }

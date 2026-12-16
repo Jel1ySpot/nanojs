@@ -385,6 +385,9 @@ await assert.rejects(done,{name:'AbortError'});
 const bytes=new ReadableStream({type:'bytes',pull(c){c.enqueue(Uint8Array.of(7));}});
 const reader=bytes.getReader({mode:'byob'});
 assert.deepEqual((await reader.read(new Uint8Array(3),{min:2})).value,Uint8Array.of(7,7));
+const received = (await reader.read(Buffer.alloc(3))).value;
+assert.ok(Buffer.isBuffer(received));
+assert.equal(received[0],7);
 await reader.cancel();
 const cs=new CompressionStream('deflate');
 const read=cs.readable.getReader().read();
@@ -394,6 +397,7 @@ await assert.rejects(read,{code:'ERR_STREAM_NULL_VALUES'});
     );
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("DEP0005"), "{}", stderr(&out));
 }
 
 #[cfg(all(feature = "node", feature = "async-io"))]

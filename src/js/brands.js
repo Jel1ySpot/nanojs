@@ -4,7 +4,7 @@ export const getter = (prototype, name) => {
     return descriptor && typeof descriptor.get === "function" ? descriptor.get : null;
 };
 export const brand = (intrinsic, value) => {
-    if (value == null) return false;
+    if (value == null || (typeof value !== "object" && typeof value !== "function")) return false;
     try {
         intrinsic.call(value);
         return true;

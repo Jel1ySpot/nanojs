@@ -19,7 +19,6 @@ pub(super) fn install(runtime: &Object) -> Result<()> {
         versions.prop(key, Property::from(value).enumerable().configurable())
     };
     add("node", crate::engine::NODE_COMPATIBILITY_VERSION)?;
-    add("nanojs", env!("CARGO_PKG_VERSION"))?;
     add("brotli", &BROTLI)?;
     #[cfg(not(nanojs_icu4x))]
     let intl = crate::engine::intl::versions();
@@ -30,6 +29,7 @@ pub(super) fn install(runtime: &Object) -> Result<()> {
         }
         add("icu", &intl.icu)?;
     }
+    add("nanojs", env!("CARGO_PKG_VERSION"))?;
     #[cfg(feature = "async-io")]
     {
         // SAFETY: zero disables the minimum-version check; nghttp2 owns this static string.

@@ -13,7 +13,7 @@ import {constants} from 'node:crypto';
 const v = process.versions;
 assert.equal(v.nanojs,version());
 assert.equal(Object.keys(v)[0],'node');
-assert.equal(Object.keys(v).includes('nanojs'),false);
+assert.equal(Object.keys(v).includes('nanojs'),true);
 assert.deepEqual(Object.keys(v).slice(1),Object.keys(v).slice(1).sort());
 for (const name of Object.keys(v)) {
     const d=Object.getOwnPropertyDescriptor(v,name);

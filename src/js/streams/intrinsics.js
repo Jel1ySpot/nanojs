@@ -48,15 +48,11 @@ export const PromiseResolve = Promise.resolve.bind(Promise);
 export const PromiseWithResolvers = Promise.withResolvers.bind(Promise);
 export const ReflectApply = Reflect.apply;
 export const ReflectOwnKeys = Reflect.ownKeys;
-export const SafeMap = Map;
 export const SafePromiseAllReturnVoid = async (values, fn) => {
     await Promise.all(fn ? values.map(fn) : values);
 };
 export const SafePromisePrototypeFinally = uncurry(Promise.prototype.finally);
 export const SafePromiseRace = Promise.race.bind(Promise);
-export const SafeSet = Set;
-export const SafeWeakMap = WeakMap;
-export const SafeWeakSet = WeakSet;
 export const StringPrototypeToLowerCase = uncurry(String.prototype.toLowerCase);
 export const SymbolAsyncDispose = Symbol.asyncDispose;
 export const SymbolAsyncIterator = Symbol.asyncIterator;

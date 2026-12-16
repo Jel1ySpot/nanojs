@@ -37,6 +37,7 @@ fn entries() -> BTreeSet<&'static str> {
         files.extend([
             "node/bootstrap.js",
             "node/freeze.js",
+            "node/fs/utf8_stream.js",
             "node/vm/shadow_realm.js",
             "node/webstorage.js",
             "node/stream/duplexify.js",

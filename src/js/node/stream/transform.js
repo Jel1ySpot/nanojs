@@ -1,14 +1,12 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/transform.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import { ObjectSetPrototypeOf } from "../../streams/intrinsics.js";
 import * as depErrors from "./errors.js";
-import depDuplex from "./duplex.js";
+import Duplex from "./duplex.js";
 import depState from "./state.js";
-
-const { ObjectSetPrototypeOf } = depPrimordials;
 
 export default Transform;
 const { ERR_METHOD_NOT_IMPLEMENTED } = depErrors.codes;
-const Duplex = depDuplex;
+
 const { getHighWaterMark } = depState;
 ObjectSetPrototypeOf(Transform.prototype, Duplex.prototype);
 ObjectSetPrototypeOf(Transform, Duplex);

@@ -1,16 +1,14 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/duplexify.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import { FunctionPrototypeCall, PromiseWithResolvers } from "../../streams/intrinsics.js";
 import depUtils from "./utils.js";
 import depEndOfStream from "./end-of-stream.js";
 import * as depErrors from "./errors.js";
 import depDestroy from "./destroy.js";
-import depDuplex from "./duplex.js";
-import depReadable from "./readable.js";
-import depWritable from "./writable.js";
-import depFrom from "./from.js";
-import * as depHelpers from "./helpers.js";
-
-const { FunctionPrototypeCall, PromiseWithResolvers } = depPrimordials;
+import Duplex from "./duplex.js";
+import Readable from "./readable.js";
+import Writable from "./writable.js";
+import from from "./from.js";
+import { isBlob, AbortController } from "./helpers.js";
 
 const {
     isReadable,
@@ -29,13 +27,6 @@ const {
     codes: { ERR_INVALID_ARG_TYPE, ERR_INVALID_RETURN_VALUE },
 } = depErrors;
 const { destroyer } = depDestroy;
-const Duplex = depDuplex;
-const Readable = depReadable;
-const Writable = depWritable;
-const from = depFrom;
-
-const { isBlob } = depHelpers;
-const { AbortController } = depHelpers;
 
 class Duplexify extends Duplex {
     constructor(options) {

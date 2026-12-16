@@ -1,10 +1,6 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/legacy.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import depEvents from "../events.js";
-
-const { ArrayIsArray, ObjectSetPrototypeOf, ReflectOwnKeys } = depPrimordials;
-
-const EE = depEvents;
+import { ArrayIsArray, ObjectSetPrototypeOf, ReflectOwnKeys } from "../../streams/intrinsics.js";
+import EE from "../events.js";
 
 function Stream(opts) {
     EE.call(this, opts);

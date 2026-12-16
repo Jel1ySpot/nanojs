@@ -20,7 +20,6 @@ import { validateBoolean } from "../validators.js";
 import { ByteLengthQueuingStrategy, CountQueuingStrategy } from "./queuingstrategies.js";
 import { TextEncoderStream, TextDecoderStream } from "./encoding.js";
 
-
 const { ERR_INVALID_ARG_TYPE } = errors;
 
 function ReadableStreamTee(stream, cloneForBranch2 = false) {

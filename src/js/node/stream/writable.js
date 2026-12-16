@@ -1,18 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/writable.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import depEvents from "../events.js";
-import depLegacy from "./legacy.js";
-import depBuffer from "../buffer.js";
-import depDestroy from "./destroy.js";
-import depEndOfStream from "./end-of-stream.js";
-import * as depAddAbortSignal from "./add-abort-signal.js";
-import depState from "./state.js";
-import * as depErrors from "./errors.js";
-import depUtils from "./utils.js";
-import * as depHelpers from "./helpers.js";
-import runtime from "njs:native/runtime";
-
-const {
+import {
     ArrayPrototypeSlice,
     FunctionPrototypeSymbolHasInstance,
     ObjectDefineProperties,
@@ -21,17 +8,25 @@ const {
     StringPrototypeToLowerCase,
     SymbolAsyncDispose,
     SymbolHasInstance,
-} = depPrimordials;
+} from "../../streams/intrinsics.js";
+import EE from "../events.js";
+import depLegacy from "./legacy.js";
+import depBuffer from "../buffer.js";
+import destroyImpl from "./destroy.js";
+import depEndOfStream from "./end-of-stream.js";
+import { addAbortSignal } from "./add-abort-signal.js";
+import depState from "./state.js";
+import * as depErrors from "./errors.js";
+import depUtils from "./utils.js";
+import { webAdapters, assignFunctionName } from "./helpers.js";
 
 export default Writable;
 Writable.WritableState = WritableState;
 
-const EE = depEvents;
 const Stream = depLegacy.Stream;
 const { Buffer } = depBuffer;
-const destroyImpl = depDestroy;
+
 const { eos } = depEndOfStream;
-const { addAbortSignal } = depAddAbortSignal;
 
 const { getHighWaterMark, getDefaultHighWaterMark } = depState;
 const {
@@ -62,8 +57,6 @@ const {
     kConstructed,
     kOnConstructed,
 } = depUtils;
-
-const { assignFunctionName } = depHelpers;
 
 const { errorOrDestroy } = destroyImpl;
 
@@ -1041,20 +1034,12 @@ Writable.prototype[EE.captureRejectionSymbol] = function (err) {
     this.destroy(err);
 };
 
-let webStreamsAdapters;
-
-function lazyWebStreams() {
-    if (webStreamsAdapters === undefined)
-        webStreamsAdapters = runtime.load("node/stream/web_adapter.js");
-    return webStreamsAdapters;
-}
-
 Writable.fromWeb = function (writableStream, options) {
-    return lazyWebStreams().newStreamWritableFromWritableStream(writableStream, options);
+    return webAdapters().newStreamWritableFromWritableStream(writableStream, options);
 };
 
 Writable.toWeb = function (streamWritable) {
-    return lazyWebStreams().newWritableStreamFromStreamWritable(streamWritable);
+    return webAdapters().newWritableStreamFromStreamWritable(streamWritable);
 };
 
 Writable.prototype[SymbolAsyncDispose] = async function () {

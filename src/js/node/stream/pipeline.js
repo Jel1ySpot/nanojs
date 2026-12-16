@@ -1,22 +1,18 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/pipeline.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import { ArrayIsArray, SymbolAsyncIterator, SymbolDispose } from "../../streams/intrinsics.js";
 import depEndOfStream from "./end-of-stream.js";
-import * as depHelpers from "./helpers.js";
-import depDestroy from "./destroy.js";
-import depDuplex from "./duplex.js";
+import { once, AbortController } from "./helpers.js";
+import destroyImpl from "./destroy.js";
+import Duplex from "./duplex.js";
 import * as depErrors from "./errors.js";
-import * as depValidators from "../validators.js";
+import { validateFunction, validateAbortSignal } from "../validators.js";
 import depUtils from "./utils.js";
 import depReadable from "./readable.js";
 import depEvents from "../events.js";
 import depPassthrough from "./passthrough.js";
 
-const { ArrayIsArray, SymbolAsyncIterator, SymbolDispose } = depPrimordials;
-
 const { eos } = depEndOfStream;
-const { once } = depHelpers;
-const destroyImpl = depDestroy;
-const Duplex = depDuplex;
+
 const {
     AbortError,
     aggregateTwoErrors,
@@ -30,8 +26,6 @@ const {
     },
 } = depErrors;
 
-const { validateFunction, validateAbortSignal } = depValidators;
-
 const {
     isIterable,
     isReadable,
@@ -42,7 +36,6 @@ const {
     isReadableStream,
     isReadableFinished,
 } = depUtils;
-const { AbortController } = depHelpers;
 
 let PassThrough;
 let Readable;

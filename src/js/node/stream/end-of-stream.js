@@ -1,20 +1,21 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/end-of-stream.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import { PromisePrototypeThen, ReflectApply, SymbolDispose } from "../../streams/intrinsics.js";
 import * as depErrors from "./errors.js";
-import * as depHelpers from "./helpers.js";
-import * as depValidators from "../validators.js";
+import { kEmptyObject, once } from "./helpers.js";
+import {
+    validateAbortSignal,
+    validateFunction,
+    validateObject,
+    validateBoolean,
+} from "../validators.js";
 import depUtils from "./utils.js";
 import depAsyncHooks from "../async_hooks.js";
 import depEvents from "../events.js";
-
-const { PromisePrototypeThen, ReflectApply, SymbolDispose } = depPrimordials;
 
 const {
     AbortError,
     codes: { ERR_INVALID_ARG_TYPE, ERR_STREAM_PREMATURE_CLOSE },
 } = depErrors;
-const { kEmptyObject, once } = depHelpers;
-const { validateAbortSignal, validateFunction, validateObject, validateBoolean } = depValidators;
 
 const {
     isClosed,

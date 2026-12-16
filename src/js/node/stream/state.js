@@ -1,10 +1,7 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/state.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depValidators from "../validators.js";
+import { MathFloor, NumberIsInteger } from "../../streams/intrinsics.js";
+import { validateInteger } from "../validators.js";
 import * as depErrors from "./errors.js";
-
-const { MathFloor, NumberIsInteger } = depPrimordials;
-const { validateInteger } = depValidators;
 
 const { ERR_INVALID_ARG_VALUE } = depErrors.codes;
 

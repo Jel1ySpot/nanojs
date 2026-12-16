@@ -1,34 +1,30 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/classic.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depErrors from "../stream/errors.js";
-import * as depValidators from "../validators.js";
-import depEndOfStream from "../stream/end-of-stream.js";
-import * as depAddAbortSignal from "../stream/add-abort-signal.js";
-import * as depHelpers from "../stream/helpers.js";
-import depTypes from "./types.js";
-import depUtils from "./utils.js";
-import depBuffer from "../buffer.js";
-import depDestroy from "../stream/destroy.js";
-import depReadable from "../stream/readable.js";
-import depWritable from "../stream/writable.js";
-import depFrom from "./from.js";
-import { types as depUtilTypes } from "../util.js";
-
-const {
+import {
     ArrayPrototypePush,
     NumberMAX_SAFE_INTEGER,
     PromisePrototypeThen,
     PromiseReject,
     PromiseResolve,
     PromiseWithResolvers,
-    SafeMap,
-    SafeWeakMap,
     SymbolAsyncDispose,
     SymbolAsyncIterator,
     SymbolDispose,
     SymbolIterator,
     TypedArrayPrototypeGetByteLength,
-} = depPrimordials;
+} from "../../streams/intrinsics.js";
+import * as depErrors from "../stream/errors.js";
+import { validateArray, validateInteger, validateObject } from "../validators.js";
+import depEndOfStream from "../stream/end-of-stream.js";
+import { addAbortSignal as addAbortSignalNoValidate } from "../stream/add-abort-signal.js";
+import { queueMicrotask } from "../stream/helpers.js";
+import depTypes from "./types.js";
+import depUtils from "./utils.js";
+import depBuffer from "../buffer.js";
+import destroyImpl from "../stream/destroy.js";
+import depReadable from "../stream/readable.js";
+import depWritable from "../stream/writable.js";
+import depFrom from "./from.js";
+import { types as depUtilTypes } from "../util.js";
 
 const {
     AbortError,
@@ -41,37 +37,15 @@ const {
     },
 } = depErrors;
 
-const { validateArray, validateInteger, validateObject } = depValidators;
-
 const { eos } = depEndOfStream;
-const { addAbortSignal: addAbortSignalNoValidate } = depAddAbortSignal;
-const { queueMicrotask } = depHelpers;
 
 const { toAsyncStreamable: kToAsyncStreamable, kValidatedSource, drainableProtocol } = depTypes;
 
 const { getWriterSignal, validateBackpressure, toUint8Array } = depUtils;
 
 const { Buffer } = depBuffer;
-const destroyImpl = depDestroy;
 
-let Readable;
-let Writable;
-
-function lazyReadable() {
-    if (Readable === undefined) {
-        Readable = depReadable;
-    }
-    return Readable;
-}
-
-function lazyWritable() {
-    if (Writable === undefined) {
-        Writable = depWritable;
-    }
-    return Writable;
-}
-
-const fromReadableCache = new SafeWeakMap();
+const fromReadableCache = new WeakMap();
 
 const MAX_DRAIN_BATCH = 128;
 
@@ -195,7 +169,7 @@ function toReadable(source, options = kNullPrototype) {
     const { highWaterMark = 64 * 1024, signal } = options;
     validateInteger(highWaterMark, "options.highWaterMark", 0);
 
-    const ReadableCtor = lazyReadable();
+    const ReadableCtor = depReadable;
     const iterator = source[SymbolAsyncIterator]();
     let backpressure;
     let pumping = false;
@@ -272,7 +246,7 @@ function toReadableSync(source, options = kNullPrototype) {
     const { highWaterMark = 64 * 1024 } = options;
     validateInteger(highWaterMark, "options.highWaterMark", 0);
 
-    const ReadableCtor = lazyReadable();
+    const ReadableCtor = depReadable;
     const iterator = source[SymbolIterator]();
     let hasBatch = false;
     let batch;
@@ -311,7 +285,7 @@ function toReadableSync(source, options = kNullPrototype) {
     });
 }
 
-const fromWritableCache = new SafeWeakMap();
+const fromWritableCache = new WeakMap();
 
 function fromWritable(writable, options = kNullPrototype) {
     if (
@@ -345,7 +319,7 @@ function fromWritable(writable, options = kNullPrototype) {
         const cached = cachedByBackpressure.get(backpressure);
         if (cached !== undefined) return cached;
     } else {
-        cachedByBackpressure = new SafeMap();
+        cachedByBackpressure = new Map();
         fromWritableCache.set(writable, cachedByBackpressure);
     }
 
@@ -598,7 +572,7 @@ function toWritable(writer) {
         throw new ERR_INVALID_ARG_TYPE("writer", "Writer", writer);
     }
 
-    const WritableCtor = lazyWritable();
+    const WritableCtor = depWritable;
 
     const hasWriteSync = typeof writer.writeSync === "function";
     const hasWritev = typeof writer.writev === "function";

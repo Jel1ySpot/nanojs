@@ -1,30 +1,25 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/push.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import {
+    ArrayPrototypePush,
+    PromisePrototypeThen,
+    PromiseReject,
+    PromiseResolve,
+    PromiseWithResolvers,
+    SymbolAsyncDispose,
+    SymbolAsyncIterator,
+    SymbolDispose,
+} from "../../streams/intrinsics.js";
 import * as depErrors from "../stream/errors.js";
-import * as depHelpers from "../stream/helpers.js";
-import * as depValidators from "../validators.js";
+import { lazyDOMException } from "../stream/helpers.js";
+import { validateAbortSignal, validateArray, validateInteger } from "../validators.js";
 import depTypes from "./types.js";
 import depUtils from "./utils.js";
 import depPull from "./pull.js";
 import depRingbuffer from "./ringbuffer.js";
 
 const {
-    ArrayPrototypePush,
-    PromisePrototypeThen,
-    PromiseReject,
-    PromiseResolve,
-    PromiseWithResolvers,
-    SafeWeakSet,
-    SymbolAsyncDispose,
-    SymbolAsyncIterator,
-    SymbolDispose,
-} = depPrimordials;
-
-const {
     codes: { ERR_INVALID_STATE },
 } = depErrors;
-const { lazyDOMException } = depHelpers;
-const { validateAbortSignal, validateArray, validateInteger } = depValidators;
 
 const { drainableProtocol } = depTypes;
 
@@ -46,7 +41,7 @@ const { pullWithConsumerCleanup } = depPull;
 const { RingBuffer } = depRingbuffer;
 
 const kNoFailReason = Symbol("kNoFailReason");
-const consumerReturnErrors = new SafeWeakSet();
+const consumerReturnErrors = new WeakSet();
 
 function isConsumerReturnError(error) {
     return consumerReturnErrors.has(error);

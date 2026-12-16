@@ -1,13 +1,17 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/utils.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import { SymbolAsyncIterator, SymbolFor, SymbolIterator } from "../../streams/intrinsics.js";
 
-const { SymbolAsyncIterator, SymbolFor, SymbolIterator } = depPrimordials;
-
-import { kIsDisturbed, kIsErrored, kIsReadable, kIsWritable, kIsClosedPromise, kControllerErrorFunction } from "../../streams/symbols.js";
+import {
+    kIsDisturbed,
+    kIsErrored,
+    kIsReadable,
+    kIsWritable,
+    kIsClosedPromise,
+    kControllerErrorFunction,
+} from "../../streams/symbols.js";
 const kIsDestroyed = SymbolFor("nodejs.stream.destroyed");
 
 const kOnConstructed = Symbol("kOnConstructed");
-
 
 const kState = Symbol("kState");
 const kObjectMode = 1 << 0;

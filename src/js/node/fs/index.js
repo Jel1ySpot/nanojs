@@ -7,7 +7,6 @@ import { FileHandle } from "./handle.js";
 import { Dir, opendir, opendirSync } from "./directory.js";
 import { glob, globSync } from "./glob.js";
 import { fileStreams } from "./streams.js";
-import { Utf8Stream } from "./utf8_stream.js";
 import { watchFile, unwatchFile } from "./watch_file.js";
 import { cpSync } from "./copy.js";
 
@@ -21,7 +20,19 @@ const fs = {
     opendirSync,
     glob,
     globSync,
-    Utf8Stream,
+    get Utf8Stream() {
+        const value = runtime.load("node/fs/utf8_stream.js").Utf8Stream;
+        this.Utf8Stream = value;
+        return value;
+    },
+    set Utf8Stream(value) {
+        Object.defineProperty(this, "Utf8Stream", {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value,
+        });
+    },
     cpSync,
 };
 Object.defineProperty(fs, "FileHandle", { value: FileHandle, configurable: true, writable: true });

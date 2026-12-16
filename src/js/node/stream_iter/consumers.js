@@ -1,14 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/consumers.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depHelpers from "../stream/helpers.js";
-import * as depErrors from "../stream/errors.js";
-import * as depValidators from "../validators.js";
-import depFrom from "./from.js";
-import depUtils from "./utils.js";
-import depTypes from "./types.js";
-import { types as depUtilTypes } from "../util.js";
-
-const {
+import {
     ArrayBufferIsView,
     ArrayBufferPrototypeGetByteLength,
     ArrayBufferPrototypeSlice,
@@ -18,22 +9,29 @@ const {
     ArrayPrototypeSlice,
     PromisePrototypeThen,
     SafePromiseAllReturnVoid,
-    SafeSet,
     SymbolAsyncIterator,
     TypedArrayPrototypeGetBuffer,
     TypedArrayPrototypeGetByteLength,
     TypedArrayPrototypeGetByteOffset,
     TypedArrayPrototypeSet,
-} = depPrimordials;
+} from "../../streams/intrinsics.js";
+import { TextDecoder, markPromiseAsHandled } from "../stream/helpers.js";
+import * as depErrors from "../stream/errors.js";
+import {
+    validateAbortSignal,
+    validateFunction,
+    validateInteger,
+    validateObject,
+    validateString,
+} from "../validators.js";
+import depFrom from "./from.js";
+import depUtils from "./utils.js";
+import depTypes from "./types.js";
+import { types as depUtilTypes } from "../util.js";
 
 const {
     codes: { ERR_INVALID_ARG_VALUE, ERR_OUT_OF_RANGE },
 } = depErrors;
-const { TextDecoder } = depHelpers;
-const { validateAbortSignal, validateFunction, validateInteger, validateObject, validateString } =
-    depValidators;
-
-const { markPromiseAsHandled } = depHelpers;
 
 const { from, fromSync, isAsyncIterable, isSyncIterable } = depFrom;
 
@@ -285,7 +283,7 @@ function merge(...args) {
             }
 
             const ready = [];
-            const pendingPulls = new SafeSet();
+            const pendingPulls = new Set();
             let activeCount = normalized.length;
             let waitResolve = null;
             let onAbort;

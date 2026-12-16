@@ -53,7 +53,12 @@ if (runtime.io)
     );
 if (runtime.web) {
     installGlobalConsole();
-    for (const name of ["TextEncoderStream", "TextDecoderStream", "CompressionStream", "DecompressionStream"])
+    for (const name of [
+        "TextEncoderStream",
+        "TextDecoderStream",
+        "CompressionStream",
+        "DecompressionStream",
+    ])
         lazyGlobal(name, () => getBuiltinModule("stream/web")[name]);
 }
 if (runtime.shadowRealm)

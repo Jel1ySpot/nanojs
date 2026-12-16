@@ -1,27 +1,27 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/operators.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depHelpers from "./helpers.js";
-import * as depErrors from "./errors.js";
-import * as depValidators from "../validators.js";
-import depEndOfStream from "./end-of-stream.js";
-
-const {
+import {
     ArrayPrototypePush,
     MathFloor,
     NumberIsNaN,
     PromisePrototypeThen,
     PromiseReject,
     PromiseResolve,
-} = depPrimordials;
-
-const { AbortController, AbortSignal } = depHelpers;
+} from "../../streams/intrinsics.js";
+import { AbortController, AbortSignal, kResistStopPropagation } from "./helpers.js";
+import * as depErrors from "./errors.js";
+import {
+    validateAbortSignal,
+    validateInteger,
+    validateObject,
+    validateFunction,
+} from "../validators.js";
+import depEndOfStream from "./end-of-stream.js";
 
 const {
     AbortError,
     codes: { ERR_MISSING_ARGS, ERR_OUT_OF_RANGE },
 } = depErrors;
-const { validateAbortSignal, validateInteger, validateObject, validateFunction } = depValidators;
-const { kResistStopPropagation } = depHelpers;
+
 const { finished } = depEndOfStream;
 
 const kEmpty = Symbol("kEmpty");

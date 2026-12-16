@@ -5,4 +5,11 @@ export const kIsWritable = Symbol.for("nodejs.stream.writable");
 export const kIsClosedPromise = Symbol.for("nodejs.webstream.isClosedPromise");
 export const kControllerErrorFunction = Symbol.for("nodejs.webstream.controllerErrorFunction");
 
-export default { kIsDisturbed, kIsErrored, kIsReadable, kIsWritable, kIsClosedPromise, kControllerErrorFunction };
+export default {
+    kIsDisturbed,
+    kIsErrored,
+    kIsReadable,
+    kIsWritable,
+    kIsClosedPromise,
+    kControllerErrorFunction,
+};

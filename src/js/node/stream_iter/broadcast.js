@@ -1,15 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/broadcast.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depHelpers from "../stream/helpers.js";
-import * as depErrors from "../stream/errors.js";
-import * as depValidators from "../validators.js";
-import depTypes from "./types.js";
-import depFrom from "./from.js";
-import depPull from "./pull.js";
-import depUtils from "./utils.js";
-import depRingbuffer from "./ringbuffer.js";
-
-const {
+import {
     ArrayIsArray,
     ArrayPrototypePush,
     ArrayPrototypeShift,
@@ -19,19 +9,27 @@ const {
     PromiseWithResolvers,
     SafePromisePrototypeFinally,
     SafePromiseRace,
-    SafeSet,
     SymbolAsyncDispose,
     SymbolAsyncIterator,
     SymbolDispose,
-} = depPrimordials;
-
-const { lazyDOMException } = depHelpers;
-const { AbortController } = depHelpers;
+} from "../../streams/intrinsics.js";
+import { lazyDOMException, AbortController } from "../stream/helpers.js";
+import * as depErrors from "../stream/errors.js";
+import {
+    validateAbortSignal,
+    validateArray,
+    validateInteger,
+    validateObject,
+} from "../validators.js";
+import depTypes from "./types.js";
+import depFrom from "./from.js";
+import depPull from "./pull.js";
+import depUtils from "./utils.js";
+import depRingbuffer from "./ringbuffer.js";
 
 const {
     codes: { ERR_INVALID_ARG_TYPE, ERR_INVALID_RETURN_VALUE, ERR_INVALID_STATE },
 } = depErrors;
-const { validateAbortSignal, validateArray, validateInteger, validateObject } = depValidators;
 
 const { broadcastProtocol, drainableProtocol } = depTypes;
 
@@ -85,8 +83,8 @@ function raceEndWithSignal(promise, signal) {
 class BroadcastImpl {
     #buffer = new RingBuffer();
     #bufferStart = 0;
-    #consumers = new SafeSet();
-    #waiters = new SafeSet();
+    #consumers = new Set();
+    #waiters = new Set();
 
     #ended = false;
     #error;
@@ -455,7 +453,7 @@ class BroadcastImpl {
         const waiters = this.#waiters;
         if (waiters.size === 0) return;
 
-        this.#waiters = new SafeSet();
+        this.#waiters = new Set();
         for (const consumer of waiters) {
             if (consumer.resolve) {
                 const bufferIndex = consumer.cursor - this.#bufferStart;

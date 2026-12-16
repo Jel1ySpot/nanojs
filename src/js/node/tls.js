@@ -17,7 +17,10 @@ function getCiphers() {
 }
 
 function getCertificateCompressionAlgorithms() {
-    throw codedError("ERR_NANOJS_UNSUPPORTED", "OpenSSL certificate compression discovery is unavailable");
+    throw codedError(
+        "ERR_NANOJS_UNSUPPORTED",
+        "OpenSSL certificate compression discovery is unavailable"
+    );
 }
 
 const tls = {

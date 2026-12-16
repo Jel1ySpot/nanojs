@@ -450,8 +450,6 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             obj.set("promiseDetails", js_promise_details)?;
             #[cfg(feature = "node")]
             obj.set("importMain", js_import_main)?;
-            #[cfg(feature = "node")]
-            obj.set("sleep", js_sleep)?;
             obj
         }
         "codec" => {
@@ -618,12 +616,6 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, shared: &Rc<Shared>) -> Result<()> {
 #[rquickjs::function]
 pub fn is_proxy(value: rquickjs::Value<'_>) -> bool {
     unsafe { rquickjs::qjs::JS_IsProxy(value.as_raw()) }
-}
-
-#[cfg(feature = "node")]
-#[rquickjs::function]
-fn sleep(ms: u32) {
-    std::thread::sleep(std::time::Duration::from_millis(ms.into()))
 }
 
 #[cfg(feature = "node")]

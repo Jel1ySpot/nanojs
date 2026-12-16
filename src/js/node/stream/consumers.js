@@ -1,18 +1,12 @@
 // Adapted from Node.js v24.24.0 lib/stream/consumers.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depHelpers from "./helpers.js";
+import { JSONParse } from "../../streams/intrinsics.js";
+import { TextDecoder, Blob } from "./helpers.js";
 import depBuffer from "../buffer.js";
 import { codedError } from "../errors.js";
 function checkLock(stream) {
     if (stream?.locked && typeof stream.getReader === "function")
         throw codedError("ERR_INVALID_STATE", "Invalid state: ReadableStream is locked", TypeError);
 }
-
-const { JSONParse } = depPrimordials;
-
-const { TextDecoder } = depHelpers;
-
-const { Blob } = depHelpers;
 
 const { Buffer } = depBuffer;
 

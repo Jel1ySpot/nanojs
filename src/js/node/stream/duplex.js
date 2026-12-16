@@ -1,25 +1,23 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/duplex.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import { webAdapters } from "./helpers.js";
+import {
+    ObjectDefineProperties,
+    ObjectGetOwnPropertyDescriptor,
+    ObjectKeys,
+    ObjectSetPrototypeOf,
+} from "../../streams/intrinsics.js";
 import depLegacy from "./legacy.js";
-import depReadable from "./readable.js";
-import depWritable from "./writable.js";
-import * as depAddAbortSignal from "./add-abort-signal.js";
-import depDestroy from "./destroy.js";
+import Readable from "./readable.js";
+import Writable from "./writable.js";
+import { addAbortSignal } from "./add-abort-signal.js";
+import destroyImpl from "./destroy.js";
 import depUtils from "./utils.js";
 import runtime from "njs:native/runtime";
-
-const { ObjectDefineProperties, ObjectGetOwnPropertyDescriptor, ObjectKeys, ObjectSetPrototypeOf } =
-    depPrimordials;
 
 export default Duplex;
 
 const Stream = depLegacy.Stream;
-const Readable = depReadable;
-const Writable = depWritable;
 
-const { addAbortSignal } = depAddAbortSignal;
-
-const destroyImpl = depDestroy;
 const { kOnConstructed } = depUtils;
 
 ObjectSetPrototypeOf(Duplex.prototype, Readable.prototype);
@@ -151,20 +149,12 @@ ObjectDefineProperties(Duplex.prototype, {
     },
 });
 
-let webStreamsAdapters;
-
-function lazyWebStreams() {
-    if (webStreamsAdapters === undefined)
-        webStreamsAdapters = runtime.load("node/stream/web_adapter.js");
-    return webStreamsAdapters;
-}
-
 Duplex.fromWeb = function (pair, options) {
-    return lazyWebStreams().newStreamDuplexFromReadableWritablePair(pair, options);
+    return webAdapters().newStreamDuplexFromReadableWritablePair(pair, options);
 };
 
 Duplex.toWeb = function (duplex, options) {
-    return lazyWebStreams().newReadableWritablePairFromDuplex(duplex, options);
+    return webAdapters().newReadableWritablePairFromDuplex(duplex, options);
 };
 
 let duplexify;

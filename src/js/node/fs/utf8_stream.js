@@ -19,8 +19,6 @@ const { ERR_INVALID_ARG_TYPE, ERR_INVALID_ARG_VALUE, ERR_INVALID_STATE, ERR_OPER
 const kEmptyObject = Object.freeze(Object.create(null));
 const ArrayPrototypeUnshift = Function.prototype.call.bind(Array.prototype.unshift);
 const isArrayBufferView = ArrayBuffer.isView;
-import runtime from "njs:native/runtime";
-const { sleep } = runtime;
 const BUSY_WRITE_TIMEOUT = 100;
 const kEmptyBuffer = Buffer.allocUnsafe(0);
 
@@ -368,23 +366,15 @@ export class Utf8Stream extends EventEmitter {
                 this.#maxWriteRetries > 0 && this.#writeRetries > this.#maxWriteRetries;
 
             if (
+                !this.#sync &&
                 isRetryableErr &&
                 !retriesExhausted &&
                 this.#retryEAGAIN(err, this.#writingBuf.length, this.#len - this.#writingBuf.length)
             ) {
-                if (this.#sync) {
-                    try {
-                        sleep(BUSY_WRITE_TIMEOUT);
-                        this.#release(undefined, 0);
-                    } catch (err) {
-                        this.#release(err);
-                    }
-                } else {
-                    this.#retryTimer = setTimeout(() => {
-                        this.#retryTimer = null;
-                        this.#fsWrite();
-                    }, BUSY_WRITE_TIMEOUT);
-                }
+                this.#retryTimer = setTimeout(() => {
+                    this.#retryTimer = null;
+                    this.#fsWrite();
+                }, BUSY_WRITE_TIMEOUT);
             } else {
                 this.#writing = false;
 
@@ -719,31 +709,13 @@ export class Utf8Stream extends EventEmitter {
                 if (buf.length <= 0) {
                     buf = mergeBuf(this.#bufs[0], this.#lens[0]);
                 }
-                try {
-                    const n = this.#fs.writeSync(this.#fd, buf);
-                    this.#writeRetries = 0;
-                    buf = buf.subarray(n);
-                    this.#len = MathMax(this.#len - n, 0);
-                    if (buf.length <= 0) {
-                        this.#bufs.shift();
-                        this.#lens.shift();
-                    }
-                } catch (err) {
-                    const shouldRetry = err.code === "EAGAIN" || err.code === "EBUSY";
-                    if (shouldRetry) {
-                        this.#writeRetries++;
-                    }
-                    const retriesExhausted =
-                        this.#maxWriteRetries > 0 && this.#writeRetries > this.#maxWriteRetries;
-                    if (
-                        !shouldRetry ||
-                        retriesExhausted ||
-                        !this.#retryEAGAIN(err, buf.length, this.#len - buf.length)
-                    ) {
-                        throw err;
-                    }
-
-                    sleep(BUSY_WRITE_TIMEOUT);
+                const n = this.#fs.writeSync(this.#fd, buf);
+                this.#writeRetries = 0;
+                buf = buf.subarray(n);
+                this.#len = MathMax(this.#len - n, 0);
+                if (buf.length <= 0) {
+                    this.#bufs.shift();
+                    this.#lens.shift();
                 }
             }
         } finally {
@@ -776,31 +748,13 @@ export class Utf8Stream extends EventEmitter {
             if (buf.length <= 0) {
                 buf = this.#bufs[0];
             }
-            try {
-                const n = this.#fs.writeSync(this.#fd, buf, "utf8");
-                this.#writeRetries = 0;
-                const releasedBufObj = releaseWritingBuf(buf, this.#len, n);
-                buf = releasedBufObj.writingBuf;
-                this.#len = releasedBufObj.len;
-                if (buf.length <= 0) {
-                    this.#bufs.shift();
-                }
-            } catch (err) {
-                const shouldRetry = err.code === "EAGAIN" || err.code === "EBUSY";
-                if (shouldRetry) {
-                    this.#writeRetries++;
-                }
-                const retriesExhausted =
-                    this.#maxWriteRetries > 0 && this.#writeRetries > this.#maxWriteRetries;
-                if (
-                    !shouldRetry ||
-                    retriesExhausted ||
-                    !this.#retryEAGAIN(err, buf.length, this.#len - buf.length)
-                ) {
-                    throw err;
-                }
-
-                sleep(BUSY_WRITE_TIMEOUT);
+            const n = this.#fs.writeSync(this.#fd, buf, "utf8");
+            this.#writeRetries = 0;
+            const releasedBufObj = releaseWritingBuf(buf, this.#len, n);
+            buf = releasedBufObj.writingBuf;
+            this.#len = releasedBufObj.len;
+            if (buf.length <= 0) {
+                this.#bufs.shift();
             }
         }
     }

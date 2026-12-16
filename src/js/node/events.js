@@ -8,7 +8,7 @@ import {
     validateNumber,
     validateInteger,
 } from "./validators.js";
-import webPlatform, { listenForAbort, resistStop } from "../web_platform.js";
+import webPlatform, { listenForAbort } from "../web_platform.js";
 import { getBuiltin } from "../registry.js";
 
 export const domainState = { active: null };

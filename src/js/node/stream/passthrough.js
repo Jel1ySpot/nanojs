@@ -1,12 +1,9 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/passthrough.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import depTransform from "./transform.js";
-
-const { ObjectSetPrototypeOf } = depPrimordials;
+import { ObjectSetPrototypeOf } from "../../streams/intrinsics.js";
+import Transform from "./transform.js";
 
 export default PassThrough;
 
-const Transform = depTransform;
 ObjectSetPrototypeOf(PassThrough.prototype, Transform.prototype);
 ObjectSetPrototypeOf(PassThrough, Transform);
 

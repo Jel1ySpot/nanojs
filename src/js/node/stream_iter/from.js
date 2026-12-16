@@ -1,12 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/from.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depHelpers from "../stream/helpers.js";
-import * as depErrors from "../stream/errors.js";
-import { types as depUtilTypes } from "../util.js";
-import depTypes from "./types.js";
-import depUtils from "./utils.js";
-
-const {
+import {
     ArrayBufferIsView,
     ArrayIsArray,
     ArrayPrototypeEvery,
@@ -24,14 +17,16 @@ const {
     TypedArrayPrototypeGetBuffer,
     TypedArrayPrototypeGetByteLength,
     TypedArrayPrototypeGetByteOffset,
-} = depPrimordials;
-
-const { markPromiseAsHandled } = depHelpers;
+} from "../../streams/intrinsics.js";
+import { markPromiseAsHandled, lazyDOMException } from "../stream/helpers.js";
+import * as depErrors from "../stream/errors.js";
+import { types as depUtilTypes } from "../util.js";
+import depTypes from "./types.js";
+import depUtils from "./utils.js";
 
 const {
     codes: { ERR_INVALID_ARG_TYPE, ERR_INVALID_RETURN_VALUE },
 } = depErrors;
-const { lazyDOMException } = depHelpers;
 
 const { isAnyArrayBuffer, isPromise, isTypedArray, isUint8Array } = depUtilTypes;
 

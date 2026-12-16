@@ -32,7 +32,9 @@ export function inspectArgument(value) {
         (value !== null && typeof value === "object") ||
         typeof value === "function"
     ) {
-        return inspect ? inspect(value, { customInspect: false, colors: false }) : describeReceived(value);
+        return inspect
+            ? inspect(value, { customInspect: false, colors: false })
+            : describeReceived(value);
     }
     return String(value);
 }

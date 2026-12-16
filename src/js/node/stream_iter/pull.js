@@ -1,14 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/pull.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depErrors from "../stream/errors.js";
-import * as depHelpers from "../stream/helpers.js";
-import * as depValidators from "../validators.js";
-import { types as depUtilTypes } from "../util.js";
-import depFrom from "./from.js";
-import depUtils from "./utils.js";
-import depTypes from "./types.js";
-
-const {
+import {
     ArrayBufferIsView,
     ArrayPrototypePush,
     ArrayPrototypeSlice,
@@ -17,15 +8,20 @@ const {
     PromiseResolve,
     SymbolAsyncIterator,
     SymbolIterator,
-} = depPrimordials;
+} from "../../streams/intrinsics.js";
+import * as depErrors from "../stream/errors.js";
+import { lazyDOMException, AbortController, AbortSignal } from "../stream/helpers.js";
+import { validateAbortSignal } from "../validators.js";
+import { types as depUtilTypes } from "../util.js";
+import depFrom from "./from.js";
+import depUtils from "./utils.js";
+import depTypes from "./types.js";
 
 const {
     codes: { ERR_INVALID_ARG_TYPE, ERR_INVALID_ARG_VALUE, ERR_INVALID_STATE, ERR_OUT_OF_RANGE },
 } = depErrors;
-const { lazyDOMException } = depHelpers;
-const { validateAbortSignal } = depValidators;
+
 const { isAnyArrayBuffer, isPromise, isUint8Array } = depUtilTypes;
-const { AbortController, AbortSignal } = depHelpers;
 
 const {
     arrayBufferViewToUint8Array,

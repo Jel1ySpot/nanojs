@@ -1,9 +1,12 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/from.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import {
+    PromisePrototypeThen,
+    SymbolAsyncIterator,
+    SymbolIterator,
+} from "../../streams/intrinsics.js";
 import depBuffer from "../buffer.js";
 import * as depErrors from "./errors.js";
 
-const { PromisePrototypeThen, SymbolAsyncIterator, SymbolIterator } = depPrimordials;
 const { Buffer } = depBuffer;
 
 const {

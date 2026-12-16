@@ -1,23 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/readable.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import depEvents from "../events.js";
-import depLegacy from "./legacy.js";
-import depBuffer from "../buffer.js";
-import * as depAddAbortSignal from "./add-abort-signal.js";
-import depEndOfStream from "./end-of-stream.js";
-import * as depHelpers from "./helpers.js";
-import depUtil from "../util.js";
-import depDestroy from "./destroy.js";
-import depState from "./state.js";
-import depUtils from "./utils.js";
-import * as depErrors from "./errors.js";
-import * as depValidators from "../validators.js";
-import depStringDecoder from "../string_decoder.js";
-import depFrom from "./from.js";
-import depQueue from "./queue.js";
-import runtime from "njs:native/runtime";
-
-const {
+import {
     ArrayPrototypeIndexOf,
     AsyncIteratorPrototype,
     FunctionPrototypeCall,
@@ -30,30 +12,41 @@ const {
     PromisePrototypeThen,
     PromiseReject,
     PromiseResolve,
-    SafeSet,
     SymbolAsyncDispose,
     SymbolAsyncIterator,
     SymbolFor,
     SymbolSpecies,
     TypedArrayPrototypeSet,
-} = depPrimordials;
+} from "../../streams/intrinsics.js";
+import EE from "../events.js";
+import depLegacy from "./legacy.js";
+import depBuffer from "../buffer.js";
+import { addAbortSignal, addAbortSignalNoValidate } from "./add-abort-signal.js";
+import depEndOfStream from "./end-of-stream.js";
+import { webAdapters, getOptionValue } from "./helpers.js";
+import depUtil from "../util.js";
+import destroyImpl from "./destroy.js";
+import depState from "./state.js";
+import depUtils from "./utils.js";
+import * as depErrors from "./errors.js";
+import { validateAbortSignal, validateObject } from "../validators.js";
+import depStringDecoder from "../string_decoder.js";
+import from from "./from.js";
+import FixedQueue from "./queue.js";
+import runtime from "njs:native/runtime";
 
 export default Readable;
 Readable.ReadableState = ReadableState;
 
-const EE = depEvents;
 const { Stream, prependListener } = depLegacy;
 const { Buffer } = depBuffer;
 
-const { addAbortSignal, addAbortSignalNoValidate } = depAddAbortSignal;
 const { eos } = depEndOfStream;
-
-const { getOptionValue } = depHelpers;
 
 let debug = depUtil.debuglog("stream", (fn) => {
     debug = fn;
 });
-const destroyImpl = depDestroy;
+
 const { getHighWaterMark, getDefaultHighWaterMark } = depState;
 const {
     kState,
@@ -83,13 +76,10 @@ const {
         ERR_UNKNOWN_ENCODING,
     },
 } = depErrors;
-const { validateAbortSignal, validateObject } = depValidators;
 
 const FastBuffer = Buffer[SymbolSpecies];
 
 const { StringDecoder } = depStringDecoder;
-const from = depFrom;
-const FixedQueue = depQueue;
 
 ObjectSetPrototypeOf(Readable.prototype, Stream.prototype);
 ObjectSetPrototypeOf(Readable, Stream);
@@ -777,7 +767,7 @@ Readable.prototype.pipe = function (dest, pipeOpts) {
     if (state.pipes.length === 1) {
         if ((state[kState] & kMultiAwaitDrain) === 0) {
             state[kState] |= kMultiAwaitDrain;
-            state.awaitDrainWriters = new SafeSet(
+            state.awaitDrainWriters = new Set(
                 state.awaitDrainWriters ? [state.awaitDrainWriters] : []
             );
         }
@@ -1722,20 +1712,12 @@ Readable.from = function (iterable, opts) {
     return from(Readable, iterable, opts);
 };
 
-let webStreamsAdapters;
-
-function lazyWebStreams() {
-    if (webStreamsAdapters === undefined)
-        webStreamsAdapters = runtime.load("node/stream/web_adapter.js");
-    return webStreamsAdapters;
-}
-
 Readable.fromWeb = function (readableStream, options) {
-    return lazyWebStreams().newStreamReadableFromReadableStream(readableStream, options);
+    return webAdapters().newStreamReadableFromReadableStream(readableStream, options);
 };
 
 Readable.toWeb = function (streamReadable, options) {
-    return lazyWebStreams().newReadableStreamFromStreamReadable(streamReadable, options);
+    return webAdapters().newReadableStreamFromStreamReadable(streamReadable, options);
 };
 
 Readable.wrap = function (src, options) {

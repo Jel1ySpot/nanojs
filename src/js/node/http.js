@@ -54,7 +54,10 @@ export function createHttpModule(config) {
     }
 
     function setGlobalProxyFromEnv() {
-        throw codedError("ERR_NANOJS_UNSUPPORTED", "Global HTTP proxy configuration is unavailable");
+        throw codedError(
+            "ERR_NANOJS_UNSUPPORTED",
+            "Global HTTP proxy configuration is unavailable"
+        );
     }
 
     const moduleExports = secure

@@ -1,12 +1,13 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/duplex.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import {
+    SafePromiseAllReturnVoid,
+    SymbolAsyncDispose,
+    SymbolAsyncIterator,
+} from "../../streams/intrinsics.js";
 import depPush from "./push.js";
-import * as depValidators from "../validators.js";
-
-const { SafePromiseAllReturnVoid, SymbolAsyncDispose, SymbolAsyncIterator } = depPrimordials;
+import { validateAbortSignal, validateObject } from "../validators.js";
 
 const { isConsumerReturnError, push } = depPush;
-const { validateAbortSignal, validateObject } = depValidators;
 
 function duplex(options = { __proto__: null }) {
     validateObject(options, "options");

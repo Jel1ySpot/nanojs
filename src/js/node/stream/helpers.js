@@ -1,3 +1,7 @@
+import runtime from "njs:native/runtime";
+export function webAdapters() {
+    return runtime.load("node/stream/web_adapter.js");
+}
 import web, { resistStop } from "../../web_platform.js";
 import { Blob } from "../../blob.js";
 import { isBuiltin } from "../../registry.js";

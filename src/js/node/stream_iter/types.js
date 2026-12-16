@@ -1,7 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/types.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-
-const { SymbolFor } = depPrimordials;
+import { SymbolFor } from "../../streams/intrinsics.js";
 
 const toStreamable = SymbolFor("Stream.toStreamable");
 

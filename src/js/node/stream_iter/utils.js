@@ -1,11 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/utils.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
-import * as depHelpers from "../stream/helpers.js";
-import * as depErrors from "../stream/errors.js";
-import { types as depUtilTypes } from "../util.js";
-import * as depValidators from "../validators.js";
-
-const {
+import {
     ArrayBufferPrototypeGetByteLength,
     ArrayBufferPrototypeGetDetached,
     ArrayPrototypeSlice,
@@ -18,19 +12,17 @@ const {
     TypedArrayPrototypeGetByteLength,
     TypedArrayPrototypeGetByteOffset,
     TypedArrayPrototypeSet,
-} = depPrimordials;
+} from "../../streams/intrinsics.js";
+import { markPromiseAsHandled, TextEncoder, isError } from "../stream/helpers.js";
+import * as depErrors from "../stream/errors.js";
+import { types as depUtilTypes } from "../util.js";
+import { validateAbortSignal, validateOneOf } from "../validators.js";
 
-const { markPromiseAsHandled } = depHelpers;
-
-const { TextEncoder } = depHelpers;
 const {
     codes: { ERR_INVALID_ARG_TYPE, ERR_INVALID_STATE, ERR_OPERATION_FAILED },
 } = depErrors;
-const { isError } = depHelpers;
 
 const { isSharedArrayBuffer, isUint8Array } = depUtilTypes;
-
-const { validateAbortSignal, validateOneOf } = depValidators;
 
 const kResolvedPromise = PromiseResolve();
 

@@ -1,24 +1,21 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/share.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import {
+    ArrayPrototypePush,
+    PromisePrototypeThen,
+    PromiseResolve,
+    PromiseWithResolvers,
+    SafePromiseRace,
+    SymbolAsyncIterator,
+    SymbolDispose,
+    SymbolIterator,
+} from "../../streams/intrinsics.js";
 import depTypes from "./types.js";
 import depFrom from "./from.js";
 import depPull from "./pull.js";
 import depUtils from "./utils.js";
 import depRingbuffer from "./ringbuffer.js";
 import * as depErrors from "../stream/errors.js";
-import * as depValidators from "../validators.js";
-
-const {
-    ArrayPrototypePush,
-    PromisePrototypeThen,
-    PromiseResolve,
-    PromiseWithResolvers,
-    SafePromiseRace,
-    SafeSet,
-    SymbolAsyncIterator,
-    SymbolDispose,
-    SymbolIterator,
-} = depPrimordials;
+import { validateAbortSignal, validateInteger, validateObject } from "../validators.js";
 
 const { shareProtocol, shareSyncProtocol } = depTypes;
 
@@ -49,7 +46,6 @@ const {
         ERR_OUT_OF_RANGE,
     },
 } = depErrors;
-const { validateAbortSignal, validateInteger, validateObject } = depValidators;
 
 const kNoShareError = Symbol("kNoShareError");
 const kShareCancelled = Symbol("kShareCancelled");
@@ -60,7 +56,7 @@ class ShareImpl {
     #options;
     #buffer = new RingBuffer();
     #bufferStart = 0;
-    #consumers = new SafeSet();
+    #consumers = new Set();
     #sourceIterator = null;
     #sourceExhausted = false;
     #sourceError;
@@ -485,7 +481,7 @@ class SyncShareImpl {
     #options;
     #buffer = new RingBuffer();
     #bufferStart = 0;
-    #consumers = new SafeSet();
+    #consumers = new Set();
     #sourceIterator = null;
     #sourceExhausted = false;
     #sourceError;

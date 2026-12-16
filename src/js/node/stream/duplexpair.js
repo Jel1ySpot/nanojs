@@ -1,7 +1,6 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/duplexpair.js (MIT; see ../LICENSE.node).
-import depDuplex from "./duplex.js";
+import Duplex from "./duplex.js";
 
-const Duplex = depDuplex;
 function assert(condition) {
     if (!condition) throw new Error("Invalid duplex pair state");
 }

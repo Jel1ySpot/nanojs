@@ -1,16 +1,14 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/compose.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../../streams/intrinsics.js";
+import { ArrayPrototypeSlice } from "../../streams/intrinsics.js";
 import depPipeline from "./pipeline.js";
-import depDuplex from "./duplex.js";
+import Duplex from "./duplex.js";
 import depDestroy from "./destroy.js";
 import depUtils from "./utils.js";
 import * as depErrors from "./errors.js";
 import depEndOfStream from "./end-of-stream.js";
 
-const { ArrayPrototypeSlice } = depPrimordials;
-
 const { pipeline } = depPipeline;
-const Duplex = depDuplex;
+
 const { destroyer } = depDestroy;
 const {
     isNodeStream,

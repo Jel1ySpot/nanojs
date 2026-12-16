@@ -51,6 +51,7 @@ Treat the following patterns as hack-fix red flags—stop immediately if a propo
 - Adding timers, polling loops, or sleep retries to paper over missing event-loop, I/O, or GC hooks.
 - Duplicating QuickJS or Rust-owned state in JS where it can drift across realms, workers, or native callbacks.
 - Special-casing test files, flags, or packages, or fabricating V8/Node invariants (fake heap stats, silent no-op flags, fake wire versions, or swallowed exceptions).
+- Rewriting QuickJS native error wording, parser phrasing, or stack-frame formatting to match V8 strings, or adding fields to hot engine structs (`JSObject`, `JSStackFrame`, `JSFunctionBytecode`) for single-API diagnostics.
 
 When a root cause requires patching vendored QuickJS C (`vendor/rquickjs-sys/quickjs/`), changing `rquickjs` FFI or `src/engine/` event-loop/realm invariants, redesigning a cross-platform `src/native/` subsystem, or accepting a new class of intentional divergence, **do not hack around it and do not unilaterally execute an invasive redesign**. Instead:
 
@@ -64,6 +65,16 @@ When a root cause requires patching vendored QuickJS C (`vendor/rquickjs-sys/qui
    - **Architectural gap**: The exact QuickJS/runtime constraint and why a JS-layer patch would be a hack.
    - **Options and trade-offs**: QuickJS upgrade/maintenance cost, `unsafe`/refcount/exception safety, cross-platform and `--no-default-features` feature-gate impact, binary size/performance, and compatibility gain.
    - **Recommendation**: The preferred option and why, letting the user make the final architectural call.
+
+### Vendored QuickJS patch boundaries
+
+When an approved change touches `vendor/rquickjs-sys/quickjs/`, enforce these boundaries so upstream QuickJS upgrades remain tractable:
+
+- **Fix semantics, not V8 wording**: Engine patches may fix spec semantics, error classes, refcounts, stack safety, or missing general-purpose embedder hooks. Never change QuickJS error message text, casing, error-value formatting, or parser diagnostics just to match V8 assertions; classify wording differences as intentional divergences in test overlays.
+- **No ad-hoc parser, backtrace, or core-struct special cases**: Do not add fields to `JSObject` or other core structs for localized formatting (such as remembering a constructor name after prototype removal). Do not add brittle heuristics in the parser or `build_backtrace`—such as scanning source text backwards with `memcmp` to shift columns, special-casing keyword-named method calls, matching specific C function pointers to fabricate method prefixes, or disguising `(native)` frames as `(<anonymous>)`.
+- **Single source of truth for FFI and flags**: Define every custom `NJS_EVAL_FLAG_*` bit and `njs_*` symbol once rather than scattering raw bit literals (such as `1 << 29`) or duplicate `extern "C"` declarations across crates. Avoid coupling to undocumented QuickJS internal slot layouts (such as indexing private `JSCFunctionDataRecord.data[]` slots) whenever a clean, explicit primitive is possible.
+- **Keep engine patches small and isolated**: Land each QuickJS C primitive or bug fix in its own focused commit rather than bundling unrelated engine edits into large feature commits. State clearly why the behavior cannot live in the Rust or JS layer.
+- **Test portable semantics in local regressions**: Regression tests in `tests/cli/` and `tests/fixtures/` should assert portable invariants (error constructor, `error.code`, source locations, isolation, and avoiding user getters/coercions) instead of pinning V8-only error text or ad-hoc engine formatting.
 
 ## Documentation and writing
 

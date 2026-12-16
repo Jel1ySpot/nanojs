@@ -1,5 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/pipeline.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "./primordials.js";
+import * as depPrimordials from "../../streams/intrinsics.js";
 import depEndOfStream from "./end-of-stream.js";
 import * as depHelpers from "./helpers.js";
 import depDestroy from "./destroy.js";

@@ -27,6 +27,7 @@ fn entries() -> BTreeSet<&'static str> {
     if cfg!(any(feature = "winter-tc", feature = "node")) {
         files.extend([
             "web_platform.js",
+            "streams/web.js",
             "webcrypto.js",
             "structured_clone.js",
             "intl/index.js",

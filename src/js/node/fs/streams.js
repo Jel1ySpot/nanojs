@@ -21,7 +21,7 @@ import {
     ObjectSetPrototypeOf,
     PromisePrototypeThen,
     ReflectApply,
-} from "../stream/primordials.js";
+} from "../../streams/intrinsics.js";
 const { ERR_INVALID_ARG_TYPE, ERR_METHOD_NOT_IMPLEMENTED, ERR_OUT_OF_RANGE, ERR_STREAM_DESTROYED } =
     codes;
 const { errorOrDestroy } = destroy;

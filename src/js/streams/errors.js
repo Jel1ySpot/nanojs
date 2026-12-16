@@ -1,7 +1,7 @@
 import { codedError, inspectArgument } from "../errors.js";
-import { codes } from "../stream/errors.js";
+import { codes } from "./stream_errors.js";
 export { invalidThis as ERR_INVALID_THIS } from "../errors.js";
-export { AbortError } from "../stream/errors.js";
+export { AbortError } from "./stream_errors.js";
 export const {
     ERR_ILLEGAL_CONSTRUCTOR,
     ERR_INVALID_ARG_TYPE,

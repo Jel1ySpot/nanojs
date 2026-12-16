@@ -24,7 +24,7 @@ import { notifyObservers } from "./observer.js";
 import { timerify } from "./timerify.js";
 import { nodeTiming, eventLoopUtilization } from "./timing.js";
 import webPlatform from "../../web_platform.js";
-import { observe } from "./observe.js";
+import { observe } from "../../timing.js";
 const PERFORMANCE_TOKEN = Symbol("performance");
 const { timeOrigin } = nativePerf;
 const { Event: EventBase, EventTarget: EventTargetBase } = webPlatform;

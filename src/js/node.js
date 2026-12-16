@@ -4,6 +4,8 @@ import process from "./node/process.js";
 import { installGlobalConsole } from "./node/console/global.js";
 import { builtinModules, getBuiltinModule } from "./registry.js";
 
+import { installInspect } from "./errors.js";
+installInspect((value, options) => getBuiltinModule("util").inspect(value, options));
 defineGlobal("global", globalThis, true);
 function alias(name, create) {
     let loaded = false,
@@ -49,7 +51,11 @@ if (runtime.io)
         }),
         true
     );
-if (runtime.web) installGlobalConsole();
+if (runtime.web) {
+    installGlobalConsole();
+    for (const name of ["TextEncoderStream", "TextDecoderStream", "CompressionStream", "DecompressionStream"])
+        lazyGlobal(name, () => getBuiltinModule("stream/web")[name]);
+}
 if (runtime.shadowRealm)
     lazyGlobal("ShadowRealm", () => runtime.load("node/vm/shadow_realm.js").ShadowRealm);
 if (runtime.eventSource)

@@ -3,7 +3,7 @@ import { Buffer } from "../buffer.js";
 import { codedError, invalidArgType } from "../errors.js";
 import { codes } from "../stream/errors.js";
 import { resolveOptions } from "../zlib/options.js";
-import { TransformStream } from "./transformstream.js";
+import { TransformStream } from "../../streams/transformstream.js";
 const formats = new Map([
     ["deflate", "deflate"],
     ["deflate-raw", "raw"],

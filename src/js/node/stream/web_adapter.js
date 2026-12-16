@@ -1,6 +1,6 @@
 import { invalidArgType, invalidArgValue, abortError } from "../errors.js";
 import { Buffer } from "../buffer.js";
-import webStreams from "../../web_streams.js";
+import webStreams from "../../streams.js";
 import Readable from "./readable.js";
 import Writable from "./writable.js";
 import Duplex from "./duplex.js";

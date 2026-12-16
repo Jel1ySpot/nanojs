@@ -1,4 +1,4 @@
-// Adapted from Node.js v24.24.0 lib/stream/web.js (MIT; see ../LICENSE.node).
+// Adapted from Node.js v24.24.0 lib/stream/web.js (MIT; see ../node/LICENSE.node).
 import * as errors from "./errors.js";
 import { TransformStream, TransformStreamDefaultController } from "./transformstream.js";
 import {
@@ -19,7 +19,7 @@ import {
 import { validateBoolean } from "../validators.js";
 import { ByteLengthQueuingStrategy, CountQueuingStrategy } from "./queuingstrategies.js";
 import { TextEncoderStream, TextDecoderStream } from "./encoding.js";
-import { CompressionStream, DecompressionStream } from "./compression.js";
+
 
 const { ERR_INVALID_ARG_TYPE } = errors;
 
@@ -48,6 +48,4 @@ export default {
     CountQueuingStrategy,
     TextEncoderStream,
     TextDecoderStream,
-    CompressionStream,
-    DecompressionStream,
 };

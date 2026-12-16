@@ -13,7 +13,7 @@ import {
     validateObject,
 } from "./validators.js";
 import { isIP } from "./net/address.js";
-import { beginTiming } from "./perf_hooks/observe.js";
+import { beginTiming } from "../timing.js";
 import native from "njs:native/dns";
 // Loaded only for node+async-io builds. The native bridge owns the OS lookup
 // path and the DNS wire protocol; this file provides Node's callback,

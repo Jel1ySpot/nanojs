@@ -1,6 +1,5 @@
-import { beginTiming } from "./node/perf_hooks/observe.js";
+import { beginTiming } from "./timing.js";
 import * as messaging from "./messaging.js";
-import runtime from "njs:native/runtime";
 import web from "njs:native/web";
 import nativeTimers from "njs:native/timers";
 import nativeFetch from "njs:native/fetch";
@@ -80,10 +79,6 @@ function inspect(value, depth, seen) {
 }
 
 function writeLine(writer, args) {
-    if (runtime.node && args.length > 1 && typeof args[0] === "string" && args[0].includes("%")) {
-        writer(runtime.load("node/util.js").default.format(...args) + "\n");
-        return;
-    }
     writer(
         args.map((value) => (typeof value === "string" ? value : inspect(value, 0))).join(" ") +
             "\n"
@@ -215,10 +210,8 @@ defineGlobal("btoa", codec.btoa, true);
 if (!urlClasses) {
     throw new Error("nanojs:winter-tc bootstrap requires nanojs:url");
 }
-if (!runtime.node) {
-    for (const name of ["MessageChannel", "MessagePort", "MessageEvent"])
-        defineGlobal(name, messaging[name]);
-}
+for (const name of ["MessageChannel", "MessagePort", "MessageEvent"])
+    defineGlobal(name, messaging[name]);
 defineGlobal("URL", urlClasses.URL);
 defineGlobal("URLSearchParams", urlClasses.URLSearchParams);
 
@@ -258,7 +251,7 @@ function bodyToBytes(body) {
     throw new TypeError("Unsupported body type");
 }
 
-const disturbed = runtime.node ? Symbol.for("nodejs.stream.disturbed") : "_disturbed";
+import { kIsDisturbed as disturbed } from "./streams/symbols.js";
 function isReadableStreamBody(value) {
     return Boolean(
         value &&

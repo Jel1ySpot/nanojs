@@ -25,6 +25,9 @@ export const AsyncContextFrame = {
         return prior;
     },
 };
+import { installContext as installStreamContext } from "../streams/context.js";
+installStreamContext(AsyncContextFrame, enabledHooksExist);
+
 function notify(name, ...args) {
     if (!enabledHooks.size) return;
     for (const hook of Array.from(enabledHooks)) {

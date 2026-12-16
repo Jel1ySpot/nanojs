@@ -1,5 +1,5 @@
 import native from "njs:native/net";
-import { beginTiming } from "../perf_hooks/observe.js";
+import { beginTiming } from "../../timing.js";
 import runtime from "njs:native/runtime";
 import { getBuiltin } from "../../registry.js";
 import { codedError, invalidArgType, invalidArgValue } from "../errors.js";

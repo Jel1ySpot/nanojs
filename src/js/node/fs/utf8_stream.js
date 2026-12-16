@@ -5,7 +5,7 @@ import { path } from "../../core.js";
 import { Buffer } from "../buffer.js";
 import EventEmitter from "../events.js";
 import { codes } from "../stream/errors.js";
-import { ArrayPrototypePush, MathMax, SymbolDispose } from "../stream/primordials.js";
+import { ArrayPrototypePush, MathMax, SymbolDispose } from "../../streams/intrinsics.js";
 import {
     validateBoolean,
     validateFunction,

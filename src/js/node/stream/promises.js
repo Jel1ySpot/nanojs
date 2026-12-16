@@ -1,5 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/stream/promises.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "./primordials.js";
+import * as depPrimordials from "../../streams/intrinsics.js";
 import depUtils from "./utils.js";
 import depPipeline from "./pipeline.js";
 import depEndOfStream from "./end-of-stream.js";

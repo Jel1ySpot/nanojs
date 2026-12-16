@@ -1,4 +1,4 @@
-// Adapted from Node.js v24.24.0 lib/internal/webstreams/writablestream.js (MIT; see ../LICENSE.node).
+// Adapted from Node.js v24.24.0 lib/internal/webstreams/writablestream.js (MIT; see ../node/LICENSE.node).
 import {
     FunctionPrototypeBind,
     FunctionPrototypeCall,
@@ -9,10 +9,12 @@ import {
     PromiseResolve,
     PromiseWithResolvers,
     SymbolToStringTag,
-} from "../stream/primordials.js";
+} from "./intrinsics.js";
 import * as errors from "./errors.js";
-import symbols from "../stream/utils.js";
+import symbols from "./symbols.js";
 import {
+    AbortController,
+    queueMicrotask,
     kInspect,
     kEmptyObject,
     kEnumerableProperty,
@@ -47,9 +49,6 @@ import {
     setPromiseHandled,
     thenAlgorithmResult,
 } from "./util.js";
-import { AbortController } from "../stream/helpers.js";
-import { queueMicrotask } from "../stream/helpers.js";
-
 const {
     ERR_ILLEGAL_CONSTRUCTOR,
     ERR_INVALID_ARG_TYPE,

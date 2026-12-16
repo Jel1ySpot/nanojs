@@ -1,4 +1,4 @@
-// Adapted from Node.js v24.24.0 lib/internal/webstreams/util.js (MIT; see ../LICENSE.node).
+// Adapted from Node.js v24.24.0 lib/internal/webstreams/util.js (MIT; see ../node/LICENSE.node).
 import {
     ArrayBufferPrototypeGetByteLength,
     ArrayBufferPrototypeGetDetached,
@@ -16,19 +16,15 @@ import {
     TypedArrayPrototypeGetBuffer,
     TypedArrayPrototypeGetByteLength,
     TypedArrayPrototypeGetByteOffset,
-} from "../stream/primordials.js";
+} from "./intrinsics.js";
 import * as errors from "./errors.js";
-import util from "../util.js";
-import { types } from "../util.js";
+import { inspect } from "../errors.js";
+import { isDataView } from "../brands.js";
 import runtime from "njs:native/runtime";
 import { copyArrayBuffer, assert } from "./helpers.js";
 import { validateFunction } from "../validators.js";
 
 const { ERR_INVALID_ARG_VALUE } = errors;
-
-const { inspect } = util;
-
-const { isDataView } = types;
 
 const kState = Symbol("kState");
 const kType = Symbol("kType");
@@ -58,7 +54,7 @@ function extractSizeAlgorithm(size) {
 }
 
 function customInspect(depth, options, name, data) {
-    if (depth < 0) return this;
+    if (depth < 0 || !inspect) return this;
 
     const opts = {
         ...options,

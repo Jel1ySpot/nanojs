@@ -350,6 +350,12 @@ fn structured_clone_web_streams_and_files() {
         r#"
 const file = structuredClone(new File(['abc'],'test.txt',{lastModified:123}));
 if (file.name !== 'test.txt' || file.lastModified !== 123 || await file.text() !== 'abc') throw Error("File");
+const body = new Response("payload");
+if (body.bodyUsed || !(body.body instanceof ReadableStream)) throw Error("fresh body");
+await body.body.getReader().read();
+if (!body.bodyUsed) throw Error("disturbed body");
+if (typeof process !== "undefined" && process.getBuiltinModule("stream/web").ReadableStream !== ReadableStream)
+    throw Error("constructor mismatch");
 const input = new ReadableStream({start(controller){ controller.enqueue("ok"); controller.close(); }});
 const output = structuredClone(input,{transfer: [input]});
 if (!input.locked || (await output.getReader().read()).value !== "ok") throw Error("ReadableStream");

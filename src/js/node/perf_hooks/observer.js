@@ -10,7 +10,7 @@ import {
 } from "./entries.js";
 import { illegalConstructor, invalidArgumentType } from "./errors.js";
 import { codedError } from "../errors.js";
-import { observe } from "./observe.js";
+import { observe } from "../../timing.js";
 const OBSERVER_LIST_TOKEN = Symbol("observer-list");
 const observers = new Set();
 observe("http2", () => {

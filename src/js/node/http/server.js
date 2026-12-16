@@ -1,4 +1,4 @@
-import { beginTiming } from "../perf_hooks/observe.js";
+import { beginTiming } from "../../timing.js";
 import { Parser } from "./parser.js";
 import { IncomingMessage } from "./incoming.js";
 import { uniqueHeaders } from "./outgoing_headers.js";

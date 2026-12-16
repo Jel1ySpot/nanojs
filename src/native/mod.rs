@@ -444,7 +444,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 "drainMicrotasks",
                 rquickjs::Function::new(ctx.clone(), crate::engine::after_ticks)?,
             )?;
-            #[cfg(feature = "node")]
+            #[cfg(any(feature = "node", feature = "winter-tc"))]
             obj.set("isPromisePending", js_is_promise_pending)?;
             #[cfg(feature = "node")]
             obj.set("promiseDetails", js_promise_details)?;
@@ -657,7 +657,7 @@ fn promise_details<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<rquickjs::Ar
     }
     Ok(info)
 }
-#[cfg(feature = "node")]
+#[cfg(any(feature = "node", feature = "winter-tc"))]
 #[rquickjs::function]
 fn is_promise_pending(promise: rquickjs::Promise<'_>) -> bool {
     promise.state() == rquickjs::promise::PromiseState::Pending

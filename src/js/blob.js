@@ -1,5 +1,5 @@
 import codec from "./codec.js";
-import webStreams from "./web_streams.js";
+import webStreams from "./streams.js";
 // Blob is implemented once and shared by node:buffer and the WinterTC global.
 // It stores an immutable copy of its bytes; every accessor returns a fresh
 // view so callers cannot mutate the blob. File is a Blob subclass exported by

@@ -1,4 +1,4 @@
-// Adapted from Node.js v24.24.0 lib/internal/webstreams/readablestream.js (MIT; see ../LICENSE.node).
+// Adapted from Node.js v24.24.0 lib/internal/webstreams/readablestream.js (MIT; see ../node/LICENSE.node).
 import {
     ArrayBufferPrototypeGetByteLength,
     ArrayBufferPrototypeGetDetached,
@@ -22,13 +22,11 @@ import {
     SymbolIterator,
     SymbolToStringTag,
     TypedArrayPrototypeGetLength,
-} from "../stream/primordials.js";
+} from "./intrinsics.js";
 import * as errors from "./errors.js";
-import { types } from "../util.js";
-import symbols from "../stream/utils.js";
-import events from "../events.js";
-import web from "../../web_platform.js";
-import { Buffer } from "../buffer.js";
+import { isDataView, isSharedArrayBuffer } from "../brands.js";
+import symbols from "./symbols.js";
+import web, { listenForAbort } from "../web_platform.js";
 import {
     currentContextFrame,
     setContextFrame,
@@ -38,7 +36,7 @@ import {
     kValidateObjectAllowObjects,
     kValidateObjectAllowObjectsAndNull,
     structuredClone,
-    AsyncContextFrame,
+    queueMicrotask,
     assert,
 } from "./helpers.js";
 import {
@@ -47,7 +45,7 @@ import {
     validateNumber,
     validateObject,
 } from "../validators.js";
-import { queueMicrotask } from "../stream/helpers.js";
+
 import {
     ArrayBufferViewGetBuffer,
     ArrayBufferViewGetByteLength,
@@ -108,7 +106,7 @@ const {
     ERR_OUT_OF_RANGE,
 } = errors;
 
-const { isArrayBufferView, isDataView, isSharedArrayBuffer } = types;
+const isArrayBufferView = ArrayBuffer.isView;
 
 const { kIsDisturbed, kIsErrored, kIsReadable, kIsClosedPromise, kControllerErrorFunction } =
     symbols;
@@ -1143,21 +1141,29 @@ class ClosedPromiseHook {
         this.promise = kPendingPromise;
         this.onResolved = onResolved;
         this.onRejected = onRejected;
-        this.contextFrame = AsyncContextFrame.current();
+        this.contextFrame = currentContextFrame();
     }
 
     resolve() {
         if (this.onResolved === undefined) return;
-        const prior = AsyncContextFrame.exchange(this.contextFrame);
-        PromisePrototypeThen(kResolvedPromise, this.onResolved);
-        AsyncContextFrame.set(prior);
+        const prior = currentContextFrame();
+        setContextFrame(this.contextFrame);
+        try {
+            PromisePrototypeThen(kResolvedPromise, this.onResolved);
+        } finally {
+            setContextFrame(prior);
+        }
     }
 
     reject(error) {
         const onRejected = this.onRejected;
-        const prior = AsyncContextFrame.exchange(this.contextFrame);
-        PromisePrototypeThen(kResolvedPromise, () => onRejected(error));
-        AsyncContextFrame.set(prior);
+        const prior = currentContextFrame();
+        setContextFrame(this.contextFrame);
+        try {
+            PromisePrototypeThen(kResolvedPromise, () => onRejected(error));
+        } finally {
+            setContextFrame(prior);
+        }
     }
 }
 
@@ -1408,8 +1414,7 @@ function readableStreamPipeTo(source, dest, preventClose, preventAbort, preventC
             abortAlgorithm();
             return promise.promise;
         }
-        const { addAbortListener } = events;
-        disposable = addAbortListener(signal, abortAlgorithm);
+        disposable = listenForAbort(signal, abortAlgorithm);
     }
 
     pump();
@@ -1523,7 +1528,7 @@ function readableStreamDefaultTee(stream, cloneForBranch2) {
                 PromisePrototypeThen(kResolvedPromise, forwardChunk);
             },
             () => {
-                process.nextTick(() => {
+                queueMicrotask(() => {
                     reading = false;
                     if (!canceled1)
                         readableStreamDefaultControllerClose(branch1[kState].controller);
@@ -1846,10 +1851,6 @@ function readableByteStreamControllerConvertPullIntoDescriptor(desc) {
     if (bytesFilled > byteLength)
         throw new ERR_INVALID_STATE.RangeError("The buffer size is invalid");
     assert(!(bytesFilled % elementSize));
-
-    if (ctor === Buffer) {
-        return Buffer.from(buffer, byteOffset, bytesFilled / elementSize);
-    }
 
     return new ctor(buffer, byteOffset, bytesFilled / elementSize);
 }

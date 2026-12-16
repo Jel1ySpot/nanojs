@@ -1,4 +1,4 @@
-// Adapted from Node.js v24.24.0 lib/internal/webstreams/transformstream.js (MIT; see ../LICENSE.node).
+// Adapted from Node.js v24.24.0 lib/internal/webstreams/transformstream.js (MIT; see ../node/LICENSE.node).
 import {
     FunctionPrototypeCall,
     ObjectDefineProperties,
@@ -8,7 +8,7 @@ import {
     PromiseResolve,
     PromiseWithResolvers,
     SymbolToStringTag,
-} from "../stream/primordials.js";
+} from "./intrinsics.js";
 import * as errors from "./errors.js";
 import {
     kInspect,
@@ -16,10 +16,9 @@ import {
     kEnumerableProperty,
     kValidateObjectAllowObjects,
     kValidateObjectAllowObjectsAndNull,
-    AsyncContextFrame,
     assert,
 } from "./helpers.js";
-import { enabledHooksExist } from "../async_hooks.js";
+import { frames, hooksEnabled } from "./context.js";
 import { validateFunction, validateObject } from "../validators.js";
 import {
     createRawCallback2Params,
@@ -444,10 +443,10 @@ function transformStreamDefaultSinkWriteAlgorithm(chunk, writableController) {
         assert(!state.pendingWriteParked);
         state.pendingWriteParked = true;
         state.pendingWriteChunk = chunk;
-        state.pendingWriteContextFrame = AsyncContextFrame.current();
+        state.pendingWriteContextFrame = frames?.current();
         state.writeContinuation ??= () => {
             const pendingChunk = state.pendingWriteChunk;
-            const prior = AsyncContextFrame.exchange(state.pendingWriteContextFrame);
+            const prior = frames?.exchange(state.pendingWriteContextFrame);
             state.pendingWriteParked = false;
             state.pendingWriteChunk = undefined;
             state.pendingWriteContextFrame = undefined;
@@ -468,10 +467,10 @@ function transformStreamDefaultSinkWriteAlgorithm(chunk, writableController) {
                     writableControllerState.writeRejected
                 );
             } finally {
-                AsyncContextFrame.set(prior);
+                frames?.set(prior);
             }
         };
-        if (enabledHooksExist()) {
+        if (hooksEnabled?.()) {
             const { promise, resolve } = PromiseWithResolvers();
             state.pendingWriteResolve = resolve;
             PromisePrototypeThen(promise, state.writeContinuation);

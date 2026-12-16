@@ -8,7 +8,7 @@ import {
     validateNumber,
     validateInteger,
 } from "./validators.js";
-import webPlatform, { resistStop } from "../web_platform.js";
+import webPlatform, { listenForAbort, resistStop } from "../web_platform.js";
 import { getBuiltin } from "../registry.js";
 
 export const domainState = { active: null };
@@ -639,14 +639,7 @@ function addAbortListener(signal, listener) {
     if (!isEventTargetLike(signal) || !("aborted" in signal))
         throw invalidArgType("signal", "AbortSignal", signal);
     checkListener(listener);
-    if (signal.aborted) Promise.resolve().then(listener);
-    else signal.addEventListener("abort", listener, { once: true, [resistStop]: true });
-    return {
-        __proto__: null,
-        [Symbol.dispose]() {
-            signal.removeEventListener("abort", listener);
-        },
-    };
+    return listenForAbort(signal, listener);
 }
 
 EventEmitter.EventEmitter = EventEmitter;

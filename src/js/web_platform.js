@@ -366,3 +366,14 @@ lazyGlobal("structuredClone", () => runtime.load("structured_clone.js").structur
 for (const name of ["Crypto", "CryptoKey", "SubtleCrypto", "crypto"]) {
     lazyGlobal(name, () => runtime.load("webcrypto.js")[name], runtime.node && name === "crypto");
 }
+
+export function listenForAbort(signal, listener) {
+    if (signal.aborted) Promise.resolve().then(listener);
+    else signal.addEventListener("abort", listener, { once: true, [resistStop]: true });
+    return {
+        __proto__: null,
+        [Symbol.dispose]() {
+            signal.removeEventListener("abort", listener);
+        },
+    };
+}

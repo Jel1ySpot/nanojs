@@ -1,13 +1,13 @@
-// Adapted from Node.js v24.24.0 lib/internal/webstreams/encoding.js (MIT; see ../LICENSE.node).
+// Adapted from Node.js v24.24.0 lib/internal/webstreams/encoding.js (MIT; see ../node/LICENSE.node).
 import {
     ObjectDefineProperties,
     StringPrototypeCharCodeAt,
     StringPrototypeSlice,
-} from "../stream/primordials.js";
+} from "./intrinsics.js";
 import * as errors from "./errors.js";
 import { validateObject } from "../validators.js";
 import { kInspect, kEmptyObject, kEnumerableProperty } from "./helpers.js";
-import { TextDecoder, TextEncoder } from "../../text_encoding.js";
+import { TextDecoder, TextEncoder } from "../text_encoding.js";
 import { TransformStream } from "./transformstream.js";
 import { customInspect } from "./util.js";
 

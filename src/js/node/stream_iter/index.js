@@ -1,5 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/stream/iter.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../stream/primordials.js";
+import * as depPrimordials from "../../streams/intrinsics.js";
 import * as depHelpers from "../stream/helpers.js";
 import depTypes from "./types.js";
 import depPush from "./push.js";

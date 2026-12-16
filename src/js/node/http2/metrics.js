@@ -1,4 +1,4 @@
-import { beginTiming } from "../perf_hooks/observe.js";
+import { beginTiming } from "../../timing.js";
 import { getBuiltin } from "../../registry.js";
 import native from "njs:native/http2";
 import { kId, kStreams, kClient } from "./symbols.js";

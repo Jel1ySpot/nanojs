@@ -11,7 +11,6 @@ wasm/**/*.rs text eol=lf
 tests/*.rs text eol=lf
 tests/cli/**/*.rs text eol=lf
 src/js/**/*.js text eol=lf
-src/js/web_streams.js !text !eol
 tests/*.mjs text eol=lf
 scripts/*.sh text eol=lf
 tests/*.sh text eol=lf

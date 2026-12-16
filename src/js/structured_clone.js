@@ -11,7 +11,7 @@ import {
 } from "./clone_state.js";
 import { modules as wasmModules, sharedMemories } from "./wasm_modules.js";
 import { Blob, File, isFileBlob } from "./blob.js";
-import streams from "./web_streams.js";
+import streams from "./streams.js";
 import { keyObjectStates } from "./node/key_object.js";
 import web, { isCryptoKey } from "./web_platform.js";
 import runtime from "njs:native/runtime";

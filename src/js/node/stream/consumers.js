@@ -1,5 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/stream/consumers.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "./primordials.js";
+import * as depPrimordials from "../../streams/intrinsics.js";
 import * as depHelpers from "./helpers.js";
 import depBuffer from "../buffer.js";
 import { codedError } from "../errors.js";

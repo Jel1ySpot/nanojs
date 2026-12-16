@@ -1,9 +1,9 @@
-// Adapted from Node.js v24.24.0 lib/internal/webstreams/queuingstrategies.js (MIT; see ../LICENSE.node).
+// Adapted from Node.js v24.24.0 lib/internal/webstreams/queuingstrategies.js (MIT; see ../node/LICENSE.node).
 import {
     ObjectDefineProperties,
     ObjectDefineProperty,
     SymbolToStringTag,
-} from "../stream/primordials.js";
+} from "./intrinsics.js";
 import * as errors from "./errors.js";
 import { kInspect, kEnumerableProperty } from "./helpers.js";
 import { customInspect, getNonWritablePropertyDescriptor } from "./util.js";

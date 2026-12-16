@@ -10,7 +10,7 @@ repository = "https://github.com/Jel1ySpot/nanojs"
 documentation = "https://jel1yspot.github.io/nanojs/docs/"
 keywords = ["javascript", "quickjs", "runtime", "webassembly"]
 categories = ["command-line-utilities", "compilers"]
-include = ["/src/**", "/build/**", "/build.rs", "/README.md", "/LICENSE", "/vendor/web-streams-polyfill/LICENSE"]
+include = ["/src/**", "/build/**", "/build.rs", "/README.md", "/LICENSE"]
 
 [[bin]]
 name = "nanojs"

@@ -3,7 +3,7 @@ import { codedError } from "../errors.js";
 import { subscribed } from "../diagnostics.js";
 import { runResource } from "../async_context.js";
 import { IncomingMessage, normalizeIncomingHeaders } from "./incoming.js";
-import { beginTiming } from "../perf_hooks/observe.js";
+import { beginTiming } from "../../timing.js";
 import { Parser } from "./parser.js";
 
 export function openSocket(factory, options, done) {

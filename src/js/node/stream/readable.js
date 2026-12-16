@@ -1,5 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/readable.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "./primordials.js";
+import * as depPrimordials from "../../streams/intrinsics.js";
 import depEvents from "../events.js";
 import depLegacy from "./legacy.js";
 import depBuffer from "../buffer.js";

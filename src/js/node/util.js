@@ -638,22 +638,8 @@ function getSystemErrorMap() {
     return new Map(ERRNO_TABLE);
 }
 
+import { getter, brand, isArrayBuffer, isSharedArrayBuffer, isDataView } from "../brands.js";
 function makeTypes() {
-    const getter = (prototype, name) => {
-        if (!prototype) return null;
-        const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
-        return descriptor && typeof descriptor.get === "function" ? descriptor.get : null;
-    };
-    const brand = (intrinsic, value) => {
-        if (!isObjectLike(value)) return false;
-        try {
-            intrinsic.call(value);
-            return true;
-        } catch (_) {
-            return false;
-        }
-    };
-
     const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
     const typedArrayTag = getter(typedArrayPrototype, Symbol.toStringTag);
     const typedArrayName = (value) => {
@@ -665,12 +651,6 @@ function makeTypes() {
         }
     };
 
-    const dataViewByteLength = getter(DataView.prototype, "byteLength");
-    const arrayBufferByteLength = getter(ArrayBuffer.prototype, "byteLength");
-    const sharedArrayBufferByteLength =
-        typeof SharedArrayBuffer === "function"
-            ? getter(SharedArrayBuffer.prototype, "byteLength")
-            : null;
     const mapSize = getter(Map.prototype, "size");
     const setSize = getter(Set.prototype, "size");
     const weakMapHas = WeakMap.prototype.has;
@@ -708,11 +688,6 @@ function makeTypes() {
     const mapIteratorPrototype = Object.getPrototypeOf(new Map().entries());
     const setIteratorPrototype = Object.getPrototypeOf(new Set().values());
 
-    const isArrayBuffer = (value) =>
-        arrayBufferByteLength !== null && brand(arrayBufferByteLength, value);
-    const isSharedArrayBuffer = (value) =>
-        sharedArrayBufferByteLength !== null && brand(sharedArrayBufferByteLength, value);
-    const isDataView = (value) => dataViewByteLength !== null && brand(dataViewByteLength, value);
     const isBoxedPrimitive = (value) =>
         isObjectLike(value) &&
         typeof value === "object" &&

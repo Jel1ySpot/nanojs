@@ -1,10 +1,12 @@
 import runtime from "njs:native/runtime";
 import { codedError } from "../errors.js";
-import { AsyncContextFrame } from "../async_hooks.js";
-export { AsyncContextFrame };
-export const currentContextFrame = AsyncContextFrame.current;
-export const setContextFrame = AsyncContextFrame.set;
-export { kEmptyObject } from "../stream/helpers.js";
+import { frames } from "./context.js";
+import web from "../web_platform.js";
+export const { AbortController } = web;
+export const currentContextFrame = () => frames?.current();
+export const setContextFrame = (frame) => frames?.set(frame);
+export const kEmptyObject = Object.freeze(Object.create(null));
+export const queueMicrotask = globalThis.queueMicrotask ?? ((callback) => Promise.resolve().then(callback));
 export const kInspect = Symbol.for("nodejs.util.inspect.custom");
 export const kEnumerableProperty = { __proto__: null, enumerable: true };
 export const kValidateObjectAllowObjects = Object.freeze({ allowArray: true, allowFunction: true });

@@ -1,5 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/add-abort-signal.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "./primordials.js";
+import * as depPrimordials from "../../streams/intrinsics.js";
 import * as depErrors from "./errors.js";
 import depUtils from "./utils.js";
 import depEndOfStream from "./end-of-stream.js";

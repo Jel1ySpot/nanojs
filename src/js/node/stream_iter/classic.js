@@ -1,5 +1,5 @@
 // Adapted from Node.js v24.24.0 lib/internal/streams/iter/classic.js (MIT; see ../LICENSE.node).
-import * as depPrimordials from "../stream/primordials.js";
+import * as depPrimordials from "../../streams/intrinsics.js";
 import * as depErrors from "../stream/errors.js";
 import * as depValidators from "../validators.js";
 import depEndOfStream from "../stream/end-of-stream.js";

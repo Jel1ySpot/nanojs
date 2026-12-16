@@ -3,11 +3,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3607,
-      "failed": 4,
+      "passed": 3610,
+      "failed": 1,
       "ignored": 876,
       "skipped": 423,
-      "rate": "99.9%"
+      "rate": "99.97%"
     },
     {
       "name": "assert",
@@ -35,11 +35,11 @@
     },
     {
       "name": "child_process",
-      "passed": 105,
-      "failed": 1,
+      "passed": 106,
+      "failed": 0,
       "ignored": 13,
       "skipped": 2,
-      "rate": "99.1%"
+      "rate": "100.0%"
     },
     {
       "name": "cluster",
@@ -131,11 +131,11 @@
     },
     {
       "name": "http2",
-      "passed": 271,
-      "failed": 1,
+      "passed": 272,
+      "failed": 0,
       "ignored": 43,
       "skipped": 1,
-      "rate": "99.6%"
+      "rate": "100.0%"
     },
     {
       "name": "https",
@@ -299,11 +299,11 @@
     },
     {
       "name": "tls",
-      "passed": 216,
-      "failed": 1,
+      "passed": 217,
+      "failed": 0,
       "ignored": 16,
       "skipped": 15,
-      "rate": "99.5%"
+      "rate": "100.0%"
     },
     {
       "name": "trace_events",

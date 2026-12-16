@@ -1331,6 +1331,8 @@ fn node_options_are_validated_before_merging_with_the_cli() {
         &["run", "--title", "second", "-pe", "process.title"],
     );
     assert_eq!(stdout(&out).trim(), "second", "{}", stderr(&out));
+    let out = run("--stack-trace-limit=17", &["-p", "Error.stackTraceLimit"]);
+    assert_eq!(stdout(&out).trim(), "17", "{}", stderr(&out));
     for value in [
         "--title",
         "--title=\"oops",

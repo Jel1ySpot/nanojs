@@ -375,6 +375,7 @@ fn apply_permissions(startup: &mut Startup) -> Result<(), String> {
 
 fn execute(program: String, mut options: Run) -> Result<i32, String> {
     options.validate()?;
+    #[cfg(feature = "node")]
     if options.test_update_snapshots {
         std::env::set_var("NANOJS_TEST_UPDATE_SNAPSHOTS", "1");
     }

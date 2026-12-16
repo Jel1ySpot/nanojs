@@ -96,6 +96,7 @@ pub struct Run {
     #[cfg(feature = "node")]
     #[arg(long, conflicts_with_all = ["eval", "print", "entry_path"], help_heading = "Testing")]
     pub test: bool,
+    #[cfg(feature = "node")]
     /// Update node:test snapshots.
     #[arg(long, help_heading = "Testing")]
     pub test_update_snapshots: bool,

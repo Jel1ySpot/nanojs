@@ -36,7 +36,7 @@ mod node_crypto;
 mod node_versions;
 #[cfg(feature = "node")]
 pub(crate) use node_crypto::configure_crypto;
-#[cfg(any(feature = "node", feature = "winter-tc"))]
+#[cfg(feature = "node")]
 mod node_crypto_extra;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod node_dgram;

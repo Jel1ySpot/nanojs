@@ -1,8 +1,15 @@
 //! Private WebCrypto bindings shared with Node.
+#[cfg(feature = "node")]
 mod key_io;
+#[cfg(feature = "node")]
 mod keys;
+#[cfg(feature = "node")]
 mod provider;
+#[cfg(not(feature = "node"))]
+mod ring_keys;
+#[cfg(feature = "node")]
 mod rsa_primes;
+#[cfg(feature = "node")]
 mod signatures;
 use super::crypto::crypto_error;
 use rquickjs::{Ctx, Object, Result, TypedArray};
@@ -97,7 +104,11 @@ pub(crate) fn install_node_keys(crypto: &Object) -> Result<()> {
 }
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
+    #[cfg(feature = "node")]
     key_io::install(&bridge)?;
+    bridge.set("extendedKeys", cfg!(feature = "node"))?;
+    #[cfg(not(feature = "node"))]
+    ring_keys::install(&bridge)?;
     super::node_crypto::install_shared(&bridge)?;
     bridge.set("digest", js_wc_digest)?;
     bridge.set("hmacSign", js_wc_hmac_sign)?;

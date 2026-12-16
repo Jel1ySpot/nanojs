@@ -1,5 +1,6 @@
 //! Shared Web Crypto primitives and the Node-only bridge.
 
+#[cfg(feature = "node")]
 mod cipher;
 #[cfg(feature = "node")]
 mod configuration;
@@ -7,14 +8,15 @@ mod configuration;
 pub(crate) use configuration::configure_crypto;
 #[cfg(feature = "node")]
 mod dh;
+#[cfg(feature = "node")]
 mod hash;
+#[cfg(feature = "node")]
 mod mac;
 #[cfg(feature = "node")]
 mod pkcs12;
 #[cfg(feature = "node")]
 mod x509;
 mod xof;
-use openssl::{kdf, md::Md};
 #[cfg(feature = "node")]
 use ring::rand::{SecureRandom, SystemRandom};
 use rquickjs::{Ctx, Object, Result, TypedArray};
@@ -27,6 +29,7 @@ use rquickjs::{Exception, Value};
 use crate::engine::event_loop::TaskDelivery;
 
 use super::crypto::{crypto_error, random_bytes_vec, random_fill_bytes, Algorithm, CryptoFailure};
+#[cfg(feature = "node")]
 impl Algorithm {
     fn name(self) -> &'static str {
         match self {
@@ -121,73 +124,14 @@ pub(super) fn allocate_key(keylen: u32) -> std::result::Result<Vec<u8>, CryptoFa
     Ok(output)
 }
 
-fn kdf_failure(stack: openssl::error::ErrorStack) -> CryptoFailure {
-    let message = if let Some(err) = stack.errors().first() {
-        format!(
-            "error:{:08X}:{}::{}",
-            err.code(),
-            err.library().unwrap_or_default(),
-            err.reason().unwrap_or_default()
-        )
-    } else {
-        stack.to_string()
-    };
-    CryptoFailure::new("ERR_CRYPTO_OPERATION_FAILED", message)
-}
-fn pbkdf2_bytes(
-    password: &[u8],
-    salt: &[u8],
-    iterations: u32,
-    keylen: u32,
-    digest: &str,
-) -> std::result::Result<Vec<u8>, CryptoFailure> {
-    let algorithm = hash::digest(digest).ok_or_else(|| CryptoFailure::invalid_digest(digest))?;
-    if iterations == 0 || iterations > i32::MAX as u32 {
-        return Err(CryptoFailure::out_of_range(
-            "iterations",
-            ">= 1 && <= 2147483647",
-            iterations,
-        ));
-    }
-    let mut output = allocate_key(keylen)?;
-    if !output.is_empty() {
-        openssl::pkcs5::pbkdf2_hmac(password, salt, iterations as usize, algorithm, &mut output)
-            .map_err(kdf_failure)?;
-    }
-    Ok(output)
-}
-
-fn hkdf_bytes(
-    digest: &str,
-    ikm: &[u8],
-    salt: &[u8],
-    info: &[u8],
-    keylen: u32,
-) -> std::result::Result<Vec<u8>, CryptoFailure> {
-    let md = hash::digest(digest)
-        .and_then(|md| Md::from_nid(md.type_()))
-        .ok_or_else(|| CryptoFailure::invalid_digest(digest))?;
-    if keylen as usize > 255 * md.size() {
-        return Err(CryptoFailure::new(
-            "ERR_CRYPTO_INVALID_KEYLEN",
-            "Invalid key length",
-        ));
-    }
-    let mut output = allocate_key(keylen)?;
-    if !output.is_empty() {
-        kdf::hkdf(
-            md,
-            ikm,
-            Some(salt),
-            Some(info),
-            kdf::HkdfMode::ExtractAndExpand,
-            None,
-            &mut output,
-        )
-        .map_err(kdf_failure)?;
-    }
-    Ok(output)
-}
+#[cfg(feature = "node")]
+mod openssl_kdf;
+#[cfg(not(feature = "node"))]
+mod ring_kdf;
+#[cfg(feature = "node")]
+use openssl_kdf::{hkdf_bytes, pbkdf2_bytes};
+#[cfg(not(feature = "node"))]
+use ring_kdf::{hkdf_bytes, pbkdf2_bytes};
 
 #[rquickjs::function]
 fn pbkdf2_derive<'js>(
@@ -324,10 +268,16 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
 pub(super) fn install_shared(crypto: &Object) -> Result<()> {
     crypto.set("randomBytes", js_random_bytes)?;
     crypto.set("randomFill", js_random_fill)?;
-    cipher::install(crypto)?;
-    hash::install(crypto)?;
+    #[cfg(feature = "node")]
+    {
+        cipher::install(crypto)?;
+        hash::install(crypto)?;
+        mac::install(crypto)?;
+        super::node_crypto_extra::install_shared(crypto)?;
+    }
+    #[cfg(not(feature = "node"))]
+    crypto.set("digestSize", ring_kdf::js_digest_size)?;
     xof::install(crypto)?;
-    mac::install(crypto)?;
     crypto.set("pbkdf2", js_pbkdf2_derive)?;
     crypto.set("hkdf", js_hkdf_derive)?;
     crypto.set("timingSafeEqual", js_timing_safe_equal)?;
@@ -336,5 +286,5 @@ pub(super) fn install_shared(crypto: &Object) -> Result<()> {
         crypto.set("pbkdf2Async", js_pbkdf2_async)?;
         crypto.set("hkdfAsync", js_hkdf_async)?;
     }
-    super::node_crypto_extra::install_shared(crypto)
+    Ok(())
 }

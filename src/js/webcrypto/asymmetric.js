@@ -26,7 +26,7 @@ const names = new Map(
     ].map((label) => [label.toUpperCase(), label])
 );
 export function isAsymmetric(name) {
-    return names.has(name);
+    return bridge.extendedKeys && names.has(name);
 }
 function rsa(name) {
     return name.startsWith("RSA");

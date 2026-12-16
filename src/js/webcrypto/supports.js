@@ -1,3 +1,4 @@
+import bridge from "njs:native/webcrypto";
 import { cryptoKeyStates } from "../web_platform.js";
 import { isCipher, cipherLength, cipherParams } from "./symmetric.js";
 import { hybrid } from "./hybrid.js";
@@ -21,6 +22,13 @@ const curves = new Map([
 ]);
 export function supports(operation, algorithm, extra) {
     const name = normalizedName(algorithm);
+    if (
+        !bridge.extendedKeys &&
+        (name.startsWith("RSA") ||
+            ["ECDH", "ED448", "X25519", "X448"].includes(name) ||
+            (name === "ECDSA" && algorithm.namedCurve === "P-521"))
+    )
+        return false;
     const kem = hybrid(name) || (name.startsWith("ML-KEM-") && isAsymmetric(name));
     const asymmetric = kem || isAsymmetric(name) || ["ECDH", "ECDSA", "ED25519"].includes(name);
     const secret = isCipher(name) || isKmac(name) || name === "HMAC";

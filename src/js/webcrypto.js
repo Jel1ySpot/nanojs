@@ -104,7 +104,7 @@ function normalizeCurve(namedCurve) {
         throw typeError("A namedCurve string is required");
     }
     const curve = CURVES[namedCurve.toUpperCase().replace(/[_\s]/g, "-")];
-    if (!curve) {
+    if (!curve || (!bridge.extendedKeys && curve.native === "p521")) {
         throw webError("NotSupportedError", "Unsupported elliptic curve: " + namedCurve);
     }
     return curve;
@@ -523,6 +523,8 @@ class SubtleCrypto {
             }
             case "ECDH":
             case "ECDSA": {
+                if (name === "ECDH" && !bridge.extendedKeys)
+                    throw webError("NotSupportedError", "ECDH requires a key agreement provider");
                 const allowed = validateUsages(
                     usages,
                     name === "ECDH" ? ["deriveKey", "deriveBits"] : ["sign", "verify"],
@@ -840,6 +842,8 @@ class SubtleCrypto {
             }
             case "ECDH":
             case "ECDSA": {
+                if (name === "ECDH" && !bridge.extendedKeys)
+                    throw webError("NotSupportedError", "ECDH requires a key agreement provider");
                 const params = { curve: normalizeCurve(algorithm.namedCurve) };
                 const type =
                     formatName === "pkcs8"

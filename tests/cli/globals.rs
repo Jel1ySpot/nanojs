@@ -377,3 +377,29 @@ if (hex !== "120fb6cffcf8b32c43e7225256c4f837") throw Error(hex);
 "#,
     );
 }
+
+#[cfg(all(feature = "winter-tc", not(feature = "node")))]
+#[test]
+fn standalone_webcrypto_provider() {
+    run_node_fixture(
+        "standalone-webcrypto",
+        r#"
+const {subtle} = crypto;
+for (const name of ["Ed448", "ECDH", "RSA-OAEP"]) {
+    if (SubtleCrypto.supports("generateKey", {name, namedCurve:"P-256"})) throw Error(name);
+}
+if (SubtleCrypto.supports("encrypt", "RSA-OAEP")) throw Error("RSA");
+const key = await subtle.generateKey("Ed25519",false,["sign","verify"]);
+const data = Uint8Array.of(1,2,3);
+const signature = await subtle.sign("Ed25519",key.privateKey,data);
+if (!await subtle.verify("Ed25519",key.publicKey,signature,data)) throw Error("Ed25519");
+const material = await subtle.importKey("raw", data,"PBKDF2",false,["deriveKey"]);
+const aes = await subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:data,iterations:5},
+    material,{name:"AES-GCM",length:128},false,["encrypt","decrypt"]);
+const algorithm = {name:"AES-GCM",iv:new Uint8Array(12)};
+const ciphertext = await subtle.encrypt(algorithm,aes,data);
+if (String(new Uint8Array(await subtle.decrypt(algorithm,aes,ciphertext))) !== String(data))
+    throw Error("AES-GCM");
+"#,
+    );
+}

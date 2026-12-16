@@ -57,10 +57,6 @@ std-api = ["rquickjs-sys/nanojs-heap"]
 winter-tc = [
     "dep:k12",
     "dep:sha3",
-    "dep:openssl",
-    "dep:curve25519-dalek",
-    "dep:openssl-sys",
-    "dep:foreign-types",
     "dep:encoding_rs",
     "async-io",
     "dep:url",

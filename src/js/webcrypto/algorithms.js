@@ -103,7 +103,11 @@ export function isKmac(name) {
     return !!bridge.macCreate && (name === "KMAC128" || name === "KMAC256");
 }
 export function isKdf(name) {
-    return !!bridge.hkdf && ["HKDF", "PBKDF2", "ARGON2D", "ARGON2I", "ARGON2ID"].includes(name);
+    return (
+        name === "HKDF" ||
+        name === "PBKDF2" ||
+        (!!bridge.argon2 && ["ARGON2D", "ARGON2I", "ARGON2ID"].includes(name))
+    );
 }
 export function kdfName(name) {
     return name.startsWith("ARGON") ? "Argon2" + name.slice(6).toLowerCase() : name;

@@ -29,6 +29,9 @@ use super::socket_addr::{display_ip, endpoint};
 pub(super) mod blocklist;
 #[cfg(unix)]
 pub(crate) mod bound;
+#[cfg(windows)]
+#[path = "node_net/windows_bound.rs"]
+pub(crate) mod bound;
 mod local;
 mod options;
 
@@ -151,9 +154,7 @@ impl Drop for ServerEntry {
 struct State {
     sockets: HandleTable<SocketEntry>,
     servers: HandleTable<ServerEntry>,
-    #[cfg(unix)]
     bound: HandleTable<bound::Bound>,
-    #[cfg(unix)]
     clients: std::collections::HashMap<u64, bound::Bound>,
 }
 
@@ -197,7 +198,6 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     net.set("blockList", blocklist::js_block_list)?;
     net.set("_queueClose", js_queue_close)?;
     net.set("_releaseSocket", js_release_socket)?;
-    #[cfg(unix)]
     {
         net.set("_receiveSocket", js_receive_socket)?;
         net.set("_reserve", bound::js_reserve_socket)?;
@@ -205,6 +205,9 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         net.set("_adoptListener", bound::js_adopt_listener)?;
         net.set("_adoptClient", bound::js_adopt_client)?;
         net.set("_receiveServer", bound::js_receive_server)?;
+    }
+    #[cfg(unix)]
+    {
         net.set("_openPipe", js_open_pipe)?;
         net.set("_descriptor", options::js_descriptor)?;
     }
@@ -255,7 +258,6 @@ pub fn create_socket(ctx: Ctx<'_>) -> f64 {
     id as f64
 }
 
-#[cfg(unix)]
 fn adopt_stream(ctx: &Ctx, stream: Stream) -> u64 {
     let state = super::state::<RefCell<State>>(ctx);
     {
@@ -338,12 +340,10 @@ pub fn connect<'js>(
         )),
         _ => None,
     };
-    #[cfg(unix)]
     let bound = state.borrow_mut().clients.remove(&id);
     let future = async move {
         let attempt = async {
             let connect = async move {
-                #[cfg(unix)]
                 if let Some(bound) = bound {
                     return bound::connect_tcp(bound, address).await;
                 }
@@ -1205,7 +1205,6 @@ where
 }
 
 fn remove_socket(state: &RefCell<State>, id: u64) {
-    #[cfg(unix)]
     state.borrow_mut().clients.remove(&id);
     {
         if let Some(entry) = state.borrow_mut().sockets.remove(&id) {
@@ -1471,6 +1470,48 @@ fn release_socket(ctx: Ctx<'_>, id: u64) {
         .remove(&id);
 }
 
+#[cfg(windows)]
+pub(super) fn duplicate_socket(
+    ctx: &Ctx,
+    id: u64,
+    listener: bool,
+) -> Result<std::os::windows::io::OwnedSocket> {
+    use std::os::windows::io::AsSocket;
+    let state = super::state::<RefCell<State>>(ctx);
+    let state = state.borrow();
+    let unsupported = || {
+        super::node_child_process::throw_with_code(
+            ctx,
+            "ENOTSUP",
+            "Only local TCP handles can be sent over Windows IPC",
+        )
+    };
+    let socket = if listener {
+        match state
+            .servers
+            .get(&id)
+            .and_then(|entry| entry.listener.as_ref())
+        {
+            Some(Listener::Tcp(ServerListener::Local(tcp))) => tcp.as_socket(),
+            Some(_) => return Err(unsupported()),
+            None => return Err(Exception::throw_type(ctx, "Listener is closed")),
+        }
+    } else {
+        match state
+            .sockets
+            .get(&id)
+            .and_then(|entry| entry.stream.as_ref())
+        {
+            Some(Stream::Tcp(tcp)) => tcp.as_socket(),
+            Some(_) => return Err(unsupported()),
+            None => return Err(Exception::throw_type(ctx, "Socket is closed")),
+        }
+    };
+    socket
+        .try_clone_to_owned()
+        .map_err(|e| Exception::throw_message(ctx, error_code(&e)))
+}
+
 #[cfg(unix)]
 pub(super) fn duplicate_socket(ctx: &Ctx, id: u64, listener: bool) -> Result<std::os::fd::OwnedFd> {
     use std::os::fd::AsFd;
@@ -1526,19 +1567,29 @@ fn open_pipe(ctx: Ctx<'_>, fd: i32) -> Result<u64> {
     adopt_pipe(&ctx, pipe)
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 fn receive_socket<'js>(ctx: Ctx<'js>, child: Option<f64>) -> Result<Object<'js>> {
     let fd = super::node_child_process::received_socket(&ctx, child)?;
-    let peer = rustix::net::getpeername(&fd)
+    #[cfg(unix)]
+    let stream = {
+        let peer = rustix::net::getpeername(&fd)
+            .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?
+            .ok_or_else(|| Exception::throw_type(&ctx, "unconnected IPC socket"))?;
+        if peer.address_family() == rustix::net::AddressFamily::UNIX {
+            UnixStream::try_from(fd).map(Stream::Pipe)
+        } else {
+            TcpStream::try_from(fd).map(Stream::Tcp)
+        }
         .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?
-        .ok_or_else(|| Exception::throw_type(&ctx, "unconnected IPC socket"))?;
-    let stream = if peer.address_family() == rustix::net::AddressFamily::UNIX {
-        UnixStream::try_from(fd).map(Stream::Pipe)
-    } else {
-        TcpStream::try_from(fd).map(Stream::Tcp)
-    }
-    .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
+    };
+    #[cfg(windows)]
+    let stream = {
+        let tcp =
+            TcpStream::try_from(fd).map_err(|e| Exception::throw_message(&ctx, error_code(&e)))?;
+        tcp.peer_addr()
+            .map_err(|e| Exception::throw_message(&ctx, error_code(&e)))?;
+        Stream::Tcp(tcp)
+    };
     let info = socket_info_value(&ctx, &stream.info())?;
     info.set("unix", matches!(stream, Stream::Pipe(_)))?;
     info.set("handle", adopt_stream(&ctx, stream))?;

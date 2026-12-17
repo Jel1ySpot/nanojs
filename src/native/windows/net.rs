@@ -9,6 +9,16 @@ pub(in crate::native) fn tcp_listener(
     ipv6_only: bool,
     reuse: bool,
 ) -> io::Result<async_net::TcpListener> {
+    let socket = reserve_tcp(address, ipv6_only, reuse)?;
+    socket.listen(if backlog > 0 { backlog } else { 511 })?;
+    async_net::TcpListener::try_from(std::net::TcpListener::from(socket))
+}
+
+pub(in crate::native) fn reserve_tcp(
+    address: SocketAddr,
+    ipv6_only: bool,
+    reuse: bool,
+) -> io::Result<Socket> {
     if reuse {
         return Err(io::ErrorKind::Unsupported.into());
     }
@@ -18,8 +28,7 @@ pub(in crate::native) fn tcp_listener(
         socket.set_only_v6(ipv6_only)?;
     }
     socket.bind(&address.into())?;
-    socket.listen(if backlog > 0 { backlog } else { 511 })?;
-    async_net::TcpListener::try_from(std::net::TcpListener::from(socket))
+    Ok(socket)
 }
 
 pub(in crate::native) async fn connect_bound(
@@ -28,6 +37,13 @@ pub(in crate::native) async fn connect_bound(
 ) -> io::Result<TcpStream> {
     let socket = Socket::new(Domain::for_address(address), Type::STREAM, None)?;
     socket.bind(&local.into())?;
+    connect_socket(socket, address).await
+}
+
+pub(in crate::native) async fn connect_socket(
+    socket: Socket,
+    address: SocketAddr,
+) -> io::Result<TcpStream> {
     socket.set_nonblocking(true)?;
     match socket.connect(&address.into()) {
         Ok(()) => (),

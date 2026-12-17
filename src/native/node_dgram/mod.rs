@@ -73,7 +73,6 @@ struct State {
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let dgram = Object::new(ctx.clone())?;
     dgram.set("_create", js_create)?;
-    #[cfg(unix)]
     dgram.set("_receive", js_receive)?;
     dgram.set("_bind", js_bind)?;
     dgram.set("_bindSync", js_bind_sync)?;
@@ -1045,15 +1044,14 @@ fn store_bound(state: &RefCell<State>, id: u64, socket: UdpSocket) -> TaskDelive
     closed_delivery("bind")
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 fn receive<'js>(ctx: Ctx<'js>, id: u64, child: Option<f64>) -> Result<Object<'js>> {
     let fd = super::node_child_process::received_socket(&ctx, child)?;
     let socket =
-        UdpSocket::try_from(fd).map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
+        UdpSocket::try_from(fd).map_err(|e| Exception::throw_message(&ctx, error_code(&e)))?;
     let local = socket
         .local_addr()
-        .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
+        .map_err(|e| Exception::throw_message(&ctx, error_code(&e)))?;
     let state = super::state::<RefCell<State>>(&ctx);
     let mut state = state.borrow_mut();
     let entry = state
@@ -1070,4 +1068,18 @@ pub(super) fn duplicate_udp(ctx: &Ctx, id: u64) -> Result<std::os::fd::OwnedFd> 
         .as_fd()
         .try_clone_to_owned()
         .map_err(|err| Exception::throw_message(ctx, &err.to_string()))
+}
+
+#[cfg(windows)]
+pub(super) fn duplicate_udp(ctx: &Ctx, id: u64) -> Result<std::os::windows::io::OwnedSocket> {
+    use std::os::windows::io::AsSocket;
+    socket_of(ctx, id as f64)?
+        .as_socket()
+        .try_clone_to_owned()
+        .map_err(|e| {
+            Exception::throw_message(
+                ctx,
+                crate::native::windows::errno::code(&e).unwrap_or("EIO"),
+            )
+        })
 }

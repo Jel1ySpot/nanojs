@@ -212,7 +212,7 @@ cargo test --locked --test node_compat
 
 表达式应输出 `win32`。最后一步在临时项目中测试 TypeScript、参数传递和独立可执行文件。运行 `.\tests\windows.ps1 -CheckSetup` 可额外验证重复安装及 TypeScript 编译器的声明文件。这些检查可能通过 `curl` 下载 esbuild 和 tsgo。
 
-发布构建使用 `cargo build --release --locked`，输出位于 `target\release`。Windows 使用内嵌 ICU4X。MSVC 生成的程序需要 x64 Visual C++ 运行库（`VCRUNTIME140.dll`）。Windows 的本地套接字和 fork 消息使用命名管道。传递已打开的文件描述符需要 Unix。Windows 文件监视使用 ReadDirectoryChangesW，Linux 使用 inotify。
+发布构建使用 `cargo build --release --locked`，输出位于 `target\release`。Windows 使用内嵌 ICU4X。MSVC 生成的程序需要 x64 Visual C++ 运行库（`VCRUNTIME140.dll`）。Windows 的本地套接字和 fork 消息使用命名管道。fork IPC 通过 Winsock 传递 TCP 和 UDP 套接字。额外的继承描述符需要 Unix。Windows 文件监视使用 ReadDirectoryChangesW，Linux 使用 inotify。
 
 ### Linux 和 macOS
 

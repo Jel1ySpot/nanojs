@@ -415,8 +415,7 @@ pub fn exec_path<'js>(ctx: Ctx<'js>) -> Result<String> {
         })
 }
 
-#[cfg(unix)]
-pub(super) fn take_received_fd(ctx: &Ctx) -> Option<OwnedFd> {
+pub(super) fn take_received_fd(ctx: &Ctx) -> Option<TransferHandle> {
     child_ipc(ctx)?.received.take()
 }
 
@@ -459,7 +458,7 @@ pub fn release(ctx: Ctx<'_>, id: f64) -> Result<()> {
     Ok(())
 }
 
-fn throw_with_code<'js>(ctx: &Ctx<'js>, code: &str, message: &str) -> rquickjs::Error {
+pub(super) fn throw_with_code<'js>(ctx: &Ctx<'js>, code: &str, message: &str) -> rquickjs::Error {
     match Exception::from_message(ctx.clone(), message) {
         Ok(exception) => {
             let object = exception.as_object();
@@ -478,8 +477,7 @@ pub(super) fn take_pipe(ctx: &Ctx, fd: RawFd) -> Option<OwnedFd> {
         .remove(&fd)
 }
 
-#[cfg(unix)]
-pub(super) fn received_socket(ctx: &Ctx, id: Option<f64>) -> Result<OwnedFd> {
+pub(super) fn received_socket(ctx: &Ctx, id: Option<f64>) -> Result<TransferHandle> {
     let fd = match id {
         Some(id) => lookup(ctx, id)?
             .ipc

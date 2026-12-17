@@ -202,7 +202,7 @@ cargo test --locked --test node_compat
 
 The expression prints `win32`. The last command tests TypeScript, argument forwarding and a standalone executable in a temporary project. Use `.\tests\windows.ps1 -CheckSetup` to test repeated tool installation and the TypeScript compiler's declaration files. These checks may download esbuild and tsgo using `curl`.
 
-For release binaries in `target\release`, use `cargo build --release --locked`. Windows uses embedded ICU4X. The MSVC binaries require the x64 Visual C++ runtime (`VCRUNTIME140.dll`). Windows uses named pipes for local sockets and fork messages. Passing open descriptors requires Unix. File watching uses ReadDirectoryChangesW on Windows and inotify on Linux.
+For release binaries in `target\release`, use `cargo build --release --locked`. Windows uses embedded ICU4X. The MSVC binaries require the x64 Visual C++ runtime (`VCRUNTIME140.dll`). Windows uses named pipes for local sockets and fork messages. Fork IPC transfers TCP and UDP sockets with Winsock. Additional inherited descriptors require Unix. File watching uses ReadDirectoryChangesW on Windows and inotify on Linux.
 
 ### Linux and macOS
 

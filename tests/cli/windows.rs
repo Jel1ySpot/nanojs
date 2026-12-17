@@ -892,6 +892,69 @@ await new Promise(resolve=>server.close(resolve));
 
 #[cfg(feature = "async-io")]
 #[test]
+fn windows_ipc_socket_transfer() {
+    let dir = TempDir::new("windows socket transfer");
+    dir.write(
+        "child.cjs",
+        r#"
+process.on('message',(kind,s)=>{
+    if(kind==='stream') s.end('reply');
+    if(kind.port) s.send('datagram',kind.port,'127.0.0.1',()=>s.close());
+    if(kind==='bound') process.send('return',s,()=>process.disconnect());
+});
+"#,
+    );
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import {fork} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import dgram from 'node:dgram';
+const host='127.0.0.1';
+const child=fork(new URL('./child.cjs',import.meta.url),[],{serialization:'advanced'});
+const done=once(child,'close');
+const server=net.createServer({pauseOnConnect:true},s=>child.send('stream',s));
+server.listen(0,host);
+await once(server,'listening');
+const c=net.connect(server.address().port,host);
+assert.equal(String((await once(c,'data'))[0]),'reply');
+c.destroy();
+server.close();
+const udp=dgram.createSocket('udp4');
+udp.bind(0,host);
+await once(udp,'listening');
+const receiver=dgram.createSocket('udp4');
+receiver.bind(0,host);
+await once(receiver,'listening');
+const received=once(receiver,'message');
+child.send({port:receiver.address().port},udp);
+const [payload,from]=await received;
+assert.equal(String(payload),'datagram');
+assert.equal(from.port,udp.address().port);
+receiver.close();
+udp.close();
+const bound=new net.BoundSocket({host});
+const addr=bound.address();
+const result=once(child,'message');
+child.send('bound',bound);
+const [tag,other]=await result;
+assert.equal(tag,'return');
+assert.deepEqual(other.address(),addr);
+assert.throws(()=>bound.address(),{code:'ERR_SOCKET_HANDLE_ADOPTED'});
+other.close();
+assert.deepEqual(await done,[0,null]);
+console.log('done');
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "done");
+}
+
+#[cfg(feature = "async-io")]
+#[test]
 fn windows_detached_stdio_ownership() {
     let dir = TempDir::new("detached stdio");
     dir.write(

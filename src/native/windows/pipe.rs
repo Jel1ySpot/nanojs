@@ -271,7 +271,7 @@ impl Pipe {
         unsafe { GetNamedPipeClientProcessId(self.0.pipe.as_raw_handle(), &mut pid) != 0 }
     }
 
-    fn check_client(&self) -> io::Result<()> {
+    pub(in crate::native) fn check_client(&self) -> io::Result<()> {
         let expected = self.0.expected.load(Ordering::Acquire);
         if expected != 0 {
             let mut pid = 0;
@@ -286,7 +286,7 @@ impl Pipe {
         Ok(())
     }
 
-    fn poll_connected(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    pub(in crate::native) fn poll_connected(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let ready = &self.0.ready;
         if !ready.connected.load(Ordering::Acquire) {
             ready.write.register(cx.waker());

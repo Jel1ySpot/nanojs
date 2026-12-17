@@ -16,3 +16,5 @@ pub(super) mod metrics;
 pub(super) mod net;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(super) mod pipe;
+#[cfg(all(feature = "node", feature = "async-io"))]
+pub(super) mod socket_transfer;

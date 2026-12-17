@@ -6,7 +6,7 @@ TCP 与 Unix 域套接字、OpenSSL TLS、UDP 数据报以及操作系统/直连
 
 ## `node:net`
 
-在 Unix 上，`new net.BoundSocket({ host, port })` 可同步保留數字 IP 位址與 TCP 連接埠，改傳 `{ path }` 則保留本機通訊端。在傳給 `server.listen(bound)` 或 `new net.Socket({ handle: bound })` 前可呼叫 `address()` 或 `fd()`。移交或呼叫 `close()` 後，原物件便無法再使用。
+在 Windows 和 Unix 上，`new net.BoundSocket({ host, port })` 可同步保留數字 IP 位址與 TCP 連接埠。Unix 也可傳入 `{ path }` 保留本機通訊端。在傳給 `server.listen(bound)` 或 `new net.Socket({ handle: bound })` 前可呼叫 `address()` 或 `fd()`。移交或呼叫 `close()` 後，原物件便無法再使用。
 
 本機 `listen(0)` 會先分配連接埠再回傳，之後觸發 `listening`。伺服器支援 `pauseOnConnect`、`maxConnections`、`drop`、`blockList`、中止訊號與非同步釋放。`connect()` 支援自訂 `lookup`、`autoSelectFamily`、`autoSelectFamilyAttemptTimeout` 和 `onread` 緩衝區。可用 `--no-network-family-autoselection` 或 `--network-family-autoselection-attempt-timeout=MS` 設定預設值。在 Unix 上，可用 `resetAndDestroy()` 重設 TCP 連線，並透過 `setTypeOfService()` 和 `getTypeOfService()` 控制 IP 流量類別。
 

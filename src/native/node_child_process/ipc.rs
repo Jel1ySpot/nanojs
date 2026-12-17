@@ -2,11 +2,13 @@ use super::*;
 #[cfg(unix)]
 type IpcStream = Async<UnixStream>;
 #[cfg(unix)]
-type TransferHandle = OwnedFd;
+pub(super) type TransferHandle = OwnedFd;
 #[cfg(windows)]
 use crate::native::windows::pipe::Pipe as IpcStream;
 #[cfg(windows)]
-type TransferHandle = std::convert::Infallible;
+pub(super) type TransferHandle = std::os::windows::io::OwnedSocket;
+#[cfg(windows)]
+use crate::native::windows::socket_transfer;
 
 /// Descriptor selected by the position of "ipc" in the child stdio array.
 #[cfg(unix)]
@@ -30,7 +32,8 @@ pub(super) struct IpcChannel {
     eof: Cell<bool>,
     refed: Cell<bool>,
     pending_read_task: Cell<u64>,
-    #[cfg(unix)]
+    #[cfg(windows)]
+    peer: Cell<u32>,
     pub(super) received: Cell<Option<TransferHandle>>,
 }
 
@@ -58,7 +61,8 @@ impl IpcChannel {
             eof: Cell::new(false),
             refed: Cell::new(true),
             pending_read_task: Cell::new(0),
-            #[cfg(unix)]
+            #[cfg(windows)]
+            peer: Cell::new(0),
             received: Cell::new(None),
         })
     }
@@ -74,7 +78,6 @@ impl IpcChannel {
         unsafe {
             libc::shutdown(self.read_fd, libc::SHUT_RDWR);
         }
-        #[cfg(unix)]
         self.received.take();
         #[cfg(windows)]
         if let Some(control) = self.control.take() {
@@ -183,16 +186,20 @@ async fn read_frame(
         .read_exact(&mut payload)
         .await
         .map_err(FrameError::Io)?;
-    #[cfg(windows)]
-    {
-        let _ = channel;
-        if has_fd {
-            return Err(FrameError::Io(io::ErrorKind::Unsupported.into()));
-        }
-    }
-    #[cfg(unix)]
+    // A handle belongs to a single message, even when the recipient ignored it.
+    channel.received.take();
     if has_fd {
+        #[cfg(unix)]
         let fd = stream.read_with(receive_fd).await.map_err(FrameError::Io)?;
+        #[cfg(windows)]
+        let fd = {
+            let mut record = [0; socket_transfer::SIZE];
+            stream
+                .read_exact(&mut record)
+                .await
+                .map_err(FrameError::Io)?;
+            socket_transfer::import(record).map_err(FrameError::Io)?
+        };
         channel.received.set(Some(fd));
     }
     Ok(Some(payload))
@@ -251,6 +258,7 @@ fn send_fd(stream: &UnixStream, fd: &OwnedFd) -> io::Result<()> {
 }
 
 async fn write_frame(
+    #[cfg(windows)] peer: u32,
     stream: &mut IpcStream,
     payload: &[u8],
     fd: Option<TransferHandle>,
@@ -264,9 +272,21 @@ async fn write_frame(
     // drive while running a CPU-bound child entry or after process.exit().
     #[cfg(windows)]
     {
-        let mut frame = Vec::with_capacity(header.len() + payload.len());
+        let record = if let Some(socket) = fd.as_ref() {
+            futures_lite::future::poll_fn(|cx| stream.poll_connected(cx)).await?;
+            stream.check_client()?;
+            Some(socket_transfer::export(socket, peer)?)
+        } else {
+            None
+        };
+        let mut frame = Vec::with_capacity(
+            header.len() + payload.len() + record.as_ref().map_or(0, |r| r.len()),
+        );
         frame.extend_from_slice(&header);
         frame.extend_from_slice(payload);
+        if let Some(bytes) = record {
+            frame.extend_from_slice(&bytes);
+        }
         stream.write_all(&frame).await?;
     }
     #[cfg(unix)]
@@ -443,7 +463,14 @@ fn spawn_ipc_write<'js>(
     let future = async move {
         let outcome = match completion.take_write_stream() {
             Some(mut stream) => {
-                let result = write_frame(&mut stream, &payload, fd).await;
+                let result = write_frame(
+                    #[cfg(windows)]
+                    completion.peer.get(),
+                    &mut stream,
+                    &payload,
+                    fd,
+                )
+                .await;
                 if result.is_ok() && !completion.closed.get() {
                     completion.put_write_stream(stream);
                 }
@@ -591,7 +618,6 @@ pub fn install_process_ipc<'js>(ctx: Ctx<'js>) -> Result<()> {
     crate::engine::internal::import(&ctx, "node/process_ipc.js").map(|_| ())
 }
 
-#[cfg(unix)]
 fn transfer_fd(
     ctx: &Ctx,
     socket: Option<u64>,
@@ -606,22 +632,6 @@ fn transfer_fd(
             _ => Err(Exception::throw_type(ctx, "invalid IPC handle kind")),
         })
         .transpose()
-}
-
-#[cfg(windows)]
-fn transfer_fd(
-    ctx: &Ctx,
-    socket: Option<u64>,
-    _kind: Option<String>,
-) -> Result<Option<TransferHandle>> {
-    if socket.is_some() {
-        return Err(throw_with_code(
-            ctx,
-            "ENOTSUP",
-            "IPC handle passing is unavailable on Windows",
-        ));
-    }
-    Ok(None)
 }
 
 #[cfg(windows)]
@@ -673,7 +683,9 @@ pub(super) fn take_child_ipc() -> io::Result<Option<Rc<IpcChannel>>> {
         result => result?,
     };
     pipe.verify_server(parent)?;
-    Ok(Some(Rc::new(IpcChannel::new(pipe)?)))
+    let channel = IpcChannel::new(pipe)?;
+    channel.peer.set(parent);
+    Ok(Some(Rc::new(channel)))
 }
 
 #[cfg(windows)]
@@ -689,6 +701,7 @@ impl IpcChannel {
         }
     }
     pub(super) fn expect_client(&self, pid: u32) {
+        self.peer.set(pid);
         if let Some(control) = self.control.borrow().as_ref() {
             control.expect_client(pid);
         }

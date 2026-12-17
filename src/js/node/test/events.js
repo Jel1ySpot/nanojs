@@ -1,7 +1,7 @@
 import { path } from "../../core.js";
 import { getBuiltin } from "../../registry.js";
 import { subscribed } from "../diagnostics.js";
-import { callSites } from "../util/call_sites.js";
+import stack from "njs:native/stack";
 
 let nextId = 1;
 export function replayDefinition(node, entryFile) {
@@ -14,12 +14,14 @@ export function replayDefinition(node, entryFile) {
     };
 }
 export function definition(item, file) {
-    const site = callSites(14).find((frame) => path.isAbsolute(frame.getFileName() ?? ""));
+    const site = stack.capture
+        ? stack.capture(14, false).find((frame) => path.isAbsolute(frame.scriptName ?? ""))
+        : stack.sourcePosition();
     item.id = nextId++;
-    item.file = site?.getFileName() ?? file;
+    item.file = site?.scriptName ?? stack.scriptFilename() ?? file;
     item.entryFile = file;
-    item.line = site?.getLineNumber() ?? 1;
-    item.column = site?.getColumnNumber() ?? 1;
+    item.line = site?.lineNumber;
+    item.column = site?.columnNumber;
 }
 export function info(item, context, nesting) {
     return {

@@ -3,7 +3,7 @@ import { internal } from "../util.js";
 import { difference } from "./diff.js";
 import { path } from "../../core.js";
 import std from "njs:native/std";
-import { callSites } from "../util/call_sites.js";
+import stack from "njs:native/stack";
 
 export const settings = Symbol("options");
 
@@ -90,16 +90,13 @@ export function failure(
 }
 
 export function expression() {
-    const frame = callSites(12).find(
-        (site) => !site.isNative() && !site.getFileName()?.startsWith("njs:internal/")
-    );
+    const frame = stack.capture ? stack.capture(1, true)[0] : stack.sourcePosition();
     if (!frame) return;
-    const filename = frame.getFileName(),
-        row = frame.getLineNumber(),
-        column = frame.getColumnNumber();
+    const { scriptName: filename, lineNumber: row, columnNumber: column } = frame;
     let text;
-    if (frame.isEval() || filename === "<input>") {
-        text = Function.prototype.toString.call(frame.getFunction());
+    if (frame.isEval || filename === "<input>") {
+        text = frame.source;
+        if (!text) return;
     } else {
         if (!filename || !path.isAbsolute(filename)) return;
         try {

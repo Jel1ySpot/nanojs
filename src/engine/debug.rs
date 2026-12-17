@@ -12,7 +12,11 @@ mod snapshot;
 pub use snapshot::{capture, Frame};
 
 extern "C" {
-    fn njs_script_filename(ctx: *mut qjs::JSContext) -> qjs::JSValue;
+    fn njs_script_filename(
+        ctx: *mut qjs::JSContext,
+        line: *mut i32,
+        column: *mut i32,
+    ) -> qjs::JSValue;
     fn njs_rejection_stack(ctx: *mut qjs::JSContext) -> qjs::JSValue;
     fn njs_take_throw_site(
         ctx: *mut qjs::JSContext,
@@ -77,10 +81,18 @@ pub(super) fn take_site(ctx: &Ctx) -> Result<Option<Site>, EngineError> {
 
 #[rquickjs::function]
 fn script_filename<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    origin(ctx, None)
+}
+
+fn origin<'js>(ctx: Ctx<'js>, position: Option<&mut (i32, i32)>) -> rquickjs::Result<Value<'js>> {
+    let (line, column) = match position {
+        Some((line, column)) => (line as *mut i32, column as *mut i32),
+        None => (std::ptr::null_mut(), std::ptr::null_mut()),
+    };
     // SAFETY: the active context owns the frame chain. The primitive
     // returns an owned JS value or leaves a pending QuickJS exception.
     unsafe {
-        let value = njs_script_filename(ctx.as_raw().as_ptr());
+        let value = njs_script_filename(ctx.as_raw().as_ptr(), line, column);
         if qjs::JS_IsException(value) {
             return Err(rquickjs::Error::Exception);
         }
@@ -88,10 +100,31 @@ fn script_filename<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
     }
 }
 
+// The lightweight build only needs a single source position for test and
+// assertion diagnostics. No stack, names, eval source or locals are exposed.
+#[cfg(not(feature = "debug"))]
+#[rquickjs::function]
+fn source_position<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Option<Object<'js>>> {
+    let mut position = (0, 0);
+    let file = origin(ctx.clone(), Some(&mut position))?;
+    if file.is_undefined() || position.0 <= 0 {
+        return Ok(None);
+    }
+    let point = Object::new_proto(ctx, None)?;
+    point.set("scriptName", file)?;
+    point.set("lineNumber", position.0)?;
+    point.set("columnNumber", position.1)?;
+    Ok(Some(point))
+}
+
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
     bridge.set("scriptFilename", js_script_filename)?;
     #[cfg(feature = "debug")]
     bridge.set("capture", snapshot::js_frames)?;
+    #[cfg(not(feature = "debug"))]
+    bridge.set("sourcePosition", js_source_position)?;
+    #[cfg(not(feature = "debug"))]
+    bridge.set("capture", rquickjs::Undefined)?;
     Ok(bridge)
 }

@@ -101,11 +101,15 @@ static JSStackFrame *njs_script_frame(JSStackFrame *sf)
 }
 
 /* Origin checks must use the real filename, not a sourceURL label. */
-JSValue njs_script_filename(JSContext *ctx)
+JSValue njs_script_filename(JSContext *ctx, int *line, int *column)
 {
     JSStackFrame *sf = njs_script_frame(ctx->rt->current_stack_frame);
-    JSAtom file = sf ? JS_GetFunctionBytecode(sf->cur_func)->filename : JS_ATOM_NULL;
-    return file ? JS_AtomToString(ctx, file) : JS_UNDEFINED;
+    if (!sf)
+        return JS_UNDEFINED;
+    JSFunctionBytecode *b = JS_GetFunctionBytecode(sf->cur_func);
+    if (line && column)
+        *line = njs_frame_line(ctx, b, sf->cur_pc, column);
+    return b->filename ? JS_AtomToString(ctx, b->filename) : JS_UNDEFINED;
 }
 
 #ifdef CONFIG_NANOJS_DEBUG

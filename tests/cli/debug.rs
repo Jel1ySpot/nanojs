@@ -105,3 +105,50 @@ fn native_locals_are_detached_and_scoped_to_the_callback() {
         assert_eq!(slot("fn").value, SlotValue::Function);
     }
 }
+
+#[cfg(feature = "debug")]
+#[test]
+fn call_sites_ignore_stack_hooks_and_support_deep_stacks() {
+    use super::common::{run, stderr, TempDir};
+    let dir = TempDir::new("call-sites");
+    let entry = dir.write(
+        "stack.mjs",
+        r#"import {getCallSites} from 'node:util';
+let reads = 0;
+function trap() { reads++; throw new Error('stack property touched'); }
+for (const key of ['prepareStackTrace','stackTraceLimit']) {
+    Object.defineProperty(Error, key, { get: trap, set: trap });
+}
+function recurse(n) {
+    if (n) return recurse(n - 1);
+    return Reflect.apply(getCallSites, null, [100]);
+}
+const sites = recurse(110);
+if (sites.length !== 100 || sites.some(s => s.functionName !== 'recurse' ||
+    Object.getPrototypeOf(s) !== null || !s.scriptName.endsWith('stack.mjs') ||
+    s.lineNumber < 8 || s.lineNumber > 9 || !(s.columnNumber > 0) ||
+    s.columnNumber !== s.column || s.scriptId !== sites[0].scriptId))
+    throw new Error('bad snapshot');
+function hiddenName() { return getCallSites(1)[0]; }
+Object.defineProperty(hiddenName, 'name', {get: trap});
+if (hiddenName().lineNumber !== 17 || reads !== 0) throw new Error('observable frame access');"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(not(feature = "debug"))]
+#[test]
+fn get_call_sites_requires_full_after_validation() {
+    super::common::run_node_fixture(
+        "call-sites-unavailable",
+        r#"
+        import {getCallSites} from 'node:util';
+        import assert from 'node:assert/strict';
+        import {features} from 'nanojs:runtime-info';
+        assert(!features().includes('debug'));
+        assert.throws(()=>getCallSites(0),{code:'ERR_OUT_OF_RANGE'});
+        assert.throws(()=>getCallSites(1),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+    "#,
+    );
+}

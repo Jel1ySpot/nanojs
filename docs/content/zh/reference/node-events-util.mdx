@@ -54,6 +54,8 @@
 - `parseArgs()` 省略 `args` 時會使用目前指令碼的引數。行內求值從 `process.argv[1]` 開始，檔案則從 `process.argv[2]` 開始。支援短選項群組、`multiple`、具型別的預設值、`tokens` 與布林旗標的 `allowNegative`。
 - **相等性与限流**：`isDeepStrictEqual(val1, val2)`、`isPartialDeepStrictEqual(actual, expected)`、`isArray(object)`、`transferableAbortController()`、`transferableAbortSignal(signal)`，以及（需 `async-io`）`debounce(fn, delay)`、`throttle(fn, delay)`
 
+`getCallSites()` 需要 `full` 构建。它最多读取 200 个同步脚本帧，取栈过程不会访问 `Error.prepareStackTrace` 或 `Error.stackTraceLimit`。其他构建会在校验参数后抛出 `ERR_METHOD_NOT_IMPLEMENTED`，仍保留测试和断言诊断所需的直接调用点。获取 eval 中的断言源码需要 `full`。
+
 ### 函数（`node:util/types`）
 
 `isAnyArrayBuffer`、`isArgumentsObject`、`isArrayBuffer`、`isArrayBufferView`、`isAsyncFunction`、`isBigInt64Array`、`isBigIntObject`、`isBigUint64Array`、`isBooleanObject`、`isBoxedPrimitive`、`isCryptoKey`、`isDataView`、`isDate`、`isExternal`、`isFloat16Array`、`isFloat32Array`、`isFloat64Array`、`isGeneratorFunction`、`isGeneratorObject`、`isInt8Array`、`isInt16Array`、`isInt32Array`、`isKeyObject`、`isMap`、`isMapIterator`、`isModuleNamespaceObject`、`isNativeError`、`isNumberObject`、`isPromise`、`isProxy`、`isRegExp`、`isSet`、`isSetIterator`、`isSharedArrayBuffer`、`isStringObject`、`isSymbolObject`、`isTypedArray`、`isUint8Array`、`isUint8ClampedArray`、`isUint16Array`、`isUint32Array`、`isWeakMap`、`isWeakSet`。

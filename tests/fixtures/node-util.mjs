@@ -1,3 +1,4 @@
+import { features } from "nanojs:runtime-info";
 import util from "node:util";
 import crypto from "node:crypto";
 import {
@@ -168,21 +169,31 @@ if (toUSVString("a\ud800b") !== "a\ufffdb") throw new Error("toUSVString");
 if (convertProcessSignalToExitCode("SIGTERM") !== 143) {
     throw new Error("convertProcessSignalToExitCode");
 }
-if (getSystemErrorMessage(-2) !== "no such file or directory") {
+const enoent = process.platform === "win32" ? -4058 : -2;
+if (getSystemErrorMessage(enoent) !== "no such file or directory") {
     throw new Error("getSystemErrorMessage");
 }
-const callSites = getCallSites(1);
-if (!Array.isArray(callSites) || callSites.length !== 1 || callSites[0].lineNumber < 1) {
-    throw new Error("getCallSites");
+if (features().includes("debug")) {
+    const callSites = getCallSites(1);
+    if (!Array.isArray(callSites) || callSites.length !== 1 || callSites[0].lineNumber < 1) {
+        throw new Error("getCallSites");
+    }
+} else {
+    try {
+        getCallSites(1);
+        throw new Error("getCallSites without debug");
+    } catch (error) {
+        if (error.code !== "ERR_METHOD_NOT_IMPLEMENTED") throw error;
+    }
 }
 if (!isArray([]) || isArray({ length: 0 })) throw new Error("isArray");
 const extended = _extend({ a: 1 }, { b: 2 });
 if (extended.a !== 1 || extended.b !== 2) throw new Error("_extend");
-const errno = _errnoException(-2, "open", "original");
-if (errno.errno !== -2 || errno.code !== "ENOENT" || errno.syscall !== "open") {
+const errno = _errnoException(enoent, "open", "original");
+if (errno.errno !== enoent || errno.code !== "ENOENT" || errno.syscall !== "open") {
     throw new Error("_errnoException");
 }
-const hostPort = _exceptionWithHostPort(-2, "connect", "127.0.0.1", 80);
+const hostPort = _exceptionWithHostPort(enoent, "connect", "127.0.0.1", 80);
 if (hostPort.address !== "127.0.0.1" || hostPort.port !== 80) {
     throw new Error("_exceptionWithHostPort");
 }

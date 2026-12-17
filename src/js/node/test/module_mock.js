@@ -3,7 +3,7 @@ import { cjsHooks, path } from "../../core.js";
 import { resolveBuiltin } from "../../registry.js";
 import { codedError, invalidArgValue, invalidArgType } from "../errors.js";
 import { validateBoolean, validateObject } from "../validators.js";
-import { callSites } from "../util/call_sites.js";
+import stack from "njs:native/stack";
 import { resolveRequest, isModule } from "../module/resolution.js";
 import urls from "../url.js";
 
@@ -14,9 +14,10 @@ function targets(specifier) {
     const builtin = resolveBuiltin(specifier);
     if (builtin) return [builtin];
     if (specifier.startsWith("file:")) specifier = urls.fileURLToPath(specifier);
-    const parent = callSites(20)
-        .find((frame) => path.isAbsolute(frame.getFileName() ?? ""))
-        ?.getFileName();
+    const parent = stack.capture
+        ? stack.capture(20, false).find((frame) => path.isAbsolute(frame.scriptName ?? ""))
+              ?.scriptName
+        : stack.scriptFilename();
     const directory = parent ? path.dirname(parent) : process.cwd();
     const esm = resolveRequest(specifier, directory, undefined, true);
     if (path.isAbsolute(specifier) || specifier.startsWith(".")) return [esm];

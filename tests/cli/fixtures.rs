@@ -91,6 +91,7 @@ fn node_listener_identity_and_cleanup() {
 import assert from 'node:assert/strict';
 import EventEmitter, {once, addAbortListener} from 'node:events';
 import {getCallSites} from 'node:util';
+import {features} from 'nanojs:runtime-info';
 const emitter = new EventEmitter();
 let calls=0;
 function received(){calls++;}
@@ -104,8 +105,12 @@ assert.deepEqual(emitter.eventNames(),[]);
 const prepare=Error.prepareStackTrace;
 try {
     Error.prepareStackTrace=()=>{throw Error('custom stack');};
-    const [site]=getCallSites(1);
-    if(!site.scriptName.endsWith('entry.mjs'))throw Error('wrong caller');
+    if(features().includes('debug')) {
+        const [site]=getCallSites(1);
+        if(!site.scriptName.endsWith('entry.mjs'))throw Error('wrong caller');
+    } else {
+        assert.throws(()=>getCallSites(1),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+    }
 } finally { Error.prepareStackTrace=prepare; }
 if(typeof AbortController==='function') {
     const controller=new AbortController();

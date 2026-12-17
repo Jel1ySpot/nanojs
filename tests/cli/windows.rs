@@ -1016,3 +1016,24 @@ assert(Date.now()-start<4000);
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_tcp_unspecified_destination() {
+    run_node_fixture(
+        "windows wildcard destination",
+        r#"
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const server=net.createServer(s=>s.end('local'));
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const c=net.connect(server.address().port,'0.0.0.0');
+assert.equal(String((await once(c,'data'))[0]),'local');
+assert.equal(c.remoteAddress,'127.0.0.1');
+c.destroy();
+await new Promise(resolve=>server.close(resolve));
+"#,
+    );
+}

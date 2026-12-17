@@ -328,6 +328,21 @@ pub fn connect<'js>(
     let Some(address) = endpoint(&host, port, family as u8) else {
         return Err(Exception::throw_type(&ctx, "invalid remote socket address"));
     };
+    // Winsock rejects wildcard destinations. As in libuv, connect to
+    // loopback in the requested family and keep local bind addresses intact.
+    #[cfg(windows)]
+    let address = if address.ip().is_unspecified() {
+        SocketAddr::new(
+            if address.is_ipv4() {
+                IpAddr::V4(Ipv4Addr::LOCALHOST)
+            } else {
+                IpAddr::V6(Ipv6Addr::LOCALHOST)
+            },
+            address.port(),
+        )
+    } else {
+        address
+    };
     let local = match local_ip {
         Some(ip) => Some(SocketAddr::new(ip, local_port)),
         None if local_port != 0 => Some(SocketAddr::new(

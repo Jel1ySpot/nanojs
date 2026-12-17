@@ -633,8 +633,13 @@ Socket.prototype._unrefTimer = function _unrefTimer() {
     }
 };
 Socket.prototype._onTimeout = function _onTimeout() {
-    if (this.writableLength && this._timeoutWriteMark !== this._bytesDispatched) {
+    const queued = this._handle?.writeQueueSize ?? 0;
+    if (
+        this.writableLength &&
+        (this._timeoutWriteMark !== this._bytesDispatched || this._timeoutQueueSize !== queued)
+    ) {
         this._timeoutWriteMark = this._bytesDispatched;
+        this._timeoutQueueSize = queued;
         this._njsTouch();
         return;
     }

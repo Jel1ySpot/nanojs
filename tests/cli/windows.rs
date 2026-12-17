@@ -1793,3 +1793,30 @@ assert.deepEqual(await once(spawn(cmd,['/d','/c','exit','259']),'exit'),[259,nul
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_ready_tcp_write() {
+    run_node_fixture(
+        "ready tcp",
+        r#"
+import {once} from 'node:events';
+import net from 'node:net';
+import assert from 'node:assert/strict';
+const server=net.createServer().listen(0,'127.0.0.1');
+await once(server,'listening');
+const connection=once(server,'connection');
+const client=net.connect(server.address().port,'127.0.0.1');
+await once(client,'connect');
+const [peer]=await connection;
+let called=false;
+peer.write('hello',()=>{called=true;});
+assert.equal(called,false);
+assert.equal(peer.writableLength,0);
+assert.equal(peer._handle.writeQueueSize,0);
+assert.equal(String((await once(client,'data'))[0]),'hello');
+assert(called);
+peer.end(); client.end(); server.close();
+"#,
+    );
+}

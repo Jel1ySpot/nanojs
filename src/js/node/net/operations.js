@@ -17,11 +17,14 @@ export function socketOperations(fallback = "socket operation failed") {
     }
 
     function nativeCall(fn, args, onResolve, onReject) {
+        let result;
         try {
-            fn(...args).then(onResolve, (info) => onReject(nodeError(info)));
+            result = fn(...args);
         } catch (error) {
-            onReject(error);
+            return onReject(error);
         }
+        if (result === true) onResolve();
+        else result.then(onResolve, (info) => onReject(nodeError(info)));
     }
     async function nativePromise(fn, args) {
         try {
@@ -50,6 +53,9 @@ export class SocketHandle {
             this.closed = true;
         }
         if (callback) native._queueClose(callback);
+    }
+    get writeQueueSize() {
+        return this.closed ? 0 : native._writeQueueSize(this.id);
     }
     get fd() {
         return process.platform === "win32" ? -1 : native._descriptor(this.id);

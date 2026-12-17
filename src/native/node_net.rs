@@ -14,10 +14,11 @@
 //! tasks, so an idle unreferenced socket cannot keep the process alive while a
 //! referenced handle still does.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
+use std::rc::Rc;
 use std::str::FromStr;
 
 #[cfg(unix)]
@@ -120,6 +121,7 @@ impl Stream {
 }
 
 struct SocketEntry {
+    queued: Rc<Cell<usize>>,
     stream: Option<Stream>,
     cancel: Cancel,
     refed: bool,
@@ -220,6 +222,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     net.set("_connectPath", js_connect_path)?;
     net.set("_read", js_read)?;
     net.set("_write", js_write)?;
+    net.set("_writeQueueSize", js_write_queue_size)?;
     net.set("_shutdown", js_shutdown)?;
     net.set("_destroy", js_destroy)?;
     net.set("_setNoDelay", js_set_no_delay)?;
@@ -248,6 +251,7 @@ pub fn create_socket(ctx: Ctx<'_>) -> f64 {
         state.sockets.insert(
             id,
             SocketEntry {
+                queued: Rc::default(),
                 stream: None,
                 cancel: Cancel::new(),
                 refed: true,
@@ -267,6 +271,7 @@ fn adopt_stream(ctx: &Ctx, stream: Stream) -> u64 {
         state.sockets.insert(
             id,
             SocketEntry {
+                queued: Rc::default(),
                 stream: Some(stream),
                 cancel: Cancel::new(),
                 refed: true,
@@ -509,15 +514,60 @@ pub fn read<'js>(ctx: Ctx<'js>, id: f64, max_bytes: f64) -> Result<Promise<'js>>
 }
 
 #[rquickjs::function]
+fn write_queue_size(ctx: Ctx<'_>, id: u64) -> usize {
+    super::state::<RefCell<State>>(&ctx)
+        .borrow()
+        .sockets
+        .get(&id)
+        .map_or(0, |entry| entry.queued.get())
+}
+
+// Count only the unsent suffix of each operation. Dropping a cancelled
+// future releases its remaining bytes, even if the handle was detached.
+struct PendingWrite {
+    queued: Rc<Cell<usize>>,
+    remaining: usize,
+}
+impl PendingWrite {
+    fn new(queued: Rc<Cell<usize>>, remaining: usize) -> Self {
+        queued.set(queued.get() + remaining);
+        Self { queued, remaining }
+    }
+    async fn send(
+        &mut self,
+        stream: &mut (impl futures_lite::io::AsyncWrite + Unpin),
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        while self.remaining != 0 {
+            match stream.write(&bytes[bytes.len() - self.remaining..]).await {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.remaining -= n;
+                    self.queued.set(self.queued.get() - n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+impl Drop for PendingWrite {
+    fn drop(&mut self) {
+        self.queued.set(self.queued.get() - self.remaining);
+    }
+}
+
+#[rquickjs::function]
 pub fn write<'js>(
     ctx: Ctx<'js>,
     id: f64,
     data: TypedArray<'js, u8>,
     eager: bool,
-) -> Result<Promise<'js>> {
+) -> Result<rquickjs::Value<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_socket_id(&ctx, id)?;
-    let (stream, cancel, refed) = {
+    let (stream, cancel, refed, queued) = {
         let state = state.borrow();
         let entry = state
             .sockets
@@ -527,7 +577,12 @@ pub fn write<'js>(
             .stream
             .clone()
             .ok_or_else(|| Exception::throw_type(&ctx, "socket is not connected"))?;
-        (stream, entry.cancel.clone(), entry.refed)
+        (
+            stream,
+            entry.cancel.clone(),
+            entry.refed,
+            entry.queued.clone(),
+        )
     };
 
     // Send a ready prefix before yielding; only the pending tail crosses an await.
@@ -549,16 +604,28 @@ pub fn write<'js>(
     } else {
         Ok(0)
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let sent: io::Result<usize> = match &stream {
+        // async-net registers nonblocking sockets. Submit before yielding so
+        // peers can observe a ready write during this turn of the event loop.
+        Stream::Tcp(tcp) if eager => socket2::SockRef::from(tcp).send(bytes),
+        _ => Ok(0),
+    };
+    #[cfg(not(any(target_os = "linux", windows)))]
     let sent: io::Result<usize> = {
         let _ = eager;
         Ok(0)
     };
     let bytes = match sent {
         Ok(n) if n == bytes.len() => {
+            // A fully accepted nonblocking Winsock send can release the
+            // writable buffer now. Writable defers the user callback itself.
+            if cfg!(windows) && eager {
+                return Ok(rquickjs::Value::new_bool(ctx, true));
+            }
             let (promise, resolve, _) = Promise::new(&ctx)?;
             resolve.call::<_, ()>(())?;
-            return Ok(promise);
+            return Ok(promise.into_value());
         }
         Ok(n) => bytes[n..].to_vec(),
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => bytes.to_vec(),
@@ -566,17 +633,19 @@ pub fn write<'js>(
             let info = stream.info();
             return schedule_socket(&ctx, id, refed, async move {
                 io_error_delivery(e, "write", address_of(info.remote), port_of(info.remote))
-            });
+            })
+            .map(|promise| promise.into_value());
         }
     };
+    let mut pending = PendingWrite::new(queued, bytes.len());
     let future = async move {
         let info = stream.info();
         let mut stream = stream;
         let written = async {
             match &mut stream {
-                Stream::Tcp(tcp) => tcp.write_all(&bytes).await,
+                Stream::Tcp(tcp) => pending.send(tcp, &bytes).await,
                 Stream::Pipe(pipe) => {
-                    pipe.write_all(&bytes).await?;
+                    pending.send(pipe, &bytes).await?;
                     pipe.flush().await
                 }
             }
@@ -592,7 +661,7 @@ pub fn write<'js>(
             Some(Ok(())) => unit_delivery(),
         }
     };
-    schedule_socket(&ctx, id, refed, future)
+    schedule_socket(&ctx, id, refed, future).map(|promise| promise.into_value())
 }
 
 #[rquickjs::function]
@@ -1032,6 +1101,7 @@ fn store_accepted(state: &RefCell<State>, server_id: u64, stream: Stream) -> Opt
         state.sockets.insert(
             socket_id,
             SocketEntry {
+                queued: Rc::default(),
                 stream: Some(stream),
                 cancel: Cancel::new(),
                 refed: true,

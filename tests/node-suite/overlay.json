@@ -259,6 +259,22 @@
     }
   },
   {
+    "file": "sequential/test-buffer-creation-regression.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "QuickJS bounds ArrayBuffer lengths at INT32_MAX. The 4 GiB plus 1000 byte allocation fails before Buffer.from runs. The upstream skip accepts only two V8 RangeError messages.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "RangeError: invalid array buffer length",
+        "at new ArrayBuffer (native)",
+        "test-buffer-creation-regression.js:29:17",
+        "test-buffer-creation-regression.js:33"
+      ],
+      "sha256": "896a7235cef4ea33f3cf44332116febb14157732dca70e826cf8d3f5268b495a"
+    }
+  },
+  {
     "file": "wasm-allocation/test-wasm-allocation-memory64.js",
     "platform": "windows",
     "category": "platform-semantics",

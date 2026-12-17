@@ -1341,7 +1341,6 @@ fn windows_option_diagnostics() {
     assert!(!output.status.success());
     assert!(output.stderr.ends_with(b"\r\n"));
 }
-
 #[cfg(feature = "async-io")]
 #[test]
 fn windows_virtual_loader_isolation() {
@@ -1671,7 +1670,6 @@ if(cluster.isPrimary){
 }
 
 #[cfg(all(feature = "async-io", target_arch = "x86_64", target_env = "msvc"))]
-
 #[test]
 fn windows_nested_async_contexts() {
     run_node_fixture(
@@ -1903,4 +1901,28 @@ server.close();
 "#);
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_connect_before_buffered_write_callback() {
+    run_node_fixture(
+        "buffered connect",
+        r#"
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const server=net.createServer(s=>s.resume()).listen(0,'127.0.0.1');
+await once(server,'listening');
+const c=net.connect(server.address().port,'127.0.0.1');
+let events=[];
+c.on('connect',()=>events.push('connect'));
+c.on('ready',()=>events.push('ready'));
+c.write('one',err=>{assert.ifError(err);events.push('write')});
+c.end('two');
+await once(c,'close');
+server.close();
+assert.deepEqual(events,['connect','ready','write']);
+"#,
+    );
 }

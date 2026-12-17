@@ -405,7 +405,14 @@ export class Socket extends Duplex {
         if (this._njsPendingWrite !== null) {
             const pending = this._njsPendingWrite;
             this._njsPendingWrite = null;
-            this._njsWrite(pending.data, "buffer", pending.callback);
+            // Writable already returned from the original _write. A ready
+            // send here must not invoke its callback inside connection setup.
+            let submitting = true;
+            this._njsWrite(pending.data, "buffer", (error) => {
+                if (submitting) process.nextTick(pending.callback, error);
+                else pending.callback(error);
+            });
+            submitting = false;
         }
         if (this._njsPendingFinal !== null) {
             const callback = this._njsPendingFinal;

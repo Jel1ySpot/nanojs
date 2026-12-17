@@ -65,22 +65,15 @@ export function evaluate(code, context, filename, callback) {
     const asyncExpression = /\bawait\b/.test(code) && !/\basync\b/.test(code);
     let result;
     try {
-        let script;
-        const prepare = Error.prepareStackTrace;
-        try {
-            if (prepare) Error.prepareStackTrace = undefined;
-            script = compile(
-                code,
-                {
-                    filename,
-                    importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
-                },
-                this.replMode === REPL_MODE_STRICT,
-                asyncExpression
-            );
-        } finally {
-            if (prepare) Error.prepareStackTrace = prepare;
-        }
+        const script = compile(
+            code,
+            {
+                filename,
+                importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+            },
+            this.replMode === REPL_MODE_STRICT,
+            asyncExpression
+        );
         const options = { breakOnSigint: this.breakEvalOnSigint, displayErrors: false };
         result = this.useGlobal
             ? script.runInThisContext(options)

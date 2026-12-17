@@ -1524,3 +1524,24 @@ r.close();
 "#,
     );
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn repl_compile_preserves_stack_accessors() {
+    run_node_fixture(
+        "repl stack hooks",
+        r#"
+import repl from 'node:repl';
+import { PassThrough } from 'node:stream';
+const server = repl.start({input:new PassThrough(),output:new PassThrough(),terminal:false});
+let touched=false;
+Object.defineProperty(Error,'prepareStackTrace',{
+    get(){ touched=true; }, set(){ touched=true; }
+});
+const answer = await new Promise((resolve,reject) =>
+    server.eval('40 + 2',server.context,'line',(err,value)=>err ? reject(err) : resolve(value)));
+server.close();
+if (answer !== 42 || touched) throw Error('unexpected stack hook access');
+"#,
+    );
+}

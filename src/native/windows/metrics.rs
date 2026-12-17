@@ -166,8 +166,8 @@ pub(in crate::native) fn signal_process(
 ) -> std::result::Result<(), &'static str> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::{
-        Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
-        System::Threading::{TerminateProcess, WaitForSingleObject},
+        Foundation::{STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{GetExitCodeProcess, TerminateProcess, WaitForSingleObject},
     };
     let raw = process.as_raw_handle();
     // SAFETY: the borrowed process handle has SYNCHRONIZE and, for nonzero signals, PROCESS_TERMINATE
@@ -181,6 +181,17 @@ pub(in crate::native) fn signal_process(
     // SAFETY: raw remains valid even if the child exits concurrently.
     if signal != 0 && unsafe { TerminateProcess(raw, 1) } == 0 {
         let error = std::io::Error::last_os_error();
+        // A terminating child can already have an exit code while its
+        // process object is not yet signaled. A handle opened by PID may
+        // lack query rights, so retain the wait check (also covers 259).
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            let mut status = 0;
+            // SAFETY: raw is borrowed from process and status is writable.
+            if unsafe { GetExitCodeProcess(raw, &mut status) } != 0 && status != STILL_ACTIVE as u32
+            {
+                return Err("ESRCH");
+            }
+        }
         live()?;
         return Err(if error.kind() == std::io::ErrorKind::PermissionDenied {
             "EPERM"

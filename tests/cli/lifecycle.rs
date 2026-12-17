@@ -215,3 +215,33 @@ receiver.close();
 "#,
     );
 }
+
+#[test]
+#[cfg(windows)]
+fn destroy_disconnected_worker_during_exit() {
+    let dir = TempDir::new("worker-exit");
+    let entry = dir.write(
+        "case.cjs",
+        r#"
+const cluster = require('node:cluster');
+const assert = require('node:assert/strict');
+if (cluster.isPrimary) {
+  let disconnected = 0, exited = 0;
+  for (let i = 0; i < 8; i++) {
+    const worker = cluster.fork();
+    worker.once('disconnect', () => {
+      assert.equal(worker.isConnected(), false);
+      disconnected++;
+      worker.destroy();
+    });
+    worker.once('exit', () => { exited++; });
+  }
+  process.on('exit', () => { assert.equal(disconnected, 8); assert.equal(exited, 8); });
+} else {
+  cluster.worker.disconnect();
+}
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{} {}", stdout(&out), stderr(&out));
+}

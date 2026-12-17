@@ -671,6 +671,9 @@ pub(crate) fn stat(path: &str, follow: bool) -> std::result::Result<StatData, Sy
 
 pub(crate) fn realpath(path: &str) -> std::result::Result<String, SysError> {
     match dunce::canonicalize(path) {
+        #[cfg(windows)]
+        Ok(path) => Ok(super::windows::file::display_path(&path)),
+        #[cfg(not(windows))]
         Ok(path) => Ok(path.to_string_lossy().into_owned()),
         Err(error) => {
             #[cfg(unix)]
@@ -973,18 +976,22 @@ pub(crate) fn symlink(
     {
         use std::os::windows::fs::{symlink_dir, symlink_file};
         use std::path::Path;
-        let directory = || {
-            Path::new(path)
-                .parent()
-                .is_some_and(|base| base.join(target).is_dir())
-        };
-        match kind {
-            Some("junction") => junction::create(target, path),
-            Some("dir") => symlink_dir(target, path),
-            None if directory() => symlink_dir(target, path),
-            _ => symlink_file(target, path),
+        let fail = |error| SysError::io("symlink", path, error);
+        if kind == Some("junction") {
+            return junction::create(target, path).map_err(fail);
         }
-        .map_err(|error| SysError::io("symlink", path, error))
+        let target = super::windows::file::link_target(target).map_err(fail)?;
+        let directory = kind == Some("dir")
+            || (kind.is_none()
+                && Path::new(path)
+                    .parent()
+                    .is_some_and(|base| base.join(&target).is_dir()));
+        if directory {
+            symlink_dir(target, path)
+        } else {
+            symlink_file(target, path)
+        }
+        .map_err(fail)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -999,9 +1006,11 @@ pub(crate) fn symlink(
 }
 
 pub(crate) fn readlink(path: &str) -> std::result::Result<String, SysError> {
-    fs::read_link(path)
-        .map(|target| target.to_string_lossy().into_owned())
-        .map_err(|error| SysError::io("readlink", path, error))
+    let target = fs::read_link(path).map_err(|error| SysError::io("readlink", path, error))?;
+    #[cfg(windows)]
+    return Ok(super::windows::file::display_path(&target));
+    #[cfg(not(windows))]
+    Ok(target.to_string_lossy().into_owned())
 }
 
 pub(crate) fn hard_link(existing: &str, path: &str) -> std::result::Result<(), SysError> {

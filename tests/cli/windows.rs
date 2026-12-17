@@ -308,9 +308,26 @@ assert.equal((await fs.promises.statfs(dir,{bigint:true})).blocks,BigInt(stats.b
 assert.throws(()=>fs.statfsSync(link),{code:'ENOENT'});
 try {
     await fs.promises.symlink(dir,link,'dir');
+} catch(e) {assert.equal(e.code,'EPERM');}
+if (fs.existsSync(link)) {
     assert.equal(fs.realpathSync(link),dir);
     fs.unlinkSync(link);
-} catch(e) {assert.equal(e.code,'EPERM');}
+    const deep=path.join(dir,...Array(30).fill('1234567890'));
+    fs.mkdirSync(deep,{recursive:true});
+    fs.symlinkSync(deep,link,'dir');
+    assert.equal(fs.readlinkSync(link),deep);
+    assert.equal(fs.realpathSync(link),deep);
+    fs.unlinkSync(link);
+    const file=path.join(deep,'file');
+    fs.writeFileSync(file,'linked');
+    await fs.promises.symlink(file,link,'file');
+    assert.equal(await fs.promises.readlink(link),file);
+    assert.equal(fs.readFileSync(link,'utf8'),'linked');
+    fs.unlinkSync(link);
+    fs.symlinkSync('relative',link,'file');
+    assert.equal(fs.readlinkSync(link),'relative');
+    fs.unlinkSync(link);
+}
 "#,
     );
 }

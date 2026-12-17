@@ -10,6 +10,39 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
 };
 
+// CreateSymbolicLinkW resolves its target separately from the link name.
+// Preserve relative (including dangling) targets. For absolute paths use
+// the Win32 extended namespace without requiring the target to exist.
+pub(in crate::native) fn link_target(path: &str) -> io::Result<std::path::PathBuf> {
+    use std::path::{Component, Path, Prefix};
+    let path = Path::new(path);
+    if path.is_absolute() {
+        let absolute = std::path::absolute(path)?;
+        if let Some(Component::Prefix(prefix)) = absolute.components().next() {
+            let text = absolute.to_string_lossy();
+            match prefix.kind() {
+                Prefix::Disk(_) => return Ok(format!(r"\\?\{text}").into()),
+                Prefix::UNC(..) => return Ok(format!(r"\\?\UNC\{}", &text[2..]).into()),
+                _ => {}
+            }
+        }
+    }
+    Ok(path.to_owned())
+}
+
+pub(in crate::native) fn display_path(path: &std::path::Path) -> String {
+    use std::path::{Component, Prefix};
+    let text = path.to_string_lossy();
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        match prefix.kind() {
+            Prefix::VerbatimDisk(_) => return text[4..].to_owned(),
+            Prefix::VerbatimUNC(..) => return format!(r"\\{}", &text[8..]),
+            _ => {}
+        }
+    }
+    text.into_owned()
+}
+
 pub(in crate::native) fn mode(metadata: &fs::Metadata, is_symlink: bool) -> u32 {
     let kind = if is_symlink {
         0o120000

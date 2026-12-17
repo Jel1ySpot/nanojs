@@ -79,6 +79,7 @@ struct Registration {
     ready: Arc<Ready>,
     closed: AtomicBool,
     expected: std::sync::atomic::AtomicU32,
+    peeked: Mutex<Option<u8>>,
 }
 impl Drop for Registration {
     fn drop(&mut self) {
@@ -123,6 +124,7 @@ impl Pipe {
             ready,
             token,
             expected: Default::default(),
+            peeked: Default::default(),
             closed: AtomicBool::new(false),
         }));
         if server {
@@ -186,6 +188,65 @@ impl Pipe {
             unsafe { NamedPipe::from_raw_handle(file.into_raw_handle()) },
             false,
         )
+    }
+
+    pub(in crate::native) async fn connect_local(name: String) -> io::Result<Self> {
+        match Self::connect(&name) {
+            Err(e) if e.raw_os_error() == Some(231) => {
+                // Another client acquired the current instance. Wait on the
+                // kernel notification off the JS thread, with a single deadline.
+                blocking::unblock(move || {
+                    let wide: Vec<_> = std::ffi::OsStr::new(&name)
+                        .encode_wide()
+                        .chain([0])
+                        .collect();
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    loop {
+                        let ms = deadline
+                            .saturating_duration_since(std::time::Instant::now())
+                            .as_millis();
+                        if ms == 0 {
+                            return Err(io::ErrorKind::TimedOut.into());
+                        }
+                        // SAFETY: the validated, terminated name lives for the call.
+                        if unsafe { WaitNamedPipeW(wide.as_ptr(), ms as u32) } == 0 {
+                            let error = io::Error::last_os_error();
+                            return Err(if error.raw_os_error() == Some(121) {
+                                io::ErrorKind::TimedOut.into()
+                            } else {
+                                error
+                            });
+                        }
+                        match Self::connect(&name) {
+                            Err(e) if e.raw_os_error() == Some(231) => continue,
+                            result => return result,
+                        }
+                    }
+                })
+                .await
+            }
+            result => result,
+        }
+    }
+
+    // mio prefetches pipe bytes into its own read buffer. Peek through
+    // that buffer, retaining the byte for the next AsyncRead call.
+    pub(in crate::native) fn peek(&self) -> io::Result<Option<usize>> {
+        let mut saved = self.0.peeked.lock().unwrap();
+        if saved.is_some() {
+            return Ok(Some(1));
+        }
+        let mut byte = [0];
+        match (&self.0.pipe).read(&mut byte) {
+            Ok(0) => Ok(Some(0)),
+            Ok(_) => {
+                *saved = Some(byte[0]);
+                Ok(Some(1))
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(Some(0)),
+            Err(e) => Err(e),
+        }
     }
 
     pub(in crate::native) fn verify_server(&self, parent: u32) -> io::Result<()> {
@@ -266,6 +327,12 @@ impl AsyncRead for Pipe {
             return Poll::Pending;
         }
         self.check_client()?;
+        if !buf.is_empty() {
+            if let Some(byte) = self.0.peeked.lock().unwrap().take() {
+                buf[0] = byte;
+                return Poll::Ready(Ok(1));
+            }
+        }
         match (&self.0.pipe).read(buf) {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Poll::Ready(Ok(0)),

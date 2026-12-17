@@ -75,10 +75,11 @@ pub(super) fn peer_ended(ctx: Ctx<'_>, id: u64) -> bool {
 fn peek(ctx: &Ctx, id: u64) -> io::Result<Option<usize>> {
     let state = crate::native::state::<RefCell<State>>(ctx);
     let state = state.borrow();
-    let Some(Stream::Tcp(stream)) = state.sockets.get(&id).and_then(|s| s.stream.as_ref()) else {
-        return Ok(None);
-    };
-    crate::native::windows::net::peek(stream)
+    match state.sockets.get(&id).and_then(|s| s.stream.as_ref()) {
+        Some(Stream::Tcp(stream)) => crate::native::windows::net::peek(stream),
+        Some(Stream::Pipe(pipe)) => pipe.peek(),
+        None => Ok(None),
+    }
 }
 
 #[cfg(windows)]
@@ -93,7 +94,7 @@ pub(super) fn has_pending_read(ctx: Ctx<'_>, id: u64) -> Result<bool> {
     {
         peek(&ctx, id)
             .map(|n| n.is_some_and(|n| n > 0))
-            .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))
+            .map_err(|err| Exception::throw_message(&ctx, super::error_code(&err)))
     }
     #[cfg(unix)]
     {

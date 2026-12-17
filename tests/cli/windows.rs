@@ -818,3 +818,26 @@ for(const i of ips){
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_pipe_queue() {
+    run_node_fixture(
+        "windows queued pipe connections",
+        r#"
+import net from 'node:net';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const pipe='\\\\.\\pipe\\queue-'+process.pid;
+const server=net.createServer(s=>s.write('hello'));
+server.listen(pipe);
+await once(server,'listening');
+await Promise.all(Array.from({length:8},async()=>{
+    const c=net.connect(pipe);
+    assert.equal(String((await once(c,'data'))[0]),'hello');
+    c.destroy();
+}));
+await new Promise(resolve=>server.close(resolve));
+"#,
+    );
+}

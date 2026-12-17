@@ -405,7 +405,7 @@ pub fn connect_path<'js>(ctx: Ctx<'js>, id: f64, path: String) -> Result<Promise
             #[cfg(unix)]
             let connection = bound::connect_pipe(state.borrow_mut().clients.remove(&id), path);
             #[cfg(windows)]
-            let connection = async { WindowsPipe::connect(&path) };
+            let connection = WindowsPipe::connect_local(path.clone());
             match cancellable(&cancel, connection).await {
                 None => closed_delivery("connect", "Socket has been destroyed", None),
                 Some(Err(error)) => {
@@ -587,7 +587,7 @@ pub fn shutdown<'js>(ctx: Ctx<'js>, id: f64) -> Result<()> {
             Err(error) => {
                 return Err(Exception::throw_message(
                     &ctx,
-                    &format!("socket shutdown failed: {error}"),
+                    &format!("shutdown {}", error_code(&error)),
                 ));
             }
         }

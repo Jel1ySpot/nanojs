@@ -1,47 +1,6 @@
+use super::debug::Site;
 use super::{caught, js_error, EngineError, Startup};
-use rquickjs::{qjs, Ctx, Error, Value};
-
-pub(super) struct Site {
-    file: String,
-    line: i32,
-    column: i32,
-    excerpt: Option<String>,
-}
-
-pub(super) fn take_site(ctx: &Ctx) -> Result<Option<Site>, EngineError> {
-    extern "C" {
-        fn njs_take_throw_site(
-            ctx: *mut qjs::JSContext,
-            line: *mut i32,
-            column: *mut i32,
-            excerpt: *mut qjs::JSValue,
-        ) -> qjs::JSValue;
-    }
-    let (mut line, mut column) = (0, 0);
-    // SAFETY: the context owns the pending site. Its returned string is an owned value.
-    let (value, excerpt) = unsafe {
-        let mut excerpt = qjs::JS_UNDEFINED;
-        let raw = njs_take_throw_site(ctx.as_raw().as_ptr(), &mut line, &mut column, &mut excerpt);
-        let excerpt = Value::from_raw(ctx.clone(), excerpt);
-        if qjs::JS_IsException(raw) {
-            return Err(caught(ctx, Error::Exception));
-        }
-        (Value::from_raw(ctx.clone(), raw), excerpt)
-    };
-    let Some(file) = value.as_string() else {
-        return Ok(None);
-    };
-    Ok(Some(Site {
-        file: file.to_string().map_err(js_error)?,
-        line,
-        column,
-        excerpt: excerpt
-            .as_string()
-            .map(|s| s.to_string())
-            .transpose()
-            .map_err(js_error)?,
-    }))
-}
+use rquickjs::{Ctx, Value};
 
 pub(super) fn uncaught<'js>(
     ctx: &Ctx<'js>,

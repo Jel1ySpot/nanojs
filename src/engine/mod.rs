@@ -5,6 +5,8 @@ pub mod bytecode;
 pub(crate) mod clock;
 pub(crate) mod commonjs;
 #[cfg(feature = "node")]
+pub(crate) mod debug;
+#[cfg(feature = "node")]
 mod diagnostic;
 #[cfg(feature = "node")]
 pub mod dotenv;
@@ -287,21 +289,7 @@ impl Engine {
                             handled_stack: ctx
                                 .userdata::<Startup>()
                                 .filter(|s| s.diagnostics.trace_warnings)
-                                .map(|_| {
-                                    extern "C" {
-                                        fn njs_rejection_stack(
-                                            ctx: *mut rquickjs_sys::JSContext,
-                                        ) -> rquickjs_sys::JSValue;
-                                    }
-                                    // SAFETY: capture on the owning thread; the hook returns an owned value.
-                                    let stack = unsafe {
-                                        Value::from_raw(
-                                            ctx.clone(),
-                                            njs_rejection_stack(ctx.as_raw().as_ptr()),
-                                        )
-                                    };
-                                    Persistent::save(&ctx, stack)
-                                }),
+                                .map(|_| Persistent::save(&ctx, debug::rejection_stack(&ctx))),
                         });
                     }
                 } else if !list.iter().any(|item| item.promise == promise) {

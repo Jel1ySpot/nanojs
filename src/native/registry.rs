@@ -2,23 +2,9 @@
 use rquickjs::{Array, Ctx, Object, Result, TypedArray, Value};
 
 extern "C" {
-    fn njs_script_filename(ctx: *mut rquickjs_sys::JSContext) -> rquickjs_sys::JSValue;
     fn njs_plain_typed_array(value: rquickjs_sys::JSValue) -> bool;
     fn njs_protect_buffer(value: rquickjs_sys::JSValue);
     fn njs_map_entries(value: rquickjs_sys::JSValue) -> bool;
-}
-
-#[rquickjs::function]
-fn script_filename<'js>(ctx: Ctx<'js>) -> Result<Value<'js>> {
-    // SAFETY: the active context owns the frame chain. The primitive
-    // returns an owned JS value or leaves a pending QuickJS exception.
-    unsafe {
-        let value = njs_script_filename(ctx.as_raw().as_ptr());
-        if rquickjs_sys::JS_IsException(value) {
-            return Err(rquickjs::Error::Exception);
-        }
-        Ok(Value::from_raw(ctx, value))
-    }
 }
 
 #[rquickjs::function]
@@ -93,7 +79,6 @@ fn find_bytes<'js>(
 
 pub(super) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
-    bridge.set("scriptFilename", js_script_filename)?;
     bridge.set("isProxy", super::js_is_proxy)?;
     bridge.set("proxyField", js_proxy_field)?;
     bridge.set("isPromise", js_is_promise)?;

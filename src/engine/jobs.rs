@@ -146,7 +146,7 @@ pub(super) fn uncaught(ctx: &Ctx, error: rquickjs::Error) -> Result<(), EngineEr
     }
     let value = ctx.catch();
     #[cfg(feature = "node")]
-    let site = super::diagnostic::take_site(ctx)?;
+    let site = super::debug::take_site(ctx)?;
     if dispatch_uncaught(ctx, &value)? {
         return Ok(());
     }
@@ -294,7 +294,7 @@ fn rejected_entry(ctx: &Ctx, entry: &Promise) -> Result<EntryCheckpoint, EngineE
     let _ = entry.result::<Value>();
     let value = ctx.catch();
     #[cfg(feature = "node")]
-    let site = super::diagnostic::take_site(ctx)?;
+    let site = super::debug::take_site(ctx)?;
     if dispatch_uncaught(ctx, &value)? {
         return Ok(EntryCheckpoint::Exited);
     }

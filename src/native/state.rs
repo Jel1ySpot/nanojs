@@ -56,27 +56,7 @@ pub fn set_hook<'js>(ctx: Ctx<'js>, name: String, callback: Function<'js>) {
         return;
     }
     #[cfg(feature = "node")]
-    if name == "defaultPrepare" {
-        extern "C" {
-            fn njs_set_default_prepare(
-                ctx: *mut rquickjs::qjs::JSContext,
-                hook: rquickjs::qjs::JSValue,
-            );
-        }
-        // SAFETY: the owning context retains the callback to distinguish custom formatters.
-        unsafe { njs_set_default_prepare(ctx.as_raw().as_ptr(), callback.as_raw()) };
-        return;
-    }
-    #[cfg(feature = "node")]
-    if name == "evalSource" {
-        extern "C" {
-            fn njs_set_eval_source(
-                ctx: *mut rquickjs::qjs::JSContext,
-                hook: rquickjs::qjs::JSValue,
-            );
-        }
-        // SAFETY: the context holds and traces its own reference to the hook.
-        unsafe { njs_set_eval_source(ctx.as_raw().as_ptr(), callback.as_raw()) };
+    if crate::engine::debug::install_hook(&ctx, &name, &callback) {
         return;
     }
     #[cfg(feature = "node")]

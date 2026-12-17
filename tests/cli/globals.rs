@@ -256,7 +256,7 @@ fn native_modules_are_private_in_every_build() {
             try { await p; } catch { return; }
             throw Error('private module loaded');
         };
-        for (const name of ['runtime','codec','commonjs','std','net','sqlite','vm'])
+        for (const name of ['runtime','codec','commonjs','std','net','sqlite','vm','stack'])
             await denied(import('njs:native/'+name));
         if (enabled.includes('node')) {
             const vm = await import('node:vm');

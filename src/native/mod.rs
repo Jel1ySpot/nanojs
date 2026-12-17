@@ -533,6 +533,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
         #[cfg(feature = "node")]
         "registry" => registry::bindings(ctx)?,
         #[cfg(feature = "node")]
+        "stack" => crate::engine::debug::bindings(ctx)?,
+        #[cfg(feature = "node")]
         "constants" => node_constants::bindings(ctx)?,
         #[cfg(feature = "node")]
         "perf" => node_perf::bindings(ctx)?,

@@ -1,0 +1,86 @@
+//! QuickJS stack introspection. Keep raw frame and exception ownership here.
+use super::{caught, js_error, EngineError};
+use rquickjs::{qjs, Ctx, Error, Function, Object, Value};
+
+extern "C" {
+    fn njs_script_filename(ctx: *mut qjs::JSContext) -> qjs::JSValue;
+    fn njs_rejection_stack(ctx: *mut qjs::JSContext) -> qjs::JSValue;
+    fn njs_take_throw_site(
+        ctx: *mut qjs::JSContext,
+        line: *mut i32,
+        column: *mut i32,
+        excerpt: *mut qjs::JSValue,
+    ) -> qjs::JSValue;
+    fn njs_set_default_prepare(ctx: *mut qjs::JSContext, hook: qjs::JSValue);
+    fn njs_set_eval_source(ctx: *mut qjs::JSContext, hook: qjs::JSValue);
+}
+
+pub(crate) fn install_hook<'js>(ctx: &Ctx<'js>, name: &str, callback: &Function<'js>) -> bool {
+    let install = match name {
+        "defaultPrepare" => njs_set_default_prepare,
+        "evalSource" => njs_set_eval_source,
+        _ => return false,
+    };
+    // SAFETY: the owning context retains and traces its own reference.
+    unsafe { install(ctx.as_raw().as_ptr(), callback.as_raw()) };
+    true
+}
+
+pub(super) fn rejection_stack<'js>(ctx: &Ctx<'js>) -> Value<'js> {
+    // SAFETY: the tracker preserves the pending exception and returns an owned
+    // stack string or undefined on the runtime's owning thread.
+    unsafe { Value::from_raw(ctx.clone(), njs_rejection_stack(ctx.as_raw().as_ptr())) }
+}
+
+pub(super) struct Site {
+    pub(super) file: String,
+    pub(super) line: i32,
+    pub(super) column: i32,
+    pub(super) excerpt: Option<String>,
+}
+
+pub(super) fn take_site(ctx: &Ctx) -> Result<Option<Site>, EngineError> {
+    let (mut line, mut column) = (0, 0);
+    // SAFETY: the context owns the pending site. Its returned string is an owned value.
+    let (value, excerpt) = unsafe {
+        let mut excerpt = qjs::JS_UNDEFINED;
+        let raw = njs_take_throw_site(ctx.as_raw().as_ptr(), &mut line, &mut column, &mut excerpt);
+        let excerpt = Value::from_raw(ctx.clone(), excerpt);
+        if qjs::JS_IsException(raw) {
+            return Err(caught(ctx, Error::Exception));
+        }
+        (Value::from_raw(ctx.clone(), raw), excerpt)
+    };
+    let Some(file) = value.as_string() else {
+        return Ok(None);
+    };
+    Ok(Some(Site {
+        file: file.to_string().map_err(js_error)?,
+        line,
+        column,
+        excerpt: excerpt
+            .as_string()
+            .map(|s| s.to_string())
+            .transpose()
+            .map_err(js_error)?,
+    }))
+}
+
+#[rquickjs::function]
+fn script_filename<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+    // SAFETY: the active context owns the frame chain. The primitive
+    // returns an owned JS value or leaves a pending QuickJS exception.
+    unsafe {
+        let value = njs_script_filename(ctx.as_raw().as_ptr());
+        if qjs::JS_IsException(value) {
+            return Err(rquickjs::Error::Exception);
+        }
+        Ok(Value::from_raw(ctx, value))
+    }
+}
+
+pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+    let bridge = Object::new(ctx.clone())?;
+    bridge.set("scriptFilename", js_script_filename)?;
+    Ok(bridge)
+}

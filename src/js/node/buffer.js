@@ -6,6 +6,7 @@ import { codedError, invalidArgType, outOfRange } from "./errors.js";
 import { validateInteger, validateString, validateArray } from "./validators.js";
 import { markedUntransferable } from "../clone_state.js";
 import bridge from "njs:native/registry";
+import stack from "njs:native/stack";
 import runtime from "njs:native/runtime";
 import nativeCodec from "njs:native/codec";
 import { installNumericMethods } from "./buffer/rw.js";
@@ -876,7 +877,7 @@ let warned = false;
 function warnConstructor() {
     if (warned) return;
     if (!runtime.pendingDeprecation) {
-        const filename = bridge.scriptFilename();
+        const filename = stack.scriptFilename();
         if (filename && /[\\/]node_modules[\\/]/.test(filename)) return;
     }
     warned = true;

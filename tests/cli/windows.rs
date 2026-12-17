@@ -222,6 +222,10 @@ const path=require('node:path');
 const fs=require('node:fs');
 const resource=path.join(__dirname,'denied.txt');
 assert(process.permission.has('fs.read',path.toNamespacedPath(__filename)));
+assert.throws(()=>process.report.writeReport('./denied.json'),
+    {code:'ERR_ACCESS_DENIED',resource:'./denied.json'});
+assert.throws(()=>process.report.writeReport(),
+    {code:'ERR_ACCESS_DENIED',resource:process.cwd()});
 assert.throws(()=>fs.openSync(__filename,0x40),{code:'ERR_ACCESS_DENIED'});
 assert.throws(()=>fs.writeFileSync(resource,'denied'),
     {code:'ERR_ACCESS_DENIED',resource:path.toNamespacedPath(resource)});

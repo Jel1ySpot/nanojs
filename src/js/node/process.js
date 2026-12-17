@@ -769,8 +769,11 @@ process.report = {
         const directory = process.report.directory;
         const name = filename ?? process.report.filename;
         const target = directory ? getBuiltin("path").resolve(directory, name) : name;
-        if (!filename && !directory && !getBuiltin("path").isAbsolute(name))
-            checkPermission("fs.write", process.cwd());
+        const resource =
+            !filename && !directory && !getBuiltin("path").isAbsolute(name)
+                ? process.cwd()
+                : target;
+        checkPermission("fs.write", resource, resource);
         const report = buildReport(error);
         if (report.header) report.header.filename = target;
         const text = process.report.compact

@@ -113,7 +113,9 @@ function drop(scope, reference) {
     if (rules) cjsHooks.cachePermissionChanged?.();
 }
 export const permission = grants ? Object.freeze({ has, drop }) : undefined;
-export function check(scope, resource) {
+// The permission key is canonical even for APIs that expose the original
+// caller-supplied resource on denial (such as process reports).
+export function check(scope, resource, reportedResource) {
     if (!grants) return;
     if (resource instanceof Uint8Array) resource = codec.decodeBytes(resource, "utf8");
     if (has(scope, resource) || grants.audit) return;
@@ -125,9 +127,10 @@ export function check(scope, resource) {
     err.permission = permission;
     if (resource !== undefined)
         err.resource =
-            path.sep === "\\" && scope.startsWith("fs.") && typeof resource === "string"
+            reportedResource ??
+            (path.sep === "\\" && scope.startsWith("fs.") && typeof resource === "string"
                 ? canonical(resource)
-                : resource;
+                : resource);
     throw err;
 }
 function checkFile(operation, file, arg) {

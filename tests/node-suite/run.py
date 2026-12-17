@@ -122,6 +122,17 @@ def classify(status, log, *, windows=False):
 CATEGORIES = {"honest-metadata", "engine-difference", "platform-semantics", "upstream-assumption"}
 
 
+def output_digests(value):
+    return value if isinstance(value, list) else [value]
+
+
+def valid_digests(value):
+    digests = output_digests(value)
+    return (bool(digests)
+            and all(isinstance(d, str) and re.fullmatch("[0-9a-f]{64}", d) for d in digests)
+            and len(set(digests)) == len(digests))
+
+
 def load_overlays(records):
     index = {}
     if not isinstance(records, list):
@@ -133,14 +144,13 @@ def load_overlays(records):
         if (not isinstance(name, str) or not re.fullmatch(
                 r"(parallel|sequential|wasi|wasm-allocation)/test-[\w.-]+\.[cm]?js", name)
                 or platform not in ("all", "windows", "linux")
-                or rule["category"] not in CATEGORIES
+                or not isinstance(rule["category"], str) or rule["category"] not in CATEGORIES
                 or not isinstance(rule["rationale"], str) or not rule["rationale"].strip()
                 or not isinstance(check, dict) or set(check) != {"exit", "contains", "sha256"}
                 or type(check["exit"]) is not int or check["exit"] != 1
                 or not isinstance(check["contains"], list) or not check["contains"]
                 or not all(isinstance(s, str) and s.strip() for s in check["contains"])
-                or not isinstance(check["sha256"], str)
-                or not re.fullmatch("[0-9a-f]{64}", check["sha256"])):
+                or not valid_digests(check["sha256"])):
             raise ValueError(f"Invalid overlay: {name}")
         for target in (("windows", "linux") if platform == "all" else (platform,)):
             if (target, name) in index:
@@ -165,7 +175,7 @@ def verify_overlay(rule, status, output):
     return (status == check["exit"]
             and classify(status, output) == ("failed", f"exit {status}")
             and all(s in output for s in check["contains"])
-            and hashlib.sha256(output.encode()).hexdigest() == check["sha256"])
+            and hashlib.sha256(output.encode()).hexdigest() in output_digests(check["sha256"]))
 
 
 _local = threading.local()

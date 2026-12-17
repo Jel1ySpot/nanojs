@@ -32,7 +32,7 @@
     "file": "parallel/test-error-reporting.js",
     "platform": "windows",
     "category": "upstream-assumption",
-    "rationale": "The thrown object is printed with the nanojs exception footer.",
+    "rationale": "The thrown object is printed with the nanojs exception footer. Either concurrent assertion at line 81 or 86 can finish first with the same object and footer.",
     "verify": {
       "exit": 1,
       "contains": [
@@ -41,7 +41,10 @@
         "nanojs v0.1.0\\n",
         "Node\\.js \\S+"
       ],
-      "sha256": "0ecefc242849fd2ae12b35d4ac6a86e38739f1f537806da05f2d3c282b2c9a81"
+      "sha256": [
+        "0ecefc242849fd2ae12b35d4ac6a86e38739f1f537806da05f2d3c282b2c9a81",
+        "07a5398af9bd7c8a6124d725297231edb5bb434715239fe911687c3bbee2ba64"
+      ]
     }
   },
   {
@@ -60,6 +63,22 @@
     }
   },
   {
+    "file": "parallel/test-fs-promises.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "The ENOENT access error and message agree. QuickJS names the asynchronous assertion frame Function.rejects where the test expects ok.rejects.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "code: 'ENOENT'",
+        "ENOENT: no such file or directory, access 'this file does not exist'",
+        "at async Function.rejects",
+        "at async ok\\.rejects"
+      ],
+      "sha256": "5ab056f49c848596ed3da7f151ee0e7d54fe6740d6b8781736e28225fd3974ca"
+    }
+  },
+  {
     "file": "parallel/test-intl.js",
     "platform": "windows",
     "category": "engine-difference",
@@ -68,7 +87,7 @@
       "exit": 1,
       "contains": [
         "test-intl.js:100:12",
-        "actual: '1/1/1970, 12:00:00\u202fAM'",
+        "actual: '1/1/1970, 12:00:00 AM'",
         "expected: '1/1/1970, 12:00:00 AM'"
       ],
       "sha256": "0d0e9cea86690af329caf33744f34bb4bd816a6bc409d2b566b5340ea369942d"
@@ -146,6 +165,36 @@
         "TypeError: Cannot read properties of null"
       ],
       "sha256": "1620861b41f83daed5779db7330f798d0380d586e7919efd47a7bcf34acd1a8b"
+    }
+  },
+  {
+    "file": "parallel/test-util-format.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "After an object's prototype is removed, QuickJS does not retain the original constructor name for inspection.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "+ '[Object: null prototype] {}'",
+        "- '[Foo: null prototype] {}'",
+        "test-util-format.js:196:10"
+      ],
+      "sha256": "76165412f1edd658b97c457963a5b47bb2d18f7ad0f25155fd7cdbfe8ac22684"
+    }
+  },
+  {
+    "file": "parallel/test-vm-basic.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "QuickJS exposes the VM error frames without a duplicate error heading. The exception message and source location agree.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "message: 'Sample Error'",
+        "+   stack: '    at <anonymous>:1:7\\n'",
+        "-   stack: 'Error: Sample Error\\n    at <anonymous>:1:7'"
+      ],
+      "sha256": "c3eb94c4b66c3c09462182b6884e56a4d1595bb4abe11a3a6505d3d4fa97ebdb"
     }
   },
   {

@@ -196,6 +196,16 @@ class SuiteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_overlays([rule, dict(rule, platform="all")])
         self.assertTrue(verify_overlay(rule, 1, output))
+        other = output + " (second call)"
+        hashes = [rule["verify"]["sha256"], hashlib.sha256(other.encode()).hexdigest()]
+        variant = dict(rule, verify=dict(rule["verify"], sha256=hashes))
+        load_overlays([variant])
+        for log in (output, other):
+            self.assertTrue(verify_overlay(variant, 1, log))
+            self.assertFalse(verify_overlay(variant, 1, log + " unexpected"))
+        for bad in ([], hashes * 2, ["*"], [None], {}):
+            with self.assertRaises(ValueError):
+                load_overlays([dict(rule, verify=dict(rule["verify"], sha256=bad))])
         for code in (None, -9, 0, 2, 0xC0000005):
             self.assertFalse(verify_overlay(rule, code, output))
         for extra in ("TypeError", "not ok 1", "panic"):

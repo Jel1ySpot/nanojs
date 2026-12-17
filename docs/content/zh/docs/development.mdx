@@ -230,7 +230,7 @@ cargo test --locked --test node_compat
 
 Linux 和 macOS 默认构建使用 C++17 桥接层和 ICU4C 75+。默认 Nix 开发环境提供 ICU 78.3。手动构建时安装 ICU 开发包，并运行 `pkg-config --modversion icu-i18n icu-uc` 核对版本。部署环境需要兼容的 ICU 动态库。
 
-可选特性 `icu4x` 会启用内嵌数据的 Rust 后端。`full` 会启用所有默认特性和 `icu4x`，与 `--no-default-features` 一起使用时也如此。运行 `nix develop path:./nix#icu4x` 可进入不含系统 ICU 开发包的环境。只有启用 `node` 或 `winter-tc` 才会安装 `Intl`。
+可选特性 `icu4x` 会启用内嵌数据的 Rust 后端。`full` 会启用所有默认特性、`icu4x` 和 `debug`，与 `--no-default-features` 一起使用时也如此。运行 `nix develop path:./nix#icu4x` 可进入不含系统 ICU 开发包的环境。只有启用 `node` 或 `winter-tc` 才会安装 `Intl`。
 
 ```sh
 cargo build -p nanojs --release --locked

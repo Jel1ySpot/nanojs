@@ -74,6 +74,9 @@ fn main() {
     if cfg!(feature = "nanojs-heap") {
         build.define("CONFIG_NANOJS_HEAP", "1");
     }
+    if cfg!(feature = "nanojs-debug") {
+        build.define("CONFIG_NANOJS_DEBUG", "1");
+    }
     build.cargo_metadata(false).compile("nanojs_quickjs");
     println!("cargo:rerun-if-changed={engine}");
     println!(

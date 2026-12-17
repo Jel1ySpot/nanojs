@@ -54,7 +54,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-Run `cargo build --release --locked --features full` to embed [ICU4X data](https://jel1yspot.github.io/nanojs/reference/intl/) as in the prebuilt releases.
+Run `cargo build --release --locked --features full` to enable read-only [host stack inspection](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features) and embed [ICU4X data](https://jel1yspot.github.io/nanojs/reference/intl/) as in the prebuilt releases.
 
 Run `cargo build -p nanojs --release --no-default-features --features minimal` for async I/O and the `njs` system APIs. Replace `minimal` with `no-node` to add Web APIs and `Intl`. See [Runtime](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features).
 

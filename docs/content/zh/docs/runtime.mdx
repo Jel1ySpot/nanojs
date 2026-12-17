@@ -101,7 +101,7 @@ nanojs run app.njc --port 8080
 | --- | --- | --- |
 | `minimal` | `async-io`、`std-api` | 无 |
 | `no-node` | `minimal`、`winter-tc` | Windows 或 `no-node,icu4x` 使用内嵌 ICU4X，其他构建使用系统 ICU4C |
-| `full` | 全部 5 项默认特性 + `icu4x` | 内嵌 ICU4X（与预构建发布版一致） |
+| `full` | 全部 5 项默认特性 + `icu4x` + `debug` | 内嵌 ICU4X（与预构建发布版一致） |
 
 ```sh
 cargo build -p nanojs --release --no-default-features --features minimal
@@ -113,13 +113,16 @@ cargo build -p nanojs --release --features full
 
 添加 `--features wasm-simd` 可在 wasmi 中启用 SIMD 指令支持。
 
+`full` 预设包含 `debug`，显式选择 `debug` 也会启用 `full`。Rust 宿主可以在原生回调内调用 `nanojs::engine::debug::capture(&ctx, limit)`，从最内层开始复制同步脚本帧。快照包含脚本和函数名、行列号、eval 和构造调用标记，跳过原生分发和内嵌模块。JavaScript 的 `debugger` 语句会直接继续执行。
+
 ### 特性依赖关系
 
 ```toml
 default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
 minimal = ["async-io", "std-api"]
 no-node = ["minimal", "winter-tc"]
-full = ["default", "icu4x"]
+full = ["default", "icu4x", "debug"]
+debug = ["full", "rquickjs-sys/nanojs-debug"]
 icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]
 wasm = ["dep:nanojs-wasm"]
 wasm-simd = ["wasm", "nanojs-wasm/simd"]

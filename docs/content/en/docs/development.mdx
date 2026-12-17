@@ -218,7 +218,7 @@ Only `node` links system OpenSSL for crypto, TLS, HTTPS and HTTP/2. Install deve
 
 Default Linux and macOS builds use the C++17 bridge and ICU4C 75+. The default Nix shell supplies ICU 78.3. Outside Nix, install the ICU development files and check `pkg-config --modversion icu-i18n icu-uc`. Deploy matching shared libraries with the runtime.
 
-The optional `icu4x` feature selects the embedded Rust backend. The `full` feature enables all default features plus `icu4x`, even with `--no-default-features`. Use `nix develop path:./nix#icu4x` for a shell without the system ICU development package. Only `node` and `winter-tc` install `Intl`.
+The optional `icu4x` feature selects the embedded Rust backend. The `full` feature enables all default features plus `icu4x` and `debug`, even with `--no-default-features`. Use `nix develop path:./nix#icu4x` for a shell without the system ICU development package. Only `node` and `winter-tc` install `Intl`.
 
 ```sh
 cargo build -p nanojs --release --locked

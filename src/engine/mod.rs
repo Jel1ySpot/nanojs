@@ -4,7 +4,9 @@ pub mod bytecode;
 #[cfg(any(feature = "node", feature = "winter-tc"))]
 pub(crate) mod clock;
 pub(crate) mod commonjs;
-#[cfg(feature = "node")]
+#[cfg(feature = "debug")]
+pub mod debug;
+#[cfg(all(feature = "node", not(feature = "debug")))]
 pub(crate) mod debug;
 #[cfg(feature = "node")]
 mod diagnostic;

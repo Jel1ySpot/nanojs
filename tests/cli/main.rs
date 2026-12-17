@@ -3,6 +3,8 @@ mod basic;
 mod builtins;
 mod bytecode;
 mod common;
+#[cfg(feature = "node")]
+mod debug;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod dns;
 #[cfg(feature = "winter-tc")]

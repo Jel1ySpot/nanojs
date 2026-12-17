@@ -11,6 +11,7 @@ include = ["/src/**", "/build.rs", "/upstream-build.rs", "/engine/quickjs.c", "/
 
 [features]
 nanojs-heap = []
+nanojs-debug = []
 compiler = ["dep:sha2"]
 
 [dependencies]

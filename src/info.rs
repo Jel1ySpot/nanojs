@@ -26,6 +26,9 @@ pub mod runtime_info {
         if cfg!(feature = "async-io") {
             features.push("async-io".to_string());
         }
+        if cfg!(feature = "debug") {
+            features.push("debug".into());
+        }
         if cfg!(feature = "std-api") {
             features.push("std-api".to_string());
         }

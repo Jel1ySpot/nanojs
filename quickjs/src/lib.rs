@@ -13,6 +13,7 @@ pub fn hash_sources(hash: &mut sha2::Sha256) {
     for bytes in [
         &include_bytes!(concat!("../", env!("NJS_UPSTREAM_BUILD")))[..],
         source!("quickjs.c"),
+        source!("njs-debug.h"),
         source!("quickjs.h"),
         source!("quickjs-atom.h"),
         source!("quickjs-opcode.h"),

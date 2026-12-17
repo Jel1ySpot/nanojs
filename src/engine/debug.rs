@@ -2,6 +2,11 @@
 use super::{caught, js_error, EngineError};
 use rquickjs::{qjs, Ctx, Error, Function, Object, Value};
 
+#[cfg(feature = "debug")]
+mod snapshot;
+#[cfg(feature = "debug")]
+pub use snapshot::{capture, Frame};
+
 extern "C" {
     fn njs_script_filename(ctx: *mut qjs::JSContext) -> qjs::JSValue;
     fn njs_rejection_stack(ctx: *mut qjs::JSContext) -> qjs::JSValue;
@@ -82,5 +87,7 @@ fn script_filename<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
     bridge.set("scriptFilename", js_script_filename)?;
+    #[cfg(feature = "debug")]
+    bridge.set("capture", snapshot::js_frames)?;
     Ok(bridge)
 }

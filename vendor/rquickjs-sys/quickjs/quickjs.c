@@ -9122,22 +9122,6 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
     rt->in_build_stack_trace = false;
 }
 
-/* The rejection tracker cannot invoke user stack formatters or coerce objects. */
-JSValue njs_rejection_stack(JSContext *ctx)
-{
-    if (!JS_IsNumber(ctx->error_stack_trace_limit) || ctx->rt->in_build_stack_trace ||
-        js_check_stack_overflow(ctx->rt, 32768))
-        return JS_UNDEFINED;
-    JSValue pending = JS_GetException(ctx);
-    JSValue previous = ctx->error_back_trace;
-    ctx->error_back_trace = JS_UNDEFINED;
-    build_backtrace(ctx, JS_UNDEFINED, JS_UNDEFINED, NULL, 0, 0, NJS_BACKTRACE_REJECTION);
-    JSValue trace = ctx->error_back_trace;
-    ctx->error_back_trace = previous;
-    JS_Throw(ctx, pending);
-    return trace;
-}
-
 JSValue JS_NewError(JSContext *ctx)
 {
     JSValue obj = JS_NewObjectClass(ctx, JS_CLASS_ERROR);
@@ -18823,37 +18807,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     return js_call_bytecode(caller_ctx, func_obj, this_obj, new_target, argc, argv, flags);
 }
 
-static void njs_clear_throw_site(JSContext *ctx)
-{
-    JS_FreeAtom(ctx, ctx->throw_file);
-    ctx->throw_file = JS_ATOM_NULL;
-    set_value(ctx, &ctx->throw_excerpt, JS_UNDEFINED);
-}
-
-static void njs_record_throw_site(JSContext *ctx, JSFunctionBytecode *b, const uint8_t *pc)
-{
-    njs_clear_throw_site(ctx);
-    ctx->throw_file = JS_DupAtom(ctx, b->debug_filename ? b->debug_filename : b->filename);
-    ctx->throw_line = find_line_num(ctx, b, pc - b->byte_code_buf - 1, &ctx->throw_column);
-    if (!b->source || ctx->throw_line < 1 ||
-        (!b->njs_builtin && (!b->eval_origin || b->func_name != JS_ATOM__eval_)))
-        return;
-    const char *line = b->source;
-    for (int row = b->njs_builtin ? b->line_num : 1; row < ctx->throw_line; row++) {
-        line = strchr(line, '\n');
-        if (!line)
-            return;
-        line++;
-    }
-    size_t length = strcspn(line, "\r\n");
-    if (length <= 16384) {
-        JSValue pending = JS_GetException(ctx);
-        JSValue excerpt = JS_NewStringLen(ctx, line, length);
-        if (!JS_IsException(excerpt))
-            ctx->throw_excerpt = excerpt;
-        JS_Throw(ctx, pending);
-    }
-}
+#include "njs-debug.h"
 
 /* Native callbacks do not need the interpreter frame. */
 static JSValue js_call_bytecode(JSContext *caller_ctx, JSValueConst func_obj,
@@ -32766,16 +32720,6 @@ void njs_set_multiple_resolves(JSContext *ctx, JSValueConst hook)
     set_value(ctx, &ctx->njs_multiple_resolves, js_dup(hook));
 }
 
-void njs_set_default_prepare(JSContext *ctx, JSValueConst hook)
-{
-    set_value(ctx, &ctx->njs_default_prepare, js_dup(hook));
-}
-
-void njs_set_eval_source(JSContext *ctx, JSValueConst hook)
-{
-    set_value(ctx, &ctx->njs_eval_source, js_dup(hook));
-}
-
 void njs_set_import_hook(JSContext *ctx, JSValueConst hook)
 {
     set_value(ctx, &ctx->njs_import_hook, js_dup(hook));
@@ -41669,39 +41613,6 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
                        int flags, JSSABTab *psab_tab)
 {
     return js_read_object_at(ctx, buf, buf_len, flags, psab_tab, NULL, NULL);
-}
-
-JSValue njs_take_throw_site(JSContext *ctx, int *line, int *column, JSValue *excerpt)
-{
-    JSAtom file = ctx->throw_file;
-    if (file == JS_ATOM_NULL)
-        return JS_UNDEFINED;
-    ctx->throw_file = JS_ATOM_NULL;
-    *line = ctx->throw_line;
-    *column = ctx->throw_column;
-    *excerpt = ctx->throw_excerpt;
-    ctx->throw_excerpt = JS_UNDEFINED;
-    JSValue name = JS_AtomToString(ctx, file);
-    JS_FreeAtom(ctx, file);
-    return name;
-}
-
-/* Return an owned string for the nearest non-embedded script. Native
-   frames (including proxy dispatch) do not change the script origin.
-   No stack formatting, user properties or realm switches are involved. */
-JSValue njs_script_filename(JSContext *ctx)
-{
-    JSStackFrame *sf;
-
-    for (sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
-        JSFunctionBytecode *b = JS_GetFunctionBytecode(sf->cur_func);
-        if (b && !b->njs_internal) {
-            if (b->filename == JS_ATOM_NULL)
-                return JS_UNDEFINED;
-            return JS_AtomToString(ctx, b->filename);
-        }
-    }
-    return JS_UNDEFINED;
 }
 
 void njs_mark_cjs_wrapper(JSValueConst value)

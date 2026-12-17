@@ -1916,7 +1916,7 @@ const server=net.createServer(s=>s.resume()).listen(0,'127.0.0.1');
 await once(server,'listening');
 const c=net.connect(server.address().port,'127.0.0.1');
 let events=[];
-c.on('connect',()=>events.push('connect'));
+c.on('connect',()=>{assert.equal(c.bytesWritten,6);events.push('connect')});
 c.on('ready',()=>events.push('ready'));
 c.write('one',err=>{assert.ifError(err);events.push('write')});
 c.end('two');

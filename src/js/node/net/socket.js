@@ -244,9 +244,11 @@ export class Socket extends Duplex {
             id.info = info;
             this._njsAttachAddresses(info);
             this._njsApplyConnectedOptions();
-            this._njsFlushConnected();
+            // Pending data still belongs to Writable until connect and
+            // ready observers have run. A nonblocking send may finish inline.
             this.emit("connect");
             this.emit("ready");
+            this._njsFlushConnected();
             if (this.isPaused() || this._njsIsDestroyed() || id.closed) return;
             // Observe EOF even when callers only listen for close. read(0)
             // primes the readable side without consuming application bytes.
@@ -405,14 +407,7 @@ export class Socket extends Duplex {
         if (this._njsPendingWrite !== null) {
             const pending = this._njsPendingWrite;
             this._njsPendingWrite = null;
-            // Writable already returned from the original _write. A ready
-            // send here must not invoke its callback inside connection setup.
-            let submitting = true;
-            this._njsWrite(pending.data, "buffer", (error) => {
-                if (submitting) process.nextTick(pending.callback, error);
-                else pending.callback(error);
-            });
-            submitting = false;
+            this._njsWrite(pending.data, "buffer", pending.callback);
         }
         if (this._njsPendingFinal !== null) {
             const callback = this._njsPendingFinal;

@@ -16,12 +16,10 @@ jobs:
           persist-credentials: false
       - name: Install OpenSSL for MSVC
         run: |
-          vcpkg install openssl:x64-windows
+          vcpkg install openssl:x64-windows-static-md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $openssl = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
-          "OPENSSL_DIR=$openssl" >> $env:GITHUB_ENV
-          "OPENSSL_STATIC=0" >> $env:GITHUB_ENV
-          "$openssl\bin" >> $env:GITHUB_PATH
+          "OPENSSL_DIR=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md" >> $env:GITHUB_ENV
+          "OPENSSL_STATIC=1" >> $env:GITHUB_ENV
       - name: Test source modules
         env:
           NANOJS_BYTECODE: 0

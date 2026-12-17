@@ -188,6 +188,8 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
         stdin: RefCell::new(stdin),
         stdin_busy: Cell::new(false),
         stdin_closed: Cell::new(false),
+        #[cfg(windows)]
+        read_cancels: std::array::from_fn(|_| crate::native::handle::CancelToken::new()),
         stdout: RefCell::new(stdout),
         stdout_busy: Cell::new(false),
         stdout_eof: Cell::new(false),

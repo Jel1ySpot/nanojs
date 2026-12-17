@@ -718,3 +718,37 @@ assert.deepEqual(dns.getServers(),defaults);
         ),
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_parallel_child_stdin_progress() {
+    let dir = TempDir::new("stdio progress");
+    let entry = dir.write(
+        "run.mjs",
+        r#"
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+await Promise.all([[],['-'],[]].map(async args=>{
+    const child=spawn(process.execPath,args);
+    let text='';
+    child.stdout.on('data',data=>text+=data);
+    child.stderr.resume();
+    const done=once(child,'close');
+    const timeout=setTimeout(()=>child.kill(),8000);
+    await once(child,'spawn');
+    child.stdin.end('console.log(process.pid)');
+    const [status]=await done;
+    clearTimeout(timeout);
+    assert.equal(status,0);
+    assert.equal(text.trim(),String(child.pid));
+}));
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env("BLOCKING_MAX_THREADS", "1")
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}

@@ -3,7 +3,7 @@ use super::*;
 // async-process cannot lend a Windows pipe handle for redirection. Create
 // the std pipes before spawn and retain the parent's clonable endpoints.
 #[cfg(windows)]
-fn pipe(ctx: &Ctx) -> Result<(Pipe, ChildStdin)> {
+fn pipe(ctx: &Ctx) -> Result<(std::io::PipeReader, ChildStdin)> {
     std::io::pipe()
         .map_err(|e| crate::native::fs::throw(ctx, crate::native::fs::SysError::io("pipe", "", e)))
 }
@@ -27,7 +27,7 @@ pub(super) fn pipe_output(ctx: &Ctx, output: Stdio, piped: bool) -> Result<(Stdi
         return Ok((output, None));
     }
     let (reader, writer) = pipe(ctx)?;
-    Ok((Stdio::from(writer), Some(reader)))
+    Ok((Stdio::from(writer), Some(Pipe::new(reader))))
 }
 
 pub(super) fn stdio_from_mode(ctx: &Ctx, mode: Value) -> Result<(Stdio, bool)> {
@@ -177,15 +177,25 @@ pub fn read<'js>(ctx: Ctx<'js>, id: f64, which: i32) -> Result<rquickjs::Promise
             return TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone())));
         };
 
+        #[cfg(not(windows))]
         let mut buffer = vec![0_u8; READ_CHUNK];
         #[cfg(not(windows))]
         let result = stream.read(&mut buffer).await;
         #[cfg(windows)]
-        let (stream, mut buffer, result) = blocking::unblock(move || {
-            let result = stream.read(&mut buffer);
-            (stream, buffer, result)
-        })
-        .await;
+        let (mut buffer, result) = {
+            let input = stream.read(READ_CHUNK);
+            futures_lite::pin!(input);
+            let closed = read_handle.read_cancel(which).cancelled();
+            futures_lite::pin!(closed);
+            match futures_util::future::select(closed, input).await {
+                futures_util::future::Either::Left(_) => (Vec::new(), Ok(0)),
+                futures_util::future::Either::Right((Ok(bytes), _)) => {
+                    let size = bytes.len();
+                    (bytes, Ok(size))
+                }
+                futures_util::future::Either::Right((Err(error), _)) => (Vec::new(), Err(error)),
+            }
+        };
         busy.set(false);
         match result {
             Ok(0) => {
@@ -318,6 +328,8 @@ pub fn close_read(ctx: Ctx<'_>, id: f64, which: i32) -> Result<()> {
         return Err(Exception::throw_type(&ctx, "read fd must be 1 or 2"));
     };
     eof.set(true);
+    #[cfg(windows)]
+    handle.read_cancel(which).close();
     slot.borrow_mut().take();
     Ok(())
 }

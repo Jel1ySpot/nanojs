@@ -31,6 +31,8 @@ use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
+#[cfg(windows)]
+use super::windows::child_pipe::Reader as Pipe;
 #[cfg(unix)]
 use async_io::Async;
 use async_process::{Child, Command, Stdio};
@@ -41,7 +43,7 @@ use futures_lite::AsyncRead;
 use futures_lite::{AsyncReadExt, AsyncWriteExt};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Result, TypedArray, Value};
 #[cfg(windows)]
-use std::io::{PipeReader as Pipe, PipeWriter as ChildStdin};
+use std::io::PipeWriter as ChildStdin;
 
 use crate::engine::event_loop::TaskDelivery;
 
@@ -90,6 +92,8 @@ struct ChildHandle {
     stdin: RefCell<Option<ChildStdin>>,
     stdin_busy: Cell<bool>,
     stdin_closed: Cell<bool>,
+    #[cfg(windows)]
+    read_cancels: [super::handle::CancelToken; 2],
     stdout: RefCell<Option<Pipe>>,
     stdout_busy: Cell<bool>,
     stdout_eof: Cell<bool>,
@@ -106,6 +110,10 @@ struct ChildHandle {
 type PipeSlot<'a> = (&'a RefCell<Option<Pipe>>, &'a Cell<bool>, &'a Cell<bool>);
 
 impl ChildHandle {
+    #[cfg(windows)]
+    fn read_cancel(&self, which: i32) -> &super::handle::CancelToken {
+        &self.read_cancels[(which - 1) as usize]
+    }
     fn pipe_slot(&self, which: i32) -> Option<PipeSlot<'_>> {
         match which {
             1 => Some((&self.stdout, &self.stdout_busy, &self.stdout_eof)),
@@ -433,6 +441,10 @@ pub fn release(ctx: Ctx<'_>, id: f64) -> Result<()> {
     if let Some(handle) = removed {
         handle.stdin_closed.set(true);
         handle.stdin.borrow_mut().take();
+        #[cfg(windows)]
+        for cancel in &handle.read_cancels {
+            cancel.close();
+        }
         handle.stdout_eof.set(true);
         handle.stdout.borrow_mut().take();
         handle.stderr_eof.set(true);

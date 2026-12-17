@@ -82,7 +82,7 @@ pub(in crate::native) fn code(error: &std::io::Error) -> Option<&'static str> {
     Some(match error.raw_os_error()? {
         2 | 3 | 15 | 53 | 67 | 123 | 161 | 206 => "ENOENT",
         4 | 10024 => "EMFILE",
-        5 | 10013 => "EACCES",
+        5 | 1920 | 10013 => "EACCES",
         6 | 10009 => "EBADF",
         8 | 14 | 1455 => "ENOMEM",
         17 => "EXDEV",
@@ -203,6 +203,7 @@ mod tests {
     fn windows_errors() {
         for (raw, expected, errno, phrase) in [
             (32, "EBUSY", 4082, "resource busy or locked"),
+            (1920, "EACCES", 4092, "permission denied"),
             (123, "ENOENT", 4058, "no such file or directory"),
             (206, "ENOENT", 4058, "no such file or directory"),
             (10040, "EMSGSIZE", 4065, "message too long"),

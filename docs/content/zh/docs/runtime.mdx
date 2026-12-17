@@ -39,7 +39,7 @@ nanojs --compiler-info
 
 啟用 Node 時，沒有副檔名的入口沿用 `.js` 的語法偵測。若檔案不存在，nanojs 會嘗試在名稱後加上 `.js`。`--trace-exit` 會在明確呼叫 `process.exit()` 時印出堆疊追蹤。`--stack-trace-limit=N` 設定堆疊追蹤的層數上限。`--use-strict` 可為 CommonJS 啟用嚴格模式。`NODE_OPTIONS` 也接受 `--title=NAME` 與 `--trace-exit`。 目錄入口會先使用 `package.json` 的 `main`，再嘗試 `index.js`。
 
-`--format auto` 使用各入口的默认规则。`esm` 和 `cjs` 也可写作 `module` 和 `commonjs`。其他扩展名的源码文件需显式指定格式。`.njc` 始终使用文件头中的格式。 `--input-type` 是 `--format` 的別名。 使用 `-e` 和 `-p` 時，也可以直接存取延遲載入的內建模組，例如 `os` 和 `path`。 `--input-type=module` 支援 `--eval`，若要印出 ES 模組運算式的值，請用 nanojs 的 `--format esm`。 空脚本参数从标准输入读取代码，并在 `process.argv` 中保留空字符串。
+`--format auto` 使用各入口的默认规则。`esm` 和 `cjs` 也可写作 `module` 和 `commonjs`。其他扩展名的源码文件需显式指定格式。`.njc` 始终使用文件头中的格式。 `--input-type` 是 `--format` 的別名。 使用 `-e` 和 `-p` 時，也可以直接存取延遲載入的內建模組，例如 `os` 和 `path`。 `--input-type=module` 支援 `--eval`，若要印出 ES 模組運算式的值，請用 nanojs 的 `--format esm`。 内联 CommonJS 代码中的 `crypto` 指向 `node:crypto`。启用 Web Crypto 时，仍可通过 `globalThis.crypto` 访问它。空脚本参数从标准输入读取代码，并在 `process.argv` 中保留空字符串。
 
 啟用 Node 時，檔案模組提供 `import.meta.filename`、`import.meta.dirname` 與 `import.meta.resolve(specifier)`。ESM 入口的 `import.meta.main` 為 `true`，匯入的檔案則為 `false`。ESM 可匯入 JavaScript `data:` 網址，匯入目錄則會拋出 `ERR_UNSUPPORTED_DIR_IMPORT`。可使用 `import config from "./config.json" with { type: "json" }` 匯入 JSON。使用內建 `vm.SourceTextModule` 的應用程式可傳入 `--experimental-vm-modules`。
 

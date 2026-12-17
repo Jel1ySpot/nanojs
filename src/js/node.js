@@ -1,4 +1,5 @@
 import runtime from "njs:native/runtime";
+import cjsHooks from "njs:native/commonjs";
 import { defineGlobal, lazyGlobal } from "./globals.js";
 import process from "./node/process.js";
 import { installGlobalConsole } from "./node/console/global.js";
@@ -82,6 +83,9 @@ if (runtime.webStorage) {
     lazyGlobal("localStorage", () => load().createStorage(runtime.localStorageFile), true);
 }
 if (runtime.inlineBuiltins) {
+    // The CommonJS evaluation scope binds node:crypto independently of
+    // globalThis.crypto, which remains the Web Crypto object.
+    cjsHooks.inlineCrypto = () => getBuiltinModule("crypto");
     for (const name of builtinModules) {
         if (!name.includes("/") && !name.startsWith("_") && !(name in globalThis))
             lazyGlobal(name, () => getBuiltinModule(name));

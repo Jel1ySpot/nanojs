@@ -783,7 +783,7 @@ function cjsMakeRequire(filename, dirname) {
     return require;
 }
 
-function cjsEvaluate(module, source, parent) {
+function cjsEvaluate(module, source, parent, entry = false) {
     const dirname = path.dirname(module.filename);
     const require = cjsMakeRequire(module.filename, dirname);
     module.require = require;
@@ -793,7 +793,12 @@ function cjsEvaluate(module, source, parent) {
         let wrapper = source;
         if (typeof source !== "function") {
             try {
-                wrapper = cjsHooks.compile(source, module.filename, cjsHooks.wrap?.(source));
+                wrapper = cjsHooks.compile(
+                    source,
+                    module.filename,
+                    cjsHooks.wrap?.(source),
+                    entry ? cjsHooks.inlineCrypto?.() : undefined
+                );
             } catch (error) {
                 if (error instanceof SyntaxError && typeof error.stack === "string") {
                     const line = error.stack.split("\n")[0];
@@ -936,7 +941,7 @@ function cjsExecuteEntry(source, filename) {
     const module = cjsCache[filename] || cjsModuleRecord(filename, null, {}, false);
     cjsCache[filename] = module;
     cjsMain = module;
-    return cjsEvaluate(module, source, null);
+    return cjsEvaluate(module, source, null, true);
 }
 
 function cjsLoadEntry(filename) {

@@ -63,6 +63,7 @@ pub(super) fn compile<'js>(
     source: String,
     filename: String,
     wrapped: Option<String>,
+    inline_crypto: Option<rquickjs::Object<'js>>,
 ) -> Result<Function<'js>> {
     let mut options = EvalOptions::default();
     options.strict = false;
@@ -79,6 +80,12 @@ pub(super) fn compile<'js>(
         return ctx.eval_with_options(source, options);
     }
     let input = wrap(&source);
+    if let Some(crypto) = inline_crypto {
+        // Bind outside the CommonJS function, so a script may still declare
+        // its own crypto without changing arguments, directives or line offsets.
+        let factory = eval_wrapper(&ctx, format!("(crypto => {input})"), &label, options.strict)?;
+        return factory.call((crypto,)).map(mark_wrapper);
+    }
     #[cfg(feature = "node")]
     if let Some(profile) = crate::native::compile_cache::begin(&ctx, &filename, "CommonJS", &source)
     {

@@ -235,11 +235,13 @@ fn inline_builtins_and_path_boundaries() {
     let aliases = cli(
         &[
             "-pe",
-            "crypto===globalThis.crypto && (crypto===require('node:crypto').webcrypto || crypto===require('node:crypto'))",
+            "crypto===require('node:crypto') && (globalThis.crypto===crypto.webcrypto || globalThis.crypto===crypto)",
         ],
         "",
     );
     assert_eq!(stdout(&aliases).trim(), "true", "{}", stderr(&aliases));
+    let shadow = cli(&["-e", "const crypto=42;console.log(crypto)"], "");
+    assert_eq!(stdout(&shadow).trim(), "42", "{}", stderr(&shadow));
     let output = cli(
         &[
             "-e",

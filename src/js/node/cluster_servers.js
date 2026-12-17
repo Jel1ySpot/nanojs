@@ -72,6 +72,11 @@ export function primaryServers(roundRobin) {
         worker,
         { request, host, port, fd, index, backlog, udp, ipv6Only, settings }
     ) {
+        if (udp && process.platform === "win32")
+            throw Object.assign(new Error("Windows cluster cannot share UDP sockets"), {
+                code: "ENOTSUP",
+                syscall: "bind",
+            });
         const key = JSON.stringify([host, port, fd, index, udp?.[0]]);
         if (port === -1 && !host.startsWith("\0")) {
             const relative = path.relative(process.cwd(), host);

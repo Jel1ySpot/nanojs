@@ -1116,3 +1116,29 @@ assert.equal(failures,3);
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_cluster_udp_contract() {
+    let dir = TempDir::new("cluster udp");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const cluster=require('node:cluster'),assert=require('node:assert/strict');
+if(cluster.isPrimary){
+ const worker=cluster.fork();
+ worker.once('error',e=>{assert.equal(e.code,'ENOTSUP');console.log('rejected');worker.kill()});
+}else{
+ const udp=require('node:dgram');
+ const exclusive=udp.createSocket('udp4');
+ exclusive.bind({exclusive:true,address:'127.0.0.1',port:0},()=>{
+    assert(exclusive.address().port>0);exclusive.close();
+    udp.createSocket('udp4').bind({exclusive:false,address:'127.0.0.1',port:0});
+ });
+}
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "rejected");
+}

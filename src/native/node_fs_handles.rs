@@ -384,6 +384,12 @@ pub(crate) fn close(fd: u32) -> std::result::Result<(), SysError> {
         }
         return Err(bad_descriptor("close"));
     };
+    // Like CRT descriptors, a released virtual descriptor is eligible for
+    // immediate reuse. Allocation checks the registry under the same lock.
+    #[cfg(not(unix))]
+    if fd >= 3 {
+        NEXT_FD.fetch_min(fd, Ordering::Relaxed);
+    }
     let mut state = handle
         .state
         .lock()

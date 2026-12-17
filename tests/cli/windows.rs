@@ -1456,3 +1456,23 @@ await new Promise(resolve=>s.close(resolve));
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_descriptor_reuse() {
+    run_node_fixture(
+        "descriptor reuse",
+        r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const first=fs.openSync(import.meta.filename);
+const second=fs.openSync(import.meta.filename);
+fs.closeSync(first);
+const next=fs.openSync(import.meta.filename);
+assert.equal(first,next);
+assert.notEqual(second,next);
+fs.closeSync(next);
+fs.closeSync(second);
+"#,
+    );
+}

@@ -28,7 +28,7 @@ import {
     codeError,
     STDIO_MODES,
 } from "./options.js";
-import { normalizeStdio, modeNumber, pipeReadable, pipeWritable } from "./stdio.js";
+import { normalizeStdio, modeNumber, pipeReadable, pipeWritable, redirectSocket } from "./stdio.js";
 import { codedError, abortError } from "../errors.js";
 import { validateArray, validateObject } from "../validators.js";
 import { Readable, Writable } from "../stream/index.js";
@@ -369,6 +369,15 @@ function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, 
             : modes
     );
 
+    const redirects = new Map();
+    if (process.platform === "win32") {
+        for (const [index, mode] of stdio.entries()) {
+            if (typeof mode === "object" && mode !== null && Object.hasOwn(mode, "socket")) {
+                redirects.set(index, modes[index]);
+                stdio[index] = "pipe";
+            }
+        }
+    }
     const signal = config.signal;
     const child = existing || new ChildProcess();
     const spawnOptions = {
@@ -439,10 +448,11 @@ function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, 
     // The child now owns a duplicated reader. Exit cleanup must not drain its input.
     for (const mode of stdio) if (mode?.which === 1 || mode?.which === 2) mode.forwarded = true;
 
-    if (status.stdin) child.stdin = pipeWritable(child);
-    if (status.stdout) child.stdout = pipeReadable(child, 1);
-    if (status.stderr) child.stderr = pipeReadable(child, 2);
+    if (status.stdin && !redirects.has(0)) child.stdin = pipeWritable(child);
+    if (status.stdout && !redirects.has(1)) child.stdout = pipeReadable(child, 1);
+    if (status.stderr && !redirects.has(2)) child.stderr = pipeReadable(child, 2);
     child.stdio = [child.stdin, child.stdout, child.stderr];
+    for (const [index, socket] of redirects) redirectSocket(child, socket, index);
     if (ipc && status.ipc === true) {
         if (ipcIndex < 0) child.stdio.push(null);
         let index = 0;

@@ -92,7 +92,7 @@ interface SpawnOptions {
 
 在 Windows 主线程中，通过 `process.kill(process.pid, signal)` 向自身发送 `SIGINT` 或 `SIGTERM` 时，已注册的监听器会在下一个 tick 收到信号以便清理资源。Windows 上的 Node 会直接终止进程。没有监听器或目标为其他进程时，nanojs 仍会终止目标。`--watch` 和 `--test --watch` 使用目录变更通知。每个监听会话执行一次全局初始化，在协作退出时执行全局清理。
 
-Windows 直接启动 `.bat` 或 `.cmd` 会报 `EINVAL`。仅对可信命令启用 shell。子进程支持信号 0 探测。终止时保留 `SIGINT`、`SIGQUIT`、`SIGKILL` 或 `SIGTERM`。`SIGWINCH` 抛出 `ENOSYS`，子进程继续运行。其他有效的非零信号按 `SIGKILL` 报告。命名管道可传输 JSON 和 advanced IPC 消息。Windows 使用 Winsock 为已连接的 IPC 对端复制 TCP 和 UDP 套接字。在 `"ipc"` 之外添加 `"pipe"` 可向 nanojs 子进程提供额外双向流。传递管道句柄需要 Unix。
+Windows 直接启动 `.bat` 或 `.cmd` 会报 `EINVAL`。仅对可信命令启用 shell。子进程支持信号 0 探测。终止时保留 `SIGINT`、`SIGQUIT`、`SIGKILL` 或 `SIGTERM`。`SIGWINCH` 抛出 `ENOSYS`，子进程继续运行。其他有效的非零信号按 `SIGKILL` 报告。命名管道可传输 JSON 和 advanced IPC 消息。Windows 使用 Winsock 为已连接的 IPC 对端复制 TCP 和 UDP 套接字。在 `"ipc"` 之外添加 `"pipe"` 可向 nanojs 子进程提供额外双向流。Windows 异步 `spawn()` 通过子进程管道转发套接字标准流，并处理背压。同步套接字重定向暂不可用。传递管道句柄需要 Unix。
 
 IPC 預設採用 JSON（編碼後每個訊框上限 4 MiB）。`serialization: "advanced"` 使用 nanojs 物件格式（編碼後每個訊框上限 16 MiB），保留循環參照、BigInt 和型別陣列。Windows 和 Unix 上可傳送已連線的 TCP 通訊端、TCP 伺服器、已繫結的 TCP 通訊端或 UDP 通訊端。傳送已連線的通訊端時會移交所有權，除非指定 `keepOpen: true`。
 

@@ -60,7 +60,7 @@ function modeNumber(mode) {
     return 2;
 }
 
-function pipeReadable(child, which) {
+function pipeReadable(child, which, redirected = false) {
     let ended = false;
     let destroyed = false;
     let reading = false;
@@ -68,7 +68,7 @@ function pipeReadable(child, which) {
     const finish = () => {
         if (ended) return;
         ended = true;
-        child._streamDone(which);
+        if (!redirected) child._streamDone(which);
     };
 
     const stream = new Readable({
@@ -172,5 +172,47 @@ function pipeWritable(child) {
     stream.readable = false;
     pipes.set(stream, { child: child._njsId, which: 0 });
     return stream;
+}
+// Windows overlapped sockets cannot be used as synchronous child stdio.
+// Relay through the ordinary child pipes with stream backpressure. A child
+// owns only its pipe, never the caller's socket.
+export function redirectSocket(child, socket, index) {
+    if (index === 0) {
+        const input = pipeWritable(child);
+        const stop = () => {
+            socket.unpipe(input);
+            socket.off("close", stop);
+            child.off("exit", stop);
+            input.destroy();
+        };
+        child.once("exit", stop);
+        socket.once("close", stop);
+        input.on("error", (error) => {
+            stop();
+            child.emit("error", error);
+        });
+        socket.pipe(input);
+        return;
+    }
+    let finished = false;
+    const done = (error) => {
+        if (finished) return;
+        finished = true;
+        source.destroy();
+        child._streamDone(index);
+        if (error) child.emit("error", error);
+    };
+    // A peer may close after consuming the final byte but before stdout
+    // reaches EOF. Only a failed write establishes a redirection error.
+    const sink = new Writable({
+        write(chunk, encoding, callback) {
+            socket.write(chunk, callback);
+        },
+    });
+    const source = pipeReadable(child, index, true);
+    source.on("error", done);
+    sink.once("finish", () => done());
+    sink.once("error", done);
+    source.pipe(sink);
 }
 export { normalizeStdio, modeNumber, pipeReadable, pipeWritable };

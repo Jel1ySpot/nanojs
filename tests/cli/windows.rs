@@ -1489,6 +1489,33 @@ assert.throws(()=>{assert.ok(false);},e=>e.message.includes('assert.ok(false)'))
     );
 }
 
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_child_socket_output() {
+    run_node_fixture(
+        "socket redirection",
+        r#"
+import {spawn} from 'node:child_process';
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const server=net.createServer(c=>{
+ const child=spawn(process.execPath,['-e',"process.stdout.write('hello')"],{stdio:['ignore',c,'ignore']});
+ assert.equal(child.stdout,null);
+ child.on('close',code=>{assert.equal(code,0);c.end('!')});
+});
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const c=net.connect(server.address().port,'127.0.0.1');
+let result='';
+c.on('data',data=>result+=data);
+await once(c,'end');
+assert.equal(result,'hello!');
+await new Promise(resolve=>server.close(resolve));
+"#,
+    );
+}
+
 #[test]
 fn windows_date_zone_changes() {
     run_node_fixture(

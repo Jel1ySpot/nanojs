@@ -68,6 +68,7 @@ struct VmState {
 // modules, and `vm.SourceTextModule.link` has to supply exact module
 // dependency pairs rather than relying on a runtime-wide loader.
 extern "C" {
+    fn njs_vm_lexical_snapshot(ctx: *mut qjs::JSContext) -> qjs::JSValue;
     fn njs_vm_set_global(
         ctx: *mut qjs::JSContext,
         global: qjs::JSValue,
@@ -113,6 +114,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let vm = Object::new(ctx.clone())?;
     vm.set("createContext", js_create_context)?;
     vm.set("contextGlobal", js_context_global)?;
+    vm.set("lexicalSnapshot", js_lexical_snapshot)?;
     vm.set("destroyContext", js_destroy_context)?;
     vm.set("configureContext", js_configure_context)?;
     vm.set("checkpoint", js_checkpoint)?;
@@ -304,6 +306,20 @@ fn context_global<'js>(ctx: Ctx<'js>, handle: f64) -> Result<Value<'js>> {
     let persistent = Persistent::save(&sandbox_ctx, sandbox_ctx.globals().into_value());
     drop(sandbox_ctx);
     persistent.restore(&ctx)
+}
+
+#[rquickjs::function]
+fn lexical_snapshot<'js>(ctx: Ctx<'js>, handle: f64) -> Result<Value<'js>> {
+    let (realm, _) = module_context(&ctx, handle)?;
+    // SAFETY: both contexts belong to this runtime on its owner thread.
+    // QuickJS returns an owned snapshot or leaves a pending exception.
+    unsafe {
+        let raw = njs_vm_lexical_snapshot(realm.as_raw().as_ptr());
+        if qjs::JS_IsException(raw) {
+            return Err(rquickjs::Error::Exception);
+        }
+        Ok(Value::from_raw(ctx, raw))
+    }
 }
 
 #[rquickjs::function]

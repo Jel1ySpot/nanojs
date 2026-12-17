@@ -64,10 +64,6 @@ export function evaluate(code, context, filename, callback) {
         result = this.useGlobal
             ? script.runInThisContext(options)
             : script.runInContext(context, options);
-        for (const match of code.matchAll(
-            /(?:^|[;\n])\s*(?:const|let|var|function|class)\s+([a-zA-Z_$][\w$]*)/g
-        ))
-            this._bindings.add(match[1]);
     } catch (error) {
         if (
             error?.name === "SyntaxError" &&

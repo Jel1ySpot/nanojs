@@ -1,6 +1,7 @@
 import { builtinModules, getBuiltin } from "../../registry.js";
 import bridge from "njs:native/registry";
-import vm from "../vm.js";
+import nativeVm from "njs:native/vm";
+import { contextHandles } from "../vm/options.js";
 import { member } from "./member.js";
 
 export const modules = builtinModules.filter(
@@ -76,7 +77,11 @@ function packages(server, word, esm) {
         [...matches],
     ]);
 }
-function rootValue(server, name) {
+export function lexicalBindings(server) {
+    return nativeVm.lexicalSnapshot(server.useGlobal ? 0 : contextHandles.get(server.context));
+}
+function rootValue(server, bindings, name) {
+    if (Object.hasOwn(bindings, name)) return bindings[name];
     const context = server.context;
     if (Object.hasOwn(context, name)) {
         if (
@@ -86,20 +91,14 @@ function rootValue(server, name) {
             return getBuiltin(name);
         return property(context, name);
     }
-    if (!server._bindings.has(name)) return;
-    // Only a previously declared identifier is evaluated, never a property expression.
-    try {
-        return server.useGlobal ? vm.runInThisContext(name) : vm.runInContext(name, context);
-    } catch (error) {
-        if (error.name !== "ReferenceError") throw error;
-    }
 }
 function objectNames(server, expression) {
     const separator = expression.lastIndexOf(".") + 1;
     const prefix = expression.slice(0, separator);
     const text = prefix.endsWith("?.") ? prefix.slice(0, -2) : prefix.slice(0, -1);
+    const bindings = lexicalBindings(server);
     let object = separator
-        ? member(text, (name) => rootValue(server, name), property)
+        ? member(text, (name) => rootValue(server, bindings, name), property)
         : server.context;
     const match = expression.slice(separator).toLowerCase();
     const seen = new Set();
@@ -107,6 +106,7 @@ function objectNames(server, expression) {
     while (object != null && !bridge.isProxy(object)) {
         const level = [];
         const names = Object.getOwnPropertyNames(object);
+        if (!separator && object === server.context) names.push(...Object.keys(bindings));
         for (const key of names) {
             if (
                 !/^[a-zA-Z_$][\w$]*$/.test(key) ||

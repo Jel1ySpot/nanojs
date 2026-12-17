@@ -208,7 +208,6 @@ export class REPLServer extends Interface {
         });
     }
     createContext() {
-        this._bindings = new Set();
         this._loaders = new Map();
         const context = this.useGlobal
             ? globalThis

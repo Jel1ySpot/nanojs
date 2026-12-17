@@ -1395,3 +1395,32 @@ fn empty_script_argument_reads_stdin() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), r#"["","arg"]"#);
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn repl_completes_only_live_lexical_bindings() {
+    run_node_fixture(
+        "repl lexical bindings",
+        r#"
+import assert from 'node:assert/strict';
+import {PassThrough} from 'node:stream';
+import repl from 'node:repl';
+const create=()=>repl.start({input:new PassThrough(),output:new PassThrough(),terminal:true,prompt:''});
+const a=create(),b=create();
+function evaluate(code) {
+    return new Promise((resolve,reject)=>a.eval(code,a.context,'entry',(e,v)=>e?reject(e):resolve(v)));
+}
+function complete(r,word) {
+    return new Promise((resolve,reject)=>r.complete(word,(e,[names])=>e?reject(e):resolve(names)));
+}
+await evaluate("const {visibleName}={visibleName:1}; { let visibleLocal; } /* let visibleComment */");
+await evaluate("class visibleClass {}");
+await assert.rejects(evaluate("let visibleBroken = (()=>{throw new Error('stop')})();"));
+assert.deepEqual(await complete(a,'visible'),['visibleClass','visibleName']);
+assert.deepEqual(await complete(b,'visible'),[]);
+await evaluate("const guarded = {get hidden(){throw new Error('getter')}}");
+assert.deepEqual(await complete(a,'guarded.hid'),['guarded.hidden']);
+a.close();b.close();
+"#,
+    );
+}

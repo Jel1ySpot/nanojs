@@ -1,6 +1,6 @@
 import bridge from "njs:native/registry";
 import { member } from "./member.js";
-import { property } from "./completer.js";
+import { lexicalBindings, property } from "./completer.js";
 import { writer } from "./eval.js";
 
 // Reuse completion's non-executing expression subset. Do not evaluate
@@ -9,15 +9,16 @@ function inspectInput(server, source) {
     if (!source || source.length > 1024 || server._buffer || server.editorMode) return;
     const context = server.context;
     if (bridge.isProxy(context)) return;
+    const bindings = lexicalBindings(server);
     function lookup(name) {
+        if (Object.hasOwn(bindings, name)) return bindings[name];
         if (name === "true") return true;
         if (name === "false") return false;
         return property(context, name);
     }
     if (
-        server._bindings &&
         /^[A-Za-z_$][\w$]*$/.test(source) &&
-        !server._bindings.has(source) &&
+        !Object.hasOwn(bindings, source) &&
         !Object.hasOwn(context, source) &&
         !/^(true|false|null|this|undefined)$/.test(source)
     ) {

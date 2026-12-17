@@ -66652,6 +66652,43 @@ void njs_vm_bind_import(JSContext *ctx, JSValueConst code, JSValueConst callback
     }
 }
 
+/* The global lexical environment is distinct from the global object.
+   Return a shallow snapshot, never the live environment. Like JS_GetGlobalVar,
+   only inspect ordinary initialized bindings and never invoke user accessors. */
+JSValue njs_vm_lexical_snapshot(JSContext *ctx)
+{
+    JSValue copy;
+    JSPropertyEnum *names;
+    JSObject *obj;
+    uint32_t i, count;
+
+    copy = JS_NewObjectProto(ctx, JS_NULL);
+    if (JS_IsException(copy))
+        return copy;
+    if (JS_GetOwnPropertyNames(ctx, &names, &count, ctx->global_var_obj,
+                               JS_GPN_STRING_MASK) < 0) {
+        JS_FreeValue(ctx, copy);
+        return JS_EXCEPTION;
+    }
+    obj = JS_VALUE_GET_OBJ(ctx->global_var_obj);
+    for (i = 0; i < count; i++) {
+        JSProperty *pr;
+        JSAtom name = names[i].atom;
+        JSShapeProperty *prop = find_own_property(&pr, obj, name);
+
+        if (!prop || (prop->flags & JS_PROP_TMASK) || JS_IsUninitialized(pr->u.value))
+            continue;
+        if (JS_DefinePropertyValue(ctx, copy, name, js_dup(pr->u.value),
+                                   JS_PROP_ENUMERABLE) < 0) {
+            JS_FreeValue(ctx, copy);
+            copy = JS_EXCEPTION;
+            break;
+        }
+    }
+    JS_FreePropertyEnum(ctx, names, count);
+    return copy;
+}
+
 void njs_vm_set_global(JSContext *ctx, JSValueConst global, bool disable_eval,
                        bool after_evaluate, JSValueConst callback)
 {

@@ -183,7 +183,7 @@ Set `ESBUILD` to override the esbuild binary; omit the binary argument to test `
 
 ### Windows (MSVC)
 
-Default `node` builds require x64 OpenSSL development files and runtime DLLs. Windows CI installs `openssl:x64-windows` through vcpkg, sets `VCPKGRS_DYNAMIC=1` and adds `installed\x64-windows\bin` to `PATH`.
+Default `node` builds require x64 OpenSSL development files and runtime DLLs. Windows CI installs `openssl:x64-windows` through vcpkg, points `OPENSSL_DIR` at `installed\x64-windows`, sets `OPENSSL_STATIC=0` and adds `installed\x64-windows\bin` to `PATH`.
 
 On Windows x64, install Rust 1.89+ for MSVC, the Visual Studio Desktop development with C++ workload, the Windows SDK, LLVM with `libclang.dll`, CMake and Strawberry Perl. In PowerShell, check that `perl` resolves to native Windows Perl and run these commands from the checkout.
 

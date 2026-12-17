@@ -17,7 +17,7 @@ extern "C" {
         line: *mut i32,
         column: *mut i32,
     ) -> qjs::JSValue;
-    fn njs_rejection_stack(ctx: *mut qjs::JSContext) -> qjs::JSValue;
+    fn njs_raw_stack(ctx: *mut qjs::JSContext, skip: qjs::JSValue) -> qjs::JSValue;
     fn njs_take_throw_site(
         ctx: *mut qjs::JSContext,
         line: *mut i32,
@@ -40,9 +40,14 @@ pub(crate) fn install_hook<'js>(ctx: &Ctx<'js>, name: &str, callback: &Function<
 }
 
 pub(super) fn rejection_stack<'js>(ctx: &Ctx<'js>) -> Value<'js> {
+    raw_stack(ctx, None)
+}
+
+fn raw_stack<'js>(ctx: &Ctx<'js>, skip: Option<&Function<'js>>) -> Value<'js> {
+    let skip = skip.map_or(qjs::JS_UNDEFINED, |f| f.as_raw());
     // SAFETY: the tracker preserves the pending exception and returns an owned
     // stack string or undefined on the runtime's owning thread.
-    unsafe { Value::from_raw(ctx.clone(), njs_rejection_stack(ctx.as_raw().as_ptr())) }
+    unsafe { Value::from_raw(ctx.clone(), njs_raw_stack(ctx.as_raw().as_ptr(), skip)) }
 }
 
 pub(super) struct Site {
@@ -117,6 +122,53 @@ fn source_position<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Option<Object<'js>>> 
     Ok(Some(point))
 }
 
+/// Capture a diagnostic at the point of emission. Keep an application's
+/// Error formatting hooks separate from internal location collection.
+#[rquickjs::function]
+fn current_trace<'js>(
+    ctx: Ctx<'js>,
+    skip: rquickjs::function::Opt<Function<'js>>,
+) -> rquickjs::Result<String> {
+    trace(&ctx, skip.0.as_ref(), false)
+}
+
+pub(crate) fn trace<'js>(
+    ctx: &Ctx<'js>,
+    _skip: Option<&Function<'js>>,
+    _internal: bool,
+) -> rquickjs::Result<String> {
+    #[cfg(feature = "debug")]
+    {
+        use std::fmt::Write;
+        let mut output = String::new();
+        for frame in snapshot::collect(ctx, None, _internal)? {
+            let name = frame
+                .function_name
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("<anonymous>");
+            let file = frame.script_name.as_deref().unwrap_or("<anonymous>");
+            let prefix = if frame.is_constructor { "new " } else { "" };
+            writeln!(
+                &mut output,
+                "    at {prefix}{name} ({file}:{}:{})",
+                frame.line, frame.column
+            )
+            .expect("writing to a String");
+        }
+        Ok(output)
+    }
+    #[cfg(not(feature = "debug"))]
+    {
+        let trace = raw_stack(ctx, _skip);
+        trace
+            .as_string()
+            .map(|s| s.to_string())
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+}
+
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let bridge = Object::new(ctx.clone())?;
     bridge.set("scriptFilename", js_script_filename)?;
@@ -126,5 +178,6 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     bridge.set("sourcePosition", js_source_position)?;
     #[cfg(not(feature = "debug"))]
     bridge.set("capture", rquickjs::Undefined)?;
+    bridge.set("trace", js_current_trace)?;
     Ok(bridge)
 }

@@ -1,3 +1,4 @@
+import nativeStackTrace from "njs:native/stack";
 import FixedQueue from "./stream/queue.js";
 import { codedError, invalidArgType, outOfRange, abortError } from "./errors.js";
 import {
@@ -49,7 +50,6 @@ function nextTick(callback) {
     process.nextTick(callback);
 }
 const errorEventOrigins = new WeakMap();
-const { captureStackTrace } = Error;
 const nativeStack = Object.getOwnPropertyDescriptor(Error.prototype, "stack").get;
 
 // Only the fatal reporter needs the second trace. A catch or uncaughtException
@@ -64,18 +64,12 @@ export function getErrorEventOrigin(error) {
     } catch {
         // A user-defined constructor getter cannot replace the original error.
     }
-    const { stack } = origin;
-    const start = stack.indexOf("    at ");
-    return { name, stack: start < 0 ? "" : stack.slice(start) };
+    return { name, stack: origin.stack };
 }
 
 function unhandledError(emitter, value, emit) {
     if (value instanceof Error) {
-        const capture = {};
-        captureStackTrace(capture, emit);
-        const { stack } = capture;
-        if (typeof stack === "string") errorEventOrigins.set(value, { emitter, stack });
-        else errorEventOrigins.delete(value);
+        errorEventOrigins.set(value, { emitter, stack: nativeStackTrace.trace(emit) });
         // QuickJS's raw stack omits the heading. Preserve custom stacks and
         // never let formatting a user-defined name or message mask the error.
         if (Error.isError(value) && !Object.hasOwn(value, "stack") && Object.isExtensible(value)) {

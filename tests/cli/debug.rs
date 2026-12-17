@@ -152,3 +152,44 @@ fn get_call_sites_requires_full_after_validation() {
     "#,
     );
 }
+
+#[test]
+fn diagnostic_capture_does_not_format_an_error() {
+    use super::common::{stderr, TempDir};
+    let dir = TempDir::new("diagnostic-frames");
+    let entry = dir.write(
+        "origin.mjs",
+        r#"
+import EventEmitter from "node:events";
+const emitter = new EventEmitter();
+const error = new Error("already constructed");
+let calls = 0;
+Error.prepareStackTrace = () => { calls++; return "custom format" };
+function collect() {
+    void process.env.NJS_DIAGNOSTIC_PROBE;
+    const report = process.report.getReport();
+    if (!report.javascriptStack.stack.some(line => line.includes("collect ("))) throw 1;
+    try { emitter.emit("error",error); } catch (e) { if (e !== error) throw 2; }
+}
+collect();
+Error.stackTraceLimit = 0;
+if (process.report.getReport().javascriptStack.stack.length !== 0) throw 5;
+Error.stackTraceLimit = 10;
+if (calls) throw 3;
+if (new Error().stack !== "custom format" || calls !== 1) throw 4;
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--trace-env-js-stack")
+        .arg(entry)
+        .output()
+        .unwrap();
+    let log = stderr(&out);
+    assert!(
+        out.status.success()
+            && log.contains("collect (")
+            && log.contains("origin.mjs:")
+            && log.contains("prepareExecution ("),
+        "{log}"
+    );
+}

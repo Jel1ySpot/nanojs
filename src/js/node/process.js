@@ -1,3 +1,4 @@
+import nativeStackTrace from "njs:native/stack";
 import native from "njs:native/std";
 import { permission, check as checkPermission } from "./permission.js";
 import { parseEnv } from "./util/env.js";
@@ -724,6 +725,7 @@ process.loadEnvFile = function loadEnvFile(file = ".env") {
         if (!Object.hasOwn(process.env, key)) process.env[key] = values[key];
 };
 function buildReport(error) {
+    const providedStack = error?.stack;
     const memory = process.memoryUsage();
     const usage = process.resourceUsage();
     const report = {
@@ -759,7 +761,12 @@ function buildReport(error) {
         },
         javascriptStack: {
             message: error && error.message ? String(error.message) : "",
-            stack: error && error.stack ? String(error.stack).split("\n") : [],
+            stack:
+                error == null
+                    ? nativeStackTrace.trace().trimEnd().split("\n").filter(Boolean)
+                    : providedStack == null
+                      ? []
+                      : String(providedStack).split("\n"),
         },
         nativeStack: [],
         systemInfo: {
@@ -836,7 +843,7 @@ process.exit = function exit(code) {
                 ") WARNING: Exited the environment with code " +
                 (code ?? process.exitCode ?? 0) +
                 "\n" +
-                new Error().stack
+                nativeStackTrace.trace()
         );
     if (arguments.length !== 0) {
         process.exitCode = code;

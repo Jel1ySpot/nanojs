@@ -1,5 +1,5 @@
 use crate::engine::Startup;
-use rquickjs::{function::Opt, Ctx, Exception, Function, Object, Result};
+use rquickjs::{function::Opt, Ctx, Function, Object, Result};
 
 pub(crate) fn log(operation: &str, key: Option<&str>, native: bool) {
     if let Some(key) = key {
@@ -39,8 +39,8 @@ pub(super) fn install<'js>(
             move |ctx: Ctx, operation: String, key: Opt<String>| -> Result<()> {
                 log(&operation, key.0.as_deref(), native);
                 if js {
-                    let error = Exception::from_message(ctx.clone(), "")?;
-                    if let Some(stack) = error.stack() {
+                    let stack = crate::engine::debug::trace(&ctx, None, true)?;
+                    if !stack.is_empty() {
                         eprintln!("\n----- JavaScript stack trace -----\n\n{stack}");
                     }
                 }

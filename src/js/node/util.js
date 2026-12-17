@@ -1,3 +1,4 @@
+import nativeStackTrace from "njs:native/stack";
 import { ERRNO_TABLE, invalidArgValue, codedError } from "./errors.js";
 import { formatters } from "./util/format.js";
 import { MIMEType, MIMEParams } from "./util/mime.js";
@@ -1090,7 +1091,7 @@ function traceInterrupt() {
     if (process.listenerCount("SIGINT") > 1) return;
     process.stderr.write(
         "KEYBOARD_INTERRUPT: Script execution was interrupted by SIGINT\n" +
-            new Error().stack +
+            nativeStackTrace.trace() +
             "\n"
     );
     process.off("SIGINT", traceInterrupt);

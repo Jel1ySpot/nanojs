@@ -16,7 +16,7 @@ static int njs_frame_line(JSContext *ctx, JSFunctionBytecode *b,
 }
 
 /* The rejection tracker cannot invoke user stack formatters or coerce objects. */
-JSValue njs_rejection_stack(JSContext *ctx)
+JSValue njs_raw_stack(JSContext *ctx, JSValueConst skip)
 {
     if (!JS_IsNumber(ctx->error_stack_trace_limit) || ctx->rt->in_build_stack_trace ||
         js_check_stack_overflow(ctx->rt, 32768))
@@ -24,7 +24,10 @@ JSValue njs_rejection_stack(JSContext *ctx)
     JSValue pending = JS_GetException(ctx);
     JSValue previous = ctx->error_back_trace;
     ctx->error_back_trace = JS_UNDEFINED;
-    build_backtrace(ctx, JS_UNDEFINED, JS_UNDEFINED, NULL, 0, 0, NJS_BACKTRACE_REJECTION);
+    int flags = NJS_BACKTRACE_REJECTION;
+    if (!JS_IsUndefined(skip))
+        flags |= JS_BACKTRACE_FLAG_FILTER_FUNC | JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
+    build_backtrace(ctx, JS_UNDEFINED, skip, NULL, 0, 0, flags);
     JSValue trace = ctx->error_back_trace;
     ctx->error_back_trace = previous;
     JS_Throw(ctx, pending);
@@ -88,13 +91,13 @@ JSValue njs_take_throw_site(JSContext *ctx, int *line, int *column, JSValue *exc
     return name;
 }
 
-/* Never count native dispatch or embedded modules against the caller's
-   limit. The frame is borrowed until the native callback returns. */
-static JSStackFrame *njs_script_frame(JSStackFrame *sf)
+/* Native dispatch never counts against the limit. Environment tracing
+   also needs embedded JS callers. The frame is borrowed until resume. */
+static JSStackFrame *njs_script_frame(JSStackFrame *sf, bool internal)
 {
     for (; sf; sf = sf->prev_frame) {
         JSFunctionBytecode *b = JS_GetFunctionBytecode(sf->cur_func);
-        if (b && !b->njs_internal)
+        if (b && (internal || !b->njs_internal))
             return sf;
     }
     return NULL;
@@ -103,7 +106,7 @@ static JSStackFrame *njs_script_frame(JSStackFrame *sf)
 /* Origin checks must use the real filename, not a sourceURL label. */
 JSValue njs_script_filename(JSContext *ctx, int *line, int *column)
 {
-    JSStackFrame *sf = njs_script_frame(ctx->rt->current_stack_frame);
+    JSStackFrame *sf = njs_script_frame(ctx->rt->current_stack_frame, false);
     if (!sf)
         return JS_UNDEFINED;
     JSFunctionBytecode *b = JS_GetFunctionBytecode(sf->cur_func);
@@ -148,16 +151,27 @@ static JSValue njs_frame_snapshot(JSContext *ctx, JSStackFrame *sf, bool source)
     return obj;
 }
 
-JSValue njs_capture_stack_frames(JSContext *ctx, uint32_t limit, bool source)
+JSValue njs_capture_stack_frames(JSContext *ctx, const uint32_t *requested,
+                                 bool source, bool internal)
 {
     JSStackFrame *sf;
     JSValue frames = JS_NewArray(ctx);
-    uint32_t i = 0;
+    uint32_t i = 0, limit;
 
     if (JS_IsException(frames))
         return JS_EXCEPTION;
+    /* Explicit requests (including util.getCallSites) are independent
+       of Error. For diagnostics use only the stored numeric limit. */
+    if (requested) {
+        limit = *requested;
+    } else {
+        double n = 0;
+        if (JS_IsNumber(ctx->error_stack_trace_limit))
+            JS_ToFloat64(ctx, &n, ctx->error_stack_trace_limit);
+        limit = !(n > 0) ? 0 : n >= UINT32_MAX ? UINT32_MAX : (uint32_t)n;
+    }
     sf = ctx->rt->current_stack_frame;
-    while (i < limit && (sf = njs_script_frame(sf)) != NULL) {
+    while (i < limit && (sf = njs_script_frame(sf, internal)) != NULL) {
         JSValue frame = njs_frame_snapshot(ctx, sf, source);
         if (JS_IsException(frame) ||
             JS_DefinePropertyValueUint32(ctx, frames, i++, frame, JS_PROP_ENUMERABLE) < 0) {
@@ -224,7 +238,7 @@ JSValue njs_frame_locals(JSContext *ctx, uint32_t index)
        directly, without pushing a C-function frame. Only the suspended
        script's saved PC and owning realm are relevant here. */
     for (;;) {
-        sf = njs_script_frame(sf);
+        sf = njs_script_frame(sf, false);
         if (!sf)
             return JS_UNDEFINED;
         b = JS_GetFunctionBytecode(sf->cur_func);

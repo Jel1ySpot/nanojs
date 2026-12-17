@@ -25,6 +25,7 @@ function encodeQuery(query) {
     return parts.join("&");
 }
 
+let warnedPort = false;
 const SPECIAL_PROTOCOLS = new Set(["http:", "https:", "ftp:", "file:", "ws:", "wss:"]);
 
 function parseQueryObject(source) {
@@ -84,7 +85,18 @@ function parseFields(input, parseQueryString, slashesDenoteHost) {
             host = host.slice(0, port.index);
         }
         const ipv6 = host.startsWith("[") && host.endsWith("]");
+        if (ipv6 && /[\0\t\n\r #%/<>?@\\^|]/.test(host)) {
+            throw Object.assign(new TypeError("Invalid URL"), { code: "ERR_INVALID_URL", input });
+        }
         if (!ipv6 && host.includes(":")) {
+            if (!warnedPort) {
+                warnedPort = true;
+                process.emitWarning(
+                    "The URL " + input + " has an invalid port.",
+                    "DeprecationWarning",
+                    "DEP0170"
+                );
+            }
             const colon = host.indexOf(":");
             rest = "/" + host.slice(colon) + rest;
             host = host.slice(0, colon);
@@ -93,7 +105,7 @@ function parseFields(input, parseQueryString, slashesDenoteHost) {
         host = host.toLowerCase();
         if (!ipv6 && host) {
             const ascii = /^[\x21-\x7e]+$/.test(host) ? host : native.url_domain_to_ascii(host);
-            if (!ascii || /[\[\]@:/?#\\]/.test(ascii))
+            if (!ascii || /[\0\t\n\r #%/<>?@\[\]\\^|:]/.test(ascii))
                 throw Object.assign(new TypeError("Invalid URL"), {
                     code: "ERR_INVALID_URL",
                     input,

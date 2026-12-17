@@ -611,3 +611,18 @@ try{
 "#,
     );
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn legacy_url_rejects_control_characters_in_ip_literals() {
+    run_node_fixture(
+        "legacy host validation",
+        r#"
+import url from 'node:url';
+import assert from 'node:assert/strict';
+const input='http://[::1\0]:123/';
+assert.throws(()=>url.parse(input),{code:'ERR_INVALID_URL',input});
+assert.equal(url.parse('http://[::1]:123/').hostname,'::1');
+"#,
+    );
+}

@@ -89,7 +89,7 @@ pub struct Run {
     )]
     pub print: Vec<String>,
     /// List or run a trusted package.json script. Forward arguments after --.
-    #[cfg(all(feature = "node", feature = "async-io", unix))]
+    #[cfg(all(feature = "node", feature = "async-io"))]
     #[arg(long="run",value_name="SCRIPT",num_args=0..=1,default_missing_value="",conflicts_with_all=["eval","print","test","check","interactive"])]
     pub run_script: Option<String>,
     /// Run JavaScript test files or discover tests in directories (default current directory).

@@ -42,8 +42,11 @@ if (!Object.hasOwn(scripts, name) || typeof scripts[name] !== "string") {
         NODE_RUN_SCRIPT_NAME: name,
         NODE_RUN_PACKAGE_JSON_PATH: manifest,
     };
-    if (env.PATH) bins.push(env.PATH);
-    env.PATH = bins.join(path.delimiter);
+    const pathKey = process.platform === "win32"
+        ? Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH"
+        : "PATH";
+    if (env[pathKey]) bins.push(env[pathKey]);
+    env[pathKey] = bins.join(path.delimiter);
     const result = spawnSync(scripts[name], args, {
         cwd: path.dirname(manifest),
         env,

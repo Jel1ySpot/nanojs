@@ -442,7 +442,7 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
     if startup.watch || !startup.watch_path.is_empty() {
         return watch::run(program, &options);
     }
-    #[cfg(all(feature = "node", feature = "async-io", unix))]
+    #[cfg(all(feature = "node", feature = "async-io"))]
     if let Some(script) = options.run_script {
         let mut args = vec![script];
         args.extend(std::env::args().skip_while(|value| value != "--").skip(1));

@@ -107,7 +107,7 @@ Node builds search ancestor `node_modules` directories for [installed packages](
 
 On Linux, `nanojs --watch app.mjs` restarts on dependency changes. `--watch-path` selects explicit paths and `--watch-kill-signal` controls shutdown.
 
-On POSIX, `nanojs --run NAME -- ARG...` runs a trusted `package.json` script in the package directory. Use `--use-strict` for strict CommonJS and `--stack-trace-limit=N` to set the stack trace depth.
+On Windows and POSIX, `nanojs --run NAME -- ARG...` runs a trusted `package.json` script in the package directory. Use `--use-strict` for strict CommonJS and `--stack-trace-limit=N` to set the stack trace depth.
 
 Generate Bash completion with `nanojs --completion-bash`. Run `nanojs` in a terminal for a fresh context per line. With `node` and `async-io`, use `nanojs -i` for a persistent REPL. Pipe JavaScript into `nanojs -`, evaluate a script with `nanojs -e 'console.log(42)'`, or print an expression with `nanojs -p '6 * 7'`. `--frozen-intrinsics` freezes JavaScript intrinsics after CommonJS preloads. Load startup settings with `--env-file=FILE` or `--env-file-if-exists=FILE`. Use `--disallow-code-generation-from-strings` to block `eval` and Function constructors in the main realm. See the [CLI guide](docs/content/en/docs/runtime.mdx).
 

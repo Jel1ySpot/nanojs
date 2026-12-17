@@ -307,3 +307,20 @@ try {
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_package_run() {
+    let dir = TempDir::new("windows run");
+    dir.write(
+        "package.json",
+        r#"{"scripts":{"check":"echo %NODE_RUN_SCRIPT_NAME%"}}"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .current_dir(dir.path())
+        .args(["--run", "check"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "check");
+}

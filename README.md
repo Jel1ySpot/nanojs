@@ -171,7 +171,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Ignored | Skipped | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3572 | 142 | 876 | 320 | 96.2% |
+| **Total** | 3574 | 140 | 876 | 320 | 96.2% |
 | `assert` | 12 | 1 | 6 | 0 | 92.3% |
 | `async_hooks` | 43 | 0 | 13 | 0 | 100.0% |
 | `buffer` | 46 | 2 | 22 | 1 | 95.8% |
@@ -191,7 +191,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `https` | 71 | 0 | 4 | 1 | 100.0% |
 | `inspector` | 2 | 79 | 80 | 0 | 2.5% |
 | `module` | 67 | 1 | 12 | 7 | 98.5% |
-| `net` | 165 | 1 | 11 | 0 | 99.4% |
+| `net` | 166 | 0 | 11 | 0 | 100.0% |
 | `os` | 6 | 0 | 2 | 0 | 100.0% |
 | `other` | 254 | 16 | 212 | 9 | 94.1% |
 | `path` | 16 | 0 | 0 | 1 | 100.0% |
@@ -208,7 +208,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
 | `test` | 66 | 8 | 12 | 0 | 89.2% |
 | `timers` | 40 | 0 | 21 | 0 | 100.0% |
-| `tls` | 215 | 3 | 16 | 14 | 98.6% |
+| `tls` | 216 | 2 | 16 | 14 | 99.1% |
 | `trace_events` | 0 | 0 | 29 | 0 | — |
 | `tty` | 2 | 0 | 1 | 0 | 100.0% |
 | `url` | 39 | 0 | 5 | 0 | 100.0% |

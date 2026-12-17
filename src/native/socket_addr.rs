@@ -9,8 +9,28 @@ pub(super) fn scope_id(zone: &str) -> Option<u32> {
         let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
         return (index != 0).then_some(index);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    return interface_index(|adapter| {
+        adapter.friendly_name() == zone || adapter.adapter_name() == zone
+    });
+    #[cfg(not(any(unix, windows)))]
     None
+}
+#[cfg(windows)]
+fn interface_index(matches: impl Fn(&ipconfig::Adapter) -> bool) -> Option<u32> {
+    let adapters = ipconfig::get_adapters().ok()?;
+    let mut indexes = adapters
+        .iter()
+        .filter(|a| a.oper_status() == ipconfig::OperStatus::IfOperStatusUp && matches(a))
+        .map(|a| a.ipv6_if_index())
+        .filter(|i| *i != 0);
+    let index = indexes.next()?;
+    indexes.next().is_none().then_some(index)
+}
+
+#[cfg(windows)]
+pub(super) fn local_scope(ip: std::net::Ipv6Addr) -> Option<u32> {
+    interface_index(|a| a.ip_addresses().contains(&std::net::IpAddr::V6(ip)))
 }
 pub(super) fn endpoint(host: &str, port: u16, family: u8) -> Option<SocketAddr> {
     let address = if let Some((ip, zone)) = host.split_once('%') {
@@ -22,6 +42,16 @@ pub(super) fn endpoint(host: &str, port: u16, family: u8) -> Option<SocketAddr> 
         ))
     } else {
         SocketAddr::new(host.parse().ok()?, port)
+    };
+    #[cfg(windows)]
+    let address = match address {
+        SocketAddr::V6(mut v6) if v6.scope_id() == 0 && v6.ip().is_unicast_link_local() => {
+            if let Some(index) = local_scope(*v6.ip()) {
+                v6.set_scope_id(index)
+            }
+            SocketAddr::V6(v6)
+        }
+        other => other,
     };
     family_matches(family, address).then_some(address)
 }

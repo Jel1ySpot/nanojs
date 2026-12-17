@@ -1037,3 +1037,31 @@ await new Promise(resolve=>server.close(resolve));
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_datagram_scopes() {
+    run_node_fixture(
+        "windows IPv6 scope",
+        r#"
+import dgram from 'node:dgram';
+import os from 'node:os';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const entries=Object.values(os.networkInterfaces()).flat();
+if(entries.some(i=>i.family==='IPv6')){
+    const local=entries.find(i=>i.address.startsWith('fe80:')&&i.scopeid);
+    const s=dgram.createSocket('udp6');
+    s.bind(0,local?.address??'::1');
+    await once(s,'listening');
+    s.setMulticastInterface('::%unassigned-interface');
+    assert.throws(()=>s.setMulticastInterface('invalid'),{code:'EINVAL'});
+    if(local){
+        assert.equal(s.address().address,local.address+'%'+local.scopeid);
+        s.setMulticastInterface('::%'+local.scopeid);
+    }
+    s.close();
+}
+"#,
+    );
+}

@@ -48,12 +48,16 @@ pub(super) fn set_interface(socket: &UdpSocket, family: u8, value: &str) -> io::
         let address = value.parse().map_err(|_| io::ErrorKind::InvalidInput)?;
         socket.set_multicast_if_v4(&address)
     } else {
-        let (ip, zone) = value.split_once('%').unwrap_or((value, "0"));
+        use crate::native::socket_addr::{local_scope, scope_id};
+        let (ip, zone) = value
+            .split_once('%')
+            .map_or((value, None), |(ip, z)| (ip, Some(z)));
         let ip: Ipv6Addr = ip.parse().map_err(|_| io::ErrorKind::InvalidInput)?;
-        let index = zone.parse().map_err(|_| io::ErrorKind::InvalidInput)?;
-        if index == 0 && !ip.is_unspecified() {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
+        let index = match zone {
+            Some(zone) => scope_id(zone).unwrap_or(0),
+            None if ip.is_unspecified() => 0,
+            None => local_scope(ip).ok_or(io::ErrorKind::AddrNotAvailable)?,
+        };
         socket.set_multicast_if_v6(index)
     }
 }

@@ -88,7 +88,9 @@ interface SpawnOptions {
 }
 ```
 
-On Unix, `fork()` converts argument values to strings and opens an IPC channel. A child keeps the channel active while it has `message` or `disconnect` listeners. `process.disconnect()` rejects new sends and drains queued messages before emitting `disconnect`.
+On Windows and Unix, `fork()` converts argument values to strings and opens an IPC channel. A child keeps the channel active while it has `message` or `disconnect` listeners. `process.disconnect()` rejects new sends and drains queued messages before emitting `disconnect`.
+
+On Windows, direct launches of `.bat` and `.cmd` files fail with `EINVAL`. Only enable a shell for trusted commands. Child processes support a signal 0 probe and termination with `SIGHUP`, `SIGINT`, `SIGKILL` or `SIGTERM`. Named pipes carry JSON and advanced IPC messages. Passing sockets and extra IPC descriptors requires Unix.
 
 IPC uses JSON by default (4 MiB per encoded frame). `serialization: "advanced"` uses the nanojs object format (16 MiB per encoded frame) and preserves cycles, BigInt and typed arrays. On Unix, send connected TCP sockets, TCP servers, bound TCP sockets or UDP sockets. Passing a connected socket transfers ownership unless `keepOpen: true` is set.
 

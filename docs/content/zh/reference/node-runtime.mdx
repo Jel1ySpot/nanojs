@@ -88,7 +88,9 @@ interface SpawnOptions {
 }
 ```
 
-在 Unix 上，`fork()` 将参数值转换为字符串，并打开 IPC 通道。子进程注册 `message` 或 `disconnect` 监听器期间，通道会保持事件循环运行。`process.disconnect()` 停止接受新消息，待队列中的消息发送完毕后触发 `disconnect`。
+在 Windows 和 Unix 上，`fork()` 将参数值转换为字符串，并打开 IPC 通道。子进程注册 `message` 或 `disconnect` 监听器期间，通道会保持事件循环运行。`process.disconnect()` 停止接受新消息，待队列中的消息发送完毕后触发 `disconnect`。
+
+Windows 直接启动 `.bat` 或 `.cmd` 会报 `EINVAL`。仅对可信命令启用 shell。子进程支持信号 0 探测和 `SIGHUP`、`SIGINT`、`SIGKILL`、`SIGTERM` 终止。命名管道可传输 JSON 和 advanced IPC 消息。传递套接字和额外的 IPC 描述符需要 Unix。
 
 IPC 預設採用 JSON（編碼後每個訊框上限 4 MiB）。`serialization: "advanced"` 使用 nanojs 物件格式（編碼後每個訊框上限 16 MiB），保留循環參照、BigInt 和型別陣列。Unix 上可傳送已連線的 TCP 通訊端、TCP 伺服器、已繫結的 TCP 通訊端或 UDP 通訊端。傳送已連線的通訊端時會移交所有權，除非指定 `keepOpen: true`。
 

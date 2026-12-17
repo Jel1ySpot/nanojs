@@ -146,7 +146,8 @@ cargo test --release --locked --test node_compat linux_full_suite -- --ignored -
 - As in Node’s `tools/test.py`, `TEST_PARALLEL` is `1` in `parallel` and `wasi`, and `0` elsewhere. Tests can use it to avoid concurrent access to a shared fixture.
 - Spawns a fresh nanojs process per test file (up to 8 in parallel, then the remaining suites one file at a time) with a 30-second timeout, 1 GiB default address-space cap (overridden by upstream `// RLIMIT_AS:` in bytes), and 2 GiB file-size limit to allow sparse file boundary tests. Timeouts, signals, and unsupported required CLI flags count as failures.
 - Runs each file directly with the runtime’s global `structuredClone`. Upstream checks for leaked globals remain enabled. Tests use the checkout’s own `test/` root for temporary paths. The runner sets `NODE_SKIP_FLAG_CHECK=1` to handle flags directly. It applies the declared environment variables and CLI flags, leaving `--experimental-quic` off so upstream can skip on builds without QUIC. A file requiring that missing flag cannot count as passed.
-- `tests/node-suite/run.py` excludes private APIs, V8-specific features and legacy APIs (including deprecations and `node-gyp` addons). Upstream skips are counted separately. Error-message, error-code and missing-exception mismatches count as failures.
+- The runner statically excludes private APIs, V8-specific features and legacy APIs. Upstream skips and verified divergences have separate counts. Only passes and failures contribute to the pass rate.
+- Each entry in `tests/node-suite/overlay.json` names one file, a platform, a category and a technical rationale. A match requires exit 1, every recorded excerpt and the SHA-256 of the complete output after normalizing the checkout path and internal frame locations. Timeouts, crashes, mixed TAP failures and truncated logs stay failed. Review the output before changing a digest. The Windows report includes `overlay-report.json` with the actual results of all candidate files.
 - On CI (Ubuntu 26.04), the workflow runs on runtime/engine/suite changes using the runner's Rust toolchain and apt packages:
 
 ```sh
@@ -201,7 +202,7 @@ cargo test --locked --test node_compat
 
 The expression prints `win32`. The last command tests TypeScript, argument forwarding and a standalone executable in a temporary project. Use `.\tests\windows.ps1 -CheckSetup` to test repeated tool installation and the TypeScript compiler's declaration files. These checks may download esbuild and tsgo using `curl`.
 
-For release binaries in `target\release`, use `cargo build --release --locked`. Windows uses embedded ICU4X. The MSVC binaries require the x64 Visual C++ runtime (`VCRUNTIME140.dll`). Unix domain sockets, descriptor-based IPC and `child_process.fork()` require Unix. File watching requires Linux.
+For release binaries in `target\release`, use `cargo build --release --locked`. Windows uses embedded ICU4X. The MSVC binaries require the x64 Visual C++ runtime (`VCRUNTIME140.dll`). Windows uses named pipes for local sockets and fork messages. Passing open descriptors requires Unix. File watching uses ReadDirectoryChangesW on Windows and inotify on Linux.
 
 ### Linux and macOS
 

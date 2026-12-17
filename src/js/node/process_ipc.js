@@ -14,6 +14,7 @@ import native from "njs:native/child_process";
 
     // The environment snapshot predates native consumption of the descriptor.
     delete process.env.NANOJS_IPC_FD;
+    delete process.env.NANOJS_IPC_PIPE;
 
     const advanced = process.env.NANOJS_IPC_SERIALIZATION === "advanced";
     delete process.env.NANOJS_IPC_SERIALIZATION;

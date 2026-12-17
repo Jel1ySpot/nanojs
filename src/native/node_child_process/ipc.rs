@@ -1,39 +1,56 @@
 use super::*;
+#[cfg(unix)]
+type IpcStream = Async<UnixStream>;
+#[cfg(unix)]
+type TransferHandle = OwnedFd;
+#[cfg(windows)]
+use crate::native::windows::pipe::Pipe as IpcStream;
+#[cfg(windows)]
+type TransferHandle = std::convert::Infallible;
+
 /// Descriptor selected by the position of "ipc" in the child stdio array.
 #[cfg(unix)]
 pub(super) const IPC_ENV: &str = "NANOJS_IPC_FD";
 /// Bound the encoded size of JSON, advanced and internal control frames.
-#[cfg(unix)]
 const MAX_IPC_FRAME: usize = 16 * 1024 * 1024;
 
 /// One end of the framed IPC channel. Reads and writes take the stream out of
 /// the slot for the duration of their future; `shutdown` wakes a pending read
 /// without closing a borrowed descriptor.
-#[cfg(unix)]
 pub(super) struct IpcChannel {
-    read_stream: RefCell<Option<Async<UnixStream>>>,
-    write_stream: RefCell<Option<Async<UnixStream>>>,
+    read_stream: RefCell<Option<IpcStream>>,
+    write_stream: RefCell<Option<IpcStream>>,
+    #[cfg(unix)]
     read_fd: RawFd,
+    #[cfg(windows)]
+    control: RefCell<Option<IpcStream>>,
     busy_read: Cell<bool>,
     busy_write: Cell<bool>,
     closed: Cell<bool>,
     eof: Cell<bool>,
     refed: Cell<bool>,
     pending_read_task: Cell<u64>,
-    pub(super) received: Cell<Option<OwnedFd>>,
+    #[cfg(unix)]
+    pub(super) received: Cell<Option<TransferHandle>>,
 }
 
-#[cfg(unix)]
 impl IpcChannel {
-    pub(super) fn new(stream: Async<UnixStream>) -> io::Result<Self> {
+    pub(super) fn new(stream: IpcStream) -> io::Result<Self> {
         // Reads keep one descriptor busy for the lifetime of their future.
         // A duplicated descriptor lets writes proceed concurrently without
         // borrowing the read half. Both descriptors share the socket.
+        #[cfg(windows)]
+        let write_stream = stream.clone();
+        #[cfg(unix)]
         let write_stream = Async::new(stream.get_ref().try_clone()?)?;
+        #[cfg(unix)]
         let read_fd = stream.get_ref().as_raw_fd();
         Ok(Self {
+            #[cfg(windows)]
+            control: RefCell::new(Some(stream.clone())),
             read_stream: RefCell::new(Some(stream)),
             write_stream: RefCell::new(Some(write_stream)),
+            #[cfg(unix)]
             read_fd,
             busy_read: Cell::new(false),
             busy_write: Cell::new(false),
@@ -41,6 +58,7 @@ impl IpcChannel {
             eof: Cell::new(false),
             refed: Cell::new(true),
             pending_read_task: Cell::new(0),
+            #[cfg(unix)]
             received: Cell::new(None),
         })
     }
@@ -52,36 +70,41 @@ impl IpcChannel {
         self.eof.set(true);
         // The read side is retained until shutdown, even on EOF. Both halves
         // refer to this socket. A failed write may already have dropped its fd.
+        #[cfg(unix)]
         unsafe {
             libc::shutdown(self.read_fd, libc::SHUT_RDWR);
         }
+        #[cfg(unix)]
         self.received.take();
+        #[cfg(windows)]
+        if let Some(control) = self.control.take() {
+            let _ = control.shutdown(std::net::Shutdown::Both);
+        }
         self.read_stream.borrow_mut().take();
         self.write_stream.borrow_mut().take();
     }
 
-    fn take_read_stream(&self) -> Option<Async<UnixStream>> {
+    fn take_read_stream(&self) -> Option<IpcStream> {
         self.read_stream.borrow_mut().take()
     }
 
-    fn put_read_stream(&self, stream: Async<UnixStream>) {
+    fn put_read_stream(&self, stream: IpcStream) {
         if !self.closed.get() {
             self.read_stream.borrow_mut().replace(stream);
         }
     }
 
-    fn take_write_stream(&self) -> Option<Async<UnixStream>> {
+    fn take_write_stream(&self) -> Option<IpcStream> {
         self.write_stream.borrow_mut().take()
     }
 
-    fn put_write_stream(&self, stream: Async<UnixStream>) {
+    fn put_write_stream(&self, stream: IpcStream) {
         if !self.closed.get() {
             self.write_stream.borrow_mut().replace(stream);
         }
     }
 }
 
-#[cfg(unix)]
 #[derive(Debug)]
 enum FrameError {
     Io(io::Error),
@@ -90,7 +113,6 @@ enum FrameError {
     InvalidUtf8,
 }
 
-#[cfg(unix)]
 impl FrameError {
     fn into_child_error(self) -> ChildError {
         match self {
@@ -122,9 +144,8 @@ impl FrameError {
     }
 }
 
-#[cfg(unix)]
 async fn read_frame(
-    stream: &mut Async<UnixStream>,
+    stream: &mut IpcStream,
     channel: &IpcChannel,
 ) -> std::result::Result<Option<Vec<u8>>, FrameError> {
     let mut header = [0_u8; 4];
@@ -134,7 +155,13 @@ async fn read_frame(
             Ok(0) if filled == 0 => return Ok(None),
             // Unix stream peers closing with unread data may reset instead
             // of sending EOF. A partial frame is still an IPC failure.
-            Err(error) if filled == 0 && error.kind() == io::ErrorKind::ConnectionReset => {
+            Err(error)
+                if filled == 0
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                    ) =>
+            {
                 return Ok(None)
             }
             Ok(0) => return Err(FrameError::TruncatedHeader),
@@ -156,6 +183,14 @@ async fn read_frame(
         .read_exact(&mut payload)
         .await
         .map_err(FrameError::Io)?;
+    #[cfg(windows)]
+    {
+        let _ = channel;
+        if has_fd {
+            return Err(FrameError::Io(io::ErrorKind::Unsupported.into()));
+        }
+    }
+    #[cfg(unix)]
     if has_fd {
         let fd = stream.read_with(receive_fd).await.map_err(FrameError::Io)?;
         channel.received.set(Some(fd));
@@ -215,11 +250,10 @@ fn send_fd(stream: &UnixStream, fd: &OwnedFd) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 async fn write_frame(
-    stream: &mut Async<UnixStream>,
+    stream: &mut IpcStream,
     payload: &[u8],
-    fd: Option<OwnedFd>,
+    fd: Option<TransferHandle>,
 ) -> io::Result<()> {
     let mut header = (payload.len() as u32).to_be_bytes();
     if fd.is_some() {
@@ -227,6 +261,7 @@ async fn write_frame(
     }
     stream.write_all(&header).await?;
     stream.write_all(payload).await?;
+    #[cfg(unix)]
     if let Some(fd) = fd {
         stream.write_with(|stream| send_fd(stream, &fd)).await?;
     }
@@ -250,7 +285,7 @@ pub(super) fn take_child_ipc() -> Option<Rc<IpcChannel>> {
 }
 
 #[cfg(unix)]
-pub(super) fn take_inherited_socket(fd: RawFd) -> Option<OwnedFd> {
+pub(super) fn take_inherited_socket(fd: RawFd) -> Option<TransferHandle> {
     // The parent's dup2 targets survive exec. Descriptors opened by the
     // runtime (including the IPC write clone) already have CLOEXEC set.
     // A stale environment marker must never give us a second owner.
@@ -317,12 +352,10 @@ fn ensure_above_stdio(fd: OwnedFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(duplicated) })
 }
 
-#[cfg(unix)]
 fn ipc_closed(ctx: &Ctx) -> rquickjs::Error {
     throw_with_code(ctx, "ERR_IPC_CHANNEL_CLOSED", "IPC channel is closed")
 }
 
-#[cfg(unix)]
 fn spawn_ipc_read<'js>(ctx: &Ctx<'js>, channel: Rc<IpcChannel>) -> Result<rquickjs::Promise<'js>> {
     if channel.eof.get() || channel.closed.get() {
         let future = async { TaskDelivery::resolve(|ctx| Ok(Value::new_null(ctx.clone()))) };
@@ -368,12 +401,11 @@ fn spawn_ipc_read<'js>(ctx: &Ctx<'js>, channel: Rc<IpcChannel>) -> Result<rquick
     Ok(promise)
 }
 
-#[cfg(unix)]
 fn spawn_ipc_write<'js>(
     ctx: &Ctx<'js>,
     channel: Rc<IpcChannel>,
     payload: Vec<u8>,
-    fd: Option<OwnedFd>,
+    fd: Option<TransferHandle>,
 ) -> Result<rquickjs::Promise<'js>> {
     if payload.len() > MAX_IPC_FRAME {
         return Err(throw_with_code(
@@ -438,7 +470,6 @@ fn spawn_ipc_write<'js>(
     }
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_read<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
     let handle = lookup(&ctx, id)?;
@@ -448,7 +479,6 @@ pub fn ipc_read<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
     spawn_ipc_read(&ctx, channel)
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_write<'js>(
     ctx: Ctx<'js>,
@@ -465,7 +495,6 @@ pub fn ipc_write<'js>(
     spawn_ipc_write(&ctx, channel, data.into_bytes(), fd)
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_close(ctx: Ctx<'_>, id: f64) -> Result<()> {
     let handle = lookup(&ctx, id)?;
@@ -475,7 +504,6 @@ pub fn ipc_close(ctx: Ctx<'_>, id: f64) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_set_ref(ctx: Ctx<'_>, id: f64, refed: bool) -> Result<()> {
     let handle = lookup(&ctx, id)?;
@@ -490,7 +518,6 @@ pub fn ipc_set_ref(ctx: Ctx<'_>, id: f64, refed: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 pub(super) fn child_ipc(ctx: &Ctx<'_>) -> Option<Rc<IpcChannel>> {
     crate::native::state::<ChildData>(ctx)
         .child_ipc
@@ -498,13 +525,11 @@ pub(super) fn child_ipc(ctx: &Ctx<'_>) -> Option<Rc<IpcChannel>> {
         .clone()
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_child_available(ctx: Ctx<'_>) -> bool {
     child_ipc(&ctx).is_some()
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_child_read<'js>(ctx: Ctx<'js>) -> Result<rquickjs::Promise<'js>> {
     let Some(channel) = child_ipc(&ctx) else {
@@ -513,7 +538,6 @@ pub fn ipc_child_read<'js>(ctx: Ctx<'js>) -> Result<rquickjs::Promise<'js>> {
     spawn_ipc_read(&ctx, channel)
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_child_write<'js>(
     ctx: Ctx<'js>,
@@ -528,7 +552,6 @@ pub fn ipc_child_write<'js>(
     spawn_ipc_write(&ctx, channel, data.into_bytes(), fd)
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_child_close(ctx: Ctx<'_>) -> Result<()> {
     if let Some(channel) = child_ipc(&ctx) {
@@ -537,7 +560,6 @@ pub fn ipc_child_close(ctx: Ctx<'_>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 pub fn ipc_child_set_ref(ctx: Ctx<'_>, refed: bool) -> Result<()> {
     if let Some(channel) = child_ipc(&ctx) {
@@ -556,96 +578,12 @@ pub fn install_process_ipc<'js>(ctx: Ctx<'js>) -> Result<()> {
     crate::engine::internal::import(&ctx, "node/process_ipc.js").map(|_| ())
 }
 
-// Non-Unix builds keep the bridge shape so the JS module can report a clean
-// unsupported error without a missing-function TypeError.
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_read<'js>(ctx: Ctx<'js>, _id: f64) -> Result<rquickjs::Promise<'js>> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_write<'js>(ctx: Ctx<'js>, _id: f64, _data: String) -> Result<rquickjs::Promise<'js>> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_close(ctx: Ctx<'_>, _id: f64) -> Result<()> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_set_ref(ctx: Ctx<'_>, _id: f64, _refed: bool) -> Result<()> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_child_available(_ctx: Ctx<'_>) -> bool {
-    false
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_child_read<'js>(ctx: Ctx<'js>) -> Result<rquickjs::Promise<'js>> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_child_write<'js>(ctx: Ctx<'js>, _data: String) -> Result<rquickjs::Promise<'js>> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_child_close(ctx: Ctx<'_>) -> Result<()> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn ipc_child_set_ref(ctx: Ctx<'_>, _refed: bool) -> Result<()> {
-    Err(throw_with_code(
-        &ctx,
-        "ERR_UNSUPPORTED_OPERATION",
-        "child_process IPC channels are only supported on Unix",
-    ))
-}
-
 #[cfg(unix)]
-fn transfer_fd(ctx: &Ctx, socket: Option<u64>, kind: Option<String>) -> Result<Option<OwnedFd>> {
+fn transfer_fd(
+    ctx: &Ctx,
+    socket: Option<u64>,
+    kind: Option<String>,
+) -> Result<Option<TransferHandle>> {
     socket
         .map(|id| match kind.as_deref() {
             Some("listener") => crate::native::node_net::duplicate_socket(ctx, id, true),
@@ -655,4 +593,79 @@ fn transfer_fd(ctx: &Ctx, socket: Option<u64>, kind: Option<String>) -> Result<O
             _ => Err(Exception::throw_type(ctx, "invalid IPC handle kind")),
         })
         .transpose()
+}
+
+#[cfg(windows)]
+fn transfer_fd(
+    ctx: &Ctx,
+    socket: Option<u64>,
+    _kind: Option<String>,
+) -> Result<Option<TransferHandle>> {
+    if socket.is_some() {
+        return Err(throw_with_code(
+            ctx,
+            "ENOTSUP",
+            "IPC handle passing is unavailable on Windows",
+        ));
+    }
+    Ok(None)
+}
+
+#[cfg(windows)]
+const PREFIX: &str = r"\\.\pipe\nanojs-ipc-";
+
+#[cfg(windows)]
+pub(super) fn create_channel(
+    command: &mut StdCommand,
+    advanced: bool,
+) -> io::Result<Rc<IpcChannel>> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut nonce = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut nonce)
+        .map_err(|_| io::Error::other("IPC randomness unavailable"))?;
+    let name = format!("{PREFIX}{:032x}", u128::from_le_bytes(nonce));
+    let stream = IpcStream::server(&name, true)?;
+    command.env("NANOJS_IPC_PIPE", &name).env(
+        "NANOJS_IPC_SERIALIZATION",
+        if advanced { "advanced" } else { "json" },
+    );
+    Ok(Rc::new(IpcChannel::new(stream)?))
+}
+
+#[cfg(windows)]
+pub(super) fn take_child_ipc() -> io::Result<Option<Rc<IpcChannel>>> {
+    let Ok(name) = std::env::var("NANOJS_IPC_PIPE") else {
+        return Ok(None);
+    };
+    std::env::remove_var("NANOJS_IPC_PIPE");
+    std::env::remove_var("NANOJS_IPC_SERIALIZATION");
+    if !name
+        .strip_prefix(PREFIX)
+        .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let pipe = IpcStream::connect(&name)?;
+    pipe.verify_server(crate::native::windows::metrics::parent_pid())?;
+    Ok(Some(Rc::new(IpcChannel::new(pipe)?)))
+}
+
+#[cfg(windows)]
+impl IpcChannel {
+    pub(super) fn child_exited(&self) {
+        let connected = self
+            .control
+            .borrow()
+            .as_ref()
+            .is_some_and(IpcStream::has_client);
+        if !connected {
+            self.shutdown();
+        }
+    }
+    pub(super) fn expect_client(&self, pid: u32) {
+        if let Some(control) = self.control.borrow().as_ref() {
+            control.expect_client(pid);
+        }
+    }
 }

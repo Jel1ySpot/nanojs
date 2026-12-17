@@ -90,7 +90,6 @@ struct ChildHandle {
     /// `unref()` flip its liveness just like Node's process handle.
     wait_task: Cell<u64>,
     refed: Cell<bool>,
-    #[cfg(unix)]
     ipc: Option<Rc<IpcChannel>>,
 }
 
@@ -109,7 +108,6 @@ impl ChildHandle {
 #[derive(Default)]
 struct ChildData {
     handles: RefCell<HandleTable<Rc<ChildHandle>>>,
-    #[cfg(unix)]
     child_ipc: RefCell<Option<Rc<IpcChannel>>>,
     #[cfg(unix)]
     pipes: RefCell<std::collections::HashMap<RawFd, OwnedFd>>,
@@ -129,6 +127,12 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
     super::state::<ChildData>(ctx)
         .child_ipc
         .replace(take_child_ipc());
+    #[cfg(windows)]
+    super::state::<ChildData>(ctx)
+        .child_ipc
+        .replace(take_child_ipc().map_err(|e| {
+            crate::native::fs::throw(ctx, crate::native::fs::SysError::io("ipc", "", e))
+        })?);
     #[cfg(unix)]
     if let Ok(descriptors) = std::env::var("NANOJS_IPC_PIPES") {
         std::env::remove_var("NANOJS_IPC_PIPES");
@@ -332,6 +336,10 @@ pub fn wait<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
         match child.status().await {
             Ok(status) => {
                 completion.exited.set(true);
+                #[cfg(windows)]
+                if let Some(ipc) = &completion.ipc {
+                    ipc.child_exited();
+                }
                 // `status()` no longer drops stdin because it was taken out
                 // of the Child at spawn time. Close the parent's end here so
                 // the descriptor is released together with the exit event.
@@ -370,7 +378,7 @@ pub fn wait<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
 
 #[rquickjs::function]
 pub fn fork_supported() -> bool {
-    cfg!(unix)
+    cfg!(any(unix, windows))
 }
 
 #[rquickjs::function]
@@ -419,7 +427,6 @@ pub fn release(ctx: Ctx<'_>, id: f64) -> Result<()> {
         handle.stdout.borrow_mut().take();
         handle.stderr_eof.set(true);
         handle.stderr.borrow_mut().take();
-        #[cfg(unix)]
         if let Some(ipc) = &handle.ipc {
             ipc.shutdown();
         }

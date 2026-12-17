@@ -412,3 +412,32 @@ await new Promise(resolve=>server.close(resolve));
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_fork_ipc() {
+    let dir = TempDir::new("windows ipc");
+    dir.write(
+        "child.cjs",
+        "process.on('message', data=>process.send(data,()=>process.disconnect()))",
+    );
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import {fork} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+for (const serialization of ['json','advanced']) {
+    const child=fork(new URL('./child.cjs',import.meta.url),[],{serialization});
+    const closed=once(child,'close');
+    const message=once(child,'message');
+    const payload={v:'x'.repeat(100000)};
+    child.send(payload);
+    assert.deepEqual((await message)[0],payload);
+    assert.deepEqual(await closed,[0,null]);
+}
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

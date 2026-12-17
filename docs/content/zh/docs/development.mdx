@@ -152,7 +152,8 @@ cargo test --release --locked --test node_compat linux_full_suite -- --ignored -
 - 比照 Node 的 `tools/test.py`，`parallel` 和 `wasi` 目錄中的 `TEST_PARALLEL` 為 `1`，其餘目錄為 `0`。測試可據此避免同時存取同一份測試資料。
 - 每個測試檔案都在獨立的 nanojs 行程中執行。`parallel` 目錄最多同時執行 8 個檔案，其餘目錄逐一執行。每個行程限時 30 秒，位址空間上限預設為 1 GiB（上游 `// RLIMIT_AS:` 可用位元組指定上限），檔案大小上限為 2 GiB，以支援稀疏檔案的邊界測試。逾時、因訊號終止或不支援必要的 CLI 參數均計為失敗。
 - 使用執行環境的全域 `structuredClone` 直接執行各測試檔案。保留上游的全域變數外洩檢查。測試以各自工作目錄的 `test/` 為暫存路徑根目錄。執行器透過 `NODE_SKIP_FLAG_CHECK=1` 統一處理參數。執行器套用測試宣告的環境變數與 CLI 參數，保留 `--experimental-quic` 關閉狀態，讓上游在未啟用 QUIC 時自行跳過。需要此參數的測試不計為通過。
-- `tests/node-suite/run.py` 排除私有 API、V8 專屬功能及舊版 API（含已棄用功能與 `node-gyp` 擴充套件）。上游跳過的案例另計。錯誤訊息、錯誤碼不符或未拋出預期例外均計為失敗。
+- 执行器仅静态排除私有 API、V8 专属功能和旧版 API。上游跳过和已核验差异分别计数。通过率的分母只含通过和失败。
+- `tests/node-suite/overlay.json` 的每条规则指定单个文件、平台、类别和技术理由。命中须同时满足退出码 1、所有诊断片段和完整输出的 SHA-256。计算摘要前会归一化临时工作目录和内部栈帧位置。超时、崩溃、混合 TAP 失败和截断输出仍计失败。修改摘要前请核对完整输出。Windows 报告还生成 `overlay-report.json`，列出全部候选文件的实际结果。
 - 執行環境、引擎或測試集變動時會自動觸發 CI（Ubuntu 26.04）。可透過 apt 安裝原生相依套件，重現建置流程：
 
 ```sh
@@ -211,7 +212,7 @@ cargo test --locked --test node_compat
 
 表达式应输出 `win32`。最后一步在临时项目中测试 TypeScript、参数传递和独立可执行文件。运行 `.\tests\windows.ps1 -CheckSetup` 可额外验证重复安装及 TypeScript 编译器的声明文件。这些检查可能通过 `curl` 下载 esbuild 和 tsgo。
 
-发布构建使用 `cargo build --release --locked`，输出位于 `target\release`。Windows 使用内嵌 ICU4X。MSVC 生成的程序需要 x64 Visual C++ 运行库（`VCRUNTIME140.dll`）。Unix 域套接字、基于文件描述符的 IPC 和 `child_process.fork()` 需要 Unix。文件监视需要 Linux。
+发布构建使用 `cargo build --release --locked`，输出位于 `target\release`。Windows 使用内嵌 ICU4X。MSVC 生成的程序需要 x64 Visual C++ 运行库（`VCRUNTIME140.dll`）。Windows 的本地套接字和 fork 消息使用命名管道。传递已打开的文件描述符需要 Unix。Windows 文件监视使用 ReadDirectoryChangesW，Linux 使用 inotify。
 
 ### Linux 和 macOS
 

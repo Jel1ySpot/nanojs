@@ -97,14 +97,27 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
         }
         ipc_setup = Some((channel, child_end));
     }
-    #[cfg(not(unix))]
-    if ipc {
-        return Err(throw_with_code(
-            &ctx,
-            "ERR_UNSUPPORTED_OPERATION",
-            "child_process IPC channels are only supported on Unix",
-        ));
-    }
+    #[cfg(windows)]
+    let ipc_channel = if ipc {
+        let extra: Array = options.get("descriptors")?;
+        if extra
+            .iter::<Value>()
+            .any(|mode| mode.ok().and_then(|m| m.get::<String>().ok()).as_deref() != Some("ipc"))
+        {
+            return Err(throw_with_code(
+                &ctx,
+                "ENOTSUP",
+                "Additional IPC descriptors are unavailable on Windows",
+            ));
+        }
+        Some(
+            create_channel(&mut command, options.get("advanced")?).map_err(|e| {
+                crate::native::fs::throw(&ctx, crate::native::fs::SysError::io("ipc", "", e))
+            })?,
+        )
+    } else {
+        None
+    };
 
     let (stdin, stdin_pipe) = stdio_from_mode(&ctx, options.get("stdin")?)?;
     let (stdout, stdout_pipe) = stdio_from_mode(&ctx, options.get("stdout")?)?;
@@ -134,6 +147,10 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     };
 
     let pid = child.id();
+    #[cfg(windows)]
+    if let Some(channel) = &ipc_channel {
+        channel.expect_client(pid);
+    }
     let stdin = child.stdin.take();
     let stdout = child.stdout.take().map(Pipe::Stdout);
     let stderr = child.stderr.take().map(Pipe::Stderr);
@@ -166,7 +183,6 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
         stderr_eof: Cell::new(false),
         wait_task: Cell::new(0),
         refed: Cell::new(true),
-        #[cfg(unix)]
         ipc: ipc_channel,
     });
     let id = all.handles.borrow_mut().add(handle);

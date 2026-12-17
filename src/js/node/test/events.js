@@ -1,3 +1,4 @@
+import { path } from "../../core.js";
 import { getBuiltin } from "../../registry.js";
 import { subscribed } from "../diagnostics.js";
 import { callSites } from "../util/call_sites.js";
@@ -13,7 +14,7 @@ export function replayDefinition(node, entryFile) {
     };
 }
 export function definition(item, file) {
-    const site = callSites(14).find((frame) => frame.getFileName()?.startsWith("/"));
+    const site = callSites(14).find((frame) => path.isAbsolute(frame.getFileName() ?? ""));
     item.id = nextId++;
     item.file = site?.getFileName() ?? file;
     item.entryFile = file;

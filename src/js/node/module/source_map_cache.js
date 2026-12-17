@@ -1,7 +1,7 @@
 import runtime from "njs:native/runtime";
 import std from "njs:native/std";
 import codec from "../../codec.js";
-import { cjsHooks } from "../../core.js";
+import { cjsHooks, path as filePath } from "../../core.js";
 import url from "../url.js";
 import { validateBoolean, validateObject } from "../validators.js";
 import { cachedSourceMap } from "./source_map.js";
@@ -89,7 +89,9 @@ function parseMap(target, base, source) {
     for (let i = 0; i < payload.sources.length; i++) {
         if (typeof payload.sources[i] !== "string") return;
         const path = root + payload.sources[i];
-        const resolved = path.startsWith("/") ? url.pathToFileURL(path) : new url.URL(path, base);
+        const resolved = filePath.isAbsolute(path)
+            ? url.pathToFileURL(path)
+            : new url.URL(path, base);
         // Reject malformed file URLs before they reach stack formatting.
         if (resolved.protocol === "file:" && /[\x00-\x1f\x7f]/.test(url.fileURLToPath(resolved)))
             return;

@@ -15,7 +15,7 @@ function targets(specifier) {
     if (builtin) return [builtin];
     if (specifier.startsWith("file:")) specifier = urls.fileURLToPath(specifier);
     const parent = callSites(20)
-        .find((frame) => frame.getFileName()?.startsWith("/"))
+        .find((frame) => path.isAbsolute(frame.getFileName() ?? ""))
         ?.getFileName();
     const directory = parent ? path.dirname(parent) : process.cwd();
     const esm = resolveRequest(specifier, directory, undefined, true);

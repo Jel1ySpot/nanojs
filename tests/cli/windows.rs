@@ -1476,3 +1476,15 @@ fs.closeSync(second);
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_source_locations() {
+    run_node_fixture(
+        "source locations",
+        r#"
+import assert from 'node:assert/strict';
+assert.throws(()=>{assert.ok(false);},e=>e.message.includes('assert.ok(false)'));
+"#,
+    );
+}

@@ -18,7 +18,7 @@ import { keyObjectStates, equalKeys, isKeyObject } from "../key_object.js";
 import { Buffer as BufferClass } from "../buffer.js";
 import codec from "../../codec.js";
 import { bufferView } from "../../byte_views.js";
-import { defer, MAX_LENGTH, toBuffer, keyStateOf } from "./common.js";
+import { defer, MAX_LENGTH, toBuffer, keyStateOf, warnCryptoKey } from "./common.js";
 
 function pemEncode(label, bytes) {
     const encoded = codec.bytesToBase64(bytes, false);
@@ -469,7 +469,10 @@ function makeKeyObject(type, handle) {
 }
 export function resolveKey(value, secret, path = "key") {
     let key = isKeyObject(value) || cryptoKeyStateOf(value) ? value : value?.key;
-    if (!isKeyObject(key) && cryptoKeyStateOf(key)) key = KeyObject.from(key);
+    if (!isKeyObject(key) && cryptoKeyStateOf(key)) {
+        warnCryptoKey();
+        key = KeyObject.from(key);
+    }
     if (!isKeyObject(key)) return secret ? privateKeyFrom(value, path) : createPublicKey(value);
     const state = keyStateOf(key);
     if (state.type === "secret" || (secret && state.type !== "private"))

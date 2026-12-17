@@ -592,3 +592,22 @@ zip.destroy();
 "#,
     );
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn crypto_key_algorithm_uses_own_properties() {
+    run_node_fixture(
+        "CryptoKey private algorithm",
+        r#"
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+const key=await webcrypto.subtle.generateKey({name:'AES-GCM',length:128},true,['encrypt']);
+Object.defineProperty(Object.prototype,'publicExponent',{configurable:true,get(){throw Error('inherited exponent')}});
+try{
+ for(const k of [key,structuredClone(key)])assert(!Object.hasOwn(k.algorithm,'publicExponent'));
+}finally{
+ delete Object.prototype.publicExponent;
+}
+"#,
+    );
+}

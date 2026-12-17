@@ -226,8 +226,9 @@ function keyView(value) {
     let view = keyViews.get(value);
     if (!view) {
         const algorithm = { ...state.algorithm };
-        if (algorithm.hash) algorithm.hash = { ...algorithm.hash };
-        if (algorithm.publicExponent)
+        if (Object.hasOwn(algorithm, "hash") && algorithm.hash)
+            algorithm.hash = { ...algorithm.hash };
+        if (Object.hasOwn(algorithm, "publicExponent") && algorithm.publicExponent)
             algorithm.publicExponent = new Uint8Array(algorithm.publicExponent);
         view = { algorithm, usages: [...state.usages] };
         keyViews.set(value, view);
@@ -1546,9 +1547,10 @@ export function encodeCryptoKey(key) {
               : handle.exportSpki();
     return {
         type,
-        algorithm: algorithm.publicExponent
-            ? { ...algorithm, publicExponent: [...algorithm.publicExponent] }
-            : algorithm,
+        algorithm:
+            Object.hasOwn(algorithm, "publicExponent") && algorithm.publicExponent
+                ? { ...algorithm, publicExponent: [...algorithm.publicExponent] }
+                : algorithm,
         extractable,
         usages,
         data: base64url(data),
@@ -1556,7 +1558,7 @@ export function encodeCryptoKey(key) {
 }
 export function decodeCryptoKey(record) {
     const { type, algorithm, extractable, usages, data } = record;
-    if (algorithm.publicExponent)
+    if (Object.hasOwn(algorithm, "publicExponent") && algorithm.publicExponent)
         algorithm.publicExponent = new Uint8Array(algorithm.publicExponent);
     const bytes = fromBase64url(data, "data");
     if (hybrid(algorithm.name))

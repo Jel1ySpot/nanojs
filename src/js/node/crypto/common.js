@@ -66,11 +66,23 @@ function bigIntToBytes(value, length) {
     return new Uint8Array(bytes);
 }
 
+let warnedCryptoKey = false;
+export function warnCryptoKey() {
+    if (!warnedCryptoKey) {
+        warnedCryptoKey = true;
+        process.emitWarning(
+            "Passing a CryptoKey to node:crypto functions is deprecated.",
+            "DeprecationWarning",
+            "DEP0203"
+        );
+    }
+}
 function secretKeyBytes(value) {
     const state = keyObjectStates.get(value);
     if (state && state.type === "secret") return new Uint8Array(state.secret);
     const cryptoState = cryptoKeyStateOf(value);
     if (cryptoState && cryptoState.type === "secret" && cryptoState.raw) {
+        warnCryptoKey();
         return new Uint8Array(cryptoState.raw);
     }
     return null;

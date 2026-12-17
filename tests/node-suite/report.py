@@ -2,26 +2,35 @@
 import json
 from collections import Counter, defaultdict
 
-from run import ROOT, OUT
+from run import ROOT, OUT, EXCLUSIONS, OVERLAYS, verify_overlay
 
 START = "<!-- node-suite:start -->"
 END = "<!-- node-suite:end -->"
 
 
-def summarize(rows):
+def summarize(rows, *, platform="windows"):
+    overlays = []
     counts = defaultdict(Counter)
     reasons = Counter()
     total = Counter()
     seen = set()
     for row in rows:
         name, status = row["file"], row["status"]
-        if name in seen or status not in ("passed", "failed", "ignored", "skipped"):
+        if name in seen or status not in ("passed", "failed", "ignored", "skipped", "overlay"):
             raise ValueError(row)
         seen.add(name)
         counts[row["module"]][status] += 1
         total[status] += 1
         if status == "ignored":
+            if row["reason"] not in EXCLUSIONS:
+                raise ValueError(row)
             reasons[row["reason"]] += 1
+        if status == "overlay":
+            rule = OVERLAYS.get((platform, name))
+            if (not rule or any(row.get(k) != v for k, v in rule.items())
+                    or not verify_overlay(rule, row["exit"], row["output"])):
+                raise ValueError(f"Unverified overlay: {name}")
+            overlays.append(rule)
     if len(seen) != 4910 or not total["passed"]:
         raise ValueError(f"Unexpected v24.24.0 run: {total}")
 
@@ -36,11 +45,13 @@ def summarize(rows):
             "failed": c["failed"],
             "ignored": c["ignored"],
             "skipped": c["skipped"],
+            "overlay": c["overlay"],
             "rate": rate,
         }
 
     return {
         "files": len(seen),
+        "overlays": overlays,
         "results": [result("Total", total), *(result(name, c) for name, c in sorted(counts.items()))],
         "reasons": ", ".join(f"{reason} ({n})" for reason, n in sorted(reasons.items())),
     }
@@ -50,7 +61,7 @@ def render(summary, *, windows=False):
     def line(row):
         name = "**Total**" if row["name"] == "Total" else f'`{row["name"]}`'
         return (f'| {name} | {row["passed"]} | {row["failed"]} | '
-                f'{row["ignored"]} | {row["skipped"]} | {row["rate"]} |')
+                f'{row["ignored"]} | {row["skipped"]} | {row["overlay"]} | {row["rate"]} |')
 
     platform = "Windows x64" if windows else "Linux x64"
     links = ("[Per-file results](results.json) · [Failures](failures.json)" if windows else
@@ -64,8 +75,8 @@ def render(summary, *, windows=False):
         "in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is",
         "passed ÷ (passed + failed). A dash means no files contributed to the rate.",
         "",
-        "| Module | Passed | Failed | Ignored | Skipped | Pass rate |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "| Module | Passed | Failed | Ignored | Skipped | Overlay | Pass rate |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
         *map(line, summary["results"]),
         "",
         f'Ignored files by first matching reason — {summary["reasons"]}.',
@@ -73,12 +84,23 @@ def render(summary, *, windows=False):
         "Wasm filenames have dedicated groups. Other groups follow filename prefixes.",
         "",
         links,
+        "",
+        "### Verified divergences",
+        "",
+        "Each match requires the recorded exit status, diagnostic excerpts and full normalized output digest.",
+        "",
+        "| File | Platform | Category | Rationale |",
+        "| --- | --- | --- | --- |",
+        *(f'| `{r["file"]}` | {r["platform"]} | {r["category"]} | {r["rationale"]} |'
+          for r in summary["overlays"]),
     ])
 
 
 def windows_report(directory):
     rows = json.loads((directory / "results.json").read_text(encoding="utf-8"))
     summary = summarize(rows)
+    checks = [row for row in rows if ("windows", row["file"]) in OVERLAYS]
+    (directory / "overlay-report.json").write_text(json.dumps(checks, indent=2) + "\n", encoding="utf-8")
     failures = [row for row in rows if row["status"] == "failed"]
     (directory / "failures.json").write_text(json.dumps(failures, indent=2) + "\n", encoding="utf-8")
     (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -87,7 +109,7 @@ def windows_report(directory):
 
 
 def publish_linux():
-    summary = summarize(json.loads((OUT / "results.json").read_text()))
+    summary = summarize(json.loads((OUT / "results.json").read_text()), platform="linux")
     report = render(summary)
     readme = ROOT / "README.md"
     before, rest = readme.read_text().split(START)

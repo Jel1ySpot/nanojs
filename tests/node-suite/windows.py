@@ -2,6 +2,8 @@
 import msvcrt
 import os
 import subprocess
+import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -36,6 +38,24 @@ def move_tree(source, dest):
 
 
 @contextmanager
+def work_directory(root):
+    # The suite root owns every checkout. A terminated descendant can keep
+    # its cwd locked even after the primary process handle is signaled.
+    cwd = tempfile.mkdtemp(dir=root)
+    try:
+        yield cwd
+    finally:
+        try:
+            shutil.rmtree(cwd)
+        except PermissionError as error:
+            if error.winerror != 32:
+                raise
+            # The enclosing TemporaryDirectory performs the final cleanup.
+            # Keep the lock visible and never reuse this directory.
+            print(f"Deferring cleanup of busy checkout {cwd}", file=sys.stderr)
+
+
+@contextmanager
 def checkout(path, bundles):
     root = path.parents[2]
     if getattr(_worker, "root", None) != root:
@@ -45,7 +65,7 @@ def checkout(path, bundles):
         _worker.root = root
         _worker.cache = cache
     cache = _worker.cache
-    with tempfile.TemporaryDirectory(dir=root) as cwd:
+    with work_directory(root) as cwd:
         moved = []
         try:
             for child in list(cache.iterdir()):
@@ -102,5 +122,9 @@ def execute(command, cwd, env, log, memory, timeout=30):
         return win32process.GetExitCodeProcess(proc)
     finally:
         job.Close()
+        # Job termination is asynchronous. The main process can still have
+        # its cwd open when the timeout branch returns.
+        if win32event.WaitForSingleObject(proc, 5000) == win32event.WAIT_TIMEOUT:
+            raise TimeoutError("Windows job termination did not release the process")
         thread.Close()
         proc.Close()

@@ -1,0 +1,243 @@
+[
+  {
+    "file": "parallel/test-buffer-constants.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "QuickJS uses lowercase invalid in the RangeError for a string exceeding the engine limit.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "RangeError: invalid string length",
+        "RangeError: Invalid string length",
+        "test-buffer-constants.js:11:8"
+      ],
+      "sha256": "feb8e26cdc80433922ef4ea574a02b5535fa7883fbcb7b1a1857f61b6a457635"
+    }
+  },
+  {
+    "file": "parallel/test-cli-node-cli-manpage-options.mjs",
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The vendored manpage contains LF separators. The upstream search uses Windows CRLF around the dash entry.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "Error: The `-` flag is missing",
+        "test-cli-node-cli-manpage-options.mjs:89:15"
+      ],
+      "sha256": "9b25264c84bc5655b87d2360b4a1105cf2baa1db8b5705a065a386f0eb61a876"
+    }
+  },
+  {
+    "file": "parallel/test-error-reporting.js",
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The thrown object is printed with the nanojs exception footer.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "throws_error7.js:1",
+        "{ toString: [Function: toString] }",
+        "nanojs v0.1.0\\n",
+        "Node\\.js \\S+"
+      ],
+      "sha256": "0ecefc242849fd2ae12b35d4ac6a86e38739f1f537806da05f2d3c282b2c9a81"
+    }
+  },
+  {
+    "file": "parallel/test-force-repl.js",
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The REPL identifies the actual executable and its version.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "Welcome to nanojs v0.1.0.",
+        "Welcome to Node.js v24.24.0.",
+        "for more information.\\n> "
+      ],
+      "sha256": "993eee6cbb0e3ece9e618f5affe1385c64149dd0655df4712e77e3ed97edff4b"
+    }
+  },
+  {
+    "file": "parallel/test-intl.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "ICU4X data separates the time and day period with U+202F. The expected literal uses U+0020.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "test-intl.js:100:12",
+        "actual: '1/1/1970, 12:00:00\u202fAM'",
+        "expected: '1/1/1970, 12:00:00 AM'"
+      ],
+      "sha256": "0d0e9cea86690af329caf33744f34bb4bd816a6bc409d2b566b5340ea369942d"
+    }
+  },
+  {
+    "file": "parallel/test-module-version.js",
+    "platform": "windows",
+    "category": "honest-metadata",
+    "rationale": "nanojs has no Node native addon ABI. Line 6 checks ownership of node_module_version.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "test-module-version.js:6:1",
+        "actual: false",
+        "expected: true"
+      ],
+      "sha256": "c1c8a3d04ce27cbd20a83f91c16d3db137dc5681b53916dae22c432091ed5271"
+    }
+  },
+  {
+    "file": "parallel/test-process-exit-code-validation.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "QuickJS rejects deleting the nonconfigurable exitCode with a generic TypeError.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "Cannot delete property 'exitCode'",
+        "TypeError: could not delete property"
+      ],
+      "sha256": "3052bfd37fc747439382315762cb91d5040a84c817d28aae80f10d6b6f3ca3c4"
+    }
+  },
+  {
+    "file": "parallel/test-process-release.js",
+    "platform": "windows",
+    "category": "honest-metadata",
+    "rationale": "The runtime publishes its own release name.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "'nanojs' !== 'node'",
+        "test-process-release.js:8:8"
+      ],
+      "sha256": "7a992e3c0237978c08c5fb1c9e1d9d10c41d155451349ebc8cbcfc0fd2074f28"
+    }
+  },
+  {
+    "file": "parallel/test-process-versions.js",
+    "platform": "windows",
+    "category": "honest-metadata",
+    "rationale": "The dependency list describes this build. Node-specific libraries and the addon ABI are absent.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "+   'nanojs'",
+        "-   'acorn'",
+        "-   'uv'",
+        "-   'v8'",
+        "test-process-versions.js:64:8"
+      ],
+      "sha256": "c2894b04fe6dc6d4972e28bc7080cebea00df4d0d11ba852040670243b5c7285"
+    }
+  },
+  {
+    "file": "parallel/test-runner-no-isolation-load-error.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "QuickJS names the accessed key in the null property TypeError.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: cannot read property 'x' of null",
+        "TypeError: Cannot read properties of null"
+      ],
+      "sha256": "1620861b41f83daed5779db7330f798d0380d586e7919efd47a7bcf34acd1a8b"
+    }
+  },
+  {
+    "file": "parallel/test-vm-global-non-writable-properties.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "The VM global proxy rejects a read-only assignment with a proxy trap TypeError.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "test-vm-global-non-writable-properties.js:13:8",
+        "Cannot assign to read only property 'x'",
+        "TypeError: proxy: cannot set property"
+      ],
+      "sha256": "0b99b2493755fa096a3845687fea991e9f4003c15d00f976277953e45f9fb989"
+    }
+  },
+  {
+    "file": "parallel/test-vm-global-property-interceptors.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "QuickJS rejects redefinition of nonconfigurable f with a generic TypeError.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "test-vm-global-property-interceptors.js:126:8",
+        "TypeError: property is not configurable",
+        "TypeError: Cannot redefine property: f"
+      ],
+      "sha256": "4a75e7479837f1e249df736929bb6d70698770b00167072e0a04f56abecd32ee"
+    }
+  },
+  {
+    "file": "parallel/test-vm-global-setter.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "The VM proxy rejects a nonwritable property update with a trap-specific TypeError.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "message: 'proxy: cannot set property'",
+        "message: 'Cannot redefine property: nonWritableProp'",
+        "name: 'TypeError'"
+      ],
+      "sha256": "947224a04008749f96a06a3f998f2ca9644d3417623c7215a9f7b707fa929da8"
+    }
+  },
+  {
+    "file": "parallel/test-vm-strict-assign.js",
+    "platform": "windows",
+    "category": "engine-difference",
+    "rationale": "The VM global proxy rejects a read-only assignment with a proxy trap TypeError.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "test-vm-strict-assign.js:18:8",
+        "Cannot assign to read only property 'x'",
+        "TypeError: proxy: cannot set property"
+      ],
+      "sha256": "a2dde6df687e1be8c2364c5e38c45a893334f7ec2f2b07ff5e17760afd8495a4"
+    }
+  },
+  {
+    "file": "wasm-allocation/test-wasm-allocation-memory64.js",
+    "platform": "windows",
+    "category": "platform-semantics",
+    "rationale": "Windows Job Objects cap committed bytes. The memory64 test relies on RLIMIT_AS counting virtual guard reservations.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "test-wasm-allocation-memory64.js:17:8",
+        "Missing expected exception.",
+        "expected: /WebAssembly\\.Memory/",
+        "actual: undefined"
+      ],
+      "sha256": "82b7a05cc92bd8ad42f19a75d75cf3b6107a22125117300a28c40d5175cfa5ed"
+    }
+  },
+  {
+    "file": "wasm-allocation/test-wasm-allocation.js",
+    "platform": "windows",
+    "category": "platform-semantics",
+    "rationale": "Windows Job Objects cap committed bytes. The memory32 test relies on RLIMIT_AS counting virtual guard reservations.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "test-wasm-allocation.js:16:8",
+        "Missing expected exception.",
+        "expected: /WebAssembly\\.Memory/",
+        "actual: undefined"
+      ],
+      "sha256": "eede347a231927c5d85baea12c01eddd950433a884b7df18f7224b8782abef9a"
+    }
+  }
+]

@@ -8,6 +8,7 @@ const outcomes = [
   { key: 'passed', label: zh ? '通过' : 'Passed', color: '#21865e' },
   { key: 'failed', label: zh ? '失败' : 'Failed', color: '#d94c40' },
   { key: 'ignored', label: zh ? '忽略' : 'Ignored', color: '#e6a126' },
+  { key: 'overlay', label: zh ? '已核验差异' : 'Verified divergence', color: '#8864b3' },
   { key: 'skipped', label: zh ? '跳过' : 'Skipped', color: '#6683b3' },
 ] as const;
 ---
@@ -17,7 +18,8 @@ const outcomes = [
       <span><i style={{ background: color }}></i>{label}</span>
     ))}
   </div>
-  {results.map(row => {
+  {results.map(result => {
+    const row = { overlay: 0, ...result };
     const total = outcomes.reduce((sum, { key }) => sum + row[key], 0);
     const tested = row.passed + row.failed;
     const segments = outcomes.filter(({ key }) => row[key] > 0).map(({ key, label, color }) => ({

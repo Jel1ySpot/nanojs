@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -9,7 +10,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from unittest.mock import patch
 
 from report import render, summarize, windows_report
-from run import address_space_limit, checkout, classify, exclusion, group, main
+from run import load_overlays, verify_overlay, address_space_limit, checkout, classify, exclusion, group, main
 
 
 class SuiteTests(unittest.TestCase):
@@ -114,6 +115,26 @@ class SuiteTests(unittest.TestCase):
                     scratch.mkdir()
             unpack.assert_called_once()
 
+    @unittest.skipUnless(os.name == "nt", "Windows directory sharing")
+    def test_busy_checkout_is_retired(self):
+        import windows
+        from contextlib import redirect_stderr
+
+        with TemporaryDirectory() as root, redirect_stderr(io.StringIO()) as log:
+            locked = PermissionError("directory busy")
+            locked.winerror = 32
+            with patch("windows.shutil.rmtree", side_effect=locked):
+                with windows.work_directory(root) as first:
+                    pass
+            self.assertIn(first, log.getvalue())
+            with windows.work_directory(root) as second:
+                self.assertNotEqual(first, second)
+            denied = PermissionError("directory access denied")
+            denied.winerror = 5
+            with patch("windows.shutil.rmtree", side_effect=denied), self.assertRaises(PermissionError):
+                with windows.work_directory(root):
+                    pass
+
     def test_exclusions(self):
         for source, reason in [
             ("require('internal/test/binding')", "private API"),
@@ -126,6 +147,10 @@ class SuiteTests(unittest.TestCase):
             ("// Flags: --turbo-fast-api-calls", "V8-specific"),
             ("// Flags: --enable-sharedarraybuffer-per-context", "V8-specific"),
             ("// Flags: --debug-arraybuffer-allocations", None),
+            ("// Flags: --experimental-transform-types", None),
+            ("process._userDefined()", None),
+            ("assert.match(error.message, /DEP0123/)", None),
+            ("assert.match(output, /DeprecationWarning/)", None),
             ("require('node:worker_threads'); worker.startHeapProfile()", "V8-specific"),
             ("require('worker_threads'); worker.startCpuProfile()", "V8-specific"),
             ("require('worker_threads'); worker.cpuUsage()", None),
@@ -157,6 +182,35 @@ class SuiteTests(unittest.TestCase):
         ]:
             self.assertEqual(exclusion(source), reason, source)
 
+    def test_overlay(self):
+        output = "actual: nanojs\nexpected: node"
+        rule = dict(file="parallel/test-probe.js", platform="windows", category="honest-metadata",
+                    rationale="nanojs reports its own name",
+                    verify=dict(exit=1, contains=["actual: nanojs"], sha256=hashlib.sha256(output.encode()).hexdigest()))
+        rules = load_overlays([rule])
+        self.assertNotIn(("linux", rule["file"]), rules)
+        for invalid in [dict(file="parallel/test-*.js"), dict(platform="win32"), dict(category="bug"),
+                        dict(rationale=" "), dict(verify={}), dict(verify=dict(rule["verify"], exit=0))]:
+            with self.assertRaises(ValueError):
+                load_overlays([{**rule, **invalid}])
+        with self.assertRaises(ValueError):
+            load_overlays([rule, dict(rule, platform="all")])
+        self.assertTrue(verify_overlay(rule, 1, output))
+        for code in (None, -9, 0, 2, 0xC0000005):
+            self.assertFalse(verify_overlay(rule, code, output))
+        for extra in ("TypeError", "not ok 1", "panic"):
+            self.assertFalse(verify_overlay(rule, 1, output + "\n" + extra))
+        rows = [dict(file=str(i), module="fs", status="passed") for i in range(4910)]
+        rows[0].update(rule, status="overlay", exit=1, output=output)
+        with patch("report.OVERLAYS", rules):
+            summary = summarize(rows)
+            self.assertEqual(summary["results"][0]["passed"], 4909)
+            self.assertEqual(summary["overlays"], [rule])
+            self.assertIn(rule["rationale"], render(summary))
+            rows[0]["output"] += "other"
+            with self.assertRaises(ValueError):
+                summarize(rows)
+
     def test_result(self):
         self.assertEqual(classify(-1073741571, "", windows=True), ("failed", "Windows exit 0xC00000FD"))
         self.assertEqual(classify(-9, ""), ("failed", "signal 9"))
@@ -167,7 +221,7 @@ class SuiteTests(unittest.TestCase):
             (0, "not ok 1 - failed", "failed"),
             (1, "not ok 1 - public\nnot ok 2 - Cannot find module 'internal/errors'", "failed"),
             (1, "Cannot find module 'internal/errors'\n# fail 2", "failed"),
-            (1, "Cannot find module 'internal/test/binding'", "ignored"),
+            (1, "Cannot find module 'internal/test/binding'", "failed"),
             (1, "1..0 # Skipped: missing crypto", "failed"),
             (1, 'The error property "message" does not match' + frame, "failed"),
             (1, 'The error property "code" does not match' + frame, "failed"),
@@ -195,7 +249,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(summary["results"][0]["rate"], "50.0%")
         self.assertEqual(summary["results"][2]["rate"], "—")
         report = render(summary)
-        self.assertIn("| **Total** | 1 | 1 | 1 | 4907 | 50.0% |", report)
+        self.assertIn("| **Total** | 1 | 1 | 1 | 4907 | 0 | 50.0% |", report)
         with TemporaryDirectory() as work, redirect_stdout(io.StringIO()):
             directory = Path(work)
             (directory / "results.json").write_text(json.dumps(rows))
@@ -205,7 +259,7 @@ class SuiteTests(unittest.TestCase):
             self.assertNotIn("Linux x64", markdown)
             self.assertEqual(json.loads((directory / "failures.json").read_text()), [rows[1]])
             self.assertEqual(json.loads((directory / "summary.json").read_text()), summary)
-        self.assertIn("| `tls` | 0 | 0 | 0 | 1 | — |", report)
+        self.assertIn("| `tls` | 0 | 0 | 0 | 1 | 0 | — |", report)
         with self.assertRaises(ValueError):
             summarize(rows[:-1])
         with self.assertRaises(ValueError):

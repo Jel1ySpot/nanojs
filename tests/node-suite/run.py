@@ -78,7 +78,7 @@ V8_FLAGS = (
 ).replace("-", "[-_]")
 EXCLUSIONS = {
     "private API": re.compile(
-        r"--expose[-_]internals\b|\binternalBinding\s*\(|\bprocess\.(?:binding|moduleLoadList|_\w+)\b|"
+        r"--expose[-_]internals\b|\binternalBinding\s*\(|\bprocess\.(?:binding|moduleLoadList|_getActiveHandles|_getActiveRequests|_linkedBinding|_rawDebug|_tickCallback|_fatalException)\b|"
         + IMPORT + r"internal/"),
     "V8-specific": re.compile(
         rf'''--(?:{V8_FLAGS})(?![\w-])|{IMPORT}(?:inspector(?:/promises)?|trace_events)['"]|'''
@@ -87,8 +87,9 @@ EXCLUSIONS = {
         r"startCpuProfile|stopCpuProfile|getHeapSpaceStatistics|setFlagsFromString|GCProfiler)\b|"
         rf'''{IMPORT}worker_threads['"][\s\S]*?\.(?:startCpuProfile|startHeapProfile)\s*\('''),
     "legacy API": re.compile(
-        r"\bDeprecationWarning\b|\bDEP\d{4}\b|--(?:pending|throw|trace|no)-deprecation\b|"
-        r"\bnode-gyp (?:build|rebuild|configure)|binding\.gyp|/addons/|--experimental-transform-types\b|"
+        r"""['"](?:DeprecationWarning|DEP\d{4})['"]|--(?:pending|throw|trace|no)-deprecation\b|"""
+        r"""\bnode-gyp (?:build|rebuild|configure)|['"]binding\.gyp['"]|"""
+        rf'''{IMPORT}(?:\.\./)+addons/|'''
         rf'''{IMPORT}(?:_stream_\w+|_http_\w+|sys|domain|constants)['"]|'''
         r"\bSlowBuffer\b|\bassert\.CallTracker\b|\bServerResponse\.prototype\.writeHeader\b|"
         r'''\bassert\.fail\(\s*(?:'[^'\n]*'|"[^"\n]*"|[\w.]+)\s*,'''),
@@ -103,7 +104,7 @@ def exclusion(source):
 
 
 def classify(status, log, *, windows=False):
-    if windows and status is not None and status < 0:
+    if windows and status is not None and (status < 0 or status >= 0x80000000):
         return "failed", f"Windows exit 0x{status & 0xffffffff:08X}"
     if status is None or status < 0:
         return "failed", "timeout" if status is None else f"signal {-status}"
@@ -115,9 +116,56 @@ def classify(status, log, *, windows=False):
         if skip or re.search(r"(?m)^# pass 0\n# fail 0\n# cancelled 0\n# skipped [1-9]", log):
             return "skipped", skip[0] if skip else "all skipped"
         return "passed", ""
-    if re.search(r"""Cannot find module ['"](?:node:)?internal/""", log):
-        return "ignored", "private API"
     return "failed", f"exit {status}"
+
+
+CATEGORIES = {"honest-metadata", "engine-difference", "platform-semantics", "upstream-assumption"}
+
+
+def load_overlays(records):
+    index = {}
+    if not isinstance(records, list):
+        raise ValueError("overlay.json must contain a list")
+    for rule in records:
+        if not isinstance(rule, dict) or set(rule) != {"file", "platform", "category", "rationale", "verify"}:
+            raise ValueError(f"Invalid overlay fields: {rule}")
+        name, platform, check = rule["file"], rule["platform"], rule["verify"]
+        if (not isinstance(name, str) or not re.fullmatch(
+                r"(parallel|sequential|wasi|wasm-allocation)/test-[\w.-]+\.[cm]?js", name)
+                or platform not in ("all", "windows", "linux")
+                or rule["category"] not in CATEGORIES
+                or not isinstance(rule["rationale"], str) or not rule["rationale"].strip()
+                or not isinstance(check, dict) or set(check) != {"exit", "contains", "sha256"}
+                or type(check["exit"]) is not int or check["exit"] != 1
+                or not isinstance(check["contains"], list) or not check["contains"]
+                or not all(isinstance(s, str) and s.strip() for s in check["contains"])
+                or not isinstance(check["sha256"], str)
+                or not re.fullmatch("[0-9a-f]{64}", check["sha256"])):
+            raise ValueError(f"Invalid overlay: {name}")
+        for target in (("windows", "linux") if platform == "all" else (platform,)):
+            if (target, name) in index:
+                raise ValueError(f"Overlapping overlay: {name}")
+            index[target, name] = rule
+    return index
+
+
+OVERLAYS = load_overlays(json.loads((HERE / "overlay.json").read_text(encoding="utf-8")))
+
+
+def normalize_output(output, cwd):
+    for path in (str(cwd).replace("\\", "\\\\"), str(cwd), Path(cwd).as_posix()):
+        output = output.replace(path, "<cwd>")
+    # Embedded line offsets change when unrelated functions are edited.
+    # Keep the upstream source location and every function and module name.
+    return re.sub(r"((?:node|njs):internal/[\w./-]+\.js):\d+:\d+", r"\1", output)
+
+
+def verify_overlay(rule, status, output):
+    check = rule["verify"]
+    return (status == check["exit"]
+            and classify(status, output) == ("failed", f"exit {status}")
+            and all(s in output for s in check["contains"])
+            and hashlib.sha256(output.encode()).hexdigest() == check["sha256"])
 
 
 _local = threading.local()
@@ -196,12 +244,21 @@ def run(path, binary=BINARY):
         enabled = [flag for flag in flags if flag != "--experimental-quic"]
         status = execute([binary, *enabled, path], cwd, env, log, address_space_limit(source))
         log.seek(0)
-        output = log.read(65536 if WINDOWS else 16384).decode(errors="replace").replace("\r\n", "\n")
+        limit = 65536 if WINDOWS else 16384
+        raw = log.read(limit + 1)
+        output = raw[:limit].decode(errors="replace").replace("\r\n", "\n")
     state, reason = classify(status, output, windows=WINDOWS)
     if state == "passed" and enabled != flags:
         state, reason = "failed", "unsupported flag: --experimental-quic"
     if state == "failed":
-        result["output"] = output if WINDOWS else output[:2000]
+        rule = OVERLAYS.get(("windows" if WINDOWS else "linux", result["file"]))
+        result["exit"] = status
+        result["output"] = output
+        if rule and len(raw) <= limit and enabled == flags:
+            normalized = normalize_output(output, cwd)
+            if verify_overlay(rule, status, normalized):
+                state, reason = "overlay", rule["rationale"]
+                result.update(rule, output=normalized)
     return dict(result, status=state, reason=reason)
 
 
@@ -254,13 +311,18 @@ def main():
                         print(suite, index, len(files), flush=True)
     if not results:
         parser.error("no matching tests")
+    if not args.filter:
+        unknown = {name for _, name in OVERLAYS} - {r["file"] for r in results if "file" in r}
+        if unknown and ARCHIVES:
+            raise ValueError(f"Overlays outside the vendored suite: {sorted(unknown)}")
     if output:
         (output / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     if args.check:
         failures = [row for row in results if row["status"] == "failed"]
         print(json.dumps(failures, indent=2))
         passed = sum(row["status"] == "passed" for row in results)
-        print(f"{len(results)} files, {passed} passed, {len(failures)} failed")
+        matched = sum(row["status"] == "overlay" for row in results)
+        print(f"{len(results)} files, {passed} passed, {len(failures)} failed, {matched} overlay")
         raise SystemExit(int(bool(failures) or not passed))
     if args.filter:
         print(json.dumps(results, indent=2))

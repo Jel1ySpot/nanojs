@@ -1,5 +1,7 @@
 # Windows 上的 Node.js v24.24.0 测试审计
 
+后续验证见 [Windows 子进程、Winsock 与 IPC 复测](node-suite-windows-followup.md)。以下保留原基线。
+
 运行时版本 `66dd994b8697cc4d7ee89eefe4f3872c5028e52e`，Windows x64 MSVC，默认功能 release，静态 OpenSSL。二进制 SHA-256 为 `b37ee65e8fd1765172fffc6ffe2add572b6bcaa23cfd943493c59477ce41e6f7`。
 
 逐文件执行 4,910 项，通过 3318，失败 286，结构性排除 863，上游跳过 424，命中 overlay 19。通过率 92.1% 的分母仅含通过和失败。

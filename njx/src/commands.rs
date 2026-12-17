@@ -162,13 +162,20 @@ fn task(name: &str, rest: &[String]) -> Result<()> {
 #[cfg(windows)]
 fn task_command(_name: &str, script: &str, rest: &[String]) -> Command {
     let mut cmd = Command::new("powershell.exe");
-    // Keep forwarded arguments out of the task source, even for shell metacharacters.
-    let mut line = script.to_owned();
-    for (i, arg) in rest.iter().enumerate() {
-        let key = format!("NJX_TASK_ARG_{i}");
-        cmd.env(&key, arg);
-        line.push_str(&format!(" $env:{key}"));
+    let mut line = String::new();
+    if !rest.is_empty() {
+        // PowerShell 5.1 binds strings differently for native programs and cmdlets.
+        // Keep user arguments out of the PowerShell source in both cases.
+        cmd.env("NJX_TASK", script)
+            .env("NJX_TASK_ARGS", serde_json::to_string(rest).unwrap());
+        line.push_str(include_str!("task_args.ps1"));
+        line.push('\n');
     }
+    line.push_str(script);
+    if !rest.is_empty() {
+        line.push_str(" @njxArgs");
+    }
+    line.push_str("\nif (!$?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", &line]);
     cmd
 }

@@ -34,12 +34,13 @@ pub fn compile(
         let directory = cache_dir.join("src").join(&instance[..16]);
         if !directory.exists() {
             let temp = tempfile::tempdir_in(cache_dir.join("src"))?;
-            for name in files.keys() {
+            for (name, bytes) in &files {
                 let to = temp.path().join(name);
                 fs::create_dir_all(to.parent().unwrap())?;
-                let from = dest.join(name);
-                if fs::hard_link(&from, &to).is_err() {
-                    fs::copy(from, to)?;
+                if !crate::cache::try_link(&dest.join(name), &to) {
+                    fs::write(&to, bytes)?;
+                    #[cfg(not(windows))]
+                    crate::cache::protect(&to)?;
                 }
             }
             fs::rename(temp.path(), &directory)?;
@@ -55,22 +56,21 @@ pub fn compile(
         deps,
         compiler.fp,
         toolchain::ESBUILD,
-        6,
+        7, // Rebuild archives with normalized CommonJS re-export keys.
     ))?);
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);
     if !cache.exists() {
         atomic(&cache, &compiler.assemble(id, &dest, child, &files, deps)?)?;
-        let mut perms = cache.metadata()?.permissions();
-        perms.set_readonly(true);
-        fs::set_permissions(&cache, perms)?;
+        #[cfg(not(windows))]
+        crate::cache::protect(&cache)?;
     }
     let mut bytes = fs::read(&cache)?;
     let signed = archive::attach(&mut bytes)?;
     let sha = hash(&bytes);
     let file = if signed { format!("{sha}.njc") } else { file };
     let target = dir.join(&file);
-    if !target.exists() && (signed || fs::hard_link(&cache, &target).is_err()) {
+    if !target.exists() && (signed || !crate::cache::try_link(&cache, &target)) {
         atomic(&target, &bytes)?;
     }
     ensure!(

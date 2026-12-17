@@ -24,8 +24,7 @@ pub fn bundle(
     for name in graph.inputs.keys() {
         let source = cwd.join(name).canonicalize()?;
         let dest = root.join(source.strip_prefix(cwd)?);
-        fs::create_dir_all(dest.parent().unwrap())?;
-        fs::copy(source, dest)?;
+        atomic(&dest, &fs::read(source)?)?;
     }
     let entry = root.join(path.canonicalize()?.strip_prefix(cwd)?);
     let mut pending = vec![(root.clone(), g.index.root_deps.clone())];
@@ -77,7 +76,7 @@ pub fn bundle(
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(dest, link)?;
                 #[cfg(windows)]
-                std::os::windows::fs::symlink_dir(dest, link)?;
+                junction::create(dest, link)?;
             }
         }
         atomic(

@@ -139,7 +139,10 @@ pub fn snapshot(project: &Project, tools: &Tools, resolved: &Resolution) -> Resu
         lock.workspace.insert(
             name.clone(),
             Member {
-                path: path.strip_prefix(&ws.root)?.into(),
+                path: nanojs_format::archive_path(path.strip_prefix(&ws.root)?)
+                    .context("workspace path must be UTF-8")?
+                    .into_owned()
+                    .into(),
                 manifest: m.fingerprint.clone(),
                 dependencies: resolved.projects[path].clone(),
             },

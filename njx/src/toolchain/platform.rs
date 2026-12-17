@@ -1,5 +1,5 @@
 //! Map host names to local executable names and npm platform packages.
-use anyhow::{bail, Result};
+use anyhow::{ensure, Result};
 use std::{env, path::PathBuf};
 
 pub(crate) fn executable_name(name: &str) -> String {
@@ -23,16 +23,14 @@ pub(super) fn local(name: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn npm_target() -> Result<String> {
-    let os = match env::consts::OS {
-        "macos" => "darwin",
-        "linux" => "linux",
-        "windows" => "win32",
-        _ => bail!("unsupported managed tool platform"),
-    };
-    let cpu = match env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        _ => bail!("unsupported managed tool CPU"),
-    };
+    let (os, cpu) = crate::spec::npm_platform();
+    ensure!(
+        matches!(os, "darwin" | "linux" | "win32"),
+        "unsupported managed tool platform"
+    );
+    ensure!(
+        matches!(cpu, "x64" | "arm64"),
+        "unsupported managed tool CPU"
+    );
     Ok(format!("{os}-{cpu}"))
 }

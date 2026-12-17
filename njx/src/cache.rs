@@ -7,6 +7,22 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
+
+// Never expose a writable alias of a cache file. Old Windows caches can also
+// contain read-only files whose attributes would follow a hard link.
+pub fn try_link(source: &Path, dest: &Path) -> bool {
+    !cfg!(windows) && fs::hard_link(source, dest).is_ok()
+}
+
+// Windows' read-only attribute also prevents unlinking files during rollback.
+#[cfg(not(windows))]
+pub fn protect(path: &Path) -> Result<()> {
+    let mut perms = path.metadata()?.permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(path, perms)?;
+    Ok(())
+}
+
 pub fn cache_dir() -> Result<PathBuf> {
     let cache = std::path::absolute(
         env::var_os("NJX_CACHE_DIR")
@@ -42,9 +58,8 @@ pub fn store(
             let p = temp.path().join(name);
             fs::create_dir_all(p.parent().unwrap())?;
             fs::write(&p, b)?;
-            let mut perms = p.metadata()?.permissions();
-            perms.set_readonly(true);
-            fs::set_permissions(p, perms)?
+            #[cfg(not(windows))]
+            protect(&p)?;
         }
         fs::rename(temp.path(), &dest)?;
     }
@@ -63,14 +78,32 @@ pub fn install_download(cache: &Path, tmp: tempfile::TempDir) -> Result<PathBuf>
         )
     }
     if !dest.exists() {
+        #[cfg(not(windows))]
         for k in entries.keys() {
-            let path = tmp.path().join(k);
-            let mut perms = path.metadata()?.permissions();
-            perms.set_readonly(true);
-            fs::set_permissions(&path, perms)?;
+            protect(&tmp.path().join(k))?;
         }
         fs::rename(tmp.path(), &dest)?
     }
 
     Ok(dest)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn source_cache_trees_can_be_removed() -> Result<()> {
+    let cache = tempfile::tempdir()?;
+    let src = cache.path().join("src");
+    fs::create_dir(&src)?;
+    let local = tempfile::tempdir()?;
+    fs::write(local.path().join("file.js"), "local")?;
+    store(cache.path(), local.path(), "local", None)?;
+    let download = tempfile::tempdir_in(&src)?;
+    fs::write(download.path().join("file.js"), "remote")?;
+    install_download(cache.path(), download)?;
+    for dir in fs::read_dir(src)? {
+        let file = dir?.path().join("file.js");
+        assert!(!file.metadata()?.permissions().readonly());
+    }
+    cache.close()?;
+    Ok(())
 }

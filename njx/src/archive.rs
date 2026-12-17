@@ -15,6 +15,26 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
+
+// Resolve relative requires inside the archive, independently of host path syntax.
+fn relative_key(parent: &str, spec: &str) -> Option<String> {
+    if !matches!(spec.split('/').next(), Some("." | "..")) {
+        return None;
+    }
+    let mut parts: Vec<_> = parent.split('/').collect();
+    parts.pop();
+    for part in spec.split('/') {
+        match part {
+            "" | "." => (),
+            ".." => {
+                parts.pop()?;
+            }
+            path => parts.push(path),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 fn named_exports(files: &Files, entry: &str) -> String {
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -29,21 +49,16 @@ fn named_exports(files: &Files, entry: &str) -> String {
         let exports = cjs_exports::scan(source);
         names.extend(exports.names);
         for spec in exports.reexports {
-            if !spec.starts_with("./") && !spec.starts_with("../") {
+            let Some(key) = relative_key(&name, spec) else {
                 continue;
-            }
-            let mut dir = Path::new(&name).parent().unwrap().to_owned();
-            for part in spec.split('/') {
-                match part {
-                    "." => (),
-                    ".." => {
-                        dir.pop();
-                    }
-                    path => dir.push(path),
-                }
-            }
-            for suffix in ["", ".js", ".cjs", "/index.js"] {
-                let path = format!("{}{suffix}", dir.display());
+            };
+            for suffix in ["", ".js", ".cjs", "/index.js", "/index.cjs"] {
+                let suffix = if key.is_empty() {
+                    suffix.trim_start_matches('/')
+                } else {
+                    suffix
+                };
+                let path = format!("{key}{suffix}");
                 if files.contains_key(&path) {
                     pending.push(path);
                     break;
@@ -189,4 +204,22 @@ fn commonjs(files: &Files, name: &str) -> Result<Option<bool>> {
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+#[test]
+fn nested_commonjs_reexports() {
+    let files = Files::from([
+        (
+            "dist/main.cjs".into(),
+            b"module.exports = require('./sub')".to_vec(),
+        ),
+        (
+            "dist/sub/index.js".into(),
+            b"module.exports = require('../value')".to_vec(),
+        ),
+        ("dist/value.js".into(), b"exports.answer = 42".to_vec()),
+    ]);
+    assert_eq!(named_exports(&files, "dist/main.cjs"), "answer");
+    assert_eq!(relative_key("dist/main.cjs", "../../outside"), None);
 }

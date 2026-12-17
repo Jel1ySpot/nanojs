@@ -150,8 +150,24 @@ fn parse_tag(tag: &str) -> Result<(Version, &str)> {
     Ok((Version::parse(v)?, sha))
 }
 
+fn release_suffix() -> Result<String> {
+    let target = env!("NJX_TARGET");
+    ensure!(
+        matches!(
+            target,
+            "aarch64-apple-darwin"
+                | "x86_64-apple-darwin"
+                | "aarch64-unknown-linux-gnu"
+                | "x86_64-unknown-linux-gnu"
+                | "x86_64-pc-windows-msvc"
+        ),
+        "no managed nanojs releases for {target}"
+    );
+    Ok(format!("-{target}-release-full"))
+}
+
 fn select(range: &str) -> Result<String> {
-    let suffix = format!("-{}-{}", env::consts::OS, env::consts::ARCH);
+    let suffix = release_suffix()?;
     let mut existing = vec![];
     for entry in fs::read_dir(base()?)? {
         let entry = entry?;
@@ -220,15 +236,8 @@ fn select(range: &str) -> Result<String> {
 
 fn runtime(tag: &str) -> Result<PathBuf> {
     let (version, prefix) = parse_tag(tag)?;
-    ensure!(
-        cfg!(any(
-            target_os = "macos",
-            all(target_os = "linux", target_env = "gnu")
-        )),
-        "managed nanojs requires Linux GNU or macOS release assets"
-    );
-    let target = format!("{}-{}", env::consts::OS, env::consts::ARCH);
-    let dest = base()?.join(format!("nanojs-{tag}-{target}"));
+    let archive_name = format!("nanojs-{tag}{}", release_suffix()?);
+    let dest = base()?.join(&archive_name);
     install_cached(&dest, |tmp| {
         let get = |file: &str| {
             transport::get(
@@ -253,16 +262,16 @@ fn runtime(tag: &str) -> Result<PathBuf> {
         };
         let bundle = tmp.join("provenance.intoto.jsonl");
         atomic(&bundle, &get("provenance.intoto.jsonl")?)?;
-        let name = format!("nanojs-{tag}-{target}.tar.gz");
+        let name = format!("{archive_name}.tar.gz");
         let bytes = get(&name)?;
         let archive = tmp.join(&name);
         atomic(&archive, &bytes)?;
         policy.verify(&archive, &bundle)?;
         transport::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
         fs::remove_file(archive)?;
-        let bin = tmp.join("nanojs");
+        let bin = tmp.join(executable_name("nanojs"));
         executable(&bin)?;
-        executable(&tmp.join("njx"))?;
+        executable(&tmp.join(executable_name("njx")))?;
         ensure!(
             compiler_version(&bin)? == version,
             "downloaded runtime version mismatch"
@@ -272,7 +281,7 @@ fn runtime(tag: &str) -> Result<PathBuf> {
         atomic(&tmp.join(".sha256"), digest.as_bytes())?;
         Ok(())
     })?;
-    let bin = dest.join("nanojs");
+    let bin = dest.join(executable_name("nanojs"));
     let mut files = files::files(&dest)?;
     let expected = files
         .remove(".sha256")

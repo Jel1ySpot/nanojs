@@ -83,14 +83,11 @@ fn install_declarations(compiler: &Path, bin: &Path) -> Result<()> {
 
 #[cfg(not(unix))]
 fn install_file(source: &Path, dest: &Path) -> Result<()> {
-    if dest.is_file() && fs::read(dest)? == fs::read(source)? {
+    let bytes = fs::read(source)?;
+    if dest.is_file() && fs::read(dest)? == bytes {
         return Ok(());
     }
-    let tmp = tempfile::NamedTempFile::new_in(dest.parent().context("missing bin directory")?)?;
-    fs::copy(source, tmp.path())?;
-    tmp.persist_noclobber(dest)
-        .with_context(|| format!("installing {}", dest.display()))?;
-    Ok(())
+    crate::util::atomic(dest, &bytes).with_context(|| format!("installing {}", dest.display()))
 }
 
 #[cfg(not(unix))]

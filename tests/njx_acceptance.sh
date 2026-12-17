@@ -29,7 +29,7 @@ echo 'module.exports = [require("./config.json").ok, __filename]' > pkg/common.c
 echo '{"ok":true}' > pkg/config.json
 echo '{"main":"index.js"}' > other/package.json
 echo 'module.exports = 1' > other/index.js
-echo 'import {value} from "p"; import c from "p/common"; console.log(value, c[0], c[1].endsWith("/common.cjs"))' > src/app.mjs
+echo 'import {value} from "p"; import c from "p/common"; console.log(value, c[0], c[1].replaceAll("\\", "/").endsWith("/common.cjs"))' > src/app.mjs
 echo 'console.log(require("p/common")[0])' > src/main.cjs
 echo 'import "p/ghost"' > ghost.mjs
 echo 'import "p/value"' > private.mjs
@@ -61,8 +61,12 @@ test ! -e extract
 test "$(./disk)" = hello
 test "$(./disk)" = hello
 mkdir "$work/fallback"
-test "$(env -u HOME -u XDG_CACHE_HOME -u NANOJS_EXTRACT_DIR TMPDIR="$work/fallback" ./disk)" = hello
-find "$work/fallback/nanojs-$(id -u)" -name .ready | grep -Eq '/[0-9a-f]{16}/\.ready$'
+fallback="$work/fallback/nanojs-$(id -u)"
+if command -v cygpath >/dev/null; then
+    fallback="$work/fallback/nanojs"
+fi
+test "$(env -u HOME -u XDG_CACHE_HOME -u NANOJS_EXTRACT_DIR TMPDIR="$work/fallback" TMP="$work/fallback" TEMP="$work/fallback" ./disk)" = hello
+find "$fallback" -name .ready | grep -Eq '/[0-9a-f]{16}/\.ready$'
 mkdir scripts
 cd scripts
 cat > monitor.ts <<'TS'

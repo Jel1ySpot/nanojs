@@ -17,7 +17,8 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn discover() -> Result<Self> {
-        let cwd = env::current_dir()?.canonicalize()?;
+        // Escaping a Windows verbatim prefix as a glob turns its '?' into '[?]'.
+        let cwd = dunce::canonicalize(env::current_dir()?)?;
         for dir in cwd.ancestors() {
             if !dir.join("nano.toml").is_file() {
                 continue;
@@ -39,7 +40,7 @@ impl Workspace {
                 );
                 let mut found = false;
                 for path in glob::glob(&glob)? {
-                    let path = path?.canonicalize()?;
+                    let path = dunce::canonicalize(path?)?;
                     ensure!(
                         path.starts_with(dir) && path != dir,
                         "workspace member outside root"

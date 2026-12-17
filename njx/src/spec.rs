@@ -55,28 +55,37 @@ pub fn valid_npm(k: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn npm_platform() -> (&'static str, &'static str) {
+    let os = match env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
+    let cpu = match env::consts::ARCH {
+        "x86_64" => "x64",
+        "x86" => "ia32",
+        "aarch64" => "arm64",
+        cpu => cpu,
+    };
+    (os, cpu)
+}
+
 pub fn platform_matches(os: &[String], cpu: &[String]) -> bool {
-    [
-        (
-            os,
-            match env::consts::OS {
-                "macos" => "darwin",
-                os => os,
-            },
-        ),
-        (
-            cpu,
-            match env::consts::ARCH {
-                "x86_64" => "x64",
-                "aarch64" => "arm64",
-                c => c,
-            },
-        ),
-    ]
-    .into_iter()
-    .all(|(a, value)| {
-        a.is_empty()
-            || (!a.iter().any(|x| x == &format!("!{value}"))
-                && (a.iter().all(|x| x.starts_with('!')) || a.iter().any(|x| x == value)))
-    })
+    let (host_os, host_cpu) = npm_platform();
+    [(os, host_os), (cpu, host_cpu)]
+        .into_iter()
+        .all(|(a, value)| {
+            a.is_empty()
+                || (!a.iter().any(|x| x == &format!("!{value}"))
+                    && (a.iter().all(|x| x.starts_with('!')) || a.iter().any(|x| x == value)))
+        })
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn npm_windows_filters() {
+    assert!(platform_matches(&["win32".into()], &[]));
+    assert!(!platform_matches(&["!win32".into()], &[]));
+    assert!(!platform_matches(&["windows".into()], &[]));
+    assert!(!platform_matches(&["win32".into()], &["unknown".into()]));
 }

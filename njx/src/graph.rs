@@ -117,7 +117,7 @@ impl Graph {
                 for name in index.packages.keys() {
                     let from = self.dir.join(name);
                     let to = dir.join(name);
-                    if !to.exists() && fs::hard_link(&from, &to).is_err() {
+                    if !to.exists() && !crate::cache::try_link(&from, &to) {
                         atomic(&to, &fs::read(from)?)?
                     }
                 }

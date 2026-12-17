@@ -32,7 +32,7 @@ impl Project {
             root,
             dir: workspace.root.join("deps/locked"),
             lock: Some(workspace.root.join("nano.lock")),
-            entry: env::current_dir()?,
+            entry: dunce::canonicalize(env::current_dir()?)?,
             cache: cache_dir()?,
             workspace,
             frozen: false,
@@ -68,9 +68,8 @@ impl Project {
         Ok(project)
     }
     pub fn entry(path: &Path) -> Result<Self> {
-        let entry = path
-            .canonicalize()
-            .with_context(|| format!("locating {}", path.display()))?;
+        let entry =
+            dunce::canonicalize(path).with_context(|| format!("locating {}", path.display()))?;
         let mut project = if let Some((root, _, _)) = inline(path)? {
             Self::script(path, root, false)?
         } else {

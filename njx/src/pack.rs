@@ -156,14 +156,16 @@ pub fn pack() -> Result<()> {
     for (k, b) in &files {
         let mut h = tar::Header::new_gnu();
         h.set_size(b.len() as u64);
-        let mut mode = 0o644;
+        let mode = 0o644;
         #[cfg(unix)]
-        {
+        let mode = {
             use std::os::unix::fs::PermissionsExt;
             if fs::metadata(k).is_ok_and(|v| v.permissions().mode() & 0o111 != 0) {
-                mode = 0o755;
+                0o755
+            } else {
+                mode
             }
-        }
+        };
         h.set_mode(mode);
         h.set_cksum();
         tar.append_data(&mut h, k, &b[..])?

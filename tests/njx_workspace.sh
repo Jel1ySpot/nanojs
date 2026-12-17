@@ -41,7 +41,8 @@ if nanojs packages/app/ghost.mjs 2>err; then exit 1; fi
 grep -q MODULE_NOT_FOUND err
 (cd packages/app && njx sync --frozen && test ! -e nano.lock && njx build main.mjs -o "$tmp/standalone")
 test "$("$tmp/standalone")" = 42
-if [[ -r /proc/self/maps ]]; then
+# Git Bash exposes an MSYS /proc tree that native Windows programs cannot read.
+if [[ $(uname -s) == Linux && -r /proc/self/maps ]]; then
     echo 'import "alias";import fs from "node:fs";console.log(fs.readFileSync("/proc/self/maps","utf8").includes(".njc"))' >packages/app/maps.mjs
     test "$(nanojs packages/app/maps.mjs)" = true
 fi

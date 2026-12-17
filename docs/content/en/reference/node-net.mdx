@@ -51,7 +51,7 @@ Import via `node:tls` or `tls`. Backed by `OpenSSL` over `async-net`.
 - `createServer(options: TlsServerOptions, secureConnectionListener?): Server`
 - `createSecureContext(options?): SecureContext`
 - `getCiphers(): string[]`
-- `getCertificateCompressionAlgorithms()` throws `ERR_NANOJS_UNSUPPORTED`.
+- `getCertificateCompressionAlgorithms()` lists TLS 1.3 certificate compression algorithms available in the linked OpenSSL. Pass an ordered `certificateCompression` array to the secure context. Builds without compression return an empty list and reject unavailable algorithms with `ERR_NANOJS_UNSUPPORTED`.
 - `getCACertificates(type?: "default" | "system" | "bundled" | "extra"): string[]`
 - `setDefaultCACertificates(certs: string[]): void`
 - `convertALPNProtocols(protocols, out)`

@@ -7,6 +7,14 @@ mod icu4c;
 mod javascript;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(nanojs_cert_comp)");
+    if std::env::var("DEP_OPENSSL_VERSION_NUMBER")
+        .ok()
+        .and_then(|v| u64::from_str_radix(&v, 16).ok())
+        .is_some_and(|v| v >= 0x3020_0000)
+    {
+        println!("cargo:rustc-cfg=nanojs_cert_comp");
+    }
     engine_fingerprint();
     javascript::build();
     let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");

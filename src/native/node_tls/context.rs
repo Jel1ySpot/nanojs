@@ -76,6 +76,8 @@ pub(super) fn version(name: &str) -> SslVersion {
 fn create<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Class<'js, Context>> {
     let fail = |e| ssl_error(&ctx, &e);
     let mut ssl = SslContextBuilder::new(SslMethod::tls()).map_err(fail)?;
+    let compression: Vec<String> = options.get("certificateCompression")?;
+    configure_compression(&ctx, &mut ssl, &compression)?;
     let min: String = options.get("minVersion")?;
     let max: String = options.get("maxVersion")?;
     ssl.set_min_proto_version(Some(version(&min)))
@@ -209,7 +211,82 @@ fn cipher_suites(ctx: Ctx<'_>) -> Result<Vec<String>> {
             .collect())
     }
 }
+// RFC 8879 CertificateCompressionAlgorithm identifiers.
+const COMPRESSION: [(&str, i32); 3] = [("zlib", 1), ("brotli", 2), ("zstd", 3)];
+
+fn set_preferences(ssl: &mut SslContextBuilder, ids: &mut [i32]) -> bool {
+    #[cfg(nanojs_cert_comp)]
+    {
+        unsafe extern "C" {
+            fn SSL_CTX_set1_cert_comp_preference(
+                ctx: *mut ffi::SSL_CTX,
+                algs: *mut i32,
+                len: usize,
+            ) -> i32;
+        }
+        // SAFETY: OpenSSL copies this array into the live context. The
+        // length counts integers. Only RFC 8879 identifiers reach this call.
+        unsafe { SSL_CTX_set1_cert_comp_preference(ssl.as_ptr(), ids.as_mut_ptr(), ids.len()) == 1 }
+    }
+    #[cfg(not(nanojs_cert_comp))]
+    {
+        let _ = (ssl, ids);
+        false
+    }
+}
+
+#[rquickjs::function]
+fn compression_algorithms(ctx: Ctx<'_>) -> Result<Vec<String>> {
+    let mut ssl = SslContextBuilder::new(SslMethod::tls()).map_err(|e| ssl_error(&ctx, &e))?;
+    // OpenSSL ignores unavailable algorithms in mixed lists. Probe singly.
+    Ok(COMPRESSION
+        .into_iter()
+        .filter_map(|(name, id)| set_preferences(&mut ssl, &mut [id]).then(|| name.to_owned()))
+        .collect())
+}
+
+fn configure_compression(ctx: &Ctx, ssl: &mut SslContextBuilder, names: &[String]) -> Result<()> {
+    #[cfg(nanojs_cert_comp)]
+    {
+        // These SSL options control certificate compression independently
+        // of the TLS record compression option.
+        let disabled = SslOptions::from_bits_retain((1u64 << 32) | (1u64 << 33));
+        if names.is_empty() {
+            ssl.set_options(disabled);
+            return Ok(());
+        }
+        ssl.clear_options(disabled);
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut ids = Vec::new();
+    for name in names {
+        let Some((_, id)) = COMPRESSION.iter().find(|(n, _)| *n == name) else {
+            return Err(Exception::throw_type(
+                ctx,
+                "Invalid certificate compression algorithm",
+            ));
+        };
+        if !set_preferences(ssl, &mut [*id]) {
+            return Err(Exception::throw_message(
+                ctx,
+                "Certificate compression algorithm unavailable",
+            ));
+        }
+        ids.push(*id);
+    }
+    if !set_preferences(ssl, &mut ids) {
+        return Err(Exception::throw_message(
+            ctx,
+            "Cannot configure certificate compression",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn install(tls: &Object) -> Result<()> {
+    tls.set("_compressionAlgorithms", js_compression_algorithms)?;
     tls.set("_createContext", js_create)?;
     tls.set("_cipherSuites", js_cipher_suites)
 }

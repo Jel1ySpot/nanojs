@@ -1,4 +1,3 @@
-import { codedError } from "./errors.js";
 import native from "njs:native/tls";
 import { createSecureContext, SecureContext, defaults } from "./tls/context.js";
 import { TLSSocket, connect } from "./tls/socket.js";
@@ -17,10 +16,7 @@ function getCiphers() {
 }
 
 function getCertificateCompressionAlgorithms() {
-    throw codedError(
-        "ERR_NANOJS_UNSUPPORTED",
-        "OpenSSL certificate compression discovery is unavailable"
-    );
+    return native._compressionAlgorithms();
 }
 
 const tls = {

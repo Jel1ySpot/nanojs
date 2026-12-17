@@ -175,6 +175,31 @@ export function SecureContext(secureProtocol, secureOptions, minVersion, maxVers
 }
 function normalize(options) {
     const range = versions(options);
+    const certificateCompression = options.certificateCompression ?? [];
+    if (!Array.isArray(certificateCompression))
+        throw invalidArgType("options.certificateCompression", "Array", certificateCompression);
+    if (certificateCompression.length) {
+        const supported = native._compressionAlgorithms();
+        for (const algorithm of certificateCompression) {
+            if (!["zlib", "brotli", "zstd"].includes(algorithm))
+                throw invalidArgValue(
+                    "options.certificateCompression",
+                    algorithm,
+                    "must be 'zlib', 'brotli', or 'zstd'"
+                );
+            if (!supported.includes(algorithm))
+                throw codedError(
+                    "ERR_NANOJS_UNSUPPORTED",
+                    "Unavailable certificate compression algorithm: " + algorithm
+                );
+        }
+        if (range.maxVersion !== "TLSv1.3")
+            throw invalidArgValue(
+                "options.certificateCompression",
+                certificateCompression,
+                "requires TLSv1.3"
+            );
+    }
     const ciphers = string(options, "ciphers") || getBuiltin("tls").DEFAULT_CIPHERS;
     const legacy = [],
         modern = [];
@@ -240,6 +265,7 @@ function normalize(options) {
         validateNumber(options.secureOptions, "options.secureOptions");
     return {
         ...range,
+        certificateCompression: certificateCompression.slice(),
         ca,
         certs,
         keys,

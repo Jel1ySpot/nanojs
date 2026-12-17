@@ -396,3 +396,24 @@ for (const version of ['TLSv1.2','TLSv1.3']) {
     );
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[test]
+fn tls_certificate_compression_discovery() {
+    run_node_fixture(
+        "certificate compression",
+        r#"
+import tls from 'node:tls';
+import assert from 'node:assert/strict';
+const algorithms=tls.getCertificateCompressionAlgorithms();
+assert.equal(new Set(algorithms).size,algorithms.length);
+tls.createSecureContext({certificateCompression:[]});
+assert.throws(()=>tls.createSecureContext({certificateCompression:true}),{code:'ERR_INVALID_ARG_TYPE'});
+assert.throws(()=>tls.createSecureContext({certificateCompression:['bad']}),{code:'ERR_INVALID_ARG_VALUE'});
+for(const name of ['zlib','brotli','zstd']){
+ const configure=()=>tls.createSecureContext({certificateCompression:[name]});
+ if(algorithms.includes(name))configure();
+ else assert.throws(configure,{code:'ERR_NANOJS_UNSUPPORTED'});
+}
+"#,
+    );
+}

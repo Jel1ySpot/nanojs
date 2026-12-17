@@ -396,6 +396,15 @@ class TLSSocket extends Socket {
             }
         }
         if (result.end) this._eof();
+        if (result.moreInput) {
+            this._pendingRecords = true;
+            if (!this._tlsPaused) process.nextTick(() => this._continueRecords());
+        }
+    }
+    _continueRecords() {
+        if (!this._pendingRecords || this._tlsPaused || this.destroyed) return;
+        this._pendingRecords = false;
+        this._pump();
     }
     _choose(hello) {
         const opts = this._tlsOptions;
@@ -530,7 +539,8 @@ class TLSSocket extends Socket {
     _njsRead() {
         if (this._tlsPaused) {
             this._tlsPaused = false;
-            this._parent.resume?.();
+            this._continueRecords();
+            if (!this._tlsPaused) this._parent.resume?.();
         }
     }
     _njsWrite(data, encoding, callback) {

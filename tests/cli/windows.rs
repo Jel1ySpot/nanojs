@@ -1869,3 +1869,38 @@ await done;
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_tls_record_delivery_before_renegotiation() {
+    let dir = TempDir::new("tls renegotiation");
+    dir.write("key", include_str!("../fixtures/tls/localhost.key"));
+    dir.write("cert", include_str!("../fixtures/tls/localhost.pem"));
+    let entry=dir.write("run.mjs",r#"
+import tls from 'node:tls';
+import fs from 'node:fs';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const maxVersion='TLSv1.2';
+const server=tls.createServer({maxVersion,key:fs.readFileSync(import.meta.dirname+'/key'),cert:fs.readFileSync(import.meta.dirname+'/cert')});
+server.listen(0);
+await once(server,'listening');
+const ready=once(server,'secureConnection');
+const client=tls.connect({maxVersion,port:server.address().port,rejectUnauthorized:false});
+const connected=once(client,'secureConnect');
+const [peer]=await ready;
+const failure=new Promise(resolve=>peer.once('error',resolve));
+peer.once('data',b=>{peer.write(b);peer.disableRenegotiation();});
+await connected;
+const opts={rejectUnauthorized:false};
+client.renegotiate(opts,e=>{
+    assert.ifError(e);
+    client.write('body',()=>client.renegotiate(opts));
+});
+assert.equal((await failure).code,'ERR_TLS_RENEGOTIATION_DISABLED');
+client.destroy();
+server.close();
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

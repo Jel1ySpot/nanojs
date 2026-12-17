@@ -239,7 +239,20 @@ impl Wire {
             loop {
                 match self.stream.ssl_read(&mut buf) {
                     Ok(0) => break,
-                    Ok(n) => data.set(data.len(), TypedArray::new_copy(ctx.clone(), &buf[..n])?)?,
+                    Ok(n) => {
+                        data.set(data.len(), TypedArray::new_copy(ctx.clone(), &buf[..n])?)?;
+                        // A TLS 1.2 peer can follow application data with a
+                        // renegotiation in the same TCP delivery. Let the data
+                        // handler respond or disable renegotiation first.
+                        let ssl = self.stream.ssl();
+                        if ssl.is_server()
+                            && ssl.version2() == Some(openssl::ssl::SslVersion::TLS1_2)
+                            && (!self.stream.get_ref().incoming.is_empty() || ssl.pending() > 0)
+                        {
+                            out.set("moreInput", true)?;
+                            break;
+                        }
+                    }
                     Err(e) if e.code() == ErrorCode::WANT_READ => break,
                     Err(e) if e.code() == ErrorCode::ZERO_RETURN => {
                         out.set("end", true)?;

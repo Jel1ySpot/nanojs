@@ -461,7 +461,19 @@ pub fn read<'js>(ctx: Ctx<'js>, id: f64, max_bytes: f64) -> Result<Promise<'js>>
         let mut buffer = vec![0u8; limit];
         let read = async {
             match &mut stream {
-                Stream::Tcp(tcp) => tcp.read(&mut buffer).await,
+                Stream::Tcp(tcp) => {
+                    let result = tcp.read(&mut buffer).await;
+                    // Like libuv's TCP read path, report an aborted established
+                    // stream as a reset. Keep connect, UDP and writes distinct.
+                    #[cfg(windows)]
+                    if result.as_ref().is_err_and(|e| {
+                        e.raw_os_error()
+                            == Some(windows_sys::Win32::Networking::WinSock::WSAECONNABORTED)
+                    }) {
+                        return Err(io::ErrorKind::ConnectionReset.into());
+                    }
+                    result
+                }
                 Stream::Pipe(unix) => unix.read(&mut buffer).await,
             }
         };

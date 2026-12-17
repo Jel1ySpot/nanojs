@@ -586,12 +586,16 @@ class TLSSocket extends Socket {
         this._njsPendingWrite = null;
         const final = this._njsPendingFinal;
         this._njsPendingFinal = null;
+        // Verification can reject an already established handshake. End the
+        // TCP send half and drain peer records without exposing plaintext or
+        // flushing pending application writes on an untrusted connection.
+        const rejectedPeer = !this._serverSide && error && error === this._verifyError;
         const finish = (writeError) => {
             error ??= writeError;
             if (
                 process.platform === "win32" &&
                 raw?.writable &&
-                !error &&
+                (!error || rejectedPeer) &&
                 this._secureEstablished &&
                 !this._njsEOF &&
                 !raw.readableEnded

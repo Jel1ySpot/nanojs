@@ -868,3 +868,24 @@ assert.equal(c.kill(),false);
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_tcp_peer_reset() {
+    run_node_fixture(
+        "windows peer reset",
+        r#"
+import net from 'node:net';
+import http from 'node:http';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const server=net.createServer(s=>s.destroy());
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const req=http.get({host:'127.0.0.1',port:server.address().port});
+const [err]=await once(req,'error');
+assert.equal(err.code,'ECONNRESET');
+await new Promise(resolve=>server.close(resolve));
+"#,
+    );
+}

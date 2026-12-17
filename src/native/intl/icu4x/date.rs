@@ -560,7 +560,14 @@ fn range(fmt: &Format, start: &Input, end: &Input) -> Result<Vec<Value>> {
 
 pub(super) fn call(op: &str, args: &[&str]) -> Result {
     match (op, args) {
-        ("default-timezone", []) => Ok(json!(Zone::system().iana_name().unwrap_or("UTC"))),
+        ("default-timezone", []) => {
+            // The system zone can be cached by jiff. Check the application's
+            // current IANA override each time a new formatter is created.
+            if let Some(zone) = std::env::var("TZ").ok().and_then(|z| timezone(&z).ok()) {
+                return Ok(json!(zone));
+            }
+            Ok(json!(Zone::system().iana_name().unwrap_or("UTC")))
+        }
         ("timezone", [zone]) => Ok(json!(timezone(zone)?)),
         ("validate", [kind, tag, value]) => {
             let lower = value.to_ascii_lowercase();

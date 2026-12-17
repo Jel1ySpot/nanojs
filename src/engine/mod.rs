@@ -316,6 +316,8 @@ impl Engine {
         )));
 
         let context = Context::full(&runtime).map_err(js_error)?;
+        #[cfg(windows)]
+        context.with(|ctx| timezone::install(&ctx));
 
         let entry_display = entry.to_string_lossy().into_owned();
         let mut shared = Shared::new(&options, entry_display, unhandled);
@@ -605,6 +607,9 @@ impl Engine {
         }
     }
 }
+
+#[cfg(windows)]
+mod timezone;
 
 #[cfg(all(feature = "node", windows))]
 fn configure_stack(runtime: &Runtime) {

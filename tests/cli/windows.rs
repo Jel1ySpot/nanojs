@@ -1488,3 +1488,24 @@ assert.throws(()=>{assert.ok(false);},e=>e.message.includes('assert.ok(false)'))
 "#,
     );
 }
+
+#[test]
+fn windows_date_zone_changes() {
+    run_node_fixture(
+        "windows timezone",
+        r#"
+import assert from 'node:assert/strict';
+const winter=new Date('2025-01-01T00:00:00Z');
+process.env.TZ='America/New_York';
+assert.equal(winter.getTimezoneOffset(),300);
+assert.equal(new Date('2025-07-01T00:00:00Z').getTimezoneOffset(),240);
+assert.equal(new Date(2025,2,9,2,30).toISOString(),'2025-03-09T07:30:00.000Z');
+assert.equal(new Date(2025,10,2,1,30).toISOString(),'2025-11-02T05:30:00.000Z');
+process.env.TZ='Asia/Kolkata';
+assert.equal(winter.getTimezoneOffset(),-330);
+assert.match(new Intl.DateTimeFormat().resolvedOptions().timeZone,/^Asia\/(?:Kolkata|Calcutta)$/);
+process.env.TZ='UTC';
+assert.equal(winter.getTimezoneOffset(),0);
+"#,
+    );
+}

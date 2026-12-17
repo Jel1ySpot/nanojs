@@ -12,6 +12,8 @@ Node.js 核心行程、作業系統、路徑、URL 與查詢字串模組。本�
 
 `process.versions` 先列出 `node`，再依字母順序列出實際連結的相依元件。`nghttp2` 需要啟用 `async-io`。ICU4C 建置提供 `icu`、`unicode` 和可取得的 `cldr`、`tz` 資料版本。`process.config.variables.icu_ver_major` 是字串形式的 ICU4C 主版本號。
 
+在 Windows 上，`Date` 和新建的 `Intl.DateTimeFormat` 实例读取 `TZ` 中的 IANA 时区名称。内嵌的 jiff 数据库提供历史偏移和夏令时转换规则。
+
 可透過 `node:process` 或 `process` 匯入，兩者與 `globalThis.process` 是同一個物件。
 
 ### 函式

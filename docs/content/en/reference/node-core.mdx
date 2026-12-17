@@ -12,6 +12,8 @@ Native Node addons are unavailable. Both `process.versions.modules` and `process
 
 `process.versions` lists linked dependencies in alphabetical order after `node`. `nghttp2` requires `async-io`. ICU4C builds expose `icu`, `unicode` and the available `cldr` and `tz` data versions. `process.config.variables.icu_ver_major` is the ICU4C major version as a string.
 
+On Windows, `Date` and new `Intl.DateTimeFormat` instances use IANA names from `TZ`. The bundled jiff database supplies historical offsets and daylight saving transitions.
+
 Import via `node:process` or `process` (same object as `globalThis.process`).
 
 ### Functions

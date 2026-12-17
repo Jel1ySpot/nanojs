@@ -1926,3 +1926,29 @@ assert.deepEqual(events,['connect','ready','write']);
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_response_flush_before_detach() {
+    run_node_fixture(
+        "response callbacks",
+        r#"
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+let events=[];
+const server=http.createServer((req,res)=>{
+    res.write('abc',()=>{assert(res.socket);events.push('write')});
+    res.once('finish',()=>events.push('finish'));
+    res.end('def',()=>events.push('end'));
+}).listen(0,'127.0.0.1');
+await once(server,'listening');
+const req=http.get({host:'127.0.0.1',port:server.address().port,agent:false});
+const [res]=await once(req,'response');
+res.resume();
+await once(res,'end');
+server.close();
+assert.deepEqual(events,['write','end','finish']);
+"#,
+    );
+}

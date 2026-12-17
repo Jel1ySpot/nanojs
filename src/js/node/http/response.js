@@ -496,9 +496,9 @@ export class ServerResponse extends OutgoingMessage {
         this._length = 0;
         this._finishEmitted = !error;
         const callbacks = this._writeCallbacks.splice(0);
-        for (const callback of callbacks) {
-            queueMicrotask(() => callback(error));
-        }
+        // Keep write/end callbacks ahead of finish and socket detachment,
+        // even when the transport completes during a nextTick drain.
+        for (const callback of callbacks) process.nextTick(callback, error);
     }
 }
 

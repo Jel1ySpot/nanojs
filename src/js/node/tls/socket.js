@@ -586,8 +586,23 @@ class TLSSocket extends Socket {
         this._njsPendingWrite = null;
         const final = this._njsPendingFinal;
         this._njsPendingFinal = null;
-        const finish = () => {
-            raw?.destroy();
+        const finish = (writeError) => {
+            error ??= writeError;
+            if (
+                process.platform === "win32" &&
+                raw?.writable &&
+                !error &&
+                this._secureEstablished &&
+                !this._njsEOF &&
+                !raw.readableEnded
+            ) {
+                // A close_notify can cross the peer's final records. Leave
+                // the TCP receive half open to drain them after sending FIN.
+                raw.once("end", () => raw.destroy());
+                raw.end();
+                raw.resume();
+                raw.unref();
+            } else raw?.destroy();
             this._destroySSL();
             callback(error);
             if (pending || final) {

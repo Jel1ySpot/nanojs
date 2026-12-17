@@ -221,7 +221,15 @@ class Http2Session extends EventEmitter {
             this._ending = true;
             const socket = this._transport;
             socket.end(() => {
-                if (this._peerEnded || this[kClient] || !socket._handle) socket.destroy();
+                // A local GOAWAY only closes the write half. On Winsock an
+                // immediate destroy resets a peer still flushing SETTINGS.
+                // The transport end listener completes the reciprocal close.
+                if (
+                    this._peerEnded ||
+                    !socket._handle ||
+                    (this[kClient] && process.platform !== "win32")
+                )
+                    socket.destroy();
             });
         }
     }
@@ -558,6 +566,26 @@ class Http2Session extends EventEmitter {
         this._explicitGoaway = code !== 0;
         this._goawaySent = true;
         this._schedule();
+    }
+    _transportError(error) {
+        // Once a local GOAWAY has ended the last stream, the receive
+        // side no longer consumes frames. A reset in place of the peer
+        // FIN completes that close. This does not apply to active streams,
+        // failed writes or a remote reset during normal operation.
+        if (
+            this._ending &&
+            this[kClosing] &&
+            this._goawaySent &&
+            !this[kStreams].size &&
+            !this._failure &&
+            error.syscall === "read" &&
+            error.code === "ECONNRESET"
+        ) {
+            this._peerEnded = true;
+            this.destroy();
+            return;
+        }
+        this.destroy(error);
     }
     _finalizeClose() {
         if (this[kDisposed]) return;

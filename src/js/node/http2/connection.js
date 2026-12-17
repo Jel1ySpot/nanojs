@@ -68,7 +68,7 @@ function attach(session, socket, options) {
     if (socket.encrypted) session._origins = new Set(["https://" + session.authority]);
     session.settings(options.settings ?? {});
     socket.setNoDelay?.();
-    socket.on("error", (err) => session.destroy(err));
+    socket.on("error", (err) => session._transportError(err));
     socket.once("close", () => session._finalizeClose());
     socket.once("end", () => {
         if (!session.destroyed) {

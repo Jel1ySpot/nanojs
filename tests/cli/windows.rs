@@ -752,3 +752,51 @@ await Promise.all([[],['-'],[]].map(async args=>{
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_session_shutdown_with_pending_handshake_data() {
+    let dir = TempDir::new("session close");
+    dir.write("key", include_str!("../fixtures/tls/localhost.key"));
+    dir.write("cert", include_str!("../fixtures/tls/localhost.pem"));
+    let entry=dir.write("run.mjs",r#"
+import http2 from 'node:http2';
+import tls from 'node:tls';
+import fs from 'node:fs';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const h2=http2.createServer();
+const credentials={key:fs.readFileSync(import.meta.dirname+'/key'),cert:fs.readFileSync(import.meta.dirname+'/cert')};
+const secure=tls.createServer(credentials,s=>s.resume());
+for(const s of [h2,secure]){s.listen(0,'127.0.0.1');await once(s,'listening');}
+for(let i=0;i<5;i++){
+    const session=http2.connect('http://127.0.0.1:'+h2.address().port);
+    await once(session,'connect');
+    const closed=once(session,'close');
+    session.close();
+    await closed;
+    const c=tls.connect({port:secure.address().port,host:'127.0.0.1',rejectUnauthorized:false});
+    await once(c,'secureConnect');
+    const done=once(c,'close');
+    c.destroy();
+    await done;
+}
+await Promise.all([h2,secure].map(s=>new Promise(resolve=>s.close(resolve))));
+assert(!h2.listening && !secure.listening);
+const server=http2.createServer();
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const url='http://127.0.0.1:'+server.address().port;
+const clients=Array.from({length:6},()=>http2.connect(url));
+const allClosed=Promise.all(clients.map(client=>once(client,'close')));
+let connected=0;
+for(const client of clients) client.once('connect',()=>{
+    client.close();
+    if(++connected===clients.length) server.close();
+});
+await allClosed;
+assert.equal(connected,clients.length);
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

@@ -345,9 +345,10 @@ pub fn symlink_async<'js>(
     ctx: Ctx<'js>,
     target: String,
     path: String,
+    kind: Option<String>,
 ) -> Result<rquickjs::Promise<'js>> {
     let future = async move {
-        match blocking::unblock(move || fs::symlink(&target, &path)).await {
+        match blocking::unblock(move || fs::symlink(&target, &path, kind.as_deref())).await {
             Ok(()) => unit_delivery(),
             Err(error) => reject_delivery(error),
         }

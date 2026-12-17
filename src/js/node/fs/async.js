@@ -284,7 +284,7 @@ export function asyncApis() {
         nativeFs._truncate(toPath(file), truncateLength(length));
     promises.symlink = async (target, path, type) => {
         symlinkType(type);
-        return nativeFs._symlink(toPath(target, "target"), toPath(path));
+        return nativeFs._symlink(toPath(target, "target"), toPath(path), type);
     };
     promises.readlink = async (file, options) => {
         const encoding = optionEncoding(options, "utf8");

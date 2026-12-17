@@ -277,3 +277,33 @@ assert.equal(c.kill(),false);
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_directory_links_and_volume_space() {
+    run_node_fixture(
+        "windows link",
+        r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+const dir=path.join(import.meta.dirname,'dir');
+const link=dir+'-link';
+fs.mkdirSync(dir);
+fs.symlinkSync(dir,link,'junction');
+assert.equal(fs.realpathSync(link),dir);
+assert(fs.lstatSync(link).isSymbolicLink());
+fs.unlinkSync(link);
+assert(fs.existsSync(dir));
+const stats=fs.statfsSync(dir);
+assert(stats.bsize>0 && stats.blocks>0 && stats.bfree>=stats.bavail);
+assert.equal((await fs.promises.statfs(dir,{bigint:true})).blocks,BigInt(stats.blocks));
+assert.throws(()=>fs.statfsSync(link),{code:'ENOENT'});
+try {
+    await fs.promises.symlink(dir,link,'dir');
+    assert.equal(fs.realpathSync(link),dir);
+    fs.unlinkSync(link);
+} catch(e) {assert.equal(e.code,'EPERM');}
+"#,
+    );
+}

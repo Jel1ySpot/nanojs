@@ -299,7 +299,7 @@ export function lchownSync(file, uid, gid) {
 export function symlinkSync(target, path, type) {
     runtime.traceSyncIo?.();
     symlinkType(type);
-    nativeFs.symlinkSync(toPath(target, "target"), toPath(path));
+    nativeFs.symlinkSync(toPath(target, "target"), toPath(path), type);
 }
 
 export function readlinkSync(file, options) {

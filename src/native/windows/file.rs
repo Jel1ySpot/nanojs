@@ -118,3 +118,51 @@ pub(in crate::native) fn creation_mode(options: &mut fs::OpenOptions, mode: Opti
         options.attributes(FILE_ATTRIBUTE_READONLY);
     }
 }
+
+pub(in crate::native) fn statfs(path: &str) -> io::Result<super::super::fs::StatFsData> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetVolumePathNameW,
+    };
+    let path = fs::canonicalize(path)?;
+    let directory = if path.is_file() {
+        path.parent().ok_or(io::ErrorKind::NotFound)?
+    } else {
+        &path
+    };
+    let wide: Vec<_> = directory.as_os_str().encode_wide().chain([0]).collect();
+    let mut root = vec![0u16; 32768];
+    let (mut sectors, mut bytes) = (0, 0);
+    let (mut available, mut total, mut free) = (0, 0, 0);
+    // SAFETY: wide is NUL-terminated, root is sized in UTF-16 units. The
+    // volume root supplies geometry, the directory supplies caller quotas.
+    unsafe {
+        if GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) == 0
+            || GetDiskFreeSpaceW(
+                root.as_ptr(),
+                &mut sectors,
+                &mut bytes,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ) == 0
+            || GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    let bsize = u64::from(sectors) * u64::from(bytes);
+    if bsize == 0 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // Win32 reports neither a POSIX filesystem magic nor inode counts.
+    Ok(super::super::fs::StatFsData {
+        type_: 0,
+        bsize,
+        frsize: bsize,
+        blocks: total / bsize,
+        bfree: free / bsize,
+        bavail: available / bsize,
+        files: 0,
+        ffree: 0,
+    })
+}

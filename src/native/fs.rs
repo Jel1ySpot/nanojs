@@ -496,6 +496,17 @@ pub(crate) fn mkdir(
     }
 }
 
+fn unlink(path: &str) -> std::result::Result<(), SysError> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink_dir()) {
+            return fs::remove_dir(path).map_err(|error| SysError::io("unlink", path, error));
+        }
+    }
+    fs::remove_file(path).map_err(|error| SysError::io("unlink", path, error))
+}
+
 pub(crate) fn remove_entry(
     path: &str,
     directory: bool,
@@ -511,7 +522,7 @@ pub(crate) fn remove_entry(
         }
         fs::remove_dir(path).map_err(|e| SysError::io("rmdir", path, e))
     } else {
-        fs::remove_file(path).map_err(|e| SysError::io("unlink", path, e))
+        unlink(path)
     }
 }
 
@@ -547,7 +558,7 @@ pub(crate) fn remove(
             ))
         }
     } else {
-        fs::remove_file(path).map_err(|error| SysError::io("unlink", path, error))
+        unlink(path)
     }
 }
 
@@ -920,7 +931,14 @@ pub(crate) fn statfs(path: &str) -> std::result::Result<StatFsData, SysError> {
             ffree: raw.f_ffree as u64,
         })
     }
-    #[cfg(not(all(target_os = "linux", any(feature = "async-io", feature = "node"))))]
+    #[cfg(windows)]
+    {
+        super::windows::file::statfs(path).map_err(|error| SysError::io("statfs", path, error))
+    }
+    #[cfg(not(any(
+        windows,
+        all(target_os = "linux", any(feature = "async-io", feature = "node"))
+    )))]
     {
         Err(SysError::new(
             "ENOSYS",
@@ -940,15 +958,37 @@ pub(crate) fn truncate(path: &str, length: u64) -> std::result::Result<(), SysEr
         .map_err(|error| SysError::io("ftruncate", path, error))
 }
 
-pub(crate) fn symlink(target: &str, path: &str) -> std::result::Result<(), SysError> {
+pub(crate) fn symlink(
+    target: &str,
+    path: &str,
+    kind: Option<&str>,
+) -> std::result::Result<(), SysError> {
     #[cfg(unix)]
     {
+        let _ = kind;
         std::os::unix::fs::symlink(target, path)
             .map_err(|error| SysError::io("symlink", path, error))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = (target, path);
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+        use std::path::Path;
+        let directory = || {
+            Path::new(path)
+                .parent()
+                .is_some_and(|base| base.join(target).is_dir())
+        };
+        match kind {
+            Some("junction") => junction::create(target, path),
+            Some("dir") => symlink_dir(target, path),
+            None if directory() => symlink_dir(target, path),
+            _ => symlink_file(target, path),
+        }
+        .map_err(|error| SysError::io("symlink", path, error))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, path, kind);
         Err(SysError::new(
             "ENOSYS",
             "symlink is not supported on this platform",
@@ -1138,8 +1178,13 @@ pub fn truncate_sync(ctx: Ctx<'_>, path: String, length: f64) -> Result<()> {
 }
 
 #[rquickjs::function]
-pub fn symlink_sync(ctx: Ctx<'_>, target: String, path: String) -> Result<()> {
-    symlink(&target, &path).map_err(|error| throw(&ctx, error))
+pub fn symlink_sync(
+    ctx: Ctx<'_>,
+    target: String,
+    path: String,
+    kind: Option<String>,
+) -> Result<()> {
+    symlink(&target, &path, kind.as_deref()).map_err(|error| throw(&ctx, error))
 }
 
 #[rquickjs::function]

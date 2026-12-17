@@ -2177,6 +2177,8 @@ dependencies = [
  "blocking",
  "brotlic",
  "brotlic-sys",
+ "cap-fs-ext",
+ "cap-primitives",
  "cc",
  "clap",
  "curve25519-dalek 4.1.3",

@@ -2082,3 +2082,42 @@ if(cluster.isWorker){
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "drained");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_recursive_removal_preserves_denied_files_and_junction_targets() {
+    let dir = TempDir::new("rm acl");
+    let denied = dir.write("速 folder/nested/denied.txt", "protected");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.join(__dirname,'速 folder');
+const file=path.join(root,'nested','denied.txt');
+assert.throws(()=>fs.unlinkSync(file),{code:'EPERM',syscall:'unlink'});
+assert.throws(()=>fs.rmSync(root,{recursive:true}),{code:'EPERM',syscall:'rm',path:root});
+const other=path.join(__dirname,'other'),tree=path.join(__dirname,'tree');
+fs.mkdirSync(other);
+fs.writeFileSync(path.join(other,'kept'),'ok');
+fs.mkdirSync(path.join(tree,'nested'),{recursive:true});
+fs.symlinkSync(other,path.join(tree,'nested','link'),'junction');
+fs.rmSync(tree,{recursive:true});
+assert.equal(fs.readFileSync(path.join(other,'kept'),'utf8'),'ok');
+assert(!fs.existsSync(tree));
+"#,
+    );
+    let acl = |args: &[&str]| {
+        std::process::Command::new("icacls.exe")
+            .arg(&denied)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(acl(&["/deny", "*S-1-1-0:(D)"]));
+    let out = run(&entry);
+    assert!(acl(&["/remove:d", "*S-1-1-0"]));
+    assert_eq!(std::fs::read_to_string(denied).unwrap(), "protected");
+    assert!(out.status.success(), "{}", stderr(&out));
+}

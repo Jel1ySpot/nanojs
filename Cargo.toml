@@ -52,7 +52,7 @@ async-io = [
     "dep:hickory-proto",
     "dep:libnghttp2-sys",
 ]
-std-api = ["rquickjs-sys/nanojs-heap"]
+std-api = ["rquickjs-sys/nanojs-heap", "dep:cap-primitives", "dep:cap-fs-ext"]
 winter-tc = [
     "dep:x509-cert",
     "dep:rustls-webpki",
@@ -161,6 +161,8 @@ tempfile = "3"
 # Windows uses the bundled Intl backend even in default builds.
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.101"
+cap-primitives = { version = "3", optional = true }
+cap-fs-ext = { version = "3", optional = true, default-features = false }
 mio = { version = "1.2.6", features = ["os-poll", "os-ext"], optional = true }
 notify = { version = "8.2.2", default-features = false, optional = true }
 junction = { version = "2.1.0", default-features = false }

@@ -30,7 +30,7 @@ impl SysError {
         {
             let code = if matches!(
                 (syscall, error.raw_os_error()),
-                ("mkdir" | "fsync" | "fdatasync", Some(5)) | ("rm", Some(5 | 32))
+                ("mkdir" | "fsync" | "fdatasync" | "unlink", Some(5)) | ("rm", Some(5 | 32))
             ) {
                 "EPERM"
             } else if syscall == "rmdir" && error.raw_os_error() == Some(267) {
@@ -513,15 +513,13 @@ pub(crate) fn mkdir(
 }
 
 fn unlink(path: &str) -> std::result::Result<(), SysError> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileTypeExt;
-        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink_dir()) {
-            return fs::remove_dir(path).map_err(|error| SysError::io("unlink", path, error));
-        }
-    }
-    fs::remove_file(path).map_err(|error| SysError::io("unlink", path, error))
+    remove_file(path).map_err(|error| SysError::io("unlink", path, error))
 }
+
+#[cfg(windows)]
+use super::windows::remove::{remove_dir_all, remove_file};
+#[cfg(not(windows))]
+use std::fs::{remove_dir_all, remove_file};
 
 pub(crate) fn remove_entry(
     path: &str,
@@ -534,7 +532,7 @@ pub(crate) fn remove_entry(
                 .map_err(|e| SysError::io("rmdir", path, e))?
                 .is_dir()
         {
-            return fs::remove_dir_all(path).map_err(|e| SysError::io("rmdir", path, e));
+            return remove_dir_all(path).map_err(|e| SysError::io("rmdir", path, e));
         }
         fs::remove_dir(path).map_err(|e| SysError::io("rmdir", path, e))
     } else {
@@ -564,7 +562,7 @@ pub(crate) fn remove(
     };
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
         if recursive {
-            fs::remove_dir_all(path).map_err(|error| SysError::io("rm", path, error))
+            remove_dir_all(path).map_err(|error| SysError::io("rm", path, error))
         } else {
             Err(SysError::new(
                 "ERR_FS_EISDIR",

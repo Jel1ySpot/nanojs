@@ -505,3 +505,31 @@ fs.writeFileSync(allowed,'yes');
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "visible");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_cluster_shared_bind_reports_unsupported() {
+    let dir = TempDir::new("cluster");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const cluster=require('node:cluster');
+const assert=require('node:assert/strict');
+if (cluster.isPrimary) {
+    const worker=cluster.fork();
+    worker.on('exit',code=>assert.equal(code,0));
+} else {
+    const server=require('node:net').createServer();
+    server.on('error',error=>{
+        assert.equal(error.code,'ENOTSUP');
+        console.log(error.code);
+        process.disconnect();
+    });
+    server.listen(0,'127.0.0.1');
+}
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "ENOTSUP");
+}

@@ -178,6 +178,11 @@ export function workerServers(worker, cluster) {
     cluster._getServer = (server, options, callback) =>
         callback(null, register(server, options.address, options.port, options, options.udp));
     function register(server, host, port, options, udp) {
+        if (!native?.deliver)
+            throw Object.assign(
+                new Error("Cluster handle sharing is unavailable on this platform"),
+                { code: "ENOTSUP" }
+            );
         const request = nextRequest++;
         const key = JSON.stringify([host, port, options?.fd, udp?.[0]]);
         let endpoint = endpoints.get(key);

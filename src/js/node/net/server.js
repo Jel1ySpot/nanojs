@@ -208,13 +208,18 @@ export class Server extends EventEmitter {
         };
         const bind = (host) => {
             if (this._handle !== handle) return;
-            const request =
-                clusterIO.listen?.(
-                    this,
-                    path ?? host ?? "::",
-                    path !== undefined ? -1 : port,
-                    options
-                ) ?? 0;
+            let request;
+            try {
+                request =
+                    clusterIO.listen?.(
+                        this,
+                        path ?? host ?? "::",
+                        path !== undefined ? -1 : port,
+                        options
+                    ) ?? 0;
+            } catch (error) {
+                return failed(error);
+            }
             if (this._handle !== handle) return;
             if (request) {
                 handle.request = request;

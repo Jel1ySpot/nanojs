@@ -415,7 +415,12 @@ class Socket extends EventEmitter {
                 return;
             }
             const udp = clusterOptions.get(this);
-            const request = udp && emitError ? clusterIO.listen(this, ip, port, options, udp) : 0;
+            let request;
+            try {
+                request = udp && emitError ? clusterIO.listen(this, ip, port, options, udp) : 0;
+            } catch (error) {
+                return failed(error);
+            }
             if (this._closed) {
                 settle.reject(notRunning());
                 return;

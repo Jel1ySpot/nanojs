@@ -290,7 +290,20 @@ if (typeof process.execPath !== "string" || process.execPath.length === 0) {
     process.execPath =
         typeof nativeProcess._execPath === "function" ? nativeProcess._execPath() : process.argv0;
 }
-process.debugPort = 9229;
+let debugPort = 9229;
+Object.defineProperty(process, "debugPort", {
+    configurable: true,
+    enumerable: true,
+    get() {
+        return debugPort;
+    },
+    set(value) {
+        const port = +value | 0;
+        if (port !== 0 && (port < 1024 || port > 65535))
+            throw new RangeError("process.debugPort must be 0 or in range 1024 to 65535");
+        debugPort = port;
+    },
+});
 process.domain = null;
 process._exiting = false;
 process._preload_modules = [];

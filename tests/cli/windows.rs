@@ -1142,3 +1142,20 @@ if(cluster.isPrimary){
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "rejected");
 }
+
+#[test]
+fn windows_debug_port() {
+    run_node_fixture(
+        "debug port",
+        r#"
+import assert from 'node:assert/strict';
+process.debugPort='4321';
+assert.equal(process.debugPort,4321);
+assert.throws(()=>process.debugPort=80,RangeError);
+assert.equal(process.debugPort,4321);
+assert.throws(()=>process.debugPort=Symbol(),TypeError);
+process.debugPort=Infinity;
+assert.equal(process.debugPort,0);
+"#,
+    );
+}

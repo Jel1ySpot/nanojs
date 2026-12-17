@@ -616,7 +616,9 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
         return repl::run(program, format.unwrap_or(Format::Cjs), deps, startup);
     }
     let mut args: Vec<_> = argv.map(|v| v.to_string_lossy().into_owned()).collect();
-    if let Some(entry) = path.filter(|p| p.as_os_str() != "-") {
+    let empty_entry =
+        cfg!(feature = "node") && path.as_ref().is_some_and(|p| p.as_os_str().is_empty());
+    if let Some(entry) = path.filter(|p| !empty_entry && p.as_os_str() != "-") {
         return file_entry(program, entry, args, format, deps, startup);
     }
     let source = io::read_to_string(io::stdin()).map_err(|e| e.to_string())?;
@@ -624,7 +626,14 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
     let entry = options.entry_path.unwrap_or_else(|| "-".into());
     // from_source omits its virtual filename from argv. Preserve the original
     // script path for transformed sources, and '-' for ordinary stdin.
-    args.insert(0, entry.to_string_lossy().into_owned());
+    args.insert(
+        0,
+        if empty_entry {
+            String::new()
+        } else {
+            entry.to_string_lossy().into_owned()
+        },
+    );
     source_entry(
         EngineOptions {
             program,

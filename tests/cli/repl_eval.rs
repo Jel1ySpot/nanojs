@@ -1382,3 +1382,14 @@ r.close();
 "#,
     );
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn empty_script_argument_reads_stdin() {
+    let output = cli(
+        &["", "arg"],
+        "console.log(JSON.stringify(process.argv.slice(1)))",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), r#"["","arg"]"#);
+}

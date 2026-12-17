@@ -26,27 +26,43 @@ pub(crate) struct SysError {
 
 impl SysError {
     pub(crate) fn io(syscall: &'static str, path: &str, error: io::Error) -> Self {
-        let raw_errno = error.raw_os_error();
-        let mut message = match error.kind() {
-            io::ErrorKind::AlreadyExists => "file already exists".to_owned(),
-            io::ErrorKind::IsADirectory => "illegal operation on a directory".to_owned(),
-            _ => error.to_string(),
-        };
-        if raw_errno.is_some() {
-            if let Some(end) = message.rfind(" (os error ") {
-                message.truncate(end);
-            }
-            if let Some(first) = message.get_mut(..1) {
-                first.make_ascii_lowercase();
-            }
+        #[cfg(windows)]
+        {
+            let code = if syscall == "open"
+                && error.raw_os_error() == Some(5)
+                && std::path::Path::new(path).is_dir()
+            {
+                "EISDIR"
+            } else {
+                error_code(&error)
+            };
+            Self::new(code, super::windows::errno::message(code), path, syscall)
         }
-        Self {
-            code: error_code(&error),
-            message,
-            path: path.to_string(),
-            syscall,
-            #[cfg(not(windows))]
-            raw_errno,
+        #[cfg(not(windows))]
+        let raw_errno = error.raw_os_error();
+        #[cfg(not(windows))]
+        {
+            let mut message = match error.kind() {
+                io::ErrorKind::AlreadyExists => "file already exists".to_owned(),
+                io::ErrorKind::IsADirectory => "illegal operation on a directory".to_owned(),
+                _ => error.to_string(),
+            };
+            if raw_errno.is_some() {
+                if let Some(end) = message.rfind(" (os error ") {
+                    message.truncate(end);
+                }
+                if let Some(first) = message.get_mut(..1) {
+                    first.make_ascii_lowercase();
+                }
+            }
+            Self {
+                code: error_code(&error),
+                message,
+                path: path.to_string(),
+                syscall,
+                #[cfg(not(windows))]
+                raw_errno,
+            }
         }
     }
 
@@ -149,6 +165,10 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>) -> Result<Object<'
 }
 
 fn error_code(error: &io::Error) -> &'static str {
+    #[cfg(windows)]
+    if let Some(code) = crate::native::windows::errno::code(error) {
+        return code;
+    }
     #[cfg(target_os = "linux")]
     if let Some(raw) = error.raw_os_error() {
         let code = match raw {

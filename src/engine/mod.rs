@@ -266,7 +266,7 @@ impl Engine {
         let runtime = Runtime::new().map_err(js_error)?;
         #[cfg(feature = "node")]
         let engine_start = clock::now();
-        #[cfg(all(feature = "node", target_os = "linux"))]
+        #[cfg(all(feature = "node", any(target_os = "linux", windows)))]
         configure_stack(&runtime);
         runtime.set_loader(loader::NanoResolver, loader::NanoLoader);
 
@@ -603,6 +603,21 @@ impl Engine {
         {
             run_without_event_loop(ctx, shared, promise)
         }
+    }
+}
+
+#[cfg(all(feature = "node", windows))]
+fn configure_stack(runtime: &Runtime) {
+    let (mut low, mut high) = (0, 0);
+    // SAFETY: both out parameters point to writable stack bounds.
+    unsafe {
+        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut high)
+    };
+    let here = std::ptr::addr_of!(low) as usize;
+    let available = here.min(high).saturating_sub(low);
+    const RESERVED: usize = 1024 * 1024;
+    if available > 2 * RESERVED {
+        runtime.set_max_stack_size((available - RESERVED).min(8 * RESERVED));
     }
 }
 

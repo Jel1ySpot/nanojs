@@ -751,6 +751,8 @@ fn sync_error<'js>(
     object.set("code", code)?;
     object.set("message", message.as_str())?;
     object.set("syscall", syscall)?;
+    #[cfg(windows)]
+    let errno = errno.map(|_| super::windows::errno::number(code));
     if let Some(errno) = errno {
         object.set("errno", -errno.abs())?;
     }
@@ -975,6 +977,8 @@ fn error_delivery(
         if let Some(port) = port {
             object.set("port", port as u32)?;
         }
+        #[cfg(windows)]
+        let errno = errno.map(|_| super::windows::errno::number(code));
         if let Some(errno) = errno {
             object.set("errno", -errno.abs())?;
         }
@@ -983,6 +987,10 @@ fn error_delivery(
 }
 
 fn error_code(error: &io::Error) -> &'static str {
+    #[cfg(windows)]
+    if let Some(code) = crate::native::windows::errno::code(error) {
+        return code;
+    }
     use io::ErrorKind::*;
     #[cfg(unix)]
     if error.raw_os_error() == Some(libc::EMSGSIZE) {

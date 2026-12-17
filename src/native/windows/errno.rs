@@ -1,6 +1,8 @@
 //! Node exposes libuv error numbers on Windows, independently of GetLastError.
 pub(in crate::native) fn number(code: &str) -> i32 {
     match code {
+        "ENOTFOUND" => 3008,
+        "EAI_AGAIN" => 3001,
         "E2BIG" => 4093,
         "EACCES" => 4092,
         "EADDRINUSE" => 4091,
@@ -72,5 +74,151 @@ pub(in crate::native) fn number(code: &str) -> i32 {
         "ENOEXEC" => 4022,
         "EOPNOTSUPP" => 4049,
         _ => 4094,
+    }
+}
+
+/// Translate Win32 and Winsock failures before consulting Rust's broader ErrorKind.
+pub(in crate::native) fn code(error: &std::io::Error) -> Option<&'static str> {
+    Some(match error.raw_os_error()? {
+        2 | 3 | 15 | 53 | 67 | 123 | 161 | 206 => "ENOENT",
+        4 | 10024 => "EMFILE",
+        5 | 10013 => "EACCES",
+        6 | 10009 => "EBADF",
+        8 | 14 | 1455 => "ENOMEM",
+        17 => "EXDEV",
+        19 => "EROFS",
+        32 | 33 | 170 | 231 => "EBUSY",
+        39 | 112 => "ENOSPC",
+        50 | 10045 => "ENOTSUP",
+        80 | 183 => "EEXIST",
+        87 | 10022 => "EINVAL",
+        109 | 230 | 232 | 233 => "EPIPE",
+        145 => "ENOTEMPTY",
+        193 => "ENOEXEC",
+        267 => "ENOTDIR",
+        995 => "ECANCELED",
+        1314 => "EPERM",
+        10004 => "EINTR",
+        10035 => "EAGAIN",
+        10038 => "ENOTSOCK",
+        10040 => "EMSGSIZE",
+        10047 => "EAFNOSUPPORT",
+        10048 => "EADDRINUSE",
+        10049 => "EADDRNOTAVAIL",
+        10050 => "ENETDOWN",
+        10051 => "ENETUNREACH",
+        10053 => "ECONNABORTED",
+        10054 => "ECONNRESET",
+        10055 => "ENOBUFS",
+        10057 => "ENOTCONN",
+        10060 => "ETIMEDOUT",
+        10061 => "ECONNREFUSED",
+        10065 => "EHOSTUNREACH",
+        11001 | 11004 => "ENOTFOUND",
+        11002 => "EAI_AGAIN",
+        _ => return None,
+    })
+}
+
+pub(in crate::native) fn message(code: &str) -> &'static str {
+    match code {
+        "E2BIG" => "argument list too long",
+        "EACCES" => "permission denied",
+        "EADDRINUSE" => "address already in use",
+        "EADDRNOTAVAIL" => "address not available",
+        "EAFNOSUPPORT" => "address family not supported",
+        "EAGAIN" => "resource temporarily unavailable",
+        "EAI_AGAIN" => "temporary failure",
+        "EALREADY" => "connection already in progress",
+        "EBADF" => "bad file descriptor",
+        "EBUSY" => "resource busy or locked",
+        "ECANCELED" => "operation canceled",
+        "ECHARSET" => "invalid Unicode character",
+        "ECONNABORTED" => "software caused connection abort",
+        "ECONNREFUSED" => "connection refused",
+        "ECONNRESET" => "connection reset by peer",
+        "EDESTADDRREQ" => "destination address required",
+        "EEXIST" => "file already exists",
+        "EFAULT" => "bad address in system call argument",
+        "EFBIG" => "file too large",
+        "EHOSTUNREACH" => "host is unreachable",
+        "EINTR" => "interrupted system call",
+        "EINVAL" => "invalid argument",
+        "EISCONN" => "socket is already connected",
+        "EISDIR" => "illegal operation on a directory",
+        "ELOOP" => "too many symbolic links encountered",
+        "EMFILE" => "too many open files",
+        "EMSGSIZE" => "message too long",
+        "ENAMETOOLONG" => "name too long",
+        "ENETDOWN" => "network is down",
+        "ENETUNREACH" => "network is unreachable",
+        "ENFILE" => "file table overflow",
+        "ENOBUFS" => "no buffer space available",
+        "ENODEV" => "no such device",
+        "ENOENT" => "no such file or directory",
+        "ENOMEM" => "not enough memory",
+        "ENONET" => "machine is not on the network",
+        "ENOPROTOOPT" => "protocol not available",
+        "ENOSPC" => "no space left on device",
+        "ENOSYS" => "function not implemented",
+        "ENOTCONN" => "socket is not connected",
+        "ENOTDIR" => "not a directory",
+        "ENOTEMPTY" => "directory not empty",
+        "ENOTSOCK" => "socket operation on non-socket",
+        "ENOTSUP" => "operation not supported on socket",
+        "EOVERFLOW" => "value too large for defined data type",
+        "EPERM" => "operation not permitted",
+        "EPIPE" => "broken pipe",
+        "EPROTO" => "protocol error",
+        "EPROTONOSUPPORT" => "protocol not supported",
+        "EPROTOTYPE" => "protocol wrong type for socket",
+        "ERANGE" => "result too large",
+        "EROFS" => "read-only file system",
+        "ESHUTDOWN" => "cannot send after transport endpoint shutdown",
+        "ESPIPE" => "invalid seek",
+        "ESRCH" => "no such process",
+        "ETIMEDOUT" => "connection timed out",
+        "ETXTBSY" => "text file is busy",
+        "EXDEV" => "cross-device link not permitted",
+        "ENXIO" => "no such device or address",
+        "EMLINK" => "too many links",
+        "EHOSTDOWN" => "host is down",
+        "EREMOTEIO" => "remote I/O error",
+        "ENOTTY" => "inappropriate ioctl for device",
+        "EFTYPE" => "inappropriate file type or format",
+        "EILSEQ" => "illegal byte sequence",
+        "ESOCKTNOSUPPORT" => "socket type not supported",
+        "ENODATA" => "no data available",
+        "EUNATCH" => "protocol driver not attached",
+        "ENOEXEC" => "exec format error",
+        "ENOTFOUND" => "unknown node or service",
+        _ => "i/o error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn windows_errors() {
+        for (raw, expected, errno, phrase) in [
+            (32, "EBUSY", 4082, "resource busy or locked"),
+            (123, "ENOENT", 4058, "no such file or directory"),
+            (206, "ENOENT", 4058, "no such file or directory"),
+            (10040, "EMSGSIZE", 4065, "message too long"),
+            (232, "EPIPE", 4047, "broken pipe"),
+            (
+                10053,
+                "ECONNABORTED",
+                4079,
+                "software caused connection abort",
+            ),
+        ] {
+            let actual = code(&std::io::Error::from_raw_os_error(raw)).unwrap();
+            assert_eq!(
+                (actual, number(actual), message(actual)),
+                (expected, errno, phrase)
+            );
+        }
     }
 }

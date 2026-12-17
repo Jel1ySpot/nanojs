@@ -547,7 +547,10 @@ fn resolve_worker_path(ctx: &Ctx<'_>, filename: &str) -> Result<PathBuf> {
         // Node accepts bare relative paths only when they are explicitly
         // relative (`./` or `../`); otherwise a typo would silently depend on
         // the process working directory.
-        if !filename.starts_with("./") && !filename.starts_with("../") {
+        if !filename.starts_with("./")
+            && !filename.starts_with("../")
+            && !(cfg!(windows) && (filename.starts_with(".\\") || filename.starts_with("..\\")))
+        {
             return Err(throw_code(
                 ctx,
                 "ERR_WORKER_PATH",
@@ -777,8 +780,10 @@ fn create_worker<'js>(
     let thread_name = format!("nanojs-worker-{id}");
     let command_rx_for_thread = command_rx.clone();
     let event_tx_for_thread = event_tx.clone();
-    let handle = std::thread::Builder::new()
-        .name(thread_name)
+    let builder = std::thread::Builder::new().name(thread_name);
+    #[cfg(windows)]
+    let builder = builder.stack_size(8 * 1024 * 1024);
+    let handle = builder
         .spawn(move || {
             worker_main(
                 group.clone(),

@@ -49,3 +49,29 @@ pub(in crate::native) fn cpu_micros() -> (u64, u64) {
         |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) / 10;
     (micros(user), micros(kernel))
 }
+
+pub(in crate::native) fn parent_pid() -> u32 {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, System::Diagnostics::ToolHelp::*};
+    // SAFETY: the snapshot is owned until enumeration ends. ToolHelp writes
+    // at most dwSize bytes to the initialized entry.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return 0;
+        }
+        let snapshot = OwnedHandle::from_raw_handle(snapshot);
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut valid = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+        while valid != 0 {
+            if entry.th32ProcessID == std::process::id() {
+                return entry.th32ParentProcessID;
+            }
+            valid = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+        }
+    }
+    0
+}

@@ -19,7 +19,13 @@ const os = {
         );
     },
     tmpdir() {
-        if (process.platform === "win32") return nativeOs.tmpdir();
+        if (process.platform === "win32") {
+            const dir =
+                process.env.TEMP ||
+                process.env.TMP ||
+                (process.env.SystemRoot || process.env.windir) + "\\temp";
+            return dir.endsWith("\\") && !dir.endsWith(":\\") ? dir.slice(0, -1) : dir;
+        }
         const dir = process.env.TMPDIR || process.env.TMP || process.env.TEMP || "/tmp";
         return dir.length > 1 && dir.endsWith("/") ? dir.slice(0, -1) : dir;
     },

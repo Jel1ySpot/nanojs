@@ -51,6 +51,11 @@ function unsupported(feature) {
 }
 
 export function moveNetwork(kind, id) {
+    if (!native.moveNetwork)
+        throw typeError(
+            "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+            "Network handle transfer is unavailable on this platform"
+        );
     return native.moveNetwork(kind, id);
 }
 export function takeNetwork(token) {
@@ -544,7 +549,8 @@ class Worker extends EventEmitter {
         } else if (
             !config.eval &&
             !getBuiltin("node:path").isAbsolute(target) &&
-            !/^\.{1,2}\//.test(target)
+            !/^\.{1,2}\//.test(target) &&
+            !(process.platform === "win32" && /^\.{1,2}\\/.test(target))
         ) {
             const hint = target.startsWith("file://")
                 ? " Wrap file:// URLs with \u0060new URL\u0060."

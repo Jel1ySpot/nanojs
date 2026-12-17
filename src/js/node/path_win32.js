@@ -354,7 +354,8 @@ function isAbsolute(path) {
 function join(...args) {
     if (args.length === 0) return ".";
     const parts = [];
-    for (const arg of args) {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
         validateString(arg, "path");
         if (arg.length > 0) parts.push(arg);
     }
@@ -404,7 +405,8 @@ function join(...args) {
         })
     ) {
         let result = "";
-        for (const character of joined) {
+        for (let i = 0; i < joined.length; i++) {
+            const character = joined[i];
             result += character === "/" ? "\\" : character;
         }
         return result;

@@ -249,6 +249,8 @@ if (runtime.workerEnv) {
 }
 
 process.kill = (pid, signal = "SIGTERM") => {
+    if (pid != (pid | 0)) throw invalidArgType("pid", "number", pid);
+    pid = pid | 0;
     try {
         return process._kill(pid, signal);
     } catch (error) {
@@ -279,44 +281,45 @@ process.constrainedMemory = () => {
 };
 process.resourceUsage = () => nativeProcess._resourceUsage();
 process.threadCpuUsage = (previous) => usage(nativeProcess._threadCpuUsage(), previous);
-process.getgroups = () => {
-    const groups = typeof nativeProcess._getgroups === "function" ? nativeProcess._getgroups() : [];
-    return Array.from(groups, (group) => Number(group));
-};
-function identity(value, name, group) {
-    if (typeof value === "string") {
-        const id = nativeProcess._identity(value, group);
-        if (id === undefined || id === null)
-            throw codedError(
-                "ERR_UNKNOWN_CREDENTIAL",
-                (group ? "Group" : "User") + " identifier does not exist: " + value
-            );
-        return id;
-    }
-    if (typeof value !== "number") throw invalidArgType(name, ["number", "string"], value);
-    validateInteger(value, name, 0, 0xffffffff);
-    return value;
-}
-process.setgroups = (groups) => {
-    validateArray(groups, "groups");
-    return nativeProcess._setgroups(groups.map((v, i) => identity(v, "groups[" + i + "]", true)));
-};
-for (const key of ["setuid", "seteuid", "setgid", "setegid"])
-    process[key] = function (id) {
-        const number = identity(id, "id", key.includes("gid"));
-        try {
-            return nativeProcess["_" + key](number);
-        } catch (error) {
-            if (error.code === "EPERM") error.message = "EPERM, operation not permitted";
-            throw error;
+if (typeof nativeProcess._getgroups === "function") {
+    process.getgroups = () => Array.from(nativeProcess._getgroups(), Number);
+    function identity(value, name, group) {
+        if (typeof value === "string") {
+            const id = nativeProcess._identity(value, group);
+            if (id === undefined || id === null)
+                throw codedError(
+                    "ERR_UNKNOWN_CREDENTIAL",
+                    (group ? "Group" : "User") + " identifier does not exist: " + value
+                );
+            return id;
         }
+        if (typeof value !== "number") throw invalidArgType(name, ["number", "string"], value);
+        validateInteger(value, name, 0, 0xffffffff);
+        return value;
+    }
+    process.setgroups = (groups) => {
+        validateArray(groups, "groups");
+        return nativeProcess._setgroups(
+            groups.map((v, i) => identity(v, "groups[" + i + "]", true))
+        );
     };
-process.initgroups = (user, extraGroup) => {
-    if (!["number", "string"].includes(typeof user))
-        throw invalidArgType("user", ["number", "string"], user);
-    const group = identity(extraGroup, "extraGroup", true);
-    return nativeProcess._initgroups(String(user), group);
-};
+    for (const key of ["setuid", "seteuid", "setgid", "setegid"])
+        process[key] = function (id) {
+            const number = identity(id, "id", key.includes("gid"));
+            try {
+                return nativeProcess["_" + key](number);
+            } catch (error) {
+                if (error.code === "EPERM") error.message = "EPERM, operation not permitted";
+                throw error;
+            }
+        };
+    process.initgroups = (user, extraGroup) => {
+        if (!["number", "string"].includes(typeof user))
+            throw invalidArgType("user", ["number", "string"], user);
+        const group = identity(extraGroup, "extraGroup", true);
+        return nativeProcess._initgroups(String(user), group);
+    };
+}
 process.umask = (mask) => {
     if (mask === undefined) return nativeProcess._umask();
     if (runtime.workerEnv)
@@ -344,23 +347,8 @@ process.abort = () => {
     return nativeProcess._abort();
 };
 
-if (!runtime.workerEnv) {
-    process._debugEnd = function _debugEnd() {};
-    process._debugProcess = function _debugProcess() {};
-    process._startProfilerIdleNotifier = function _startProfilerIdleNotifier() {};
-    process._stopProfilerIdleNotifier = function _stopProfilerIdleNotifier() {};
-}
-process._tickCallback = function _tickCallback() {};
 process._rawDebug = function _rawDebug(...args) {
     process.stderr.write(args.map(String).join(" ") + "\n");
-};
-process._getActiveHandles = function _getActiveHandles() {
-    return [process.stdin, process.stdout, process.stderr].filter(
-        (stream) => stream !== undefined && stream !== null && !stream.destroyed
-    );
-};
-process._getActiveRequests = function _getActiveRequests() {
-    return [];
 };
 process.getActiveResourcesInfo = function getActiveResourcesInfo() {
     const result = Array(fsWatch?.activeCount() ?? 0).fill("FSEventWrap");

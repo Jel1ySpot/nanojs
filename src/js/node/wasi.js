@@ -32,6 +32,7 @@ function forbid(exports, name) {
 }
 class WASI {
     #namespace;
+    #calls;
     #memory;
     #exit = {};
     #code = 0;
@@ -58,7 +59,7 @@ class WASI {
         if (typeof returnOnExit !== "boolean")
             throw invalidArgType("options.returnOnExit", "boolean", returnOnExit);
         this.#namespace = version === "preview1" ? "wasi_snapshot_preview1" : "wasi_unstable";
-        const calls = createWasi({
+        this.#calls = createWasi({
             legacy: version === "unstable",
             args: args.map(String),
             env: entries(env).filter(([key]) => env[key] !== undefined),
@@ -75,12 +76,21 @@ class WASI {
                 });
             return this.#memory;
         };
-        for (const [name, call] of Object.entries(calls)) {
-            this.wasiImport[name] = (...args) => call(memory(), args);
+        for (const name of Object.keys(this.#calls)) {
+            this.wasiImport[name] = (...args) => {
+                if (!this.#calls)
+                    throw Object.assign(new Error("WASI command has exited"), {
+                        code: "ERR_WASI_NOT_STARTED",
+                    });
+                return this.#calls[name](memory(), args);
+            };
         }
         this.wasiImport.proc_exit = (code) => {
             memory();
-            if (!returnOnExit) process.exit(code >>> 0);
+            if (!returnOnExit) {
+                this.#calls = undefined;
+                process.exit(code >>> 0);
+            }
             this.#code = code >>> 0;
             throw this.#exit;
         };
@@ -114,6 +124,10 @@ class WASI {
             exports._start();
         } catch (e) {
             if (e !== this.#exit) throw e;
+        } finally {
+            // A command owns its descriptors until _start returns or traps.
+            // Reactors initialized with initialize() retain their imports.
+            this.#calls = undefined;
         }
         return this.#code;
     }

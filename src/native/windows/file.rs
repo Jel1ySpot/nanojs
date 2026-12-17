@@ -110,3 +110,11 @@ pub(in crate::native) fn futimes(file: &fs::File, atime: f64, mtime: f64) -> io:
             .set_modified(timestamp(mtime)?),
     )
 }
+
+pub(in crate::native) fn creation_mode(options: &mut fs::OpenOptions, mode: Option<u32>) {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_READONLY;
+    // CreateFile only applies these attributes when creating a new file.
+    if mode.unwrap_or(0o666) & !(super::super::process::umask() as u32) & 0o200 == 0 {
+        options.attributes(FILE_ATTRIBUTE_READONLY);
+    }
+}

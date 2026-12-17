@@ -1382,6 +1382,9 @@ fn io_error_delivery(
         ("connect", Some(path), None) => format!("connect {code} {path}"),
         _ => format!("{syscall} {code}"),
     };
+    #[cfg(windows)]
+    let errno = Some(-super::windows::errno::number(code));
+    #[cfg(not(windows))]
     let errno = error.raw_os_error().map(|value| -value.abs());
     error_delivery(code, message, syscall, address, port, errno)
 }
@@ -1413,6 +1416,10 @@ fn error_delivery(
 }
 
 fn error_code(error: &io::Error) -> &'static str {
+    #[cfg(windows)]
+    if let Some(code) = crate::native::windows::errno::code(error) {
+        return code;
+    }
     use io::ErrorKind::*;
     #[cfg(unix)]
     match error.raw_os_error() {

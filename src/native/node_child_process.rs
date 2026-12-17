@@ -183,10 +183,24 @@ struct ChildError {
 
 impl ChildError {
     fn from_io(syscall: &'static str, path: Option<&str>, error: io::Error) -> Self {
-        let errno = error.raw_os_error();
+        let code = error_code(&error);
+        #[cfg(windows)]
+        let code = if matches!(syscall, "spawn" | "spawnSync") && error.raw_os_error() == Some(267)
+        {
+            "ENOENT"
+        } else {
+            code
+        };
+        #[cfg(windows)]
+        let (message, errno) = (
+            super::windows::errno::message(code).to_owned(),
+            Some(-super::windows::errno::number(code)),
+        );
+        #[cfg(not(windows))]
+        let (message, errno) = (error.to_string(), error.raw_os_error());
         Self {
-            code: error_code(&error),
-            message: error.to_string(),
+            code,
+            message,
             errno,
             syscall,
             path: path.map(str::to_string),
@@ -222,6 +236,10 @@ fn error_target(error: &ChildError) -> String {
 }
 
 fn error_code(error: &io::Error) -> &'static str {
+    #[cfg(windows)]
+    if let Some(code) = crate::native::windows::errno::code(error) {
+        return code;
+    }
     #[cfg(unix)]
     if let Some(raw) = error.raw_os_error() {
         let code = match raw {

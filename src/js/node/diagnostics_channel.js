@@ -400,9 +400,10 @@ cjsHooks.requireTrace = tracingChannel("module.require");
 const importTrace = tracingChannel("module.import");
 runtime.setHook("moduleImport", (parent, url, promise) => {
     if (!importTrace.hasSubscribers) return promise;
-    const parentURL = parent?.startsWith("/")
-        ? getBuiltin("url").pathToFileURL(parent).href
-        : parent;
+    const parentURL =
+        parent && getBuiltin("path").isAbsolute(parent)
+            ? getBuiltin("url").pathToFileURL(parent).href
+            : parent;
     return importTrace.tracePromise(() => promise, { parentURL, url });
 });
 export default diagnosticsChannel;

@@ -49,8 +49,39 @@ impl Drop for FileOwner {
     }
 }
 
-static REGISTRY: LazyLock<Mutex<HashMap<u32, Arc<Handle>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static REGISTRY: LazyLock<Mutex<HashMap<u32, Arc<Handle>>>> = LazyLock::new(|| {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        let mut map = HashMap::new();
+        let stdin = io::stdin();
+        let stdout = io::stdout();
+        let stderr = io::stderr();
+        for (fd, handle) in [stdin.as_handle(), stdout.as_handle(), stderr.as_handle()]
+            .into_iter()
+            .enumerate()
+        {
+            // The process owns the original handles. Never close them from a worker.
+            if let Ok(handle) = handle.try_clone_to_owned() {
+                map.insert(
+                    fd as u32,
+                    Arc::new(Handle {
+                        owner: Arc::new(()),
+                        #[cfg(all(feature = "node", feature = "async-io"))]
+                        unmanaged: std::sync::OnceLock::new(),
+                        path: String::new(),
+                        state: Mutex::new(HandleState {
+                            file: Some(File::from(handle)),
+                        }),
+                    }),
+                );
+            }
+        }
+        Mutex::new(map)
+    }
+    #[cfg(not(windows))]
+    Mutex::new(HashMap::new())
+});
 #[cfg(not(unix))]
 static NEXT_FD: AtomicU32 = AtomicU32::new(3);
 
@@ -87,7 +118,13 @@ impl Handle {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let file = state.file.as_mut().ok_or_else(|| bad_descriptor(syscall))?;
-        operation(file).map_err(|error| syscall_error(syscall, &self.path, error))
+        operation(file).map_err(|error| {
+            #[cfg(windows)]
+            if matches!(syscall, "read" | "write") && error.raw_os_error() == Some(5) {
+                return bad_descriptor(syscall);
+            }
+            syscall_error(syscall, &self.path, error)
+        })
     }
 }
 
@@ -190,10 +227,10 @@ pub(crate) fn open_options(
             options.custom_flags(libc::O_SYNC);
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = mode;
-    }
+    #[cfg(windows)]
+    super::super::windows::file::creation_mode(&mut options, mode);
+    #[cfg(not(any(unix, windows)))]
+    let _ = mode;
     Ok(options)
 }
 
@@ -252,10 +289,10 @@ pub(crate) fn open_options_numeric(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(mode.unwrap_or(0o666) & 0o7777);
     }
-    #[cfg(not(unix))]
-    {
-        let _ = mode;
-    }
+    #[cfg(windows)]
+    super::super::windows::file::creation_mode(&mut options, mode);
+    #[cfg(not(any(unix, windows)))]
+    let _ = mode;
     Ok(options)
 }
 

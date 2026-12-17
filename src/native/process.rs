@@ -74,13 +74,6 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, njs: &Object<'js>, shared: &Rc<Shared
     }
     #[cfg(not(unix))]
     {
-        process.set("_getgroups", js_get_groups)?;
-        process.set("_setuid", js_set_uid)?;
-        process.set("_seteuid", js_set_euid)?;
-        process.set("_setgid", js_set_gid)?;
-        process.set("_setegid", js_set_egid)?;
-        process.set("_setgroups", js_set_groups)?;
-        process.set("_initgroups", js_init_groups)?;
         process.set("_execve", js_execve)?;
     }
 
@@ -235,6 +228,9 @@ fn parent_pid() -> u32 {
             }
         }
     }
+    #[cfg(windows)]
+    return super::windows::metrics::parent_pid();
+    #[cfg(not(windows))]
     0
 }
 
@@ -704,15 +700,18 @@ pub fn set_umask(mask: f64) -> f64 {
 }
 
 #[cfg(not(unix))]
+static UMASK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(not(unix))]
 #[rquickjs::function]
 pub fn umask() -> f64 {
-    0o22 as f64
+    UMASK.load(std::sync::atomic::Ordering::Relaxed) as f64
 }
 
 #[cfg(not(unix))]
 #[rquickjs::function]
-pub fn set_umask(_mask: f64) -> f64 {
-    0o22 as f64
+pub fn set_umask(mask: f64) -> f64 {
+    UMASK.swap(mask as u32 & 0o600, std::sync::atomic::Ordering::Relaxed) as f64
 }
 
 #[rquickjs::function]
@@ -789,12 +788,6 @@ pub fn get_groups<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
         output.set(index, *group as f64)?;
     }
     Ok(output)
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn get_groups<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
-    Array::new(ctx)
 }
 
 #[cfg(unix)]
@@ -900,60 +893,6 @@ pub fn execve<'js>(ctx: Ctx<'js>, file: String, args: Array<'js>, env: Array<'js
         .collect();
     sys_execve(file.as_ptr(), arg_ptrs.as_ptr(), env_ptrs.as_ptr());
     Err(throw(&ctx, errno_sys_error("execve")))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn set_uid<'js>(ctx: Ctx<'js>, _uid: f64) -> Result<()> {
-    Err(Exception::throw_message(
-        &ctx,
-        "setuid is only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn set_euid<'js>(ctx: Ctx<'js>, _euid: f64) -> Result<()> {
-    Err(Exception::throw_message(
-        &ctx,
-        "seteuid is only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn set_gid<'js>(ctx: Ctx<'js>, _gid: f64) -> Result<()> {
-    Err(Exception::throw_message(
-        &ctx,
-        "setgid is only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn set_egid<'js>(ctx: Ctx<'js>, _egid: f64) -> Result<()> {
-    Err(Exception::throw_message(
-        &ctx,
-        "setegid is only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn set_groups<'js>(ctx: Ctx<'js>, _values: Array<'js>) -> Result<()> {
-    Err(Exception::throw_message(
-        &ctx,
-        "setgroups is only supported on Unix",
-    ))
-}
-
-#[cfg(not(unix))]
-#[rquickjs::function]
-pub fn init_groups<'js>(ctx: Ctx<'js>, _user: String, _extra_group: f64) -> Result<()> {
-    Err(Exception::throw_message(
-        &ctx,
-        "initgroups is only supported on Unix",
-    ))
 }
 
 #[cfg(not(unix))]

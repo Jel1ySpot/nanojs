@@ -24,7 +24,8 @@ export function readStoreFile(file) {
     return readFile(file);
 }
 function canonical(value) {
-    return resolve(std.process.cwd(), value);
+    const absolute = resolve(std.process.cwd(), value);
+    return path.sep === "\\" ? path.toNamespacedPath(absolute) : absolute;
 }
 function paths(values) {
     const list = new Map();
@@ -115,7 +116,11 @@ export function check(scope, resource) {
         "Access to this API has been restricted. Use --allow-" + flag + " to manage permissions."
     );
     err.permission = permission;
-    if (resource !== undefined) err.resource = resource;
+    if (resource !== undefined)
+        err.resource =
+            path.sep === "\\" && scope.startsWith("fs.") && typeof resource === "string"
+                ? canonical(resource)
+                : resource;
     throw err;
 }
 function checkFile(operation, file, arg) {
@@ -130,7 +135,11 @@ function checkFile(operation, file, arg) {
                     : arg.startsWith("r") || arg.startsWith("sr") || arg.includes("+")
             )
                 check("fs.read", file);
-            if (numeric ? (arg & (3 | 64 | 512 | 1024)) !== 0 : /[aw+]/.test(arg))
+            if (
+                numeric
+                    ? (arg & (3 | (path.sep === "\\" ? 256 | 8 : 64) | 512 | 1024)) !== 0
+                    : /[aw+]/.test(arg)
+            )
                 check("fs.write", file);
             return;
         }

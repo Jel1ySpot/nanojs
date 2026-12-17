@@ -114,3 +114,135 @@ assert.equal(execSync('echo hello world', { encoding: 'utf8', windowsHide: true 
 "#,
     );
 }
+
+#[test]
+fn windows_process_and_descriptor_contract() {
+    run_node_fixture(
+        "windows descriptors",
+        r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+for (const key of ['getuid','geteuid','getgid','getegid','getgroups','setuid','seteuid','setgid','setegid','setgroups','initgroups'])
+    assert.equal(process[key], undefined);
+assert(process.ppid > 0);
+assert.throws(() => process.kill(undefined), {code:'ERR_INVALID_ARG_TYPE'});
+process.env.TEMP = 'C:\\test\\';
+process.env.TMP = 'C:\\second';
+assert.equal(os.tmpdir(), 'C:\\test');
+process.env.TEMP = 'C:\\';
+assert.equal(os.tmpdir(), 'C:\\');
+assert.equal(process.umask(), 0);
+assert.equal(process.umask(0o777), 0);
+assert.equal(process.umask(0), 0o600);
+const file = path.join(import.meta.dirname, 'test.txt');
+const fd = fs.openSync(file, 'w', 0o444);
+fs.closeSync(fd);
+assert.equal(fs.statSync(file).mode & 0o777, 0o444);
+fs.chmodSync(file, 0o666);
+const read = fs.openSync(file,'r');
+try { assert.throws(() => fs.writeSync(read, 'x'), {code:'EBADF',errno:-4083}); }
+finally { fs.closeSync(read); }
+assert.equal(fs.writeSync(1, 'ok'), 2);
+assert.equal(fs.writeSync(2, 'ok'), 2);
+assert.throws(() => fs.readFileSync(import.meta.dirname), {code:'EISDIR'});
+assert.throws(() => fs.statSync(file+'?'), {code:'ENOENT',errno:-4058,message:/no such file or directory/});
+const iter = Array.prototype[Symbol.iterator];
+let joined;
+try { Array.prototype[Symbol.iterator]=null; joined=path.join('one','two'); }
+finally { Array.prototype[Symbol.iterator]=iter; }
+assert.equal(joined, 'one\\two');
+"#,
+    );
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn windows_wasi_command_releases_preopens() {
+    run_node_fixture(
+        "windows wasi",
+        r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {WASI} from 'node:wasi';
+const dir = import.meta.dirname + '\\preopen';
+fs.mkdirSync(dir);
+const wasi = new WASI({version:'preview1', preopens:{'/test':dir}});
+const memory = new WebAssembly.Memory({initial:1});
+assert.equal(wasi.start({exports:{memory,_start(){wasi.wasiImport.proc_exit(7)}}}),7);
+fs.rmdirSync(dir);
+"#,
+    );
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_worker_paths_stack_and_datagram_errors() {
+    let dir = TempDir::new("windows worker stack");
+    dir.write("worker.cjs", "function run(n){return n ? run(n-1)+1 : 0} require('worker_threads').parentPort.postMessage(run(1000))");
+    let entry = dir.write(
+        "sub/main.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import { Worker } from 'node:worker_threads';
+import { once } from 'node:events';
+import dgram from 'node:dgram';
+function run(n){return n ? run(n-1)+1 : 0}
+assert.equal(run(1000),1000);
+process.chdir(import.meta.dirname);
+const worker = new Worker('..\\worker.cjs');
+assert.deepEqual(await once(worker,'message'),[1000]);
+const s = dgram.createSocket('udp4');
+try {
+    const error = await new Promise(resolve => s.send(Buffer.alloc(65536), 1, '127.0.0.1',resolve));
+    assert.equal(error.code,'EMSGSIZE');
+    assert.equal(error.errno,-4065);
+} finally { s.close(); }
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn windows_permission_namespaces() {
+    let dir = TempDir::new("permission");
+    let file = dir.write(
+        "entry.cjs",
+        r#"
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const fs=require('node:fs');
+const resource=path.join(__dirname,'denied.txt');
+assert(process.permission.has('fs.read',path.toNamespacedPath(__filename)));
+assert.throws(()=>fs.writeFileSync(resource,'denied'),
+    {code:'ERR_ACCESS_DENIED',resource:path.toNamespacedPath(resource)});
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--permission")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_import_parent_url() {
+    let dir = TempDir::new("trace");
+    let file = dir.write(
+        "entry.cjs",
+        r#"
+const trace=require("node:diagnostics_channel").tracingChannel("module.import");
+const expected=require("node:url").pathToFileURL(__filename).href;
+const assert=require("node:assert/strict");
+let actual;
+trace.subscribe({start(e){actual=e.parentURL}});
+import("http").then(()=>assert.equal(actual,expected));
+"#,
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

@@ -360,7 +360,8 @@ export class Socket extends Duplex {
 
         const id = this._handle;
         if (id.closed) {
-            callback(Object.assign(new Error("write EBADF"), { code: "EBADF", syscall: "write" }));
+            const code = process.platform === "win32" ? "EPIPE" : "EBADF";
+            callback(Object.assign(new Error("write " + code), { code, syscall: "write" }));
             return;
         }
         nativeCall(

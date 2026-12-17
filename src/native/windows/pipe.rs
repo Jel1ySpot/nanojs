@@ -1,0 +1,324 @@
+//! Bridge mio's overlapped named pipes to the runtime's futures. The IOCP
+//! thread only wakes tasks. All JS delivery stays on the owning event loop.
+use futures_lite::io::{AsyncRead, AsyncWrite};
+use futures_util::task::AtomicWaker;
+use mio::{windows::NamedPipe, Events, Interest, Registry, Token};
+use std::{
+    collections::HashMap,
+    io::{self, Read, Write},
+    net::Shutdown,
+    os::windows::{
+        ffi::OsStrExt,
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle, IntoRawHandle},
+    },
+    pin::Pin,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, LazyLock, Mutex,
+    },
+    task::{Context, Poll},
+};
+use windows_sys::Win32::{
+    Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem::*, System::Pipes::*,
+};
+
+#[derive(Default)]
+struct Ready {
+    read: AtomicWaker,
+    write: AtomicWaker,
+    connected: AtomicBool,
+    writing: AtomicBool,
+}
+
+struct Driver {
+    registry: Registry,
+    slots: Arc<Mutex<HashMap<Token, Arc<Ready>>>>,
+}
+
+static DRIVER: LazyLock<io::Result<Driver>> = LazyLock::new(|| {
+    let mut poll = mio::Poll::new()?;
+    let driver = Driver {
+        registry: poll.registry().try_clone()?,
+        slots: Default::default(),
+    };
+    let slots = driver.slots.clone();
+    std::thread::Builder::new()
+        .name("nanojs-pipes".into())
+        .spawn(move || {
+            let mut events = Events::with_capacity(128);
+            loop {
+                if let Err(error) = poll.poll(&mut events, None) {
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    panic!("named pipe completion port: {error}");
+                }
+                for event in events.iter() {
+                    let slot = slots.lock().unwrap().get(&event.token()).cloned();
+                    if let Some(slot) = slot {
+                        if event.is_writable() || event.is_error() {
+                            slot.connected.store(true, Ordering::Release);
+                            slot.writing.store(false, Ordering::Release);
+                            slot.write.wake();
+                            slot.read.wake();
+                        }
+                        if event.is_readable() || event.is_error() {
+                            slot.read.wake();
+                        }
+                    }
+                }
+            }
+        })?;
+    Ok(driver)
+});
+
+struct Registration {
+    pipe: NamedPipe,
+    token: Token,
+    ready: Arc<Ready>,
+    closed: AtomicBool,
+    expected: std::sync::atomic::AtomicU32,
+}
+impl Drop for Registration {
+    fn drop(&mut self) {
+        if let Ok(driver) = &*DRIVER {
+            driver.slots.lock().unwrap().remove(&self.token);
+            let _ = driver.registry.deregister(&mut self.pipe);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::native) struct Pipe(Arc<Registration>);
+
+fn validate(name: &str) -> io::Result<()> {
+    if name.contains('\0')
+        || !name.get(..9).is_some_and(|prefix| {
+            prefix.eq_ignore_ascii_case(r"\\.\pipe\") || prefix.eq_ignore_ascii_case(r"\\?\pipe\")
+        })
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+impl Pipe {
+    fn register(mut pipe: NamedPipe, server: bool) -> io::Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let driver = DRIVER.as_ref().map_err(|e| io::Error::from(e.kind()))?;
+        let token = Token(NEXT.fetch_add(1, Ordering::Relaxed));
+        let ready = Arc::new(Ready::default());
+        driver.slots.lock().unwrap().insert(token, ready.clone());
+        if let Err(error) =
+            driver
+                .registry
+                .register(&mut pipe, token, Interest::READABLE | Interest::WRITABLE)
+        {
+            driver.slots.lock().unwrap().remove(&token);
+            return Err(error);
+        }
+        let result = Self(Arc::new(Registration {
+            pipe,
+            ready,
+            token,
+            expected: Default::default(),
+            closed: AtomicBool::new(false),
+        }));
+        if server {
+            match result.0.pipe.connect() {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(result),
+                Err(e) => return Err(e),
+            }
+        }
+        result.0.ready.connected.store(true, Ordering::Release);
+        Ok(result)
+    }
+
+    pub(in crate::native) fn server(name: &str, first: bool) -> io::Result<Self> {
+        validate(name)?;
+        let wide: Vec<_> = std::ffi::OsStr::new(name)
+            .encode_wide()
+            .chain([0])
+            .collect();
+        let flags = PIPE_ACCESS_DUPLEX
+            | FILE_FLAG_OVERLAPPED
+            | if first {
+                FILE_FLAG_FIRST_PIPE_INSTANCE
+            } else {
+                0
+            };
+        // SAFETY: a NUL-terminated local name, default ACL and no inheritance.
+        // Each successful handle is transferred to mio exactly once.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                flags,
+                PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_UNLIMITED_INSTANCES,
+                65536,
+                65536,
+                0,
+                std::ptr::null(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            let e = io::Error::last_os_error();
+            if first && e.raw_os_error() == Some(5) {
+                return Err(io::ErrorKind::AddrInUse.into());
+            }
+            return Err(e);
+        }
+        Self::register(unsafe { NamedPipe::from_raw_handle(handle) }, true)
+    }
+
+    pub(in crate::native) fn connect(name: &str) -> io::Result<Self> {
+        validate(name)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(name)?;
+        // SAFETY: the owned overlapped handle has no outstanding I/O.
+        Self::register(
+            unsafe { NamedPipe::from_raw_handle(file.into_raw_handle()) },
+            false,
+        )
+    }
+
+    pub(in crate::native) fn verify_server(&self, parent: u32) -> io::Result<()> {
+        let mut pid = 0;
+        // SAFETY: mio owns a live pipe and pid is a writable DWORD.
+        if unsafe { GetNamedPipeServerProcessId(self.0.pipe.as_raw_handle(), &mut pid) } == 0
+            || parent == 0
+            || pid != parent
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
+    pub(in crate::native) fn expect_client(&self, pid: u32) {
+        self.0.expected.store(pid, Ordering::Release);
+    }
+
+    pub(in crate::native) fn has_client(&self) -> bool {
+        let mut pid = 0;
+        // SAFETY: the pipe handle stays alive through the query.
+        unsafe { GetNamedPipeClientProcessId(self.0.pipe.as_raw_handle(), &mut pid) != 0 }
+    }
+
+    fn check_client(&self) -> io::Result<()> {
+        let expected = self.0.expected.load(Ordering::Acquire);
+        if expected != 0 {
+            let mut pid = 0;
+            // SAFETY: mio owns the handle and pid is valid for one DWORD.
+            if unsafe { GetNamedPipeClientProcessId(self.0.pipe.as_raw_handle(), &mut pid) } == 0
+                || pid != expected
+            {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            self.0.expected.store(0, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    fn poll_connected(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let ready = &self.0.ready;
+        if !ready.connected.load(Ordering::Acquire) {
+            ready.write.register(cx.waker());
+            if !ready.connected.load(Ordering::Acquire) && !self.0.closed.load(Ordering::Acquire) {
+                return Poll::Pending;
+            }
+        }
+        if self.0.closed.load(Ordering::Acquire) {
+            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+        }
+        match self.0.pipe.take_error()? {
+            Some(e) => Poll::Ready(Err(e)),
+            None => Poll::Ready(Ok(())),
+        }
+    }
+
+    pub(in crate::native) fn shutdown(&self, _how: Shutdown) -> io::Result<()> {
+        // Named pipes have no independent write half. Closing wakes both
+        // sides locally and releases the handle when pending tasks return.
+        self.0.closed.store(true, Ordering::Release);
+        self.0.ready.read.wake();
+        self.0.ready.write.wake();
+        Ok(())
+    }
+}
+
+impl AsyncRead for Pipe {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        self.0.ready.read.register(cx.waker());
+        if self.0.closed.load(Ordering::Acquire) {
+            return Poll::Ready(Ok(0));
+        }
+        if !self.0.ready.connected.load(Ordering::Acquire) {
+            return Poll::Pending;
+        }
+        self.check_client()?;
+        match (&self.0.pipe).read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Poll::Ready(Ok(0)),
+            result => Poll::Ready(result),
+        }
+    }
+}
+impl AsyncWrite for Pipe {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.0.ready.write.register(cx.waker());
+        std::task::ready!(self.poll_connected(cx))?;
+        self.check_client()?;
+        // mio buffers one overlapped write. Its next writable event
+        // signals completion, which must precede the IPC send callback.
+        self.0.ready.writing.store(true, Ordering::Release);
+        match (&self.0.pipe).write(buf) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
+            result => Poll::Ready(result),
+        }
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.0.ready.write.register(cx.waker());
+        if self.0.closed.load(Ordering::Acquire) {
+            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+        }
+        if self.0.ready.writing.load(Ordering::Acquire) {
+            return Poll::Pending;
+        }
+        Poll::Ready((&self.0.pipe).flush())
+    }
+    fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(self.shutdown(Shutdown::Both))
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::native) struct Listener {
+    name: String,
+    pending: std::rc::Rc<std::cell::RefCell<Pipe>>,
+}
+impl Listener {
+    pub(in crate::native) fn bind(name: String) -> io::Result<Self> {
+        let pending = std::rc::Rc::new(std::cell::RefCell::new(Pipe::server(&name, true)?));
+        Ok(Self { name, pending })
+    }
+    pub(in crate::native) async fn accept(&self) -> io::Result<Pipe> {
+        let pipe = self.pending.borrow().clone();
+        std::future::poll_fn(|cx| pipe.poll_connected(cx)).await?;
+        self.pending.replace(Pipe::server(&self.name, false)?);
+        Ok(pipe)
+    }
+}

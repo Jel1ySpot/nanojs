@@ -32,6 +32,8 @@ pub(crate) mod bound;
 mod local;
 mod options;
 
+#[cfg(windows)]
+use super::windows::pipe::{Listener as PipeListener, Pipe as WindowsPipe};
 #[cfg(unix)]
 use async_net::unix::UnixStream;
 use async_net::TcpStream;
@@ -50,14 +52,15 @@ use super::handle::{CancelToken as Cancel, HandleTable, HandleTasks};
 enum Stream {
     Tcp(TcpStream),
     #[cfg(unix)]
-    Unix(UnixStream),
+    Pipe(UnixStream),
+    #[cfg(windows)]
+    Pipe(WindowsPipe),
 }
 
 #[derive(Clone)]
 enum Listener {
     Tcp(ServerListener),
-    #[cfg(unix)]
-    Unix(PipeListener),
+    Pipe(PipeListener),
 }
 
 #[derive(Clone, Default)]
@@ -70,16 +73,14 @@ impl Stream {
     fn local(&self) -> Option<SocketAddr> {
         match self {
             Stream::Tcp(stream) => stream.local_addr().ok(),
-            #[cfg(unix)]
-            Stream::Unix(_) => None,
+            Stream::Pipe(_) => None,
         }
     }
 
     fn remote(&self) -> Option<SocketAddr> {
         match self {
             Stream::Tcp(stream) => stream.peer_addr().ok(),
-            #[cfg(unix)]
-            Stream::Unix(_) => None,
+            Stream::Pipe(_) => None,
         }
     }
 
@@ -93,16 +94,14 @@ impl Stream {
     fn shutdown_write(&self) -> io::Result<()> {
         match self {
             Stream::Tcp(stream) => stream.shutdown(Shutdown::Write),
-            #[cfg(unix)]
-            Stream::Unix(stream) => stream.shutdown(Shutdown::Write),
+            Stream::Pipe(stream) => stream.shutdown(Shutdown::Write),
         }
     }
 
     fn shutdown_both(&self) -> io::Result<()> {
         match self {
             Stream::Tcp(stream) => stream.shutdown(Shutdown::Both),
-            #[cfg(unix)]
-            Stream::Unix(stream) => stream.shutdown(Shutdown::Both),
+            Stream::Pipe(stream) => stream.shutdown(Shutdown::Both),
         }
     }
 
@@ -111,7 +110,7 @@ impl Stream {
         use std::os::fd::AsRawFd;
         match self {
             Stream::Tcp(stream) => Some(stream.as_raw_fd()),
-            Stream::Unix(_) => None,
+            Stream::Pipe(_) => None,
         }
     }
 }
@@ -131,7 +130,6 @@ struct ServerEntry {
     cancel: Cancel,
     refed: bool,
     tasks: HandleTasks,
-    #[cfg(unix)]
     path: Option<String>,
 }
 
@@ -403,17 +401,19 @@ pub fn connect_path<'js>(ctx: Ctx<'js>, id: f64, path: String) -> Result<Promise
 
     let error_path = path.clone();
     let future = async move {
-        #[cfg(unix)]
         {
-            let bound = state.borrow_mut().clients.remove(&id);
-            match cancellable(&cancel, bound::connect_pipe(bound, path)).await {
+            #[cfg(unix)]
+            let connection = bound::connect_pipe(state.borrow_mut().clients.remove(&id), path);
+            #[cfg(windows)]
+            let connection = async { WindowsPipe::connect(&path) };
+            match cancellable(&cancel, connection).await {
                 None => closed_delivery("connect", "Socket has been destroyed", None),
                 Some(Err(error)) => {
                     remove_socket(&state, id);
                     io_error_delivery(error, "connect", Some(error_path), None)
                 }
                 Some(Ok(stream)) => {
-                    let stream = Stream::Unix(stream);
+                    let stream = Stream::Pipe(stream);
                     let info = stream.info();
                     let stored = {
                         let mut state = state.borrow_mut();
@@ -432,18 +432,6 @@ pub fn connect_path<'js>(ctx: Ctx<'js>, id: f64, path: String) -> Result<Promise
                     }
                 }
             }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (cancel, id);
-            error_delivery(
-                "ERR_NANOJS_UNSUPPORTED",
-                "Unix domain sockets are only supported on Unix".to_string(),
-                "connect",
-                Some(error_path),
-                None,
-                None,
-            )
         }
     };
     schedule_socket(&ctx, id, refed, future)
@@ -474,8 +462,7 @@ pub fn read<'js>(ctx: Ctx<'js>, id: f64, max_bytes: f64) -> Result<Promise<'js>>
         let read = async {
             match &mut stream {
                 Stream::Tcp(tcp) => tcp.read(&mut buffer).await,
-                #[cfg(unix)]
-                Stream::Unix(unix) => unix.read(&mut buffer).await,
+                Stream::Pipe(unix) => unix.read(&mut buffer).await,
             }
         };
         match cancellable(&cancel, read).await {
@@ -523,7 +510,7 @@ pub fn write<'js>(
         use std::os::fd::AsFd;
         let socket = match &stream {
             Stream::Tcp(tcp) => tcp.as_fd(),
-            Stream::Unix(unix) => unix.as_fd(),
+            Stream::Pipe(unix) => unix.as_fd(),
         };
         rustix::net::send(
             socket,
@@ -560,8 +547,10 @@ pub fn write<'js>(
         let written = async {
             match &mut stream {
                 Stream::Tcp(tcp) => tcp.write_all(&bytes).await,
-                #[cfg(unix)]
-                Stream::Unix(unix) => unix.write_all(&bytes).await,
+                Stream::Pipe(pipe) => {
+                    pipe.write_all(&bytes).await?;
+                    pipe.flush().await
+                }
             }
         };
         match cancellable(&cancel, written).await {
@@ -730,7 +719,6 @@ pub fn create_server(ctx: Ctx<'_>) -> f64 {
                 cancel: Cancel::new(),
                 refed: true,
                 tasks: HandleTasks::default(),
-                #[cfg(unix)]
                 path: None,
             },
         );
@@ -846,8 +834,19 @@ pub fn bind_path<'js>(
 
     #[cfg(unix)]
     let binding = super::node_cluster::bind_pipe(&ctx, path.clone(), request, backlog);
+    #[cfg(windows)]
+    let binding = {
+        let name = path.clone();
+        let _ = backlog;
+        async move {
+            if request != 0 {
+                Err(io::ErrorKind::Unsupported.into())
+            } else {
+                PipeListener::bind(name)
+            }
+        }
+    };
     let future = async move {
-        #[cfg(unix)]
         {
             let error_path = path.clone();
             match cancellable(&cancel, binding).await {
@@ -862,7 +861,7 @@ pub fn bind_path<'js>(
                             let mut state = state.borrow_mut();
                             match state.servers.get_mut(&server_id) {
                                 Some(entry) => {
-                                    entry.listener = Some(Listener::Unix(listener));
+                                    entry.listener = Some(Listener::Pipe(listener));
                                     entry.path = (request == 0 && !path.starts_with('\0'))
                                         .then(|| path.clone());
                                     true
@@ -873,6 +872,7 @@ pub fn bind_path<'js>(
                         if stored {
                             bound_path_delivery(path)
                         } else {
+                            #[cfg(unix)]
                             if request == 0 {
                                 let _ = std::fs::remove_file(&path);
                             }
@@ -881,18 +881,6 @@ pub fn bind_path<'js>(
                     }
                 },
             }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (cancel, server_id, request, backlog);
-            error_delivery(
-                "ERR_NANOJS_UNSUPPORTED",
-                "Unix domain sockets are only supported on Unix".to_string(),
-                "listen",
-                Some(path),
-                None,
-                None,
-            )
         }
     };
     schedule_server(&ctx, server_id, refed, future)
@@ -950,8 +938,7 @@ pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Promise<'js>> {
                     }
                 }
             }
-            #[cfg(unix)]
-            Listener::Unix(listener) => {
+            Listener::Pipe(listener) => {
                 let local_path = state
                     .borrow()
                     .servers
@@ -961,7 +948,7 @@ pub fn accept<'js>(ctx: Ctx<'js>, server_id: f64) -> Result<Promise<'js>> {
                     None => server_closed_delivery("accept", None, local_path),
                     Some(Err(error)) => io_error_delivery(error, "accept", local_path, None),
                     Some(Ok(stream)) => {
-                        match store_accepted(&state, server_id, Stream::Unix(stream)) {
+                        match store_accepted(&state, server_id, Stream::Pipe(stream)) {
                             Some(socket_id) => accepted_delivery(socket_id, SocketInfo::default()),
                             None => server_closed_delivery("accept", None, local_path),
                         }
@@ -1283,7 +1270,6 @@ fn bound_delivery(address: SocketAddr) -> TaskDelivery {
     })
 }
 
-#[cfg(unix)]
 fn bound_path_delivery(path: String) -> TaskDelivery {
     TaskDelivery::resolve(move |ctx| Ok(path.into_js(ctx)?))
 }
@@ -1485,7 +1471,7 @@ pub(super) fn duplicate_socket(ctx: &Ctx, id: u64, listener: bool) -> Result<std
             .and_then(|entry| entry.listener.as_ref())
         {
             Some(Listener::Tcp(ServerListener::Local(tcp))) => tcp.as_fd(),
-            Some(Listener::Unix(PipeListener::Local(pipe))) => pipe.as_fd(),
+            Some(Listener::Pipe(PipeListener::Local(pipe))) => pipe.as_fd(),
             _ => return Err(Exception::throw_type(ctx, "Listener is closed")),
         }
     } else {
@@ -1495,7 +1481,7 @@ pub(super) fn duplicate_socket(ctx: &Ctx, id: u64, listener: bool) -> Result<std
             .and_then(|entry| entry.stream.as_ref())
         {
             Some(Stream::Tcp(tcp)) => tcp.as_fd(),
-            Some(Stream::Unix(pipe)) => pipe.as_fd(),
+            Some(Stream::Pipe(pipe)) => pipe.as_fd(),
             _ => return Err(Exception::throw_type(ctx, "Socket is closed")),
         }
     };
@@ -1517,7 +1503,7 @@ fn detach_socket(ctx: Ctx<'_>, id: u64) {
 pub(super) fn adopt_pipe(ctx: &Ctx, fd: std::os::fd::OwnedFd) -> Result<u64> {
     let pipe =
         UnixStream::try_from(fd).map_err(|err| Exception::throw_message(ctx, &err.to_string()))?;
-    Ok(adopt_stream(ctx, Stream::Unix(pipe)))
+    Ok(adopt_stream(ctx, Stream::Pipe(pipe)))
 }
 
 #[cfg(unix)]
@@ -1536,13 +1522,13 @@ fn receive_socket<'js>(ctx: Ctx<'js>, child: Option<f64>) -> Result<Object<'js>>
         .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?
         .ok_or_else(|| Exception::throw_type(&ctx, "unconnected IPC socket"))?;
     let stream = if peer.address_family() == rustix::net::AddressFamily::UNIX {
-        UnixStream::try_from(fd).map(Stream::Unix)
+        UnixStream::try_from(fd).map(Stream::Pipe)
     } else {
         TcpStream::try_from(fd).map(Stream::Tcp)
     }
     .map_err(|err| Exception::throw_message(&ctx, &err.to_string()))?;
     let info = socket_info_value(&ctx, &stream.info())?;
-    info.set("unix", matches!(stream, Stream::Unix(_)))?;
+    info.set("unix", matches!(stream, Stream::Pipe(_)))?;
     info.set("handle", adopt_stream(&ctx, stream))?;
     Ok(info)
 }

@@ -135,7 +135,7 @@ pub(super) fn adopt_listener<'js>(
         net::listen(&bound.fd, backlog)?;
         let fd = bound.fd.try_clone()?;
         if bound.path.is_some() {
-            Ok(Listener::Unix(PipeListener::Local(
+            Ok(Listener::Pipe(PipeListener::Local(
                 async_net::unix::UnixListener::try_from(fd)?,
             )))
         } else {

@@ -37,7 +37,7 @@ fn pipe(path: &str, backlog: i32, readable: bool, writable: bool) -> io::Result<
         let _ = std::fs::remove_file(path);
         return Err(error);
     }
-    Ok(Listener::Unix(PipeListener::Local(listener)))
+    Ok(Listener::Pipe(PipeListener::Local(listener)))
 }
 fn tcp(
     host: &str,
@@ -97,10 +97,13 @@ pub(super) fn bind_local<'js>(
         {
             pipe(path, backlog, readable, writable)
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            let _ = (path, readable, writable);
-            Err(io::ErrorKind::Unsupported.into())
+            if readable || writable {
+                Err(io::ErrorKind::Unsupported.into())
+            } else {
+                PipeListener::bind(path.clone()).map(Listener::Pipe)
+            }
         }
     } else {
         tcp(ip, port, backlog, ipv6_only, reuse, fd).or_else(|error| {
@@ -135,6 +138,9 @@ pub(super) fn bind_local<'js>(
             object.set("code", code)?;
             object.set("syscall", "listen")?;
             object.set("address", address)?;
+            #[cfg(windows)]
+            object.set("errno", -crate::native::windows::errno::number(code))?;
+            #[cfg(unix)]
             if let Some(errno) = error.raw_os_error() {
                 object.set("errno", -errno)?;
             }
@@ -164,8 +170,7 @@ pub(super) fn bind_local<'js>(
             obj.set("family", family(address))?;
             obj.into_value()
         }
-        #[cfg(unix)]
-        Listener::Unix(_) => path.as_deref().into_js(&ctx)?,
+        Listener::Pipe(_) => path.as_deref().into_js(&ctx)?,
     };
     let mut state = state.borrow_mut();
     let entry = state
@@ -173,7 +178,6 @@ pub(super) fn bind_local<'js>(
         .get_mut(&id)
         .ok_or_else(|| Exception::throw_type(&ctx, "server handle is not registered"))?;
     entry.listener = Some(listener);
-    #[cfg(unix)]
     {
         entry.path = path.filter(|p| !p.starts_with('\0'));
     }

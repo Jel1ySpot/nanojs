@@ -357,3 +357,58 @@ fs.watch(dir,{persistent:false});
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_network_handle_errors() {
+    run_node_fixture(
+        "windows handle errors",
+        r#"
+import net from 'node:net';
+import {MessageChannel} from 'node:worker_threads';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const channel=new MessageChannel();
+const server=net.createServer();
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+try {
+    assert.throws(()=>channel.port1.postMessage(server,[server]),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+    const client=net.connect(server.address().port,'127.0.0.1');
+    await once(client,'connect');
+    const failed=once(client,'error');
+    client._handle.close();
+    client.write('closed');
+    assert.equal((await failed)[0].code,'EPIPE');
+} finally {
+    channel.port1.close();
+    channel.port2.close();
+    server.close();
+}
+"#,
+    );
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_named_pipe_io() {
+    run_node_fixture(
+        "windows named pipe",
+        r#"
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const pipe='\\\\.\\pipe\\nanojs-check-'+process.pid;
+const server=net.createServer(s=>s.once('data',d=>s.write(d)));
+server.listen(pipe);
+await once(server,'listening');
+assert.equal(server.address(),pipe);
+const client=net.connect(pipe);
+await once(client,'connect');
+client.write('hello');
+assert.equal(String((await once(client,'data'))[0]),'hello');
+client.destroy();
+await new Promise(resolve=>server.close(resolve));
+"#,
+    );
+}

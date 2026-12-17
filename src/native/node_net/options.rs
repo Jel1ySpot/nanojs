@@ -48,7 +48,7 @@ pub(super) fn descriptor(ctx: Ctx<'_>, id: u64) -> Option<i32> {
         .and_then(|entry| entry.stream.as_ref())
     {
         Some(Stream::Tcp(tcp)) => Some(tcp.as_raw_fd()),
-        Some(Stream::Unix(pipe)) => Some(pipe.as_raw_fd()),
+        Some(Stream::Pipe(pipe)) => Some(pipe.as_raw_fd()),
         None => None,
     }
 }

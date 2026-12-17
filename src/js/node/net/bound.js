@@ -56,7 +56,7 @@ export class BoundSocket {
         validateString(host, "options.host");
         if (!isIP(host)) throw invalidArgValue("options.host", host);
         if (!native._reserve)
-            throw codedError("ERR_NANOJS_UNSUPPORTED", "Bound sockets require Unix");
+            throw codedError("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM", "Bound sockets require Unix");
         const info = native._reserve(
             host,
             validatePort(options.port ?? 0),

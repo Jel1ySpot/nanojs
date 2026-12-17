@@ -2,6 +2,8 @@
 
 TCP 与 Unix 域套接字、OpenSSL TLS、UDP 数据报以及操作系统/直连 DNS 解析。本页所有模块均需 `node` + `async-io`。
 
+在 Windows 上，`server.listen(path)` 和 `net.connect(path)` 支持本地命名管道，例如 `\\.\pipe\example`。关闭管道会结束双向通信。暂不支持向工作线程转移套接字。
+
 ## `node:net`
 
 在 Unix 上，`new net.BoundSocket({ host, port })` 可同步保留數字 IP 位址與 TCP 連接埠，改傳 `{ path }` 則保留本機通訊端。在傳給 `server.listen(bound)` 或 `new net.Socket({ handle: bound })` 前可呼叫 `address()` 或 `fd()`。移交或呼叫 `close()` 後，原物件便無法再使用。

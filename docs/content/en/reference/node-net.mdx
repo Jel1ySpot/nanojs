@@ -2,6 +2,8 @@
 
 TCP and Unix-domain sockets, OpenSSL TLS, UDP datagrams, and OS/direct DNS resolution. All modules on this page require `node` + `async-io`.
 
+On Windows, `server.listen(path)` and `net.connect(path)` support local named pipes such as `\\.\pipe\example`. Closing a pipe ends both directions. Socket transfer to worker threads is unavailable.
+
 ## `node:net`
 
 On Unix, `new net.BoundSocket({ host, port })` reserves a numeric TCP endpoint synchronously. Use `{ path }` instead for a local pipe. Call `address()` or `fd()` before passing it to `server.listen(bound)` or `new net.Socket({ handle: bound })`. Adoption or `close()` consumes the reservation.

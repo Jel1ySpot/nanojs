@@ -10,3 +10,5 @@ pub(super) mod file;
 pub(super) mod metrics;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(super) mod net;
+#[cfg(all(feature = "node", feature = "async-io"))]
+pub(super) mod pipe;

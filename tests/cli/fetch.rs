@@ -151,8 +151,15 @@ impl Drop for HttpServer {
     }
 }
 
+fn configure_connection(stream: &TcpStream) -> std::io::Result<()> {
+    // Winsock propagates the listener's nonblocking mode to accepted sockets.
+    // These handlers use blocking reads with a timeout, including the EOF probe.
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))
+}
+
 fn handle_connection(mut stream: TcpStream) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    configure_connection(&stream)?;
     let mut data = Vec::new();
     let mut buffer = [0u8; 4096];
     loop {
@@ -354,7 +361,7 @@ fn handle_streaming_connection(
     release: &AtomicBool,
     body_closed: &AtomicBool,
 ) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    configure_connection(&stream)?;
     let mut data = Vec::new();
     let mut buffer = [0u8; 4096];
     loop {

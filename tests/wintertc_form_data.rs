@@ -104,6 +104,8 @@ impl Drop for EchoServer {
 }
 
 fn echo_connection(mut stream: TcpStream) -> std::io::Result<()> {
+    // Accepted sockets inherit nonblocking mode on Windows.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut data = Vec::new();
     let mut buffer = [0u8; 4096];

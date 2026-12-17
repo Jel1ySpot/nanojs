@@ -126,6 +126,10 @@ fn serve(
     stop: &AtomicBool,
     sender: &Sender<ServerOutcome>,
 ) -> Result<(), String> {
+    // Only the listener is nonblocking. Request and EOF reads use timeouts.
+    stream
+        .set_nonblocking(false)
+        .map_err(|error| format!("set request blocking mode: {error}"))?;
     stream
         .set_read_timeout(Some(Duration::from_secs(1)))
         .map_err(|error| format!("set request timeout: {error}"))?;

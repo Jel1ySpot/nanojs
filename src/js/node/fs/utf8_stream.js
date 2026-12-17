@@ -157,7 +157,7 @@ export class Utf8Stream extends EventEmitter {
             this.#flush = (...args) => this.#flushBuffer(...args);
             this.#flushSync = (...args) => this.#flushBufferSync(...args);
             this.#actualWrite = (...args) => this.#actualWriteBuffer(...args);
-            this.#fsWriteSync = () => this.#fs.writeSync(this.#fd, this.#writingBuf);
+            this.#fsWriteSync = () => this.#writeWithRetrySync(this.#writingBuf);
             this.#fsWrite = () =>
                 this.#fs.write(this.#fd, this.#writingBuf, (...args) => {
                     return this.#release(...args);
@@ -168,7 +168,7 @@ export class Utf8Stream extends EventEmitter {
             this.#flush = (...args) => this.#flushUtf8(...args);
             this.#flushSync = (...args) => this.#flushSyncUtf8(...args);
             this.#actualWrite = (...args) => this.#actualWriteUtf8(...args);
-            this.#fsWriteSync = () => this.#fs.writeSync(this.#fd, this.#writingBuf, "utf8");
+            this.#fsWriteSync = () => this.#writeWithRetrySync(this.#writingBuf);
             this.#fsWrite = () =>
                 this.#fs.write(this.#fd, this.#writingBuf, "utf8", (...args) => {
                     return this.#release(...args);
@@ -356,21 +356,36 @@ export class Utf8Stream extends EventEmitter {
         this.destroy();
     }
 
+    #shouldRetry(error, buffer) {
+        if (error.code !== "EAGAIN" && error.code !== "EBUSY") return false;
+        const retries = ++this.#writeRetries;
+        return (
+            (!this.#maxWriteRetries || retries <= this.#maxWriteRetries) &&
+            this.#retryEAGAIN(error, buffer.length, this.#len - buffer.length)
+        );
+    }
+
+    // A synchronous user-provided writer has no readiness handle. Use the
+    // stream's documented retry policy and backoff for both write and flush.
+    #writeWithRetrySync(buffer) {
+        for (;;) {
+            try {
+                const written =
+                    typeof buffer === "string"
+                        ? this.#fs.writeSync(this.#fd, buffer, "utf8")
+                        : this.#fs.writeSync(this.#fd, buffer);
+                if (written > 0) this.#writeRetries = 0;
+                return written;
+            } catch (error) {
+                if (!this.#shouldRetry(error, buffer)) throw error;
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, BUSY_WRITE_TIMEOUT);
+            }
+        }
+    }
+
     #release(err, n) {
         if (err) {
-            const isRetryableErr = err.code === "EAGAIN" || err.code === "EBUSY";
-            if (isRetryableErr) {
-                this.#writeRetries++;
-            }
-            const retriesExhausted =
-                this.#maxWriteRetries > 0 && this.#writeRetries > this.#maxWriteRetries;
-
-            if (
-                !this.#sync &&
-                isRetryableErr &&
-                !retriesExhausted &&
-                this.#retryEAGAIN(err, this.#writingBuf.length, this.#len - this.#writingBuf.length)
-            ) {
+            if (!this.#sync && this.#shouldRetry(err, this.#writingBuf)) {
                 this.#retryTimer = setTimeout(() => {
                     this.#retryTimer = null;
                     this.#fsWrite();
@@ -624,7 +639,7 @@ export class Utf8Stream extends EventEmitter {
 
         if (this.#sync) {
             try {
-                const written = this.#fs.writeSync(this.#fd, this.#writingBuf);
+                const written = this.#writeWithRetrySync(this.#writingBuf);
                 this.#release(null, written);
             } catch (err) {
                 this.#release(err);
@@ -641,7 +656,7 @@ export class Utf8Stream extends EventEmitter {
 
         if (this.#sync) {
             try {
-                const written = this.#fs.writeSync(this.#fd, this.#writingBuf, "utf8");
+                const written = this.#writeWithRetrySync(this.#writingBuf);
                 this.#release(null, written);
             } catch (err) {
                 this.#release(err);
@@ -709,7 +724,7 @@ export class Utf8Stream extends EventEmitter {
                 if (buf.length <= 0) {
                     buf = mergeBuf(this.#bufs[0], this.#lens[0]);
                 }
-                const n = this.#fs.writeSync(this.#fd, buf);
+                const n = this.#writeWithRetrySync(buf);
                 this.#writeRetries = 0;
                 buf = buf.subarray(n);
                 this.#len = MathMax(this.#len - n, 0);
@@ -748,7 +763,7 @@ export class Utf8Stream extends EventEmitter {
             if (buf.length <= 0) {
                 buf = this.#bufs[0];
             }
-            const n = this.#fs.writeSync(this.#fd, buf, "utf8");
+            const n = this.#writeWithRetrySync(buf);
             this.#writeRetries = 0;
             const releasedBufObj = releaseWritingBuf(buf, this.#len, n);
             buf = releasedBufObj.writingBuf;

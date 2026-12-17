@@ -399,3 +399,36 @@ port1.close();
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn utf8_stream_sync_retries_respect_limits() {
+    run_node_fixture(
+        "stream retry policy",
+        r#"
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const file=path.join(import.meta.dirname,'out');
+for(const sync of [true,false]){
+ const fd=fs.openSync(file,'w');
+ let attempts=0;
+ const stream=new fs.Utf8Stream({fd,sync,minLength:sync?0:100,maxWriteRetries:1,fs:{
+    writeSync(...args){
+        if(++attempts===1)throw Object.assign(new Error('busy'),{code:'EBUSY'});
+        return fs.writeSync(...args);
+    },
+ }});
+ await once(stream,'ready');
+ stream.write('abc');
+ stream.flushSync();
+ assert.equal(attempts,2);
+ assert.equal(fs.readFileSync(file,'utf8'),'abc');
+ const closed=once(stream,'close');
+ stream.end();
+ await closed;
+}
+"#,
+    );
+}

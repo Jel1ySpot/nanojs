@@ -138,12 +138,7 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let (stdin, stdin_pipe) = stdio_from_mode(&ctx, options.get("stdin")?)?;
     let (stdout, stdout_pipe) = stdio_from_mode(&ctx, options.get("stdout")?)?;
     let (stderr, stderr_pipe) = stdio_from_mode(&ctx, options.get("stderr")?)?;
-    #[cfg(windows)]
-    let (stdin, parent_stdin) = pipe_input(&ctx, stdin, stdin_pipe)?;
-    #[cfg(windows)]
-    let (stdout, parent_stdout) = pipe_output(&ctx, stdout, stdout_pipe)?;
-    #[cfg(windows)]
-    let (stderr, parent_stderr) = pipe_output(&ctx, stderr, stderr_pipe)?;
+    #[cfg(not(windows))]
     let mut command = Command::from(command);
     command.kill_on_drop(!options.get::<_, bool>("detached")?);
     command.stdin(stdin);
@@ -171,14 +166,9 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let pid = child.id();
     #[cfg(windows)]
     let process = {
-        use std::os::windows::io::{AsRawHandle, BorrowedHandle};
-        // SAFETY: child owns the process handle throughout duplication. The
-        // independent reference remains valid after status() takes the child.
-        let borrowed = unsafe { BorrowedHandle::borrow_raw(child.as_raw_handle()) };
-        match borrowed.try_clone_to_owned() {
+        match child.process.try_clone() {
             Ok(process) => process,
             Err(error) => {
-                let mut child = child;
                 let _ = child.kill();
                 let code = crate::native::windows::errno::code(&error).unwrap_or("EIO");
                 return Err(throw_with_code(
@@ -196,7 +186,6 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
             pipe.expect_client(pid);
         }
     }
-    #[cfg(not(windows))]
     let mut child = child;
     #[cfg(not(windows))]
     let (stdin, stdout, stderr) = (
@@ -205,7 +194,11 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
         child.stderr.take().map(Pipe::Stderr),
     );
     #[cfg(windows)]
-    let (stdin, stdout, stderr) = (parent_stdin, parent_stdout, parent_stderr);
+    let (stdin, stdout, stderr) = (
+        child.stdin.take(),
+        child.stdout.take().map(Pipe::new),
+        child.stderr.take().map(Pipe::new),
+    );
 
     // The child has its own duplicated end. Closing the parent's copy keeps
     // EOF accurate and prevents an unrelated process from holding the

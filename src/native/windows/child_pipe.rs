@@ -69,30 +69,3 @@ impl Drop for Pump {
         }
     }
 }
-
-/// Standard handles copied into this process by CreateProcess may themselves
-/// be inheritable. Clear that bit before spawning: Command makes inheritable
-/// copies for explicit redirections, including Stdio::inherit().
-pub(in crate::native) fn isolate_stdio() -> io::Result<()> {
-    use windows_sys::Win32::{
-        Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE},
-        System::Console::*,
-    };
-    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        // SAFETY: GetStdHandle borrows a process handle. We only change its
-        // inheritance flag and never close it or alter the underlying pipe.
-        unsafe {
-            let handle = GetStdHandle(id);
-            if !handle.is_null()
-                && handle != INVALID_HANDLE_VALUE
-                && SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) == 0
-            {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(6) {
-                    return Err(error);
-                }
-            }
-        }
-    }
-    Ok(())
-}

@@ -284,12 +284,16 @@ process.kill = (pid, signal = "SIGTERM") => {
 // Process configuration, diagnostics, and identity.
 // -------------------------------------------------------------------
 
-process.argv0 =
-    Array.isArray(process.argv) && process.argv.length > 0 ? String(process.argv[0]) : "";
+Object.defineProperty(process, "argv0", {
+    value: Array.isArray(process.argv) && process.argv.length > 0 ? String(process.argv[0]) : "",
+    enumerable: true,
+});
 if (typeof process.execPath !== "string" || process.execPath.length === 0) {
     process.execPath =
         typeof nativeProcess._execPath === "function" ? nativeProcess._execPath() : process.argv0;
 }
+if (process.argv.length && process.argv0 !== process.execPath)
+    process.argv = [process.execPath, ...process.argv.slice(1)];
 let debugPort = 9229;
 Object.defineProperty(process, "debugPort", {
     configurable: true,

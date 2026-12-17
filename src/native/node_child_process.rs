@@ -1,21 +1,19 @@
 //! `node:child_process` native bridge.
 //!
-//! Children are spawned with `async-process` (which uses the same `async-io`
-//! reactor and reaper as the rest of nanojs). Only owned payloads cross task
-//! boundaries: pipes stay in this module's per-context state, and the event
+//! Unix uses async-process. Windows uses explicit handle inheritance and
+//! a thread-pool wait. Only owned payloads cross task boundaries. The event
 //! loop delivers bytes, exit records, and I/O errors as JavaScript values.
-//!
-//! Each spawned child is moved into the future returned by `wait()`. The
-//! command is configured with `kill_on_drop(true)`, so dropping the event loop
-//! (for example after `process.exit()` or a fatal error) terminates the child
-//! and lets async-process reap it. Pipes are dropped separately so a child
-//! blocked on I/O is not kept alive by its own descriptors.
+//! Dropping a pending wait terminates attached children. Detached processes
+//! can outlive the parent.
 
 use super::handle::HandleTable;
+#[cfg(windows)]
+use super::windows::child::{Child as StdChild, Child, Command as StdCommand, Stdio};
 use std::cell::{Cell, RefCell};
 use std::io::{self, Read, Write};
 #[cfg(not(windows))]
 use std::pin::Pin;
+#[cfg(not(windows))]
 use std::process::{Child as StdChild, Command as StdCommand};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +33,7 @@ use std::os::unix::process::CommandExt;
 use super::windows::child_pipe::Reader as Pipe;
 #[cfg(unix)]
 use async_io::Async;
+#[cfg(not(windows))]
 use async_process::{Child, Command, Stdio};
 #[cfg(not(windows))]
 use async_process::{ChildStderr, ChildStdin, ChildStdout};
@@ -524,32 +523,22 @@ fn validate_executable(file: &str, options: &Object) -> Result<io::Result<()>> {
 }
 
 fn command<'js>(ctx: &Ctx<'js>, file: &str, options: &Object<'js>) -> Result<StdCommand> {
-    #[cfg(windows)]
-    super::windows::child_pipe::isolate_stdio().map_err(|e| {
-        crate::native::fs::throw(ctx, crate::native::fs::SysError::io("spawn", file, e))
-    })?;
     let mut cmd = StdCommand::new(file);
     let args: Array = options.get("args")?;
     #[cfg(windows)]
-    let verbatim = {
-        use std::os::windows::process::CommandExt;
+    {
+        cmd.argv0 = options.get("argv0")?;
         use windows_sys::Win32::System::Threading::{
             CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
         };
         if options.get::<_, bool>("detached")? {
-            cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+            cmd.flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
         } else if options.get::<_, bool>("windowsHide")? {
-            cmd.creation_flags(CREATE_NO_WINDOW);
+            cmd.flags = CREATE_NO_WINDOW;
         }
-        options.get::<_, bool>("windowsVerbatimArguments")?
-    };
+        cmd.verbatim = options.get("windowsVerbatimArguments")?;
+    }
     for arg in args.iter::<String>() {
-        #[cfg(windows)]
-        if verbatim {
-            use std::os::windows::process::CommandExt;
-            cmd.raw_arg(arg?);
-            continue;
-        }
         cmd.arg(arg?);
     }
     if let Some(cwd) = options.get::<_, Option<String>>("cwd")? {

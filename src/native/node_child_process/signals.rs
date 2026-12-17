@@ -141,6 +141,7 @@ pub fn kill<'js>(ctx: Ctx<'js>, id: f64, signal: Value<'js>) -> Result<bool> {
     if handle.exited.get() {
         return Ok(false);
     }
+    #[cfg(not(windows))]
     {
         let mut child = handle.child.borrow_mut();
         if let Some(child) = child.as_mut() {

@@ -1,35 +1,5 @@
 use super::*;
 
-// async-process cannot lend a Windows pipe handle for redirection. Create
-// the std pipes before spawn and retain the parent's clonable endpoints.
-#[cfg(windows)]
-fn pipe(ctx: &Ctx) -> Result<(std::io::PipeReader, ChildStdin)> {
-    std::io::pipe()
-        .map_err(|e| crate::native::fs::throw(ctx, crate::native::fs::SysError::io("pipe", "", e)))
-}
-
-#[cfg(windows)]
-pub(super) fn pipe_input(
-    ctx: &Ctx,
-    input: Stdio,
-    piped: bool,
-) -> Result<(Stdio, Option<ChildStdin>)> {
-    if !piped {
-        return Ok((input, None));
-    }
-    let (reader, writer) = pipe(ctx)?;
-    Ok((Stdio::from(reader), Some(writer)))
-}
-
-#[cfg(windows)]
-pub(super) fn pipe_output(ctx: &Ctx, output: Stdio, piped: bool) -> Result<(Stdio, Option<Pipe>)> {
-    if !piped {
-        return Ok((output, None));
-    }
-    let (reader, writer) = pipe(ctx)?;
-    Ok((Stdio::from(writer), Some(Pipe::new(reader))))
-}
-
 pub(super) fn stdio_from_mode(ctx: &Ctx, mode: Value) -> Result<(Stdio, bool)> {
     #[cfg(unix)]
     if let Some(obj) = mode.as_object() {

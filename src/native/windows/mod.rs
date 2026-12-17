@@ -1,5 +1,7 @@
 //! Native Windows operations used by the system adapters.
 #[cfg(all(feature = "node", feature = "async-io"))]
+pub(super) mod child;
+#[cfg(all(feature = "node", feature = "async-io"))]
 pub(super) mod child_pipe;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(super) mod console;

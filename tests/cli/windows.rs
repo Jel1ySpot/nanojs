@@ -1755,3 +1755,41 @@ receiver.bind(0,'127.0.0.1',()=>sender.connect(receiver.address().port,'127.0.0.
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "sent");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_child_command_line_and_wait() {
+    run_node_fixture(
+        "windows launch",
+        r#"
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {writeFileSync} from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const cwd=import.meta.dirname;
+const args=['','a b\\','a\\"b','"x"','中\t文','\\\\'];
+const options={argv0:'custom 名称',cwd,env:{Path:path.dirname(process.execPath),MiXeD:'值'},encoding:'utf8'};
+const file=path.basename(process.execPath,'.exe');
+writeFileSync(path.join(cwd,'args.cjs'),"console.log(JSON.stringify([process.argv0,process.argv[0]===process.execPath,process.env.MIXED,...process.argv.slice(2)]))");
+const expected=[options.argv0,true,'值',...args];
+const sync=spawnSync(file,['args.cjs',...args],options);
+assert.ifError(sync.error);
+assert.equal(sync.status,0,sync.stderr);
+assert.deepEqual(JSON.parse(sync.stdout),expected);
+const child=spawn(file,['args.cjs',...args],options);
+let text='';
+child.stdout.setEncoding('utf8');
+child.stdout.on('data',c=>text+=c);
+assert.deepEqual(await once(child,'close'),[0,null]);
+assert.deepEqual(JSON.parse(text),expected);
+const raw=spawnSync(process.execPath,['args.cjs','"one two"'],{...options,argv0:'raw',windowsVerbatimArguments:true});
+assert.deepEqual(JSON.parse(raw.stdout),['raw',true,'值','one two']);
+const stalled=spawnSync(process.execPath,['-e','setInterval(()=>{},1000)'],{timeout:100});
+assert.equal(stalled.error.code,'ETIMEDOUT');
+const cmd=process.env.ComSpec;
+assert.equal(spawnSync(cmd,['/d','/c','exit','259']).status,259);
+assert.deepEqual(await once(spawn(cmd,['/d','/c','exit','259']),'exit'),[259,null]);
+"#,
+    );
+}

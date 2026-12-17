@@ -1,0 +1,355 @@
+//! Windows command preparation. Keep the application path independent of argv[0].
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{self, PipeReader, PipeWriter};
+use std::mem::{size_of, size_of_val};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Path, PathBuf};
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE};
+use windows_sys::Win32::System::Threading::*;
+
+mod wait;
+pub use wait::Child;
+
+pub enum Stdio {
+    Piped,
+    Null,
+    Inherit,
+    Handle(OwnedHandle),
+}
+
+impl<T: Into<OwnedHandle>> From<T> for Stdio {
+    fn from(handle: T) -> Self {
+        Self::Handle(handle.into())
+    }
+}
+
+impl Stdio {
+    pub fn piped() -> Self {
+        Self::Piped
+    }
+    pub fn null() -> Self {
+        Self::Null
+    }
+    pub fn inherit() -> Self {
+        Self::Inherit
+    }
+
+    fn prepare<T>(
+        self,
+        index: usize,
+        split: impl FnOnce(PipeReader, PipeWriter) -> (OwnedHandle, T),
+    ) -> io::Result<(OwnedHandle, Option<T>)> {
+        let source = match self {
+            Self::Piped => {
+                let (reader, writer) = io::pipe()?;
+                let (child, parent) = split(reader, writer);
+                return Ok((inheritable(child.as_raw_handle())?, Some(parent)));
+            }
+            Self::Handle(handle) => handle,
+            Self::Inherit => {
+                let handle = match index {
+                    0 => io::stdin().as_raw_handle(),
+                    1 => io::stdout().as_raw_handle(),
+                    _ => io::stderr().as_raw_handle(),
+                };
+                if !handle.is_null()
+                    && handle != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE
+                {
+                    return Ok((inheritable(handle)?, None));
+                }
+                null_device(index)?
+            }
+            Self::Null => null_device(index)?,
+        };
+        Ok((inheritable(source.as_raw_handle())?, None))
+    }
+}
+
+fn null_device(index: usize) -> io::Result<OwnedHandle> {
+    File::options()
+        .read(index == 0)
+        .write(index != 0)
+        .open("NUL")
+        .map(Into::into)
+}
+
+fn inheritable(source: HANDLE) -> io::Result<OwnedHandle> {
+    let mut result = null_mut();
+    // SAFETY: the source is borrowed until duplication completes. Only the
+    // new, independently owned handle is made inheritable.
+    unsafe {
+        let current = GetCurrentProcess();
+        if DuplicateHandle(
+            current,
+            source,
+            current,
+            &mut result,
+            0,
+            1,
+            DUPLICATE_SAME_ACCESS,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnedHandle::from_raw_handle(result))
+    }
+}
+
+fn wide(s: &OsStr) -> io::Result<Vec<u16>> {
+    let mut words: Vec<_> = s.encode_wide().collect();
+    if words.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    words.push(0);
+    Ok(words)
+}
+
+// CRT command lines only treat backslashes specially before a quotation
+// mark. A trailing run immediately before our closing quote also doubles.
+fn argument(line: &mut String, arg: &str) {
+    let quoted = arg.is_empty() || arg.contains([' ', '\t']);
+    if quoted {
+        line.push('"');
+    }
+    let mut slashes = 0;
+    for c in arg.chars() {
+        if c == '"' {
+            line.extend(std::iter::repeat_n('\\', slashes + 1));
+        }
+        line.push(c);
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
+    }
+    if quoted {
+        line.extend(std::iter::repeat_n('\\', slashes));
+        line.push('"');
+    }
+}
+
+pub struct Command {
+    file: String,
+    pub argv0: Option<String>,
+    pub verbatim: bool,
+    pub flags: u32,
+    args: Vec<String>,
+    cwd: Option<PathBuf>,
+    vars: BTreeMap<String, (OsString, OsString)>,
+    stdio: [Stdio; 3],
+    terminate: bool,
+}
+
+impl Command {
+    pub fn new(file: &str) -> Self {
+        Self {
+            file: file.to_owned(),
+            argv0: None,
+            verbatim: false,
+            flags: 0,
+            args: Vec::new(),
+            cwd: None,
+            vars: env::vars_os()
+                .map(|(k, v)| (k.to_string_lossy().to_uppercase(), (k, v)))
+                .collect(),
+            stdio: [Stdio::Inherit, Stdio::Inherit, Stdio::Inherit],
+            terminate: false,
+        }
+    }
+    pub fn env(&mut self, key: &str, value: impl Into<OsString>) -> &mut Self {
+        self.vars
+            .insert(key.to_uppercase(), (key.into(), value.into()));
+        self
+    }
+    pub fn env_clear(&mut self) {
+        self.vars.clear();
+    }
+    pub fn envs(&mut self, pairs: Vec<(String, String)>) {
+        for (key, value) in pairs {
+            self.env(&key, value);
+        }
+    }
+    pub fn env_remove(&mut self, key: &str) {
+        self.vars.remove(&key.to_uppercase());
+    }
+    pub fn arg(&mut self, arg: String) {
+        self.args.push(arg);
+    }
+    pub fn current_dir(&mut self, dir: String) {
+        self.cwd = Some(dir.into());
+    }
+    pub fn kill_on_drop(&mut self, enabled: bool) {
+        self.terminate = enabled;
+    }
+    pub fn stdin(&mut self, stream: Stdio) {
+        self.stdio[0] = stream;
+    }
+    pub fn stdout(&mut self, stream: Stdio) {
+        self.stdio[1] = stream;
+    }
+    pub fn stderr(&mut self, stream: Stdio) {
+        self.stdio[2] = stream;
+    }
+
+    fn environment(&self) -> Vec<u16> {
+        let mut block = Vec::new();
+        for (key, value) in self.vars.values() {
+            block.extend(key.encode_wide());
+            block.push('=' as u16);
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+        if block.is_empty() {
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
+    fn executable(&self, cwd: &Path) -> io::Result<PathBuf> {
+        let file = Path::new(&self.file);
+        let path = self
+            .vars
+            .get("PATH")
+            .map(|(_, v)| v.clone())
+            .or_else(|| env::var_os("PATH"))
+            .unwrap_or_default();
+        let bare = file.file_name() == Some(file.as_os_str());
+        // Let CreateProcessW report access and reparse errors for explicit
+        // paths. Path::is_file would erase those details as a missing file.
+        if !bare && file.extension().is_some() {
+            return Ok(cwd.join(file));
+        }
+        let dirs =
+            std::iter::once(PathBuf::new()).chain(env::split_paths(&path).take_while(|_| bare));
+        for dir in dirs {
+            let candidate = cwd.join(dir).join(file);
+            if file.extension().is_some() && candidate.symlink_metadata().is_ok() {
+                return Ok(candidate);
+            }
+            for ext in [".com", ".exe"] {
+                let mut name = candidate.clone().into_os_string();
+                name.push(ext);
+                let name = PathBuf::from(name);
+                if name.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+                    return Ok(name);
+                }
+            }
+            if candidate.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+                return Ok(candidate);
+            }
+        }
+        Err(io::ErrorKind::NotFound.into())
+    }
+
+    fn command_line(&self) -> io::Result<Vec<u16>> {
+        let first = self.argv0.as_deref().unwrap_or(&self.file);
+        let mut line = String::new();
+        // argv[0] uses a separate CRT grammar without backslash escapes.
+        if self.verbatim {
+            line.push_str(first);
+        } else if first.contains('"') {
+            return Err(io::ErrorKind::InvalidInput.into());
+        } else if first.is_empty() || first.contains([' ', '\t']) {
+            line.push('"');
+            line.push_str(first);
+            line.push('"');
+        } else {
+            line.push_str(first);
+        }
+        for arg in &self.args {
+            line.push(' ');
+            if self.verbatim {
+                line.push_str(arg);
+            } else {
+                argument(&mut line, arg);
+            }
+        }
+        let words = wide(OsStr::new(&line))?;
+        if words.len() > 32767 {
+            return Err(io::Error::from_raw_os_error(87));
+        }
+        Ok(words)
+    }
+
+    pub fn spawn(self) -> io::Result<Child> {
+        let dir = std::path::absolute(self.cwd.as_deref().unwrap_or(Path::new(".")))?;
+        let exe = wide(self.executable(&dir)?.as_os_str())?;
+        let cwd = wide(dir.as_os_str())?;
+        let mut line = self.command_line()?;
+        let env = self.environment();
+        let [input, out, err] = self.stdio;
+        let (input, stdin) = input.prepare(0, |r, w| (r.into(), w))?;
+        let output = |r: PipeReader, w: PipeWriter| (w.into(), r);
+        let (out, stdout) = out.prepare(1, output)?;
+        let (err, stderr) = err.prepare(2, output)?;
+        let handles = [input, out, err];
+        let raw = handles.each_ref().map(AsRawHandle::as_raw_handle);
+        let mut size = 0;
+        // SAFETY: the first call queries the required byte count, then the
+        // pointer-aligned allocation remains live through list destruction.
+        unsafe {
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
+        }
+        if size == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
+        let list = storage.as_mut_ptr().cast();
+        let mut info = PROCESS_INFORMATION::default();
+        // SAFETY: all strings, the handle whitelist, and the attribute list
+        // remain valid for CreateProcessW. The child receives only these
+        // three handles even when other workers launch concurrently.
+        unsafe {
+            if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut startup = STARTUPINFOEXW::default();
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            [
+                startup.StartupInfo.hStdInput,
+                startup.StartupInfo.hStdOutput,
+                startup.StartupInfo.hStdError,
+            ] = raw;
+            startup.lpAttributeList = list;
+            let ok = UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                raw.as_ptr().cast(),
+                size_of_val(&raw),
+                null_mut(),
+                null(),
+            ) != 0
+                && CreateProcessW(
+                    exe.as_ptr(),
+                    line.as_mut_ptr(),
+                    null(),
+                    null(),
+                    1,
+                    self.flags | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                    env.as_ptr().cast(),
+                    cwd.as_ptr(),
+                    &startup.StartupInfo,
+                    &mut info,
+                ) != 0;
+            let failure = (!ok).then(io::Error::last_os_error);
+            DeleteProcThreadAttributeList(list);
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            drop(OwnedHandle::from_raw_handle(info.hThread));
+            Ok(Child {
+                process: OwnedHandle::from_raw_handle(info.hProcess),
+                pid: info.dwProcessId,
+                stdin,
+                stdout,
+                stderr,
+                terminate: self.terminate,
+            })
+        }
+    }
+}

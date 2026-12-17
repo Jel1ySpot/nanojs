@@ -36,6 +36,8 @@ function notify(name, ...args) {
         try {
             Reflect.apply(callback, hook, args);
         } catch (error) {
+            // A fatal hook must not observe the stderr write or shutdown.
+            enabledHooks.clear();
             process.stderr.write(
                 (error instanceof Error
                     ? error.stack || String(error)

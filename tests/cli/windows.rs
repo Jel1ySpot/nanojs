@@ -1606,3 +1606,12 @@ fn windows_script_arguments() {
         ["two words", "last"]
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_hook_failure_is_not_reentrant() {
+    let output=std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args(["-e","require('node:async_hooks').createHook({init(){throw null}}).enable();Promise.resolve()"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stderr(&output).lines().count(), 1, "{}", stderr(&output));
+}

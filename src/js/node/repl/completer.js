@@ -13,7 +13,7 @@ const keywords =
 const prefixed = builtinModules
     .filter((name) => !name.startsWith("_"))
     .map((name) => (name.startsWith("node:") ? name : "node:" + name));
-function property(object, name) {
+export function property(object, name) {
     while (object != null && !bridge.isProxy(object)) {
         const descriptor = Object.getOwnPropertyDescriptor(object, name);
         if (descriptor) return descriptor.value;

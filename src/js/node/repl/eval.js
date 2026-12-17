@@ -71,7 +71,9 @@ export function evaluate(code, context, filename, callback) {
     } catch (error) {
         if (
             error?.name === "SyntaxError" &&
-            (/(?:unexpected end|expecting ['"]?[})\]]|unterminated)/i.test(error.message) ||
+            (/[({[]\s*$/.test(code) ||
+                (this._buffer && error.message === "unexpected token in expression: ''") ||
+                /(?:unexpected end|expecting ['"]?[})\]]|unterminated)/i.test(error.message) ||
                 (error.message === "Invalid or unexpected token" && /\\\r?\n$/.test(code)) ||
                 (error.message === "invalid property name" && /[{,]\s*$/.test(code)) ||
                 (error.message === "missing formal parameter" && /[(,]\s*$/.test(code)))

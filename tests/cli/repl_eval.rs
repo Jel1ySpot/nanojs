@@ -1354,3 +1354,31 @@ fn node_options_are_validated_before_merging_with_the_cli() {
         assert!(!out.status.success(), "{flag}");
     }
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn terminal_preview_is_side_effect_free() {
+    run_node_fixture(
+        "terminal preview",
+        r#"
+import assert from 'node:assert/strict';
+import {PassThrough} from 'node:stream';
+import repl from 'node:repl';
+const input=new PassThrough(),output=new PassThrough();
+let seen=0,log='';
+output.on('data',data=>log+=data);
+const r=repl.start({input,output,terminal:true,prompt:'',useColors:false});
+Object.defineProperty(r.context,'danger',{get(){seen++;}});
+r.context.obj=new Proxy({},{get(){seen++},getOwnPropertyDescriptor(){seen++}});
+r.context.invoke=()=>{seen++};
+for(const line of ['danger','invoke()','obj.x']){
+ input.emit('data',line);
+ r.clearLine();
+}
+assert.equal(seen,0);
+input.emit('data',"'hello' + ' world'");
+assert(log.includes("// 'hello world'"));
+r.close();
+"#,
+    );
+}

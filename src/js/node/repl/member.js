@@ -72,6 +72,6 @@ export function member(source, root, property) {
         }
         return left;
     }
-    const result = primary();
+    const result = expression();
     return pos === source.length && result !== invalid ? result : undefined;
 }

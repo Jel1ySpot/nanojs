@@ -7,6 +7,7 @@ import { validateFunction } from "../validators.js";
 import { evaluate, Recoverable, writer, REPL_MODE_SLOPPY } from "./eval.js";
 import { complete, modules } from "./completer.js";
 import { setupHistory } from "./history.js";
+import { showPreview, clearPreview } from "./preview.js";
 import { installCommands } from "./commands.js";
 
 let evaluationId = 0;
@@ -44,6 +45,7 @@ export class REPLServer extends Interface {
         const input = options.input ?? options.stream ?? process.stdin;
         const output = options.output ?? options.stream ?? process.stdout;
         super({ ...options, input, output, prompt: options.prompt ?? "> " });
+        this._preview = !!this.terminal && (options.preview ?? !options.eval);
         this.inputStream = input;
         this.outputStream = output;
         this.useGlobal = !!options.useGlobal;
@@ -119,7 +121,10 @@ export class REPLServer extends Interface {
                 this.output.write("(To exit, press Ctrl+C again or Ctrl+D or type .exit)\n");
             return this.displayPrompt();
         }
-        return super._ttyWrite(data, key);
+        if (this._preview) clearPreview(this);
+        const result = super._ttyWrite(data, key);
+        if (this._preview) showPreview(this);
+        return result;
     }
     _showError(error, code) {
         this.lastError = error;
@@ -215,7 +220,7 @@ export class REPLServer extends Interface {
             if (error.code !== "ENOENT") throw error;
             cwd = getBuiltin("path").dirname(process.execPath);
         }
-        const filename = cwd + "/repl";
+        const filename = getBuiltin("path").join(cwd, "repl");
         const module = new Module("<repl>");
         module.paths = Module._nodeModulePaths(cwd);
         Object.defineProperties(context, {

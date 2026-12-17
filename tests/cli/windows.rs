@@ -428,12 +428,17 @@ fn windows_fork_ipc() {
         "child.cjs",
         "process.on('message', data=>process.send(data,()=>process.disconnect()))",
     );
+    dir.write("exit.cjs", "process.send('ready'); process.exit(0)");
     let entry = dir.write(
         "entry.mjs",
         r#"
 import {fork} from 'node:child_process';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
+const exiting=fork(new URL('./exit.cjs',import.meta.url));
+const done=once(exiting,'close');
+assert.equal((await once(exiting,'message'))[0],'ready');
+assert.deepEqual(await done,[0,null]);
 for (const serialization of ['json','advanced']) {
     const child=fork(new URL('./child.cjs',import.meta.url),[],{serialization});
     const closed=once(child,'close');

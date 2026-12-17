@@ -259,8 +259,21 @@ async fn write_frame(
     if fd.is_some() {
         header[0] |= 0x80;
     }
-    stream.write_all(&header).await?;
-    stream.write_all(payload).await?;
+    // Submit the entire frame in one write on Windows. A second write
+    // would wait for the header completion, which the JS thread cannot
+    // drive while running a CPU-bound child entry or after process.exit().
+    #[cfg(windows)]
+    {
+        let mut frame = Vec::with_capacity(header.len() + payload.len());
+        frame.extend_from_slice(&header);
+        frame.extend_from_slice(payload);
+        stream.write_all(&frame).await?;
+    }
+    #[cfg(unix)]
+    {
+        stream.write_all(&header).await?;
+        stream.write_all(payload).await?;
+    }
     #[cfg(unix)]
     if let Some(fd) = fd {
         stream.write_with(|stream| send_fd(stream, &fd)).await?;

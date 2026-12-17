@@ -1561,3 +1561,21 @@ server.close();
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_script_arguments() {
+    let dir = TempDir::new("script args");
+    dir.write("package.json", r#"{"scripts":{"go":"args.cmd"}}"#);
+    dir.write("args.cmd", "@echo off\r\necho %~1\r\necho %~2\r\n");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .current_dir(dir.path())
+        .args(["--run", "go", "--", "two words", "last"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output).lines().collect::<Vec<_>>(),
+        ["two words", "last"]
+    );
+}

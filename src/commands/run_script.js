@@ -47,7 +47,14 @@ if (!Object.hasOwn(scripts, name) || typeof scripts[name] !== "string") {
         : "PATH";
     if (env[pathKey]) bins.push(env[pathKey]);
     env[pathKey] = bins.join(path.delimiter);
-    const result = spawnSync(scripts[name], args, {
+    // spawn with shell:true passes raw shell source. Preserve argument
+    // boundaries when appending user arguments to a trusted cmd script.
+    const shellArgs=process.platform==="win32"?args.map(arg=>{
+        if(/[\r\n]/.test(arg))throw new TypeError("Script arguments cannot contain line breaks");
+        if(/^[a-zA-Z0-9_./:\\-]+$/.test(arg))return arg;
+        return '"'+arg.replace(/"/g,'""').replace(/%/g,'^%')+'"';
+    }):args;
+    const result = spawnSync(scripts[name], shellArgs, {
         cwd: path.dirname(manifest),
         env,
         shell: true,

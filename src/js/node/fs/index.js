@@ -43,10 +43,13 @@ if (runtime.io) {
     const asyncFs = asyncApis();
     Object.assign(fs, asyncFs, fileStreams(fs), { watchFile, unwatchFile });
     if (process.platform !== "darwin") fs.lchmod = undefined;
-    if (watch) {
-        fs.watch = watch;
-        fs.promises.watch = watchPromise;
-    }
+    const unsupported = () => {
+        throw Object.assign(new Error("File watching is unavailable on this platform"), {
+            code: "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+        });
+    };
+    fs.watch = watch || unsupported;
+    fs.promises.watch = watchPromise || unsupported;
 }
 if (process.platform !== "darwin") fs.lchmodSync = undefined;
 const { promises } = fs;

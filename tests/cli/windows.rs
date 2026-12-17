@@ -324,3 +324,36 @@ fn windows_package_run() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "check");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_watch_lifecycle() {
+    run_node_fixture(
+        "windows watch",
+        r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const dir=import.meta.dirname;
+assert.throws(()=>fs.watch(dir+'\\missing'),{code:'ENOENT'});
+const w=fs.watch(dir);
+assert(w.hasRef());
+assert(!w.unref().hasRef());
+w.ref();
+const event=once(w,'change');
+fs.writeFileSync(dir+'\\change.txt','test');
+const [type,name]=await event;
+assert.equal(name,'change.txt');
+assert.equal(type,'rename');
+const closed=once(w,'close');
+w.close();w.close();
+await closed;
+const a=new AbortController();
+const it=fs.promises.watch(dir,{signal:a.signal});
+const pending=it.next();
+a.abort();
+await assert.rejects(pending,{code:'ABORT_ERR'});
+fs.watch(dir,{persistent:false});
+"#,
+    );
+}

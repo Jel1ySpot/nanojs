@@ -1,6 +1,8 @@
 # `fs` 与 `fs/promises`
 
-同步、回调、流与 Promise 形式的文件系统 API。同步与文件描述符 API 需启用 `node`；Promise、回调与流式 API 需 `node` + `async-io`；`watch` 基于 Linux inotify，需 Linux + `async-io`。
+同步、回调、流与 Promise 形式的文件系统 API。同步与文件描述符 API 需启用 `node`；Promise、回调与流式 API 需 `node` + `async-io`；`watch` 基于 Linux inotify 或 Windows ReadDirectoryChangesW，需 `async-io`。
+
+Windows 支持 `file`、`dir` 和 `junction` 链接。创建符号链接所需的权限不足时可能返回 `EPERM`。Windows 的 `statfs` 返回分配单元和磁盘空间，文件系统类型与 inode 数为零。创建模式通过所有者写入位控制只读属性。
 
 ## `node:fs`
 
@@ -10,14 +12,14 @@
 
 - **读写与描述符**：`readFileSync`、`writeFileSync`、`appendFileSync`、`existsSync`、`openSync`、`closeSync`、`readSync`、`writeSync`、`readvSync`、`writevSync`、`fsyncSync`、`fdatasyncSync`、`truncateSync`、`ftruncateSync`
 - **目录与通配**：`mkdirSync`、`rmdirSync`、`rmSync`、`readdirSync`、`opendirSync`、`mkdtempSync`、`mkdtempDisposableSync`、`globSync`
-- **元数据与权限**：`statSync`、`lstatSync`、`fstatSync`、`statfsSync`（Linux）、`accessSync`、`chmodSync`、`fchmodSync`、`chownSync`、`fchownSync`、`lchownSync`、`utimesSync`、`lutimesSync`、`futimesSync`
+- **元数据与权限**：`statSync`、`lstatSync`、`fstatSync`、`statfsSync`（Linux 和 Windows）、`accessSync`、`chmodSync`、`fchmodSync`、`chownSync`、`fchownSync`、`lchownSync`、`utimesSync`、`lutimesSync`、`futimesSync`
 - **链接、复制与路径**：`copyFileSync`、`cpSync`、`renameSync`、`unlinkSync`、`linkSync`、`symlinkSync`、`readlinkSync`、`realpathSync`（含 `realpathSync.native`）
 
 ### 函数（异步与流 — 需 `async-io`）
 
 - **回调接口**：`readFile`、`writeFile`、`appendFile`、`exists`、`open`、`close`、`read`、`write`、`readv`、`writev`、`fsync`、`fdatasync`、`truncate`、`ftruncate`、`mkdir`、`rmdir`、`rm`、`readdir`、`opendir`、`mkdtemp`、`glob`、`stat`、`lstat`、`fstat`、`statfs`、`access`、`chmod`、`fchmod`、`chown`、`fchown`、`lchown`、`utimes`、`lutimes`、`futimes`、`copyFile`、`cp`、`rename`、`unlink`、`link`、`symlink`、`readlink`、`realpath`（含 `realpath.native`）、`openAsBlob`
 - **流**：`createReadStream`、`createWriteStream`
-- **监听**：`watch`（Linux inotify，支持 `recursive`、`encoding`、`signal`、`close`/`ref`/`unref`）、`watchFile`、`unwatchFile`
+- **监听**：`watch`（Linux 和 Windows，支持 `recursive`、`encoding`、`signal`、`close`/`ref`/`unref`）、`watchFile`、`unwatchFile`
 
 `watch` 和 `fs.promises.watch` 的 `ignore` 可指定 glob、正規表示式、判斷函式或混合陣列。`readdir` 和 `opendir` 支援 `{ recursive: true }`。`Dir` 會依序處理非同步讀取與關閉；若同時呼叫同步方法，會擲出 `ERR_DIR_CONCURRENT_OPERATION`。
 
@@ -73,7 +75,7 @@ interface WatchOptions {
 
 ### 函数
 
-`readFile`、`writeFile`、`appendFile`、`mkdir`、`rm`、`rmdir`、`unlink`、`rename`、`copyFile`、`cp`、`readdir`、`opendir`、`stat`、`lstat`、`statfs`、`realpath`、`access`、`open`、`chmod`、`lchmod`、`chown`、`lchown`、`truncate`、`utimes`、`lutimes`、`symlink`、`readlink`、`link`、`mkdtemp`、`mkdtempDisposable`、`glob`（异步迭代器）、`watch`（基于 Linux inotify 的异步迭代器）。
+`readFile`、`writeFile`、`appendFile`、`mkdir`、`rm`、`rmdir`、`unlink`、`rename`、`copyFile`、`cp`、`readdir`、`opendir`、`stat`、`lstat`、`statfs`、`realpath`、`access`、`open`、`chmod`、`lchmod`、`chown`、`lchown`、`truncate`、`utimes`、`lutimes`、`symlink`、`readlink`、`link`、`mkdtemp`、`mkdtempDisposable`、`glob`（异步迭代器）、`watch`（Linux 和 Windows 上的异步迭代器）。
 
 ### 类与变量
 

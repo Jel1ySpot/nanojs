@@ -42,7 +42,11 @@ mod node_crypto_extra;
 mod node_dgram;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod node_dns;
-#[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+#[cfg(all(
+    feature = "node",
+    feature = "async-io",
+    any(windows, target_os = "linux")
+))]
 mod node_fs_watch;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod node_http;
@@ -562,7 +566,11 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
         "worker_threads" => node_worker_threads::bindings(ctx)?,
         #[cfg(all(feature = "node", feature = "async-io", unix))]
         "signals" => signals::bindings(ctx)?,
-        #[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+        #[cfg(all(
+            feature = "node",
+            feature = "async-io",
+            any(windows, target_os = "linux")
+        ))]
         "fs_watch" => node_fs_watch::bindings(ctx)?,
         #[allow(unreachable_patterns)]
         "std" | "signals" | "timers" | "fs_watch" | "web" | "child_process" => return Ok(None),

@@ -15,7 +15,7 @@ import { Buffer as BufferCtor } from "./buffer.js";
 import EventEmitter from "./events.js";
 
 // Node-compatible `fs.watch` / `fs.promises.watch` on top of the native
-// inotify bridge. The native layer reports raw event names and filename bytes;
+// filesystem watcher. The native layer reports raw event names and filename bytes;
 // this bootstrap adds Node's EventEmitter surface, encoding, abort, ref/unref,
 // and async-iterator cleanup.
 function ignoreMatcher(value) {

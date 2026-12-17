@@ -1,6 +1,8 @@
 # `fs` & `fs/promises`
 
-Synchronous, callback, stream, and Promise filesystem operations. Synchronous and fd APIs require `node`; Promise, callback, and stream APIs require `node` + `async-io`; `watch` uses Linux inotify and requires Linux + `async-io`.
+Synchronous, callback, stream, and Promise filesystem operations. Synchronous and fd APIs require `node`; Promise, callback, and stream APIs require `node` + `async-io`; `watch` uses Linux inotify or Windows ReadDirectoryChangesW and requires `async-io`.
+
+Windows accepts `file`, `dir` and `junction` links. Creating a symbolic link without the required privilege can fail with `EPERM`. Windows `statfs` reports the allocation unit and disk space, with zero for the filesystem type and inode counts. Creation modes control the read-only attribute through the owner write bit.
 
 ## `node:fs`
 
@@ -10,14 +12,14 @@ Import via `node:fs` or `fs`.
 
 - **Reading & writing**: `readFileSync`, `writeFileSync`, `appendFileSync`, `existsSync`, `openSync`, `closeSync`, `readSync`, `writeSync`, `readvSync`, `writevSync`, `fsyncSync`, `fdatasyncSync`, `truncateSync`, `ftruncateSync`
 - **Directories & globbing**: `mkdirSync`, `rmdirSync`, `rmSync`, `readdirSync`, `opendirSync`, `mkdtempSync`, `mkdtempDisposableSync`, `globSync`
-- **Metadata & permissions**: `statSync`, `lstatSync`, `fstatSync`, `statfsSync` (Linux), `accessSync`, `chmodSync`, `fchmodSync`, `chownSync`, `fchownSync`, `lchownSync`, `utimesSync`, `lutimesSync`, `futimesSync`
+- **Metadata & permissions**: `statSync`, `lstatSync`, `fstatSync`, `statfsSync` (Linux and Windows), `accessSync`, `chmodSync`, `fchmodSync`, `chownSync`, `fchownSync`, `lchownSync`, `utimesSync`, `lutimesSync`, `futimesSync`
 - **Links, copy & paths**: `copyFileSync`, `cpSync`, `renameSync`, `unlinkSync`, `linkSync`, `symlinkSync`, `readlinkSync`, `realpathSync` (with `realpathSync.native`)
 
 ### Functions (Async & Streams — requires `async-io`)
 
 - **Callback APIs**: `readFile`, `writeFile`, `appendFile`, `exists`, `open`, `close`, `read`, `write`, `readv`, `writev`, `fsync`, `fdatasync`, `truncate`, `ftruncate`, `mkdir`, `rmdir`, `rm`, `readdir`, `opendir`, `mkdtemp`, `glob`, `stat`, `lstat`, `fstat`, `statfs`, `access`, `chmod`, `fchmod`, `chown`, `fchown`, `lchown`, `utimes`, `lutimes`, `futimes`, `copyFile`, `cp`, `rename`, `unlink`, `link`, `symlink`, `readlink`, `realpath` (with `realpath.native`), `openAsBlob`
 - **Streams**: `createReadStream`, `createWriteStream`
-- **Watching**: `watch` (Linux inotify, supports `recursive`, `encoding`, `signal`, `close`/`ref`/`unref`), `watchFile`, `unwatchFile`
+- **Watching**: `watch` (Linux and Windows, supports `recursive`, `encoding`, `signal`, `close`/`ref`/`unref`), `watchFile`, `unwatchFile`
 
 `watch` and `fs.promises.watch` accept `ignore` as a glob, regular expression, predicate, or array of these. `readdir` and `opendir` accept `{ recursive: true }`. `Dir` serializes asynchronous reads and closes; synchronous operations during an asynchronous request throw `ERR_DIR_CONCURRENT_OPERATION`.
 
@@ -73,7 +75,7 @@ Import via `node:fs/promises` or `fs/promises`. Requires `node` + `async-io`.
 
 ### Functions
 
-`readFile`, `writeFile`, `appendFile`, `mkdir`, `rm`, `rmdir`, `unlink`, `rename`, `copyFile`, `cp`, `readdir`, `opendir`, `stat`, `lstat`, `statfs`, `realpath`, `access`, `open`, `chmod`, `lchmod`, `chown`, `lchown`, `truncate`, `utimes`, `lutimes`, `symlink`, `readlink`, `link`, `mkdtemp`, `mkdtempDisposable`, `glob` (async iterator), `watch` (async iterator over Linux inotify).
+`readFile`, `writeFile`, `appendFile`, `mkdir`, `rm`, `rmdir`, `unlink`, `rename`, `copyFile`, `cp`, `readdir`, `opendir`, `stat`, `lstat`, `statfs`, `realpath`, `access`, `open`, `chmod`, `lchmod`, `chown`, `lchown`, `truncate`, `utimes`, `lutimes`, `symlink`, `readlink`, `link`, `mkdtemp`, `mkdtempDisposable`, `glob` (async iterator), `watch` (async iterator on Linux and Windows).
 
 ### Classes & Variables
 

@@ -22,6 +22,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Option diagnostics use the host's line terminator, including when
+// redirected. JS streams and exception reports keep their own formatting.
+macro_rules! option_error {
+    ($($arg:tt)*) => {
+        eprint!("{}{}",format_args!($($arg)*), if cfg!(windows) {"\r\n"} else {"\n"})
+    };
+}
+
 // Only the Node short forms need normalization. Clap owns option arity and aliases.
 fn separate_value(command: &clap::Command, flag: &str) -> bool {
     command.get_arguments().any(|arg| {
@@ -106,7 +114,7 @@ pub fn run() -> Result<i32, String> {
         }
         #[cfg(feature = "node")]
         if let Some(id) = flag.strip_prefix("--security-revert=") {
-            eprintln!("{program}: Error: Attempt to revert an unknown CVE [{id}]");
+            option_error!("{program}: Error: Attempt to revert an unknown CVE [{id}]");
             return Ok(12);
         }
         let combined = matches!(flag, "-pe" | "-ep");
@@ -129,7 +137,7 @@ pub fn run() -> Result<i32, String> {
         if (flag == "-e" || flag == "--eval")
             && prefix.iter().any(|arg| arg == "--check" || arg == "-c")
         {
-            eprintln!(
+            option_error!(
                 "{}: either --check or --eval can be used, not both",
                 runtime.display()
             );
@@ -138,7 +146,7 @@ pub fn run() -> Result<i32, String> {
         let mut source = args.next();
         inline.extend(source.iter().cloned());
         if source.is_none() && (flag == "-e" || flag == "--eval") {
-            eprintln!(
+            option_error!(
                 "{}: {} requires an argument",
                 runtime.display(),
                 flag.to_string_lossy()
@@ -159,7 +167,7 @@ pub fn run() -> Result<i32, String> {
                 }
             }
         } else if source.as_ref().is_some_and(|s| s == "-p" || s == "--print") {
-            eprintln!(
+            option_error!(
                 "{}: {} requires an argument",
                 runtime.display(),
                 flag.to_string_lossy()
@@ -186,11 +194,11 @@ pub fn run() -> Result<i32, String> {
                         if Cli::command().get_arguments().any(|arg| {
                             arg.get_long() == Some(positive) && arg.get_action().takes_values()
                         }) {
-                            eprintln!("{program}: {flag} is an invalid negation because it is not a boolean option");
+                            option_error!("{program}: {flag} is an invalid negation because it is not a boolean option");
                             return Ok(9);
                         }
                     }
-                    eprintln!("{program}: bad option: {flag}");
+                    option_error!("{program}: bad option: {flag}");
                     return Ok(9);
                 }
             }
@@ -201,7 +209,7 @@ pub fn run() -> Result<i32, String> {
     let env_flags = match env_files::load(&matches) {
         Ok(flags) => flags,
         Err(message) => {
-            eprintln!("{program}: {message}");
+            option_error!("{program}: {message}");
             return Ok(9);
         }
     };
@@ -215,7 +223,7 @@ pub fn run() -> Result<i32, String> {
             match parsed {
                 Ok(parsed) => matches = parsed,
                 Err(error) => {
-                    eprintln!("{program}: {error}");
+                    option_error!("{program}: {error}");
                     return Ok(9);
                 }
             }
@@ -254,12 +262,12 @@ pub fn run() -> Result<i32, String> {
             Some(mode @ ("on" | "silent")) => {
                 if let Err(error) = large_pages::enable() {
                     if mode == "on" {
-                        eprintln!("{program}: Cannot map executable to large pages: {error}");
+                        option_error!("{program}: Cannot map executable to large pages: {error}");
                     }
                 }
             }
             Some(_) => {
-                eprintln!("{program}: invalid value for --use-largepages");
+                option_error!("{program}: invalid value for --use-largepages");
                 return Ok(9);
             }
         }
@@ -430,7 +438,7 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
             } else {
                 "--use-bundled-ca"
             };
-            eprintln!(
+            option_error!(
                 "{}: either --use-openssl-ca or {other} can be used, not both",
                 std::env::current_exe()
                     .map_err(|e| e.to_string())?

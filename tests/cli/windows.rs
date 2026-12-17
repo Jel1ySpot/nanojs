@@ -1328,3 +1328,13 @@ assert.ok(os.version().trim().length>0);
 "#,
     );
 }
+
+#[test]
+fn windows_option_diagnostics() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args(["--use-openssl-ca", "--use-bundled-ca"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stderr.ends_with(b"\r\n"));
+}

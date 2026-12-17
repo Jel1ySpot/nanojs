@@ -143,7 +143,7 @@ if (cluster.isPrimary) {
 - **`MessageChannel`**：`{ port1: MessagePort; port2: MessagePort }`
 - **`MessagePort`**：`postMessage`、`start`、`close`、`ref`、`unref`
 
-全局 `MessageChannel` 和 `MessagePort` 与模块导出共用构造函数。使用 `new MessageChannel()` 创建一对端口。省略 `new` 调用 `MessageChannel()` 会触发 `ERR_CONSTRUCT_CALL_REQUIRED`。直接调用或构造 `MessagePort` 会触发 `ERR_CONSTRUCT_CALL_INVALID`。通道端口的 `.on('message', listener)` 接收克隆后的值，`onmessage` 和 `addEventListener` 接收 `MessageEvent`。通訊埠可轉移 ArrayBuffer、其他通訊埠，以及透過 `util.transferableAbortSignal()` 或 `util.transferableAbortController()` 標記的訊號。傳送端仍可使用訊號，取消操作會以非同步方式傳遞。Worker 和父端口訊息也會保留循環參照、日期和型別陣列。在 Unix 上，可用轉移清單移交尚未使用的 TCP `BoundSocket`、沒有使用中連線的 TCP 伺服器或剛建立且尚未讀寫的 TCP 連線。
+全局 `MessageChannel` 和 `MessagePort` 与模块导出共用构造函数。使用 `new MessageChannel()` 创建一对端口。省略 `new` 调用 `MessageChannel()` 会触发 `ERR_CONSTRUCT_CALL_REQUIRED`。直接调用或构造 `MessagePort` 会触发 `ERR_CONSTRUCT_CALL_INVALID`。通道端口的 `.on('message', listener)` 接收克隆后的值，`onmessage` 和 `addEventListener` 接收 `MessageEvent`。通訊埠可轉移 ArrayBuffer、其他通訊埠，以及透過 `util.transferableAbortSignal()` 或 `util.transferableAbortController()` 標記的訊號。傳送端仍可使用訊號，取消操作會以非同步方式傳遞。Worker 和父端口訊息也會保留循環參照、日期和型別陣列。在 Windows 和 Unix 上，可用轉移清單移交尚未使用的 TCP `BoundSocket`、沒有使用中連線的 TCP 伺服器或剛建立且尚未讀寫的 TCP 連線。
 - **`BroadcastChannel`**：跨线程广播频道（`name`、`postMessage`、`close`、`ref`、`unref`）
 
 ```ts

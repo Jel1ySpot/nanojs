@@ -2,11 +2,11 @@
 
 TCP 与 Unix 域套接字、OpenSSL TLS、UDP 数据报以及操作系统/直连 DNS 解析。本页所有模块均需 `node` + `async-io`。
 
-在 Windows 上，`server.listen(path)` 和 `net.connect(path)` 支持本地命名管道，例如 `\\.\pipe\example`。关闭管道会结束双向通信。暂不支持向工作线程转移套接字。
+在 Windows 上，`server.listen(path)` 和 `net.connect(path)` 支持本地命名管道，例如 `\\.\pipe\example`。同进程内，调用 `end()` 后仍可接收对端回复。跨进程管道关闭写端时会结束双向通信。
 
 ## `node:net`
 
-在 Windows 和 Unix 上，`new net.BoundSocket({ host, port })` 可同步保留數字 IP 位址與 TCP 連接埠。Unix 也可傳入 `{ path }` 保留本機通訊端。在傳給 `server.listen(bound)` 或 `new net.Socket({ handle: bound })` 前可呼叫 `address()` 或 `fd()`。移交或呼叫 `close()` 後，原物件便無法再使用。
+在 Windows 和 Unix 上，`new net.BoundSocket({ host, port })` 可同步保留數字 IP 位址與 TCP 連接埠。两个平台均可传入 `{ path }` 保留本地管道。Windows 管道预留仅供服务器使用。在傳給 `server.listen(bound)` 或 `new net.Socket({ handle: bound })` 前可呼叫 `address()` 或 `fd()`。移交或呼叫 `close()` 後，原物件便無法再使用。
 
 本機 `listen(0)` 會先分配連接埠再回傳，之後觸發 `listening`。伺服器支援 `pauseOnConnect`、`maxConnections`、`drop`、`blockList`、中止訊號與非同步釋放。`connect()` 支援自訂 `lookup`、`autoSelectFamily`、`autoSelectFamilyAttemptTimeout` 和 `onread` 緩衝區。可用 `--no-network-family-autoselection` 或 `--network-family-autoselection-attempt-timeout=MS` 設定預設值。在 Unix 上，可用 `resetAndDestroy()` 重設 TCP 連線。Windows 和 Unix 可透过 `setTypeOfService()` 和 `getTypeOfService()` 控制 IP 流量類別。Windows 将最低两位保留给 TCP 的 ECN。
 

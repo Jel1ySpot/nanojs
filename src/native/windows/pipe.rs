@@ -14,8 +14,8 @@ use std::{
     },
     pin::Pin,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc, LazyLock, Mutex, OnceLock, Weak,
     },
     task::{Context, Poll},
 };
@@ -73,7 +73,31 @@ static DRIVER: LazyLock<io::Result<Driver>> = LazyLock::new(|| {
     Ok(driver)
 });
 
+// Win32 has no pipe half-close. For two local endpoints we can deliver
+// EOF out of band once the peer consumes all bytes preceding shutdown.
+// Only the pending listener instance is eligible, never private IPC pipes.
+static PENDING: LazyLock<Mutex<HashMap<String, Weak<Registration>>>> =
+    LazyLock::new(Default::default);
+fn pipe_key(name: &str) -> String {
+    name[9..].to_ascii_lowercase()
+}
+
+#[derive(Default)]
+struct HalfClose {
+    peer: OnceLock<Weak<Registration>>,
+    sent: AtomicU64,
+    received: AtomicU64,
+    end: OnceLock<u64>,
+}
+impl HalfClose {
+    fn eof(&self) -> bool {
+        self.end
+            .get()
+            .is_some_and(|end| self.received.load(Ordering::Acquire) >= *end)
+    }
+}
 struct Registration {
+    half: HalfClose,
     pipe: NamedPipe,
     token: Token,
     ready: Arc<Ready>,
@@ -123,6 +147,7 @@ impl Pipe {
             pipe,
             ready,
             token,
+            half: Default::default(),
             expected: Default::default(),
             peeked: Default::default(),
             closed: AtomicBool::new(false),
@@ -190,8 +215,34 @@ impl Pipe {
         )
     }
 
+    fn listen_instance(name: &str, first: bool) -> io::Result<Self> {
+        validate(name)?;
+        let mut pending = PENDING.lock().unwrap();
+        let pipe = Self::server(name, first)?;
+        pending.insert(pipe_key(name), Arc::downgrade(&pipe.0));
+        Ok(pipe)
+    }
+    fn connect_instance(name: &str) -> io::Result<Self> {
+        if let Err(error) = validate(name) {
+            if name.contains('\0') || name.replace('/', "\\").starts_with(r"\\") {
+                return Err(error);
+            }
+            // A regular filesystem entry is not a named pipe. Never open it
+            // as a transport or probe arbitrary UNC shares and device paths.
+            std::fs::symlink_metadata(name)?;
+            return Err(io::Error::from_raw_os_error(10038));
+        }
+        let mut pending = PENDING.lock().unwrap();
+        let pipe = Self::connect(name)?;
+        if let Some(listener) = pending.remove(&pipe_key(name)).and_then(|p| p.upgrade()) {
+            pipe.verify_server(std::process::id())?;
+            let _ = listener.half.peer.set(Arc::downgrade(&pipe.0));
+            let _ = pipe.0.half.peer.set(Arc::downgrade(&listener));
+        }
+        Ok(pipe)
+    }
     pub(in crate::native) async fn connect_local(name: String) -> io::Result<Self> {
-        match Self::connect(&name) {
+        match Self::connect_instance(&name) {
             Err(e) if e.raw_os_error() == Some(231) => {
                 // Another client acquired the current instance. Wait on the
                 // kernel notification off the JS thread, with a single deadline.
@@ -217,7 +268,7 @@ impl Pipe {
                                 error
                             });
                         }
-                        match Self::connect(&name) {
+                        match Self::connect_instance(&name) {
                             Err(e) if e.raw_os_error() == Some(231) => continue,
                             result => return result,
                         }
@@ -232,6 +283,9 @@ impl Pipe {
     // mio prefetches pipe bytes into its own read buffer. Peek through
     // that buffer, retaining the byte for the next AsyncRead call.
     pub(in crate::native) fn peek(&self) -> io::Result<Option<usize>> {
+        if self.0.half.eof() {
+            return Ok(Some(0));
+        }
         let mut saved = self.0.peeked.lock().unwrap();
         if saved.is_some() {
             return Ok(Some(1));
@@ -303,9 +357,14 @@ impl Pipe {
         }
     }
 
-    pub(in crate::native) fn shutdown(&self, _how: Shutdown) -> io::Result<()> {
-        // Named pipes have no independent write half. Closing wakes both
-        // sides locally and releases the handle when pending tasks return.
+    pub(in crate::native) fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        if how == Shutdown::Write {
+            if let Some(peer) = self.0.half.peer.get().and_then(Weak::upgrade) {
+                let _ = peer.half.end.set(self.0.half.sent.load(Ordering::Acquire));
+                peer.ready.read.wake();
+                return Ok(());
+            }
+        }
         self.0.closed.store(true, Ordering::Release);
         self.0.ready.read.wake();
         self.0.ready.write.wake();
@@ -320,7 +379,7 @@ impl AsyncRead for Pipe {
         buf: &mut [u8],
     ) -> Poll<io::Result<usize>> {
         self.0.ready.read.register(cx.waker());
-        if self.0.closed.load(Ordering::Acquire) {
+        if self.0.closed.load(Ordering::Acquire) || self.0.half.eof() {
             return Poll::Ready(Ok(0));
         }
         if !self.0.ready.connected.load(Ordering::Acquire) {
@@ -330,10 +389,15 @@ impl AsyncRead for Pipe {
         if !buf.is_empty() {
             if let Some(byte) = self.0.peeked.lock().unwrap().take() {
                 buf[0] = byte;
+                self.0.half.received.fetch_add(1, Ordering::Release);
                 return Poll::Ready(Ok(1));
             }
         }
         match (&self.0.pipe).read(buf) {
+            Ok(n) => {
+                self.0.half.received.fetch_add(n as u64, Ordering::Release);
+                Poll::Ready(Ok(n))
+            }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Poll::Ready(Ok(0)),
             result => Poll::Ready(result),
@@ -353,6 +417,10 @@ impl AsyncWrite for Pipe {
         // signals completion, which must precede the IPC send callback.
         self.0.ready.writing.store(true, Ordering::Release);
         match (&self.0.pipe).write(buf) {
+            Ok(n) => {
+                self.0.half.sent.fetch_add(n as u64, Ordering::Release);
+                Poll::Ready(Ok(n))
+            }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
             result => Poll::Ready(result),
         }
@@ -377,15 +445,34 @@ pub(in crate::native) struct Listener {
     name: String,
     pending: std::rc::Rc<std::cell::RefCell<Pipe>>,
 }
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if std::rc::Rc::strong_count(&self.pending) == 1 {
+            let mut instances = PENDING.lock().unwrap();
+            let key = pipe_key(&self.name);
+            if instances
+                .get(&key)
+                .is_some_and(|w| w.as_ptr() == Arc::as_ptr(&self.pending.borrow().0))
+            {
+                instances.remove(&key);
+            }
+        }
+    }
+}
 impl Listener {
+    pub(in crate::native) fn raw_handle(&self) -> std::os::windows::io::RawHandle {
+        self.pending.borrow().0.pipe.as_raw_handle()
+    }
     pub(in crate::native) fn bind(name: String) -> io::Result<Self> {
-        let pending = std::rc::Rc::new(std::cell::RefCell::new(Pipe::server(&name, true)?));
+        let pending =
+            std::rc::Rc::new(std::cell::RefCell::new(Pipe::listen_instance(&name, true)?));
         Ok(Self { name, pending })
     }
     pub(in crate::native) async fn accept(&self) -> io::Result<Pipe> {
         let pipe = self.pending.borrow().clone();
         std::future::poll_fn(|cx| pipe.poll_connected(cx)).await?;
-        self.pending.replace(Pipe::server(&self.name, false)?);
+        self.pending
+            .replace(Pipe::listen_instance(&self.name, false)?);
         Ok(pipe)
     }
 }

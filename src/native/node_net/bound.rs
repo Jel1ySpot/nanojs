@@ -54,7 +54,7 @@ fn reserve(
     }
     Ok(Bound { fd, path })
 }
-fn store<'js>(ctx: &Ctx<'js>, bound: Bound) -> Result<Object<'js>> {
+pub(super) fn store<'js>(ctx: &Ctx<'js>, bound: Bound) -> Result<Object<'js>> {
     let record = Object::new(ctx.clone())?;
     if let Some(path) = &bound.path {
         record.set("address", path.as_str())?;
@@ -194,56 +194,11 @@ pub(super) async fn connect_pipe(bound: Option<Bound>, path: String) -> io::Resu
     UnixStream::try_from(connect_fd(&owner.fd, &target).await?)
 }
 
-pub(crate) enum Moved {
-    Bound(Bound),
-    Server(OwnedFd),
-    Socket(OwnedFd),
-}
-pub(crate) fn take_handle(ctx: &Ctx, kind: &str, id: u64) -> Result<Moved> {
-    match kind {
-        "bound" => take(ctx, id).map(Moved::Bound),
-        "server" => {
-            let fd = duplicate_socket(ctx, id, true)?;
-            remove_server(&state::<RefCell<State>>(ctx), id);
-            Ok(Moved::Server(fd))
-        }
-        "socket" => {
-            let fd = duplicate_socket(ctx, id, false)?;
-            if let Some(entry) = state::<RefCell<State>>(ctx)
-                .borrow_mut()
-                .sockets
-                .remove(&id)
-            {
-                entry.cancel.close();
-            }
-            Ok(Moved::Socket(fd))
-        }
-        _ => Err(Exception::throw_type(ctx, "invalid handle type")),
-    }
-}
-pub(crate) fn received<'js>(ctx: &Ctx<'js>, moved: Moved) -> Result<Object<'js>> {
-    let (kind, info) = match moved {
-        Moved::Bound(bound) => ("bound", store(ctx, bound)?),
-        Moved::Server(fd) => {
-            let obj = Object::new(ctx.clone())?;
-            let bound = Bound { fd, path: None };
-            obj.set("reservation", store(ctx, bound)?)?;
-            ("server", obj)
-        }
-        Moved::Socket(fd) => {
-            let tcp = TcpStream::try_from(fd)
-                .map_err(|e| Exception::throw_message(ctx, &e.to_string()))?;
-            let stream = Stream::Tcp(tcp);
-            let info = socket_info_value(ctx, &stream.info())?;
-            info.set("handle", adopt_stream(ctx, stream))?;
-            ("socket", info)
-        }
-    };
-    info.set("kind", kind)?;
-    Ok(info)
+pub(super) fn from_socket(fd: OwnedFd) -> Bound {
+    Bound { fd, path: None }
 }
 #[rquickjs::function]
 pub(super) fn receive_server<'js>(ctx: Ctx<'js>, child: Option<f64>) -> Result<Object<'js>> {
     let fd = crate::native::node_child_process::received_socket(&ctx, child)?;
-    received(&ctx, Moved::Server(fd))
+    transfer::received(&ctx, transfer::Moved::Server(fd))
 }

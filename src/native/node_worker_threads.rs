@@ -135,8 +135,7 @@ struct PortEndpoint {
 enum Transfer {
     File(std::fs::File),
     Port(PortEndpoint),
-    #[cfg(unix)]
-    Network(super::node_net::bound::Moved),
+    Network(super::node_net::transfer::Moved),
 }
 struct WorkerState {
     clock: metrics::SharedClock,
@@ -493,11 +492,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     bridge.set("stageFiles", message::js_stage_files)?;
     bridge.set("takeFile", message::js_take_file)?;
     bridge.set("discardTransfers", js_discard_transfers)?;
-    #[cfg(unix)]
-    {
-        bridge.set("moveNetwork", js_move_network)?;
-        bridge.set("takeNetwork", js_take_network)?;
-    }
+    bridge.set("moveNetwork", js_move_network)?;
+    bridge.set("takeNetwork", js_take_network)?;
     bridge.set("setPortRef", js_set_port_ref)?;
     bridge.set("parentPost", js_parent_post)?;
     bridge.set("nextParentEvent", js_next_parent_event)?;
@@ -1266,19 +1262,17 @@ fn detach_port<'js>(ctx: Ctx<'js>, port_id: f64, pump_active: bool) -> Result<f6
     Ok(id as f64)
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 fn move_network(ctx: Ctx<'_>, kind: String, handle: u64) -> Result<u64> {
     let owner = super::state::<Workers>(&ctx);
     let token = next(&owner.group().ports);
-    let moved = super::node_net::bound::take_handle(&ctx, &kind, handle)?;
+    let moved = super::node_net::transfer::take_handle(&ctx, &kind, handle)?;
     owner
         .transfer_stage
         .borrow_mut()
         .push((token, Transfer::Network(moved)));
     Ok(token)
 }
-#[cfg(unix)]
 #[rquickjs::function]
 fn take_network<'js>(ctx: Ctx<'js>, token: u64) -> Result<Object<'js>> {
     let Some(Transfer::Network(moved)) = super::state::<Workers>(&ctx)
@@ -1288,7 +1282,7 @@ fn take_network<'js>(ctx: Ctx<'js>, token: u64) -> Result<Object<'js>> {
     else {
         return Err(Exception::throw_type(&ctx, "missing transferred socket"));
     };
-    super::node_net::bound::received(&ctx, moved)
+    super::node_net::transfer::received(&ctx, moved)
 }
 #[rquickjs::function]
 fn take_port<'js>(ctx: Ctx<'js>, port_id: f64) -> Result<f64> {

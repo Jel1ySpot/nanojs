@@ -34,6 +34,7 @@ pub(crate) mod bound;
 pub(crate) mod bound;
 mod local;
 mod options;
+pub(crate) mod transfer;
 
 #[cfg(windows)]
 use super::windows::pipe::{Listener as PipeListener, Pipe as WindowsPipe};

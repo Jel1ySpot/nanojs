@@ -397,11 +397,16 @@ import {MessageChannel} from 'node:worker_threads';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
 const channel=new MessageChannel();
-const server=net.createServer();
+let server=net.createServer();
 server.listen(0,'127.0.0.1');
 await once(server,'listening');
 try {
-    assert.throws(()=>channel.port1.postMessage(server,[server]),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+    const address=server.address();
+    const incoming=once(channel.port2,'message');
+    channel.port1.postMessage(server,[server]);
+    assert(!server.listening);
+    [server]=await incoming;
+    assert.deepEqual(server.address(),address);
     const client=net.connect(server.address().port,'127.0.0.1');
     await once(client,'connect');
     const failed=once(client,'error');
@@ -1119,6 +1124,44 @@ assert.equal(failures,3);
 
 #[cfg(feature = "async-io")]
 #[test]
+fn windows_network_worker_and_pipe_reservation() {
+    run_node_fixture(
+        "worker transfer and pipe reservation",
+        r#"
+import {Worker, MessageChannel} from 'node:worker_threads';
+import net from 'node:net';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const path='\\\\.\\pipe\\reserved-'+process.pid;
+const pipe=new net.BoundSocket({path});
+assert.equal(pipe.address(),path);
+assert.throws(()=>new net.BoundSocket({path}),{code:'EADDRINUSE'});
+const {port1,port2}=new MessageChannel();
+assert.throws(()=>port1.postMessage(pipe,[pipe]),{code:'ERR_WORKER_HANDLE_NOT_TRANSFERABLE'});
+port1.close();port2.close();
+const server=net.createServer(c=>c.end('ready'));
+server.listen(pipe);
+await once(server,'listening');
+const client=net.connect(path);
+assert.equal(String((await once(client,'data'))[0]),'ready');
+client.destroy();
+await new Promise(resolve=>server.close(resolve));
+const bound=new net.BoundSocket({host:'127.0.0.1'});
+const address=bound.address();
+const worker=new Worker("const {parentPort}=require('node:worker_threads');parentPort.on('message',s=>parentPort.postMessage(s,[s]))",{eval:true});
+const incoming=once(worker,'message');
+worker.postMessage(bound,[bound]);
+assert.throws(()=>bound.address(),{code:'ERR_SOCKET_HANDLE_ADOPTED'});
+const [moved]=await incoming;
+assert.deepEqual(moved.address(),address);
+moved.close();
+await worker.terminate();
+"#,
+    );
+}
+
+#[cfg(feature = "async-io")]
+#[test]
 fn windows_cluster_udp_contract() {
     let dir = TempDir::new("cluster udp");
     let entry = dir.write(
@@ -1186,6 +1229,34 @@ for (const value of [16,255,63]) c.setTypeOfService(value);
 assert(Number.isInteger(c.getTypeOfService()));
 assert.throws(()=>c.setTypeOfService(-1),{code:'ERR_OUT_OF_RANGE'});
 c.end();
+await new Promise(resolve=>s.close(resolve));
+"#,
+    );
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_named_pipe_half_close() {
+    run_node_fixture(
+        "pipe half close",
+        r#"
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import {once} from 'node:events';
+const path='\\\\.\\pipe\\duplex-'+process.pid;
+const s=net.createServer({allowHalfOpen:true},c=>{
+ let count=0;
+ c.on('data',chunk=>count+=chunk.length);
+ c.on('end',()=>c.end(String(count)));
+});
+s.listen(path);
+await once(s,'listening');
+const c=net.connect(path);
+let response='';
+c.on('data',chunk=>response+=chunk);
+c.end(Buffer.alloc(200000));
+await once(c,'end');
+assert.equal(response,'200000');
 await new Promise(resolve=>s.close(resolve));
 "#,
     );

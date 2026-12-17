@@ -36,3 +36,34 @@ pub(in crate::native) fn lookup_service(address: SocketAddr) -> io::Result<(Stri
         |buf: &[u16]| String::from_utf16_lossy(buf.split(|&c| c == 0).next().unwrap_or_default());
     Ok((decode(&host), decode(&service)))
 }
+
+/// Prefer active, low-metric interfaces. Keep each adapter's DNS order
+/// within a metric and remove duplicates shared by multiple adapters.
+pub(in crate::native) fn servers() -> io::Result<Vec<std::net::IpAddr>> {
+    let adapters = ipconfig::get_adapters().map_err(io::Error::other)?;
+    let mut ranked = Vec::new();
+    for adapter in adapters {
+        if adapter.oper_status() != ipconfig::OperStatus::IfOperStatusUp {
+            continue;
+        }
+        for &ip in adapter.dns_servers() {
+            if ip.is_unspecified() || ip.is_multicast() {
+                continue;
+            }
+            let metric = if ip.is_ipv4() {
+                adapter.ipv4_metric()
+            } else {
+                adapter.ipv6_metric()
+            };
+            ranked.push((metric, ip));
+        }
+    }
+    ranked.sort_by_key(|&(metric, _)| metric);
+    let mut servers = Vec::new();
+    for (_, ip) in ranked {
+        if !servers.contains(&ip) {
+            servers.push(ip)
+        }
+    }
+    Ok(servers)
+}

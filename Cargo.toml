@@ -70,6 +70,7 @@ winter-tc = [
 ]
 node = [
     "dep:libm",
+    "dep:ipconfig",
     "dep:zlib-rs",
     "dep:openssl",
     "dep:curve25519-dalek",
@@ -178,6 +179,7 @@ icu = { version = "=2.4.0", features = ["unstable"] }
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 writeable = "0.6"
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
+ipconfig = { version = "0.3.5", optional = true, default-features = false }
 
 [target.'cfg(not(windows))'.dependencies]
 icu = { version = "=2.4.0", features = ["unstable"], optional = true }

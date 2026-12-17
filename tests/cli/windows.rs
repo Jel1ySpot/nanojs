@@ -689,3 +689,32 @@ assert.equal(text.match(/^teardown$/gm)?.length,1,text);
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_dns_uses_active_adapters() {
+    let configured: Vec<_> = ipconfig::get_adapters()
+        .unwrap()
+        .into_iter()
+        .filter(|a| a.oper_status() == ipconfig::OperStatus::IfOperStatusUp)
+        .flat_map(|a| a.dns_servers().to_vec())
+        .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
+        .map(|ip| ip.to_string())
+        .collect();
+    run_node_fixture(
+        "resolver config",
+        &format!(
+            r#"
+import assert from 'node:assert/strict';
+import dns from 'node:dns';
+const configured={configured:?};
+const defaults=dns.getServers();
+if(configured.length) assert.deepEqual(new Set(defaults),new Set(configured));
+const resolver=new dns.Resolver();
+resolver.setServers(['127.0.0.1:5353']);
+assert.deepEqual(resolver.getServers(),['127.0.0.1:5353']);
+assert.deepEqual(dns.getServers(),defaults);
+"#
+        ),
+    );
+}

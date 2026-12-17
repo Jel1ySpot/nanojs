@@ -125,9 +125,24 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 
 #[rquickjs::function]
 pub fn system_servers<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
+    #[cfg(not(windows))]
     let servers = read_system_servers();
+    #[cfg(windows)]
+    let servers = super::windows::dns::servers()
+        .map_err(|_| {
+            throw_code(
+                &ctx,
+                DnsError::new(
+                    "EIO",
+                    "cannot enumerate configured DNS servers",
+                    "getServers",
+                ),
+            )
+        })?
+        .into_iter()
+        .map(|ip| Server { ip, port: 53 });
     let array = Array::new(ctx.clone())?;
-    for (index, server) in servers.iter().enumerate() {
+    for (index, server) in servers.into_iter().enumerate() {
         array.set(index, server.canonical())?;
     }
     Ok(array)
@@ -569,8 +584,15 @@ fn lookup_service_blocking(
     })?;
     super::windows::dns::lookup_service(std::net::SocketAddr::new(ip, port)).map_err(|error| {
         let code = lookup_code(&error);
-        DnsError::new(code, format!("getnameinfo {code}: {error}"), "getnameinfo")
-            .with_errno(error.raw_os_error())
+        DnsError::new(
+            code,
+            format!(
+                "getnameinfo {code}: {}",
+                super::windows::errno::message(code)
+            ),
+            "getnameinfo",
+        )
+        .with_errno(Some(-super::windows::errno::number(code)))
     })
 }
 
@@ -1294,12 +1316,19 @@ fn io_error(
     hostname: Option<String>,
 ) -> DnsError {
     let code = error_code(&error);
+    #[cfg(windows)]
+    let (message, errno) = (
+        super::windows::errno::message(code).to_string(),
+        Some(-super::windows::errno::number(code)),
+    );
+    #[cfg(not(windows))]
+    let (message, errno) = (error.to_string(), error.raw_os_error());
     let mut output = DnsError::new(
         code,
-        format!("{} {}: {}", syscall, server.socket_addr(), error),
+        format!("{} {}: {}", syscall, server.socket_addr(), message),
         syscall,
     )
-    .with_errno(error.raw_os_error());
+    .with_errno(errno);
     if let Some(hostname) = hostname {
         output = output.with_hostname(hostname);
     }
@@ -1325,6 +1354,7 @@ fn error_code(error: &io::Error) -> &'static str {
 // System resolver configuration
 // ---------------------------------------------------------------------------
 
+#[cfg(not(windows))]
 fn read_system_servers() -> Vec<Server> {
     let mut servers = Vec::new();
     #[cfg(unix)]

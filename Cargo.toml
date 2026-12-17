@@ -160,6 +160,7 @@ tempfile = "3"
 
 # Windows uses the bundled Intl backend even in default builds.
 [target.'cfg(windows)'.dependencies]
+windows-registry = "0.101"
 mio = { version = "1.2.6", features = ["os-poll", "os-ext"], optional = true }
 notify = { version = "8.2.2", default-features = false, optional = true }
 junction = { version = "2.1.0", default-features = false }

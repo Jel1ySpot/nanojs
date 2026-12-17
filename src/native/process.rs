@@ -279,6 +279,13 @@ pub fn machine() -> String {
 
 #[rquickjs::function]
 pub fn version() -> String {
+    #[cfg(windows)]
+    if let Ok(name) = windows_registry::LOCAL_MACHINE
+        .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|key| key.get_string("ProductName"))
+    {
+        return name;
+    }
     #[cfg(target_os = "linux")]
     if let Ok(version) = std::fs::read_to_string("/proc/sys/kernel/version") {
         let version = version.trim();

@@ -1159,3 +1159,15 @@ assert.equal(process.debugPort,0);
 "#,
     );
 }
+
+#[test]
+fn windows_os_product_name() {
+    run_node_fixture(
+        "os version",
+        r#"
+import assert from 'node:assert/strict';
+import os from 'node:os';
+assert.ok(os.version().trim().length>0);
+"#,
+    );
+}

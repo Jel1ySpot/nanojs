@@ -1630,6 +1630,45 @@ assert.equal(fs.realpathSync(root).toLowerCase(),root.toLowerCase());
     );
 }
 
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_cluster_shared_pipe() {
+    let dir = TempDir::new("cluster pipe");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const cluster=require('node:cluster');
+const net=require('node:net');
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+if(cluster.isPrimary){
+ (async()=>{
+  cluster.schedulingPolicy=cluster.SCHED_NONE;
+  const pipe='\\\\.\\pipe\\cluster-share-'+process.pid;
+  const workers=[cluster.fork({pipe}),cluster.fork({pipe})];
+  await Promise.all(workers.map(w=>once(w,'listening')));
+  const c=net.connect(pipe);
+  assert.equal(String((await once(c,'data'))[0]),'hello');
+  c.destroy();
+  await Promise.all(workers.map(w=>{
+    const exit=once(w,'exit');
+    w.disconnect();
+    return exit.then(([code])=>assert.equal(code,0));
+  }));
+  console.log('closed');
+ })();
+}else{
+ net.createServer(c=>c.end('hello')).listen(process.env.pipe);
+}
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "closed");
+}
+
+#[cfg(all(feature = "async-io", target_arch = "x86_64", target_env = "msvc"))]
+
 #[test]
 fn windows_nested_async_contexts() {
     run_node_fixture(
@@ -1651,6 +1690,37 @@ function scope(depth){
     });
 }
 scope(1000);
+"#,
+    );
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_rebind_pipe_with_live_connection() {
+    run_node_fixture(
+        "rebind pipe",
+        r#"
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const path='\\\\.\\pipe\\rebind-'+process.pid;
+const a=net.createServer();
+a.listen(path);
+await once(a,'listening');
+const incoming=once(a,'connection');
+const c=net.connect(path);
+const [peer]=await incoming;
+a.close();
+const b=net.createServer(s=>s.end('new'));
+b.listen(path);
+await once(b,'listening');
+const other=net.connect(path);
+assert.equal(String((await once(other,'data'))[0]),'new');
+other.destroy();
+peer.end('old');
+assert.equal(String((await once(c,'data'))[0]),'old');
+c.destroy();
+await new Promise(resolve=>b.close(resolve));
 "#,
     );
 }

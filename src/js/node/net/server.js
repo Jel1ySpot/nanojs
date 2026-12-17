@@ -208,10 +208,51 @@ export class Server extends EventEmitter {
                 if (this._handle === handle) this._acceptLoop = this._runAcceptLoop(handle);
             });
         };
+        const bindLocal = (host, join = false) => {
+            if (this._handle !== handle) return;
+            const info = native._bindLocal(
+                id,
+                host,
+                port ?? 0,
+                path,
+                options.fd,
+                backlog,
+                !!options.ipv6Only,
+                !!options.reusePort,
+                !!options.readableAll,
+                !!options.writableAll,
+                join
+            );
+            if (info.code) failed(nodeError(info));
+            else {
+                if (typeof info === "object" && info.fd !== undefined) {
+                    handle.fd = info.fd;
+                    delete info.fd;
+                }
+                bound(info);
+            }
+        };
         const bind = (host) => {
             if (this._handle !== handle) return;
             let request;
             try {
+                if (path !== undefined && clusterIO.pipe) {
+                    request = clusterIO.pipe(this, path, options, ({ join, code }) => {
+                        if (code)
+                            failed(
+                                nodeError({
+                                    code,
+                                    syscall: "listen",
+                                    address: path,
+                                    message: "listen " + code + " " + path,
+                                })
+                            );
+                        else bindLocal(host, join);
+                    });
+                    if (request) handle.request = request;
+                    else bindLocal(host);
+                    return;
+                }
                 request =
                     clusterIO.listen?.(
                         this,
@@ -244,26 +285,7 @@ export class Server extends EventEmitter {
                     );
                 return;
             }
-            const info = native._bindLocal(
-                id,
-                host,
-                port ?? 0,
-                path,
-                options.fd,
-                backlog,
-                !!options.ipv6Only,
-                !!options.reusePort,
-                !!options.readableAll,
-                !!options.writableAll
-            );
-            if (info.code) failed(nodeError(info));
-            else {
-                if (typeof info === "object" && info.fd !== undefined) {
-                    handle.fd = info.fd;
-                    delete info.fd;
-                }
-                bound(info);
-            }
+            bindLocal(host);
         };
         if (options.reservation) {
             const address = options.reservation.address();

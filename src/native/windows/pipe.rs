@@ -26,7 +26,7 @@ use windows_sys::Win32::{
 // Construct the security descriptor before publishing a new instance.
 // FILE_GENERIC_WRITE includes FILE_CREATE_PIPE_INSTANCE. Grant data
 // access individually so clients cannot create a competing server.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct Access {
     read: bool,
     write: bool,
@@ -130,8 +130,16 @@ static DRIVER: LazyLock<io::Result<Driver>> = LazyLock::new(|| {
 // Win32 has no pipe half-close. For two local endpoints we can deliver
 // EOF out of band once the peer consumes all bytes preceding shutdown.
 // Only the pending listener instance is eligible, never private IPC pipes.
-static PENDING: LazyLock<Mutex<HashMap<String, Weak<Registration>>>> =
-    LazyLock::new(Default::default);
+// Windows keeps the name alive while accepted instances exist. Track
+// their lifetime separately from the exclusive right to listen.
+#[derive(Default)]
+struct Endpoint {
+    pending: Weak<Registration>,
+    listening: bool,
+    accepted: usize,
+    access: Access,
+}
+static ENDPOINTS: LazyLock<Mutex<HashMap<String, Endpoint>>> = LazyLock::new(Default::default);
 fn pipe_key(name: &str) -> String {
     name[9..].to_ascii_lowercase()
 }
@@ -151,6 +159,7 @@ impl HalfClose {
     }
 }
 struct Registration {
+    accepted: OnceLock<String>,
     half: HalfClose,
     pipe: NamedPipe,
     token: Token,
@@ -161,6 +170,15 @@ struct Registration {
 }
 impl Drop for Registration {
     fn drop(&mut self) {
+        if let Some(key) = self.accepted.get() {
+            let mut endpoints = ENDPOINTS.lock().unwrap();
+            if let Some(entry) = endpoints.get_mut(key) {
+                entry.accepted -= 1;
+                if entry.accepted == 0 && !entry.listening {
+                    endpoints.remove(key);
+                }
+            }
+        }
         if let Ok(driver) = &*DRIVER {
             driver.slots.lock().unwrap().remove(&self.token);
             let _ = driver.registry.deregister(&mut self.pipe);
@@ -201,6 +219,7 @@ impl Pipe {
             pipe,
             ready,
             token,
+            accepted: Default::default(),
             half: Default::default(),
             expected: Default::default(),
             peeked: Default::default(),
@@ -273,11 +292,34 @@ impl Pipe {
         )
     }
 
-    fn listen_instance(name: &str, first: bool, access: Access) -> io::Result<Self> {
+    fn listen_instance(
+        name: &str,
+        first: bool,
+        access: Access,
+        accepted: Option<&Self>,
+    ) -> io::Result<Self> {
         validate(name)?;
-        let mut pending = PENDING.lock().unwrap();
-        let pipe = Self::create(name, first, access)?;
-        pending.insert(pipe_key(name), Arc::downgrade(&pipe.0));
+        let key = pipe_key(name);
+        let mut endpoints = ENDPOINTS.lock().unwrap();
+        let mut exclusive = first;
+        if let Some(entry) = endpoints.get(&key) {
+            // The kernel reuses the DACL of the first instance. Never
+            // join a live name with a different access policy.
+            if entry.access != access || (accepted.is_none() && entry.listening) {
+                return Err(io::ErrorKind::AddrInUse.into());
+            }
+            exclusive = false;
+        }
+        let pipe = Self::create(name, exclusive, access)?;
+        let entry = endpoints.entry(key.clone()).or_default();
+        entry.access = access;
+        entry.pending = Arc::downgrade(&pipe.0);
+        entry.listening = true;
+        if let Some(previous) = accepted {
+            if previous.0.accepted.set(key).is_ok() {
+                entry.accepted += 1;
+            }
+        }
         Ok(pipe)
     }
     fn connect_instance(name: &str) -> io::Result<Self> {
@@ -290,9 +332,12 @@ impl Pipe {
             std::fs::symlink_metadata(name)?;
             return Err(io::Error::from_raw_os_error(10038));
         }
-        let mut pending = PENDING.lock().unwrap();
+        let mut pending = ENDPOINTS.lock().unwrap();
         let pipe = Self::connect(name)?;
-        if let Some(listener) = pending.remove(&pipe_key(name)).and_then(|p| p.upgrade()) {
+        if let Some(listener) = pending
+            .get_mut(&pipe_key(name))
+            .and_then(|entry| std::mem::take(&mut entry.pending).upgrade())
+        {
             pipe.verify_server(std::process::id())?;
             let _ = listener.half.peer.set(Arc::downgrade(&pipe.0));
             let _ = pipe.0.half.peer.set(Arc::downgrade(&listener));
@@ -507,13 +552,14 @@ pub(in crate::native) struct Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         if std::rc::Rc::strong_count(&self.pending) == 1 {
-            let mut instances = PENDING.lock().unwrap();
+            let mut endpoints = ENDPOINTS.lock().unwrap();
             let key = pipe_key(&self.name);
-            if instances
-                .get(&key)
-                .is_some_and(|w| w.as_ptr() == Arc::as_ptr(&self.pending.borrow().0))
-            {
-                instances.remove(&key);
+            if let Some(entry) = endpoints.get_mut(&key) {
+                entry.listening = false;
+                entry.pending = Weak::new();
+                if entry.accepted == 0 {
+                    endpoints.remove(&key);
+                }
             }
         }
     }
@@ -523,16 +569,17 @@ impl Listener {
         self.pending.borrow().0.pipe.as_raw_handle()
     }
     pub(in crate::native) fn bind(name: String) -> io::Result<Self> {
-        Self::bind_access(name, false, false)
+        Self::bind_access(name, false, false, true)
     }
     pub(in crate::native) fn bind_access(
         name: String,
         read: bool,
         write: bool,
+        first: bool,
     ) -> io::Result<Self> {
         let access = Access { read, write };
         let pending = std::rc::Rc::new(std::cell::RefCell::new(Pipe::listen_instance(
-            &name, true, access,
+            &name, first, access, None,
         )?));
         Ok(Self {
             name,
@@ -543,8 +590,12 @@ impl Listener {
     pub(in crate::native) async fn accept(&self) -> io::Result<Pipe> {
         let pipe = self.pending.borrow().clone();
         std::future::poll_fn(|cx| pipe.poll_connected(cx)).await?;
-        self.pending
-            .replace(Pipe::listen_instance(&self.name, false, self.access)?);
+        self.pending.replace(Pipe::listen_instance(
+            &self.name,
+            false,
+            self.access,
+            Some(&pipe),
+        )?);
         Ok(pipe)
     }
 }

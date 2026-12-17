@@ -90,8 +90,11 @@ pub(super) fn bind_local<'js>(
     reuse: bool,
     readable: bool,
     writable: bool,
+    join: bool,
 ) -> Result<Value<'js>> {
     let state = crate::native::state::<RefCell<State>>(&ctx);
+    #[cfg(not(windows))]
+    let _ = join;
     let ip = host.as_deref().unwrap_or("::");
     let result = if let Some(path) = &path {
         #[cfg(unix)]
@@ -100,7 +103,7 @@ pub(super) fn bind_local<'js>(
         }
         #[cfg(windows)]
         {
-            PipeListener::bind_access(path.clone(), readable, writable).map(Listener::Pipe)
+            PipeListener::bind_access(path.clone(), readable, writable, !join).map(Listener::Pipe)
         }
     } else {
         tcp(ip, port, backlog, ipv6_only, reuse, fd).or_else(|error| {

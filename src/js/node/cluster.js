@@ -126,6 +126,7 @@ function setupPrimaryProcess() {
                         servers.remove(worker, message.request);
                         break;
                     case "listening": {
+                        servers.listening(worker, message.request);
                         const { addressType, address, port, fd } = message;
                         worker.state = "listening";
                         emit("listening", { addressType, address, port, fd });

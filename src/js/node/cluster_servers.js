@@ -10,6 +10,31 @@ import { clusterIO, sendControl } from "./ipc.js";
 // multiple independent ephemeral listeners created in the same worker.
 export function primaryServers(roundRobin) {
     const groups = new Map();
+    // A Windows pipe instance belongs to its worker's completion port.
+    // Serialize initial creation. Only join a name after a live worker has
+    // acknowledged its exclusive bind, never an unrelated process's pipe.
+    const pipes = new Map();
+    function grant(pipe) {
+        const active = Array.from(pipe.values()).some((entry) => entry.listening);
+        for (const [worker, entry] of pipe) {
+            if (entry.listening) continue;
+            if (!entry.sent) {
+                entry.sent = true;
+                sendControl(worker.process, { act: "bound", request: entry.request, join: active });
+            }
+            if (!active) break;
+        }
+    }
+    function listening(worker, request) {
+        for (const pipe of pipes.values()) {
+            const entry = pipe.get(worker);
+            if (entry && entry.request === request) {
+                entry.listening = true;
+                grant(pipe);
+                return;
+            }
+        }
+    }
 
     function acknowledge(worker, { request, accepted }) {
         for (const group of groups.values()) {
@@ -22,6 +47,12 @@ export function primaryServers(roundRobin) {
     }
 
     function remove(worker, request) {
+        for (const [key, pipe] of pipes) {
+            if (request !== undefined && pipe.get(worker)?.request !== request) continue;
+            if (!pipe.delete(worker)) continue;
+            if (!pipe.size) pipes.delete(key);
+            else grant(pipe);
+        }
         for (const [key, group] of groups) {
             if (request !== undefined && group.members.get(worker) !== request) continue;
             if (group.pending?.worker === worker) {
@@ -77,6 +108,22 @@ export function primaryServers(roundRobin) {
                 code: "ENOTSUP",
                 syscall: "bind",
             });
+        if (port === -1 && process.platform === "win32") {
+            const key = host.toLowerCase();
+            let pipe = pipes.get(key);
+            if (roundRobin || pipe?.has(worker)) {
+                sendControl(worker.process, {
+                    act: "bound",
+                    request,
+                    code: roundRobin ? "ENOTSUP" : "EADDRINUSE",
+                });
+                return;
+            }
+            if (!pipe) pipes.set(key, (pipe = new Map()));
+            pipe.set(worker, { request, sent: false, listening: false });
+            grant(pipe);
+            return;
+        }
         const key = JSON.stringify([host, port, fd, index, udp?.[0]]);
         if (port === -1 && !host.startsWith("\0")) {
             const relative = path.relative(process.cwd(), host);
@@ -158,13 +205,14 @@ export function primaryServers(roundRobin) {
                   : { id: group.id, kind: "listener" }
         );
     }
-    return { listen, remove, acknowledge };
+    return { listen, remove, acknowledge, listening };
 }
 
 export function workerServers(worker, cluster) {
     const servers = new Map();
     const pending = new Map();
     const endpoints = new Map();
+    const pipeCallbacks = new Map();
     let nextRequest = 1;
 
     clusterIO.listen = (server, host, port, options, udp) => {
@@ -182,8 +230,15 @@ export function workerServers(worker, cluster) {
     };
     cluster._getServer = (server, options, callback) =>
         callback(null, register(server, options.address, options.port, options, options.udp));
+    if (process.platform === "win32")
+        clusterIO.pipe = (server, host, options, callback) => {
+            if (options.exclusive || !process.connected) return 0;
+            const request = register(server, host, -1, options);
+            pipeCallbacks.set(request, callback);
+            return request;
+        };
     function register(server, host, port, options, udp) {
-        if (!native?.deliver || (process.platform === "win32" && port === -1))
+        if (!native?.deliver)
             throw Object.assign(
                 new Error("Cluster handle sharing is unavailable on this platform"),
                 { code: "ENOTSUP" }
@@ -205,6 +260,7 @@ export function workerServers(worker, cluster) {
             if (info)
                 sendControl(process, {
                     act: "listening",
+                    request,
                     address: typeof info === "string" ? info : info.address,
                     port: info.port,
                     addressType:
@@ -223,6 +279,7 @@ export function workerServers(worker, cluster) {
             server.removeListener("close", close);
             server.removeListener(EventEmitter.errorMonitor, close);
             native.close(request);
+            if (pipeCallbacks.delete(request)) pending.delete(request);
             if (!pending.has(request)) release();
         }
         function release() {
@@ -255,6 +312,9 @@ export function workerServers(worker, cluster) {
                 const server = servers.get(message.request);
                 if (!server) release?.();
                 else if (message.settings) clusterIO.settings.get(server)?.set(message.settings);
+                const callback = pipeCallbacks.get(message.request);
+                pipeCallbacks.delete(message.request);
+                if (callback && server) callback(message);
                 delete message.settings;
                 process.emit("internalMessage", { ...message, cmd: "NODE_CLUSTER" });
             }

@@ -120,7 +120,7 @@ if (cluster.isPrimary) {
 - `setupPrimary(options?)`（别名 `setupMaster`）合并 `exec`、`args`、`cwd`、`silent`、`stdio` 等设置，供后续创建的工作进程使用。默认使用当前入口脚本及其参数。主进程会触发 `setup`、`fork`、`online`、`listening`、`message`、`disconnect` 和 `exit` 事件。
 - `Worker` 继承 `EventEmitter`，提供 `id`、`process`、`state`、`exitedAfterDisconnect`、`isConnected()`、`isDead()`、`send(message, socket?, options?, callback?)`、`disconnect()`、`kill(signal?)` 和 `destroy(signal?)`。调用 `cluster.disconnect(callback?)` 可关闭共享服务并等待工作进程的 IPC 通道断开。
 - TCP 服务在工作进程间共享端口，按相同顺序调用 `listen(0)` 也会共享对应的临时端口。在首次配置或创建工作进程前设置 `schedulingPolicy`。`SCHED_RR`（Unix 默认值，`NODE_CLUSTER_SCHED_POLICY=rr`）由主进程轮流分发已接受的连接。`SCHED_NONE`（Windows 默认值，`none`）由操作系统分配连接。Unix 上两种策略均可共享显式异步绑定的 UDP 套接字。Windows 共享 UDP 绑定在主进程的 Worker 上触发 `ENOTSUP` 错误。设置 `exclusive: true` 可让工作进程独占绑定。
-- `net` 与明文 `http` 服务也可共享 Unix 套接字路径。轮询调度会将达到 `maxConnections` 上限的 TCP 或 Unix 服务拒收的连接转交其他工作进程。
+- `net` 与明文 `http` 服务也可共享 Unix 套接字路径。轮询调度会将达到 `maxConnections` 上限的 TCP 或 Unix 服务拒收的连接转交其他工作进程。Windows 使用 `SCHED_NONE` 时，每个工作进程创建一个同名管道实例以共享监听。`SCHED_RR` 分发命名管道返回 `ENOTSUP`。
 - `setupPrimary({ serialization: "advanced" })` 与 `worker.send()` 沿用 [child_process](#nodechild_process) 的消息格式、大小限制和套接字传递规则。工作进程使用空的 `execArgv` 和父进程的用户、组身份。
 
 ## `node:worker_threads`

@@ -852,9 +852,7 @@ fn run_tests(
     let mut seen = std::collections::HashSet::new();
     let mut entries = Vec::new();
     for entry in files {
-        let entry = entry
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", entry.display()))?;
+        let entry = dunce::canonicalize(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
         if !seen.insert(entry.clone()) {
             continue;
         }

@@ -1509,3 +1509,23 @@ assert.equal(winter.getTimezoneOffset(),0);
 "#,
     );
 }
+
+#[test]
+fn windows_package_and_glob_paths() {
+    let dir = TempDir::new("package and glob paths");
+    dir.write("pkg/package.json", "{}");
+    dir.write("pkg/dep.cjs", "module.exports = 7;");
+    let app=dir.write("main.cjs",r#"
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {createRequire,findPackageJSON}=require('node:module');
+const {pathToFileURL}=require('node:url');
+const file=path.join(__dirname,'pkg','dep.cjs');
+assert.equal(createRequire(__dirname+'/pkg/root.js')('./dep.cjs'),7);
+assert.equal(findPackageJSON(pathToFileURL(file)),path.toNamespacedPath(path.join(__dirname,'pkg','package.json')));
+assert.deepEqual(fs.globSync(path.join(__dirname,'pkg','*.cjs')),[file]);
+"#);
+    let output = run(&app);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

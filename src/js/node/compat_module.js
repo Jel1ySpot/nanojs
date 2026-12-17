@@ -246,7 +246,7 @@ function nearestPackageJSON(target) {
     let directory = isDirectory(target) ? target : path.dirname(target);
     while (true) {
         const candidate = path.join(directory, "package.json");
-        if (fileExists(candidate)) return candidate;
+        if (fileExists(candidate)) return path.toNamespacedPath(candidate);
         const parent = path.dirname(directory);
         if (parent === directory) return undefined;
         directory = parent;
@@ -302,7 +302,7 @@ function findPackageJSON(specifier, base = "data:") {
     if (isBare) {
         for (const modules of nodeModulePaths(baseDirectory)) {
             const candidate = path.join(modules, specifier, "package.json");
-            if (fileExists(candidate)) return candidate;
+            if (fileExists(candidate)) return path.toNamespacedPath(candidate);
         }
         throw moduleError(
             "ERR_MODULE_NOT_FOUND",

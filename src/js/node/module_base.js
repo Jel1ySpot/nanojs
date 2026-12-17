@@ -18,6 +18,7 @@ function createRequire(filename) {
         }
     }
     if (target.endsWith("/") || target.endsWith(path.sep)) target += ".nanojs-createRequire.js";
+    target = path.normalize(target);
     return cjsMakeRequire(target, path.dirname(target));
 }
 

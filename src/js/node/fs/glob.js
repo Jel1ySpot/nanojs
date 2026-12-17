@@ -1,6 +1,6 @@
 import * as fs from "./sync.js";
 import { process } from "../process.js";
-import { matchesGlobPath } from "../../core.js";
+import { matchesGlobPath, path } from "../../core.js";
 import { toPath, Dirent, platformError } from "./common.js";
 function expandBraces(pattern) {
     const open = pattern.indexOf("{");
@@ -122,7 +122,13 @@ export function globCollect(pattern, options) {
                     : direntKind(statAsDirent(parent, name, absolutePath));
             results.push(makeGlobDirent(parent, name, kind));
         } else {
-            results.push(absoluteMode ? absolutePath : relativePath === "" ? "." : relativePath);
+            results.push(
+                absoluteMode
+                    ? path.normalize(absolutePath)
+                    : relativePath === ""
+                      ? "."
+                      : relativePath
+            );
         }
     }
 
@@ -147,12 +153,13 @@ export function globCollect(pattern, options) {
     }
 
     function joinAbsolute(base, name) {
-        return base === "/" ? "/" + name : base + "/" + name;
+        return base.endsWith("/") ? base + name : base + "/" + name;
     }
 
     for (const expanded of expandBraces(pattern.replace(/\\/g, "/"))) {
-        const absolute = expanded.startsWith("/");
-        let normalized = expanded;
+        const absolute = path.isAbsolute(expanded);
+        const root = absolute ? path.parse(expanded).root : "";
+        let normalized = expanded.slice(root.length);
         while (normalized.startsWith("./")) normalized = normalized.slice(2);
         normalized = normalized.replace(/\/+/g, "/").replace(/\/+$/, "");
         if (normalized === "") normalized = ".";
@@ -165,7 +172,7 @@ export function globCollect(pattern, options) {
             );
         }
         const segments = normalized.split("/").filter((part) => part !== "" && part !== ".");
-        const startAbsolute = absolute ? "/" : settings.cwd;
+        const startAbsolute = (absolute ? root : settings.cwd).replace(/\\/g, "/");
 
         function walk(segmentIndex, relativePath, absolutePath) {
             if (segmentIndex >= segments.length) {

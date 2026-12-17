@@ -75,6 +75,18 @@ impl TtyError {
     }
 
     fn from_io(syscall: &'static str, error: io::Error) -> Self {
+        #[cfg(windows)]
+        {
+            use super::windows::errno;
+            let code = errno::code(&error).unwrap_or_else(|| io_code(&error));
+            Self {
+                code,
+                message: errno::message(code).to_owned(),
+                syscall,
+                errno: Some(errno::number(code)),
+            }
+        }
+        #[cfg(not(windows))]
         Self {
             code: io_code(&error),
             message: error.to_string(),
@@ -328,6 +340,9 @@ pub fn write_sync<'js>(ctx: Ctx<'js>, fd: f64, data: TypedArray<'js, u8>) -> Res
     };
     handle
         .write_all(&bytes)
+        // Stdout is line buffered even when redirected. A completed JS
+        // write must observe a broken pipe for partial lines as well.
+        .and_then(|()| handle.flush())
         .map_err(|error| throw_tt(&ctx, TtyError::from_io("write", error)))?;
     Ok(bytes.len() as f64)
 }

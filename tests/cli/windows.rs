@@ -508,6 +508,38 @@ fs.writeFileSync(allowed,'yes');
 
 #[cfg(feature = "async-io")]
 #[test]
+fn windows_stdout_broken_pipe() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args([
+            "-e",
+            r#"
+const assert=require('node:assert/strict');
+process.stdout.on('error',e=>{
+    assert.equal(e.code,'EPIPE');
+    assert.equal(require('node:util').getSystemErrorName(e.errno),'EPIPE');
+    assert.equal(e.syscall,'write');
+    console.error('broken');
+});
+assert.equal(require('node:fs').readSync(0,Buffer.alloc(1),0,1,null),1);
+process.stdout.write('message');
+"#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child.stdin.take().unwrap().write_all(b"ready").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("broken"), "{}", stderr(&out));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
 fn windows_cluster_shared_bind_reports_unsupported() {
     let dir = TempDir::new("cluster");
     let entry = dir.write(

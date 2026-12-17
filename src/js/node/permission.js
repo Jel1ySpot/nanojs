@@ -24,6 +24,9 @@ export function readStoreFile(file) {
     return readFile(file);
 }
 function canonical(value) {
+    // Resolve a namespaced drive as a drive, not a UNC share. UNC resolution
+    // drops the trailing separator of a drive root.
+    if (path.sep === "\\" && /^\\\\\?\\[A-Za-z]:\\/.test(value)) value = value.slice(4);
     const absolute = resolve(std.process.cwd(), value);
     return path.sep === "\\" ? path.toNamespacedPath(absolute) : absolute;
 }
@@ -90,6 +93,10 @@ function granted(scope, reference) {
     for (const match of rules.values()) if (match(target)) return true;
     return false;
 }
+// Event filtering must not publish the rejected filename to diagnostics subscribers.
+export function canReadWatchEvent(root, name) {
+    return !grants || grants.audit || granted("fs.read", resolve(root, name));
+}
 function drop(scope, reference) {
     validateString(scope, "scope");
     if (reference != null) validateString(reference, "reference");
@@ -129,6 +136,8 @@ function checkFile(operation, file, arg) {
         case "openNumeric":
         case "openBytes": {
             const numeric = typeof arg === "number";
+            // 0x40 is O_CREAT on Linux and O_TEMPORARY (delete on close)
+            // on Windows. Both require write access.
             if (
                 numeric
                     ? (arg & 3) !== 1
@@ -137,7 +146,7 @@ function checkFile(operation, file, arg) {
                 check("fs.read", file);
             if (
                 numeric
-                    ? (arg & (3 | (path.sep === "\\" ? 256 | 8 : 64) | 512 | 1024)) !== 0
+                    ? (arg & (3 | 64 | 512 | 1024 | (path.sep === "\\" ? 256 | 8 : 0))) !== 0
                     : /[aw+]/.test(arg)
             )
                 check("fs.write", file);

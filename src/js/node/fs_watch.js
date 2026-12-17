@@ -1,4 +1,4 @@
-import { check as checkPermission } from "./permission.js";
+import { check as checkPermission, canReadWatchEvent } from "./permission.js";
 import native from "njs:native/fs_watch";
 import { toPath, optionEncoding } from "./fs/inputs.js";
 import { invalidArgValue, invalidArgType, abortError, codedError } from "./errors.js";
@@ -20,6 +20,7 @@ import EventEmitter from "./events.js";
 // and async-iterator cleanup.
 function ignoreMatcher(value) {
     if (value == null) return null;
+    const windows = paths.sep === "\\";
     const rules = (Array.isArray(value) ? value : [value]).map((rule, index) => {
         const name = Array.isArray(value) ? "options.ignore[" + index + "]" : "options.ignore";
         if (typeof rule === "function") return rule;
@@ -31,11 +32,19 @@ function ignoreMatcher(value) {
         if (typeof rule !== "string")
             throw invalidArgType(name, ["string", "RegExp", "function"], rule);
         if (!rule.length) throw invalidArgValue(name, rule);
-        const base = !rule.includes("/");
+        const base = !rule.includes("/") && !(windows && rule.includes("\\"));
         return (filename) =>
-            matchesGlobPath(base ? paths.basename(filename) : filename, rule, false);
+            matchesGlobPath(base ? paths.basename(filename) : filename, rule, windows);
     });
     return (filename) => rules.some((test) => test(filename));
+}
+function eventFilter(path, settings) {
+    const root = paths.resolve(path);
+    return (bytes) => {
+        const name = decodeFilename(bytes, "utf8");
+        if (settings.recursive && name && !canReadWatchEvent(root, name)) return false;
+        return !settings.ignore?.(name);
+    };
 }
 function normalizeOptions(options) {
     if (typeof options === "string") options = { encoding: options };
@@ -76,15 +85,18 @@ function scheduleMicrotask(callback) {
 }
 
 class FSWatcher extends EventEmitter {
+    #handle;
+    #accept;
+
     constructor(path, options, listener) {
         super();
         const settings = normalizeOptions(options);
         if (listener !== undefined) validateFunction(listener, "listener");
         this._encoding = settings.encoding;
-        this._ignore = settings.ignore;
+        this.#accept = eventFilter(toPath(path), settings);
         this._signal = settings.signal;
         checkPermission("fs.read", toPath(path));
-        this._handle = native.fs_watch_start(toPath(path), settings.recursive, settings.persistent);
+        this.#handle = native.fs_watch_start(toPath(path), settings.recursive, settings.persistent);
         this._closed = false;
         this._closeEmitted = false;
         this._onAbort = () => this.close();
@@ -103,13 +115,13 @@ class FSWatcher extends EventEmitter {
 
     _pump() {
         if (this._closed) return;
-        const id = this._handle;
+        const id = this.#handle;
         native.fs_watch_next(id).then(
             (batch) => {
-                if (this._closed || id !== this._handle || batch === null) return;
+                if (this._closed || id !== this.#handle || batch === null) return;
                 for (const event of batch) {
                     if (this._closed) break;
-                    if (this._ignore?.(decodeFilename(event.filename, "utf8"))) continue;
+                    if (!this.#accept(event.filename)) continue;
                     this.emit(
                         "change",
                         event.eventType,
@@ -119,7 +131,7 @@ class FSWatcher extends EventEmitter {
                 if (!this._closed) this._pump();
             },
             (error) => {
-                if (this._closed || id !== this._handle) return;
+                if (this._closed || id !== this.#handle) return;
                 this._closed = true;
                 native.fs_watch_close(id);
                 this.emit("error", error);
@@ -131,8 +143,8 @@ class FSWatcher extends EventEmitter {
     close() {
         if (this._closed) return;
         this._closed = true;
-        const id = this._handle;
-        this._handle = 0;
+        const id = this.#handle;
+        this.#handle = 0;
         if (id !== 0) native.fs_watch_close(id);
         if (this._signal) this._signal.removeEventListener("abort", this._onAbort);
         this._emitClose();
@@ -145,17 +157,17 @@ class FSWatcher extends EventEmitter {
     }
 
     ref() {
-        if (!this._closed) native.fs_watch_set_ref(this._handle, true);
+        if (!this._closed) native.fs_watch_set_ref(this.#handle, true);
         return this;
     }
 
     unref() {
-        if (!this._closed) native.fs_watch_set_ref(this._handle, false);
+        if (!this._closed) native.fs_watch_set_ref(this.#handle, false);
         return this;
     }
 
     hasRef() {
-        return !this._closed && native.fs_watch_has_ref(this._handle);
+        return !this._closed && native.fs_watch_has_ref(this.#handle);
     }
 
     [Symbol.asyncDispose]() {
@@ -179,6 +191,7 @@ export const watchPromise =
     async function* watchPromise(path, options) {
         const settings = normalizeOptions(options);
         checkPermission("fs.read", toPath(path));
+        const accept = eventFilter(toPath(path), settings);
         const id = native.fs_watch_start(toPath(path), settings.recursive, settings.persistent);
         let closed = false;
         let aborted = null;
@@ -211,7 +224,7 @@ export const watchPromise =
                     throw codedError("ERR_FS_WATCH_QUEUE_OVERFLOW", "fs.watch() queue overflow");
                 let queued = 0;
                 for (const event of batch) {
-                    if (settings.ignore?.(decodeFilename(event.filename, "utf8"))) continue;
+                    if (!accept(event.filename)) continue;
                     if (++queued > settings.maxQueue) break;
                     yield {
                         eventType: event.eventType,

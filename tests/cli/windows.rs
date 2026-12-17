@@ -222,6 +222,7 @@ const path=require('node:path');
 const fs=require('node:fs');
 const resource=path.join(__dirname,'denied.txt');
 assert(process.permission.has('fs.read',path.toNamespacedPath(__filename)));
+assert.throws(()=>fs.openSync(__filename,0x40),{code:'ERR_ACCESS_DENIED'});
 assert.throws(()=>fs.writeFileSync(resource,'denied'),
     {code:'ERR_ACCESS_DENIED',resource:path.toNamespacedPath(resource)});
 "#,
@@ -446,4 +447,56 @@ for (const serialization of ['json','advanced']) {
     );
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_watch_permission_filter() {
+    let dir = TempDir::new("watch permission");
+    let root = dir.path().join("new");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.join(__dirname, 'new');
+fs.mkdirSync(root);
+const denied = path.join(root, 'secret');
+const allowed = path.join(root, 'visible');
+assert(!process.permission.has('fs.read', denied));
+const leaked = [];
+require('node:diagnostics_channel').subscribe('node:permission-model:fs', ({resource})=>{
+    if (resource?.includes('secret')) leaked.push('diagnostics');
+});
+const watcher = fs.watch(root, {recursive:true,ignore(name) {
+    if (name === 'secret') leaked.push('ignore');
+    return false;
+}}, (_,name)=>{
+    if (name === 'secret') leaked.push('listener');
+    if (name === 'visible') {
+        watcher.close();
+        assert.deepEqual(leaked,[]);
+        console.log('visible');
+    }
+});
+const timer=setTimeout(()=>{watcher.close();assert.fail('missing permitted event')},5000);
+watcher.on('close',()=>clearTimeout(timer));
+fs.writeFileSync(denied,'no');
+fs.writeFileSync(allowed,'yes');
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--permission")
+        .arg("--allow-fs-write=*")
+        .arg(format!("--allow-fs-read={}", root.display()))
+        .arg(format!(
+            "--allow-fs-read={}",
+            root.join("visible").display()
+        ))
+        .arg(&entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "visible");
 }

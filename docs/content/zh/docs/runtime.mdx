@@ -115,6 +115,8 @@ cargo build -p nanojs --release --features full
 
 `full` 预设包含 `debug`，显式选择 `debug` 也会启用 `full`。Rust 宿主可以在原生回调内调用 `nanojs::engine::debug::capture(&ctx, limit)`，从最内层开始复制同步脚本帧。快照包含脚本和函数名、行列号、eval 和构造调用标记，跳过原生分发和内嵌模块。JavaScript 的 `debugger` 语句会直接继续执行。
 
+原生回调期间，`nanojs::engine::debug::locals(&ctx, index)` 读取当前栈中指定帧的具名形参和局部槽。第 0 帧为最近的脚本。结果区分帧不存在、缺失调试信息和已复制的槽列表。未初始化的槽有独立标记，对象、函数和符号仅返回类型。不同词法作用域可能有同名槽。宿主应按敏感数据保护这些副本。
+
 ### 特性依赖关系
 
 ```toml

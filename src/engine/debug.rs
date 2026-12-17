@@ -3,6 +3,10 @@ use super::{caught, js_error, EngineError};
 use rquickjs::{qjs, Ctx, Error, Function, Object, Value};
 
 #[cfg(feature = "debug")]
+mod locals;
+#[cfg(feature = "debug")]
+pub use locals::{locals, Locals, Slot, SlotValue};
+#[cfg(feature = "debug")]
 mod snapshot;
 #[cfg(feature = "debug")]
 pub use snapshot::{capture, Frame};

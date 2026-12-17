@@ -166,4 +166,97 @@ JSValue njs_capture_stack_frames(JSContext *ctx, uint32_t limit, bool source)
     }
     return frames;
 }
+
+/* A live native call suspends its bytecode callers. Copy only named
+   parameter and local slots, never temporaries or references into a frame. */
+static JSValue njs_slot_snapshot(JSContext *ctx, JSAtom name, JSValueConst v, bool argument)
+{
+    JSValue obj = JS_NewObjectProto(ctx, JS_NULL);
+    const char *kind;
+    JSValue value = JS_UNDEFINED;
+
+    if (JS_IsException(obj))
+        return JS_EXCEPTION;
+    if (JS_IsUninitialized(v)) {
+        kind = "uninitialized";
+    } else if (JS_IsUndefined(v)) {
+        kind = "undefined";
+    } else if (JS_IsNull(v)) {
+        kind = "null";
+    } else if (JS_IsBool(v) || JS_IsNumber(v) || JS_IsString(v)) {
+        kind = JS_IsBool(v) ? "boolean" : JS_IsNumber(v) ? "number" : "string";
+        value = js_dup(v);
+    } else if (JS_IsBigInt(v)) {
+        kind = "bigint";
+        value = JS_ToString(ctx, v);
+        if (JS_IsException(value))
+            goto fail;
+    } else if (JS_IsSymbol(v)) {
+        kind = "symbol";
+    } else if (JS_IsObject(v)) {
+        kind = JS_IsFunction(ctx, v) ? "function" : "object";
+    } else {
+        kind = "unavailable";
+    }
+    if (njs_debug_field(ctx, obj, "value", value) < 0 ||
+        njs_debug_field(ctx, obj, "kind", JS_NewString(ctx, kind)) < 0 ||
+        njs_debug_field(ctx, obj, "name", JS_AtomToString(ctx, name)) < 0 ||
+        njs_debug_field(ctx, obj, "argument", js_bool(argument)) < 0)
+        goto fail;
+    return obj;
+ fail:
+    JS_FreeValue(ctx, obj);
+    return JS_EXCEPTION;
+}
+
+JSValue njs_frame_locals(JSContext *ctx, uint32_t index)
+{
+    JSStackFrame *sf = ctx->rt->current_stack_frame;
+    JSFunctionBytecode *b;
+    JSValue slots;
+    uint32_t count = 0;
+
+    /* A JSClassCall (including rquickjs RustFunction) enters the host
+       directly, without pushing a C-function frame. Only the suspended
+       script's saved PC and owning realm are relevant here. */
+    for (;;) {
+        sf = njs_script_frame(sf);
+        if (!sf)
+            return JS_UNDEFINED;
+        b = JS_GetFunctionBytecode(sf->cur_func);
+        if (!sf->cur_pc || b->realm != ctx)
+            return JS_UNDEFINED;
+        if (index == 0)
+            break;
+        if (b->backtrace_barrier)
+            return JS_UNDEFINED;
+        index--;
+        sf = sf->prev_frame;
+    }
+    if (!b->vardefs && (b->arg_count || b->var_count))
+        return JS_NULL;
+    slots = JS_NewArray(ctx);
+    if (JS_IsException(slots))
+        return JS_EXCEPTION;
+    for (int i = 0; i < b->arg_count + b->var_count; i++) {
+        JSAtom name = b->vardefs[i].var_name;
+        bool argument = i < b->arg_count;
+        JSValueConst v;
+        JSValue slot;
+
+        if (!name || name == JS_ATOM_empty_string || name == JS_ATOM__ret_ ||
+            name == JS_ATOM__var_ || name == JS_ATOM__arg_var_ || name == JS_ATOM__with_ ||
+            name == JS_ATOM_home_object || name == JS_ATOM_this_active_func ||
+            name == JS_ATOM_new_target || name == JS_ATOM_this)
+            continue;
+        v = argument ? sf->arg_buf[i] : sf->var_buf[i - b->arg_count];
+        slot = njs_slot_snapshot(ctx, name, v, argument);
+        if (JS_IsException(slot) ||
+            JS_DefinePropertyValueUint32(ctx, slots, count++, slot, JS_PROP_ENUMERABLE) < 0) {
+            JS_FreeValue(ctx, slots);
+            return JS_EXCEPTION;
+        }
+    }
+    return slots;
+}
 #endif /* CONFIG_NANOJS_DEBUG */

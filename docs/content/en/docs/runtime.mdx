@@ -115,6 +115,8 @@ Add `--features wasm-simd` to enable SIMD instructions inside wasmi.
 
 The `full` preset includes `debug`. Selecting `debug` explicitly also enables `full`. Rust hosts can call `nanojs::engine::debug::capture(&ctx, limit)` inside a native callback to copy synchronous script frames, innermost first. Frames contain script and function names, line and column numbers, and eval and constructor flags. Native dispatch and embedded modules are excluded. The JavaScript `debugger` statement continues immediately.
 
+During a native callback, `nanojs::engine::debug::locals(&ctx, index)` reads named parameter and local slots from the current stack. Frame zero is the nearest script. The result distinguishes a missing frame, missing debug information and an owned slot list. Uninitialized slots are marked. Objects, functions and symbols expose only their kind. Slot names can repeat across lexical scopes. The host must protect these copies as sensitive data.
+
 ### Feature dependency graph
 
 ```toml

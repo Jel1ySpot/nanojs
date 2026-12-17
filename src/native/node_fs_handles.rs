@@ -291,7 +291,7 @@ fn open_numeric_file(
         libc::open(
             c_path.as_ptr(),
             flags | libc::O_CLOEXEC,
-            (mode.unwrap_or(0o666) & 0o7777) as libc::mode_t,
+            (mode.unwrap_or(0o666) & 0o7777) as libc::c_uint,
         )
     };
     if raw < 0 {
@@ -702,7 +702,7 @@ fn open_bytes_sync<'js>(
                 libc::open(
                     cpath.as_ptr(),
                     flags | libc::O_CLOEXEC,
-                    mode as libc::mode_t,
+                    mode as libc::c_uint,
                 )
             };
             if fd < 0 {

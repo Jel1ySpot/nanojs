@@ -296,23 +296,12 @@ unsafe fn socket_is_ipc_stream(fd: RawFd) -> bool {
 
 #[cfg(unix)]
 pub(super) fn create_ipc_pair() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [-1 as RawFd; 2];
-    let result = unsafe {
-        libc::socketpair(
-            libc::AF_UNIX,
-            libc::SOCK_STREAM | libc::SOCK_CLOEXEC,
-            0,
-            fds.as_mut_ptr(),
-        )
-    };
-    if result != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let (parent, child) = UnixStream::pair()?;
     // A caller with closed stdio can make socketpair hand out 0/1/2. Move
     // those descriptors above stdio before they are mistaken for the child's
     // standard streams.
-    let parent = ensure_above_stdio(unsafe { OwnedFd::from_raw_fd(fds[0]) })?;
-    let child = ensure_above_stdio(unsafe { OwnedFd::from_raw_fd(fds[1]) })?;
+    let parent = ensure_above_stdio(parent.into())?;
+    let child = ensure_above_stdio(child.into())?;
     Ok((parent, child))
 }
 

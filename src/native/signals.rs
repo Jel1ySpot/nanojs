@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
 use rquickjs::{Ctx, Exception, Function, Result, Value};
@@ -136,12 +136,7 @@ fn ensure_pipe() -> std::io::Result<()> {
     if PIPE_WRITE.load(Ordering::Relaxed) >= 0 {
         return Ok(());
     }
-    let mut fds = [0; 2];
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let read = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-    let write = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    let (mut read, write) = std::io::pipe()?;
     if unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -149,7 +144,6 @@ fn ensure_pipe() -> std::io::Result<()> {
         .name("nanojs-signals".into())
         .spawn(move || {
             use std::io::Read;
-            let mut read = std::fs::File::from(read);
             let mut byte = [0u8];
             while read.read_exact(&mut byte).is_ok() {
                 let signal = i32::from(byte[0]);
@@ -309,6 +303,7 @@ fn signal_number(name: &str) -> Option<i32> {
         "SIGPROF" => libc::SIGPROF,
         "SIGWINCH" => libc::SIGWINCH,
         "SIGIO" => libc::SIGIO,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         "SIGPWR" => libc::SIGPWR,
         "SIGSYS" => libc::SIGSYS,
         _ => return None,
@@ -346,6 +341,7 @@ fn signal_name(signal: i32) -> Option<&'static str> {
         value if value == libc::SIGPROF => "SIGPROF",
         value if value == libc::SIGWINCH => "SIGWINCH",
         value if value == libc::SIGIO => "SIGIO",
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         value if value == libc::SIGPWR => "SIGPWR",
         value if value == libc::SIGSYS => "SIGSYS",
         _ => return None,

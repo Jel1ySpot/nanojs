@@ -621,6 +621,7 @@ process.finalization = {
 };
 
 if (runtime.noWarnings || process.env.NODE_NO_WARNINGS === "1") process.noProcessWarnings = true;
+if (process.env.NODE_PENDING_DEPRECATION === "1") runtime.pendingDeprecation = true;
 
 function emitWarning(warning, type, code, ctor) {
     let detail;

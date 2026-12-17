@@ -25,6 +25,7 @@ pub const ALLOWED: &[&str] = &[
     "--no-experimental-require-module",
     "--no-extra-info-on-fatal-exception",
     "--no-warnings",
+    "--pending-deprecation",
     "--permission",
     "--permission-audit",
     "--preserve-symlinks",

@@ -415,6 +415,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if let Some(mode) = &options.disable_proto {
                     flags.push(format!("--disable-proto={mode}"));
                 }
+                if options.diagnostics.pending_deprecation {
+                    obj.set("pendingDeprecation", true)?;
+                    flags.push("--pending-deprecation".to_owned());
+                }
                 if options.diagnostics.no_warnings {
                     flags.push("--no-warnings".to_owned());
                 }

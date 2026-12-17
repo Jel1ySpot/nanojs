@@ -6,7 +6,7 @@
 
 支持 `Buffer('abc')`、`StringDecoder.call(receiver, 'utf8')` 和 `Deflate()` 等旧式调用。zlib 流构造函数也可通过 `.call()` 初始化继承其原型的实例。
 
-可通过 `node:buffer` 或 `buffer` 导入，`Buffer` 同时挂载在全局。`Buffer()` 和 `new Buffer()` 共用一次 `DEP0005` 警告。来自 `node_modules` 目录的脚本默认不触发警告，后续应用代码仍会收到该警告。
+可通过 `node:buffer` 或 `buffer` 导入，`Buffer` 同时挂载在全局。`Buffer()` 和 `new Buffer()` 共用一次 `DEP0005` 警告。来自 `node_modules` 目录的脚本默认不触发警告，后续应用代码仍会收到该警告。使用 `--pending-deprecation` 或 `NODE_PENDING_DEPRECATION=1` 可让依赖中的调用也触发该警告。
 
 ### 函数
 

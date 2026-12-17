@@ -34,6 +34,7 @@ pub struct Diagnostics {
     pub redirect_warnings: Option<String>,
     pub disable_warning: Vec<String>,
     pub no_warnings: bool,
+    pub pending_deprecation: bool,
     pub trace_sync_io: bool,
     pub debug_arraybuffer_allocations: bool,
     pub enable_source_maps: bool,

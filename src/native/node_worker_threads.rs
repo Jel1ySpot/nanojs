@@ -650,6 +650,7 @@ fn create_worker<'js>(
                 "--trace-exit" => startup.diagnostics.trace_exit = true,
                 "--trace-warnings" => startup.diagnostics.trace_warnings = true,
                 "--no-warnings" => startup.diagnostics.no_warnings = true,
+                "--pending-deprecation" => startup.diagnostics.pending_deprecation = true,
                 "--enable-source-maps" => startup.diagnostics.enable_source_maps = true,
                 _ => {
                     return Err(invalid(format!(
@@ -682,6 +683,7 @@ fn create_worker<'js>(
                     entry = PathBuf::from("[worker eval]")
                 }
                 "--no-warnings" => startup.diagnostics.no_warnings = true,
+                "--pending-deprecation" => startup.diagnostics.pending_deprecation = true,
                 "--trace-warnings" => startup.diagnostics.trace_warnings = true,
                 "--trace-exit" => startup.diagnostics.trace_exit = true,
                 "--preserve-symlinks" => startup.preserve_symlinks = true,

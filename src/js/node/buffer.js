@@ -6,6 +6,7 @@ import { codedError, invalidArgType, outOfRange } from "./errors.js";
 import { validateInteger, validateString, validateArray } from "./validators.js";
 import { markedUntransferable } from "../clone_state.js";
 import bridge from "njs:native/registry";
+import runtime from "njs:native/runtime";
 import nativeCodec from "njs:native/codec";
 import { installNumericMethods } from "./buffer/rw.js";
 import { indexOf, lastIndexOf, includes } from "./buffer/search.js";
@@ -874,8 +875,10 @@ const constants = { MAX_LENGTH: maxLength, MAX_STRING_LENGTH: 0x1fffffe8 };
 let warned = false;
 function warnConstructor() {
     if (warned) return;
-    const filename = bridge.scriptFilename();
-    if (filename && /[\\/]node_modules[\\/]/.test(filename)) return;
+    if (!runtime.pendingDeprecation) {
+        const filename = bridge.scriptFilename();
+        if (filename && /[\\/]node_modules[\\/]/.test(filename)) return;
+    }
     warned = true;
     process.emitWarning(
         "Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.",

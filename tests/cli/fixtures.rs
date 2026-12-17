@@ -1719,3 +1719,36 @@ assert(!inspect(value).includes('\x1b'));
 "#,
     );
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn buffer_pending_deprecation_includes_dependencies_once() {
+    let dir = TempDir::new("buffer-pending");
+    let entry = dir.write("node_modules/mod/main.cjs", "Buffer(2);new Buffer(3);");
+    for (args, key, value) in [
+        (
+            vec!["--pending-deprecation"],
+            "NODE_PENDING_DEPRECATION",
+            "0",
+        ),
+        (vec![], "NODE_PENDING_DEPRECATION", "1"),
+        (vec![], "NODE_OPTIONS", "--pending-deprecation"),
+    ] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+            .env_remove("NODE_NO_WARNINGS")
+            .env_remove("NODE_PENDING_DEPRECATION")
+            .env_remove("NODE_OPTIONS")
+            .env(key, value)
+            .args(args)
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(
+            stderr(&out).matches("[DEP0005]").count(),
+            1,
+            "{}",
+            stderr(&out)
+        );
+    }
+}

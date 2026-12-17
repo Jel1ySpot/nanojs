@@ -352,6 +352,10 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long)]
     pub no_extra_info_on_fatal_exception: bool,
+    /// Also warn for deprecated Buffer construction in dependencies.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub pending_deprecation: bool,
     /// Include warning call sites.
     #[cfg(feature = "node")]
     #[arg(long)]
@@ -512,6 +516,7 @@ impl Startup {
                 redirect_warnings: self.redirect_warnings.clone(),
                 disable_warning: self.disable_warning.clone(),
                 no_warnings: self.no_warnings,
+                pending_deprecation: self.pending_deprecation,
                 trace_sync_io: self.trace_sync_io,
                 debug_arraybuffer_allocations: self.debug_arraybuffer_allocations,
                 enable_source_maps: self.enable_source_maps,

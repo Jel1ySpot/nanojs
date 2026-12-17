@@ -6,7 +6,7 @@ Binary buffers, Node.js and Web streams, streaming string decoding, and gzip/def
 
 Legacy calls such as `Buffer('abc')`, `StringDecoder.call(receiver, 'utf8')` and `Deflate()` are supported. The zlib stream constructors also initialize inherited receivers through `.call()`.
 
-Import via `node:buffer` or `buffer`. `Buffer` is also mounted globally. Calls to `Buffer()` and `new Buffer()` share a single `DEP0005` warning. Calls from a script in a `node_modules` directory leave the warning available for application code.
+Import via `node:buffer` or `buffer`. `Buffer` is also mounted globally. Calls to `Buffer()` and `new Buffer()` share a single `DEP0005` warning. Calls from a script in a `node_modules` directory leave the warning available for application code. Set `--pending-deprecation` or `NODE_PENDING_DEPRECATION=1` to include dependency calls in this warning.
 
 ### Functions
 

@@ -889,3 +889,45 @@ await new Promise(resolve=>server.close(resolve));
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_detached_stdio_ownership() {
+    let dir = TempDir::new("detached stdio");
+    dir.write(
+        "parent.cjs",
+        r#"
+const {spawn, fork}=require('node:child_process');
+const opts={detached:true,stdio:'ignore'};
+const c=process.argv[2]==='fork'?fork(require('path').join(__dirname,'grandchild.cjs'),[],opts):
+    spawn(process.execPath,['-e','setTimeout(()=>{},5000)'],opts);
+console.log(c.pid);
+c.unref();
+"#,
+    );
+    dir.write("grandchild.cjs", "setTimeout(()=>{},5000);");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+for (const kind of ['spawn','fork']) {
+    const p=spawn(process.execPath,[fileURLToPath(new URL('./parent.cjs',import.meta.url)),kind]);
+    const closed=once(p,'close');
+    const [data]=await once(p.stdout,'data');
+    const pid=Number(String(data).trim());
+    assert(pid>0);
+    if(kind==='fork') p.kill();
+    await closed;
+    assert(process.kill(pid,0));
+    assert(process.kill(pid));
+}
+console.log('done');
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "done");
+}

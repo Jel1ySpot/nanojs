@@ -511,6 +511,10 @@ fn validate_executable(file: &str, options: &Object) -> Result<io::Result<()>> {
 }
 
 fn command<'js>(ctx: &Ctx<'js>, file: &str, options: &Object<'js>) -> Result<StdCommand> {
+    #[cfg(windows)]
+    super::windows::child_pipe::isolate_stdio().map_err(|e| {
+        crate::native::fs::throw(ctx, crate::native::fs::SysError::io("spawn", file, e))
+    })?;
     let mut cmd = StdCommand::new(file);
     let args: Array = options.get("args")?;
     #[cfg(windows)]

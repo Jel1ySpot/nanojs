@@ -659,8 +659,20 @@ pub(super) fn take_child_ipc() -> io::Result<Option<Rc<IpcChannel>>> {
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let pipe = IpcStream::connect(&name)?;
-    pipe.verify_server(crate::native::windows::metrics::parent_pid())?;
+    let parent = crate::native::windows::metrics::parent_pid();
+    // A detached fork can outlive its parent before opening the channel.
+    // Start disconnected only if the OS confirms that the parent is gone.
+    let pipe = match IpcStream::connect(&name) {
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound
+                && parent != 0
+                && crate::native::windows::metrics::signal(parent, 0) == Err("ESRCH") =>
+        {
+            return Ok(None)
+        }
+        result => result?,
+    };
+    pipe.verify_server(parent)?;
     Ok(Some(Rc::new(IpcChannel::new(pipe)?)))
 }
 

@@ -137,7 +137,6 @@ node_tests! {
     test_esm_encoded_path => "test/es-module/test-esm-encoded-path.mjs",
     test_esm_path_posix => "test/es-module/test-esm-path-posix.mjs",
     test_esm_path_win32 => "test/es-module/test-esm-path-win32.mjs",
-    #[cfg_attr(windows, ignore = "spawn retains duplicate environment keys with different casing")]
     test_child_process_env => "test/parallel/test-child-process-env.js",
     test_child_process_spawn_args => "test/parallel/test-child-process-spawn-args.mjs",
     test_child_process_spawnsync_args => "test/parallel/test-child-process-spawnsync-args.js",
@@ -148,11 +147,9 @@ node_tests! {
     #[cfg(target_os = "linux")]
     test_fs_mkdir_recursive_enoent => "test/parallel/test-fs-mkdir-recursive-enoent.js",
     test_fs_mkdir_rmdir => "test/parallel/test-fs-mkdir-rmdir.js",
-    #[cfg_attr(windows, ignore = "recursive mkdir returns EEXIST instead of ENOTDIR for a file ancestor")]
     test_fs_mkdir => "test/parallel/test-fs-mkdir.js",
     test_fs_mkdtemp => "test/parallel/test-fs-mkdtemp.js",
     test_fs_realpath_buffer_encoding => "test/parallel/test-fs-realpath-buffer-encoding.js",
-    #[cfg_attr(windows, ignore = "Windows handle validation reports ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")]
     test_fs_stream_windows_handle => "test/parallel/test-fs-stream-windows-handle.js",
     test_fs_whatwg_url => "test/parallel/test-fs-whatwg-url.js",
     #[cfg(windows)]

@@ -4,11 +4,11 @@ import runtime from "njs:native/runtime";
 import "./timer_refs.js";
 import "./process_ipc.js";
 import { clusterIO } from "./ipc.js";
-import { cjsHooks } from "../core.js";
+import { cjsHooks, path } from "../core.js";
 if (process.env.WATCH_REPORT_DEPENDENCIES === "1" && (runtime.workerEnv || process.connected)) {
     const seen = new Set();
     const report = (filename) => {
-        if (!filename.startsWith("/") || seen.has(filename)) return;
+        if (!path.isAbsolute(filename) || seen.has(filename)) return;
         seen.add(filename);
         if (runtime.workerEnv) runtime.reportDependency(filename);
         else if (process.connected) process.send({ "watch:require": [filename] });

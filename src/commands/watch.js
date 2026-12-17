@@ -100,7 +100,7 @@ async function stop() {
 }
 async function start() {
     if (setup) {
-        const ns = await import(path.resolve(setup));
+        const ns = await import(require("node:url").pathToFileURL(path.resolve(setup)).href);
         hooks = ns.default ?? ns;
         await hooks.globalSetup?.();
     }

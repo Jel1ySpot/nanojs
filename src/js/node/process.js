@@ -263,6 +263,15 @@ process.kill = (pid, signal = "SIGTERM") => {
             );
         signal = names[signal];
     }
+    // Windows cannot deliver a catchable signal via TerminateProcess.
+    // Allow the main thread to handle its own shutdown requests.
+    if (process.platform === "win32" && !runtime.workerEnv && pid === process.pid) {
+        const name = signal === 2 ? "SIGINT" : signal === 15 ? "SIGTERM" : undefined;
+        if (name && process.listenerCount(name)) {
+            process.nextTick(() => process.emit(name, name, signal));
+            return true;
+        }
+    }
     try {
         return process._kill(pid, signal);
     } catch (error) {

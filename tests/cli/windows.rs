@@ -650,3 +650,42 @@ await assert.rejects(fetch('http://127.0.0.1:{port}/'),error=>
         ),
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_self_signals_and_watch_teardown() {
+    let dir = TempDir::new("watch lifecycle");
+    dir.write("hooks.cjs",r#"
+exports.globalSetup=()=>{ console.log('setup'); process.on('message',()=>process.kill(process.pid,'SIGINT')); };
+exports.globalTeardown=()=>console.log('teardown');
+"#);
+    dir.write("watched.cjs", "require('node:test')('initial',()=>{})");
+    let entry=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import fs from 'node:fs';
+const received=once(process,'SIGTERM');
+assert(process.kill(process.pid,'SIGTERM'));
+assert.deepEqual(await received,['SIGTERM',15]);
+const child=spawn(process.execPath,['--watch','--test','--test-isolation=none','--test-reporter=tap','--test-global-setup=hooks.cjs','watched.cjs'],{cwd:import.meta.dirname,stdio:['ignore','pipe','inherit','ipc']});
+let text='',step=0;
+const deadline=setTimeout(()=>{child.kill();assert.fail('watch did not finish: '+text)},12000);
+child.stdout.on('data',chunk=>{
+    text+=chunk;
+    if (!step && text.includes('ok 1 - initial')) {
+        step++;
+        fs.writeFileSync(import.meta.dirname+'\\watched.cjs',"require('node:test')('changed',()=>{})");
+    }
+    if(step===1 && text.includes('ok 1 - changed')){step++;child.send('stop');}
+});
+const [code]=await once(child,'close');
+clearTimeout(deadline);
+assert.equal(code,0,text);
+assert.equal(step,2,text);
+assert.equal(text.match(/^setup$/gm)?.length,1,text);
+assert.equal(text.match(/^teardown$/gm)?.length,1,text);
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

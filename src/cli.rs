@@ -121,10 +121,18 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long,overrides_with="watch",conflicts_with_all=["eval","print","interactive","check"])]
     pub watch: bool,
-    #[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+    #[cfg(all(
+        feature = "node",
+        feature = "async-io",
+        any(windows, target_os = "linux")
+    ))]
     #[arg(long, value_name = "PATH")]
     pub watch_path: Vec<String>,
-    #[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+    #[cfg(all(
+        feature = "node",
+        feature = "async-io",
+        any(windows, target_os = "linux")
+    ))]
     #[arg(long, default_value = "SIGTERM")]
     pub watch_kill_signal: String,
     #[cfg(feature = "node")]

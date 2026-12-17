@@ -8,7 +8,11 @@ mod env_files;
 mod help;
 #[cfg(feature = "node")]
 mod large_pages;
-#[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+#[cfg(all(
+    feature = "node",
+    feature = "async-io",
+    any(windows, target_os = "linux")
+))]
 mod watch;
 use clap::{CommandFactory, FromArgMatches};
 use nanojs::{Engine, EngineOptions, Format};
@@ -415,7 +419,7 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
                     "The property 'options.{key}' is not supported with {mode} mode."
                 ));
             }
-            #[cfg(not(all(feature = "async-io", target_os = "linux")))]
+            #[cfg(not(all(feature = "async-io", any(windows, target_os = "linux"))))]
             if startup.watch {
                 return Err(format!("{mode} mode is unavailable in this build"));
             }
@@ -437,8 +441,11 @@ fn execute(program: String, mut options: Run) -> Result<i32, String> {
         apply_permissions(startup)?;
         startup.inline_builtins = !options.print.is_empty() || !options.eval.is_empty();
     }
-    #[cfg(all(feature = "node", feature = "async-io", unix))]
-    #[cfg(target_os = "linux")]
+    #[cfg(all(
+        feature = "node",
+        feature = "async-io",
+        any(windows, target_os = "linux")
+    ))]
     if startup.watch || !startup.watch_path.is_empty() {
         return watch::run(program, &options);
     }

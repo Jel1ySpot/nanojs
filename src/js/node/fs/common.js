@@ -125,21 +125,22 @@ const constants = {
     O_RDWR: 2,
     O_CREAT: nativeOpenFlags?.O_CREAT ?? 0o100,
     O_EXCL: nativeOpenFlags?.O_EXCL ?? 0o200,
-    O_NOCTTY: 0o400,
     O_TRUNC: nativeOpenFlags?.O_TRUNC ?? 0o1000,
     O_APPEND: nativeOpenFlags?.O_APPEND ?? 0o2000,
-    O_NONBLOCK:
-        nativeOpenFlags && typeof nativeOpenFlags.O_NONBLOCK === "number"
-            ? nativeOpenFlags.O_NONBLOCK
-            : 0o4000,
-    O_DSYNC: 0o10000,
-    O_DIRECT: 0o40000,
-    O_LARGEFILE: 0o100000,
-    O_DIRECTORY: 0o200000,
-    O_NOFOLLOW: 0o400000,
-    O_NOATIME: 0o1000000,
-    O_CLOEXEC: 0o2000000,
-    O_SYNC: 0o4010000,
+    ...(native.process.platform() === "windows"
+        ? {}
+        : {
+              O_NOCTTY: 0o400,
+              O_NONBLOCK: nativeOpenFlags?.O_NONBLOCK ?? 0o4000,
+              O_DSYNC: 0o10000,
+              O_DIRECT: 0o40000,
+              O_LARGEFILE: 0o100000,
+              O_DIRECTORY: 0o200000,
+              O_NOFOLLOW: 0o400000,
+              O_CLOEXEC: 0o2000000,
+              O_SYNC: 0o4010000,
+          }),
+    ...(native.process.platform() === "linux" ? { O_NOATIME: 0o1000000 } : {}),
     S_IRUSR: 0o400,
     S_IWUSR: 0o200,
     S_IXUSR: 0o100,

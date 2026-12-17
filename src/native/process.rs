@@ -1444,6 +1444,21 @@ pub fn network_interfaces<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
 
 #[rquickjs::function]
 pub fn get_priority<'js>(ctx: Ctx<'js>, pid: f64) -> Result<f64> {
+    #[cfg(windows)]
+    return super::windows::metrics::priority(pid as i32, None)
+        .map(f64::from)
+        .map_err(|code| {
+            throw(
+                &ctx,
+                SysError::new(
+                    code,
+                    super::windows::errno::message(code),
+                    "",
+                    "getpriority",
+                ),
+            )
+        });
+    #[cfg(not(windows))]
     match (pid >= 0.0).then(|| read_proc_stat(pid)).flatten() {
         Some(stat) => Ok(stat.nice as f64),
         None => Err(throw(
@@ -1479,7 +1494,25 @@ pub fn set_priority<'js>(ctx: Ctx<'js>, priority: f64, pid: f64) -> Result<()> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[rquickjs::function]
+pub fn set_priority<'js>(ctx: Ctx<'js>, priority: f64, pid: f64) -> Result<()> {
+    super::windows::metrics::priority(pid as i32, Some(priority as i32))
+        .map(|_| ())
+        .map_err(|code| {
+            throw(
+                &ctx,
+                SysError::new(
+                    code,
+                    super::windows::errno::message(code),
+                    "",
+                    "setpriority",
+                ),
+            )
+        })
+}
+
+#[cfg(not(any(unix, windows)))]
 #[rquickjs::function]
 pub fn set_priority<'js>(ctx: Ctx<'js>, _priority: f64, _pid: f64) -> Result<()> {
     Err(Exception::throw_message(

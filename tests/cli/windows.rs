@@ -607,3 +607,23 @@ assert.equal(received.replace(/\r/g,''),'a\nb\nc\n');
 "#,
     );
 }
+
+#[test]
+fn windows_process_priority_and_open_flags() {
+    run_node_fixture(
+        "windows priority",
+        r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+assert.equal(os.getPriority(0),os.getPriority(process.pid));
+os.setPriority(12);
+assert.equal(os.getPriority(),os.constants.priority.PRIORITY_BELOW_NORMAL);
+for (const fn of [()=>os.getPriority(-1),()=>os.setPriority(-1,0)]) {
+    assert.throws(fn,e=>e.code==='ERR_SYSTEM_ERROR'&&e.info.code==='ESRCH'&&e.info.errno===-4040);
+}
+for(const flag of ['O_NOATIME','O_NOCTTY','O_NONBLOCK','O_DIRECTORY','O_NOFOLLOW'])
+    assert(!Object.hasOwn(fs.constants,flag));
+"#,
+    );
+}

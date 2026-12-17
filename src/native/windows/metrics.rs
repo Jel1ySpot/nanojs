@@ -76,6 +76,68 @@ pub(in crate::native) fn parent_pid() -> u32 {
     0
 }
 
+/// Windows schedules processes by priority class. Round a nice value to
+/// the class boundary and always query the actual class on reads.
+pub(in crate::native) fn priority(pid: i32, set: Option<i32>) -> Result<i32, &'static str> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::*;
+    let access = if set.is_some() {
+        PROCESS_SET_INFORMATION
+    } else {
+        PROCESS_QUERY_LIMITED_INFORMATION
+    };
+    let fail = || {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(87) {
+            "ESRCH"
+        } else {
+            super::errno::code(&error).unwrap_or("EIO")
+        }
+    };
+    if pid < 0 {
+        return Err("ESRCH");
+    }
+    let pid = if pid == 0 {
+        std::process::id()
+    } else {
+        pid as u32
+    };
+    // SAFETY: OpenProcess yields an owned handle or NULL. The handle
+    // remains live for exactly one priority operation.
+    unsafe {
+        let handle = OpenProcess(access, 0, pid);
+        if handle.is_null() {
+            return Err(fail());
+        }
+        let handle = OwnedHandle::from_raw_handle(handle);
+        if let Some(nice) = set {
+            let class = match nice {
+                -20..=-15 => REALTIME_PRIORITY_CLASS,
+                -14..=-8 => HIGH_PRIORITY_CLASS,
+                -7..=-1 => ABOVE_NORMAL_PRIORITY_CLASS,
+                0..=9 => NORMAL_PRIORITY_CLASS,
+                10..=18 => BELOW_NORMAL_PRIORITY_CLASS,
+                19 => IDLE_PRIORITY_CLASS,
+                _ => return Err("EINVAL"),
+            };
+            if SetPriorityClass(handle.as_raw_handle(), class) == 0 {
+                return Err(fail());
+            }
+            return Ok(nice);
+        }
+        match GetPriorityClass(handle.as_raw_handle()) {
+            0 => Err(fail()),
+            REALTIME_PRIORITY_CLASS => Ok(-20),
+            HIGH_PRIORITY_CLASS => Ok(-14),
+            ABOVE_NORMAL_PRIORITY_CLASS => Ok(-7),
+            NORMAL_PRIORITY_CLASS => Ok(0),
+            BELOW_NORMAL_PRIORITY_CLASS => Ok(10),
+            IDLE_PRIORITY_CLASS => Ok(19),
+            _ => Err("EIO"),
+        }
+    }
+}
+
 pub(in crate::native) fn signal(pid: u32, signal: i32) -> Result<(), &'static str> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::*;

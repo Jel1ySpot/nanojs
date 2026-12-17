@@ -40,7 +40,9 @@ cargo install nanojs --locked
 cargo install njx --locked
 ```
 
-On Windows x64, extract `nanojs.exe` and `njx.exe` from the [release archive](https://github.com/Jel1ySpot/nanojs/releases) for `x86_64-pc-windows-msvc`. To build locally, follow the [MSVC build instructions](docs/content/en/docs/development.mdx#windows-msvc). Run `cargo build --locked` to produce `target\debug\nanojs.exe` and `target\debug\njx.exe`.
+[GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases) provides separate downloads for `nanojs` and `njx`. Choose an `alpha-…` release for the runtime or an `njx-alpha-…` release for the package manager. Extract the executable for your platform and add its directory to `PATH`.
+
+On Windows x64, choose `x86_64-pc-windows-msvc`. To build locally, follow the [MSVC build instructions](docs/content/en/docs/development.mdx#windows-msvc). Run `cargo build --locked` to produce `target\debug\nanojs.exe` and `target\debug\njx.exe`.
 
 To build from a checkout on Linux or macOS, use the pinned [Nix devShell](https://jel1yspot.github.io/nanojs/docs/development/#build-and-run), or follow the [manual build guide](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix) for the Rust and native build prerequisites.
 

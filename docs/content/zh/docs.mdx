@@ -15,23 +15,26 @@ njx --help
 
 ### 下载预构建发布包
 
-前往 [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases) 下载对应平台（Linux GNU 或 macOS，`x86_64` / `aarch64`）的压缩包。每个发布包同时包含 `njx` 与启用 `--features full`（内置 ICU4X 国际化数据）构建的 `nanojs` 可执行文件：
+前往 [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases) 选择 `njx-alpha-…` 版本，下载适用于 Linux GNU 或 macOS（`x86_64` 或 `aarch64`）或 Windows MSVC（`x86_64`）的 `njx-alpha-<version>-<sha>-<target>-release.tar.gz`。解压后将 `njx` 所在目录加入 `PATH`。例如，在只有一个匹配下载包的目录中使用 Unix shell 执行：
 
 ```sh
-tar -xzf nanojs-alpha-<version>-<sha>-<target>-release-full.tar.gz
-export PATH="$PWD/nanojs-alpha-<version>-<sha>-<target>-release-full:$PATH"
+archive=$(echo njx-alpha-*-release.tar.gz)
+tar -xzf "$archive"
+export PATH="$PWD/${archive%.tar.gz}:$PATH"
 njx --help
 ```
 
+如需手动安装运行时，请从 `alpha-…` 版本下载 `nanojs-alpha-<version>-<sha>-<target>-release-full.tar.gz`，将 `nanojs` 放在 `njx` 同一目录或 `PATH` 中。也可以让 `njx setup` 安装运行时。
+
 ## 初始化工具链
 
-运行 `njx setup` 初始化本地缓存，按需下载并校验 `nanojs`、`esbuild` 与 `tsgo`，将其链接到 `~/.njx/bin`（可通过 `$NJX_ROOT/bin` 自定义），并把该目录写入你的 shell 配置文件（`.bashrc`、`.zshrc` 或 `.profile`）：
+运行 `njx setup` 初始化本地缓存，按需下载并校验 `nanojs`、`esbuild` 与 `tsgo`，将工具安装到 `~/.njx/bin`（可通过 `$NJX_ROOT/bin` 自定义）。
 
 ```sh
 njx setup
 ```
 
-重新打开终端（或 `source` 对应配置文件）后验证安装：
+在 Unix 上，安装程序会创建符号链接并更新 shell 配置文件。请重新打开终端或用 `source` 加载配置文件。在 Windows 上，安装程序会复制工具并打印一条 PowerShell 命令，请执行该命令更新当前会话的 `PATH`。完成后验证两个工具是否可用。
 
 ```sh
 njx --help

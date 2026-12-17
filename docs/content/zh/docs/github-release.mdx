@@ -1,6 +1,6 @@
 # GitHub 发布工作流
 
-nanojs 使用 GitHub Actions 与离线 Sigstore SLSA 溯源证明，覆盖**通过 `njx` 发布包**以及**发布预构建 `nanojs` 运行时二进制**两种发布工作流。
+nanojs 使用 GitHub Actions 与离线 Sigstore SLSA 溯源证明，支持通过 `njx` 发布包，以及独立发布预构建的 `nanojs` 和 `njx` 二进制文件。
 
 ## 使用 `njx pack` 发布包
 
@@ -93,24 +93,24 @@ signer_workflow = "Jel1ySpot/nanojs/.github/workflows/njx-pack.yml"
 njx verify <archive-or-file> provenance.intoto.jsonl <owner/repo> <commit-sha> <signer-workflow>
 ```
 
-## 发布 nanojs 运行时二进制
+## 发布 nanojs 和 njx 二进制文件
 
-nanojs 主仓库通过 [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) 以 `workflow_dispatch` 手动触发预构建 Alpha 发布：
+每次运行 [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) 时，在 **Run workflow** 菜单中选择 `nanojs`（默认）或 `njx`。同一提交可以分别发布两个工具。例如，依次运行以下命令即可发布运行时并为包管理器创建发布草稿。
 
 ```sh
-gh workflow run release.yml --ref main
-gh workflow run release.yml --ref main -f draft=true
+gh workflow run release.yml --ref main -f package=nanojs
+gh workflow run release.yml --ref main -f package=njx -f draft=true
 ```
 
-发布流水线会执行以下步骤：
-1. 读取 `Cargo.toml` 中的 `[package].version` 与 7 位短提交哈希，生成标签 `alpha-<version>-<short-sha>`（例如 `alpha-0.1.0-8dca39f`）。
-2. 以 `--release --locked --features full` 为五个目标平台构建 `nanojs` 与 `njx`：
-   - `x86_64-unknown-linux-gnu`
-   - `aarch64-unknown-linux-gnu`
-   - `x86_64-apple-darwin`
-   - `aarch64-apple-darwin`
-   - `x86_64-pc-windows-msvc`
-3. 将可执行文件连同 `LICENSE`、`README.md`、`LICENSE-ICU4X` 与 `LICENSE-CLDR` 打包为 `nanojs-<tag>-<target>-release-full.tar.gz`，并在解压后的产物上运行冒烟测试（涵盖 `njx init`、`njx sync --frozen`、`Intl` 与 `node:sqlite`）。
-4. 生成 `SHA256SUMS.txt` 与 `SOURCE_COMMIT`，通过 `actions/attest` 为所有压缩包与校验和生成 `provenance.intoto.jsonl`，使用 `gh attestation verify` 复验后发布 GitHub Pre-release。
+标签使用所选 Cargo 包的版本和提交短哈希。每个压缩包包含一个可执行文件、`LICENSE` 和 `README.md`。
 
-发布完成后，`njx setup` 与 `njx toolchain install nanojs@<tag>` 即可自动发现并离线校验这些运行时版本。
+| 包 | 版本来源 | 标签 | 压缩包 |
+| --- | --- | --- | --- |
+| `nanojs` | `Cargo.toml` | `alpha-<version>-<sha>` | `nanojs-<tag>-<target>-release-full.tar.gz` |
+| `njx` | `njx/Cargo.toml` | `njx-alpha-<version>-<sha>` | `<tag>-<target>-release.tar.gz` |
+
+两个工具都使用 `--release --locked` 为 `x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-apple-darwin`、`aarch64-apple-darwin` 和 `x86_64-pc-windows-msvc` 构建。运行时构建启用 `full`，并附带 ICU4X 和 CLDR 许可声明。
+
+工作流解压各平台产物并核对可执行文件版本。`nanojs` 会测试 `Intl`、加密和 SQLite，`njx` 会测试项目初始化和任务执行。五个平台全部通过后，工作流生成 `SHA256SUMS.txt` 和 `SOURCE_COMMIT`，通过 `actions/attest` 签署压缩包和校验和，使用 `gh attestation verify` 验证 `provenance.intoto.jsonl`，随后创建 GitHub 预发布版本。
+
+`njx setup` 和 `njx toolchain install nanojs@<tag>` 使用 `alpha-…` 运行时版本。旧版 `njx` 要求运行时压缩包同时包含两个可执行文件，安装单独发布的运行时前请先升级 `njx`。

@@ -15,23 +15,26 @@ njx --help
 
 ### Prebuilt release archive
 
-Download the archive for your platform (`x86_64` or `aarch64` on Linux GNU or macOS) from [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases). Each archive bundles both `njx` and a `nanojs` binary compiled with `--features full` (embedded ICU4X internationalization data).
+Choose an `njx-alpha-…` release on [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases). Download `njx-alpha-<version>-<sha>-<target>-release.tar.gz` for Linux GNU or macOS (`x86_64` or `aarch64`) or Windows MSVC (`x86_64`). Extract the archive and add the directory containing `njx` to your `PATH`. For example, in a Unix shell with one matching download:
 
 ```sh
-tar -xzf nanojs-alpha-<version>-<sha>-<target>-release-full.tar.gz
-export PATH="$PWD/nanojs-alpha-<version>-<sha>-<target>-release-full:$PATH"
+archive=$(echo njx-alpha-*-release.tar.gz)
+tar -xzf "$archive"
+export PATH="$PWD/${archive%.tar.gz}:$PATH"
 njx --help
 ```
 
+To install the runtime manually, download `nanojs-alpha-<version>-<sha>-<target>-release-full.tar.gz` from an `alpha-…` release. Put `nanojs` next to `njx` or on `PATH`. You can also let `njx setup` install the runtime.
+
 ## Initialize the toolchain
 
-Run `njx setup` to initialize local caches, download verified `nanojs`, `esbuild`, and `tsgo` binaries when needed, symlink them under `~/.njx/bin` (`$NJX_ROOT/bin`), and add that directory to your shell profile (`.bashrc`, `.zshrc`, or `.profile`):
+Run `njx setup` to initialize local caches, download verified `nanojs`, `esbuild`, and `tsgo` binaries when needed, and install the tools under `~/.njx/bin` (`$NJX_ROOT/bin`).
 
 ```sh
 njx setup
 ```
 
-Open a new shell (or source your profile), then verify that both tools are available:
+On Unix, setup creates symlinks and updates your shell profile. Open a new shell or source your profile. On Windows, setup copies the tools and prints a PowerShell command to update `PATH` for the current session. Run that command, then verify both tools.
 
 ```sh
 njx --help

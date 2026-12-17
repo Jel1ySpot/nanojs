@@ -234,6 +234,13 @@ fn select(range: &str) -> Result<String> {
     bail!("no signed nanojs release matches {range}")
 }
 
+fn unpack_runtime(bytes: &[u8], dir: &Path) -> Result<PathBuf> {
+    transport::unpack(flate2::read::GzDecoder::new(bytes), dir, true)?;
+    let bin = dir.join(executable_name("nanojs"));
+    executable(&bin)?;
+    Ok(bin)
+}
+
 fn runtime(tag: &str) -> Result<PathBuf> {
     let (version, prefix) = parse_tag(tag)?;
     let archive_name = format!("nanojs-{tag}{}", release_suffix()?);
@@ -267,11 +274,8 @@ fn runtime(tag: &str) -> Result<PathBuf> {
         let archive = tmp.join(&name);
         atomic(&archive, &bytes)?;
         policy.verify(&archive, &bundle)?;
-        transport::unpack(flate2::read::GzDecoder::new(&bytes[..]), tmp, true)?;
+        let bin = unpack_runtime(&bytes, tmp)?;
         fs::remove_file(archive)?;
-        let bin = tmp.join(executable_name("nanojs"));
-        executable(&bin)?;
-        executable(&tmp.join(executable_name("njx")))?;
         ensure!(
             compiler_version(&bin)? == version,
             "downloaded runtime version mismatch"
@@ -441,4 +445,27 @@ pub fn profile(profile: Profile) -> Result<PathBuf> {
         .context("profile builds require cargo")?;
     ensure!(status.success(), "failed building profile {name}");
     Ok(target.join("release").join(executable_name("nanojs")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_archive_only_requires_nanojs() -> Result<()> {
+        let name = executable_name("nanojs");
+        let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1);
+        archive.append_data(&mut header, format!("release/{name}"), &b"x"[..])?;
+        let bytes = archive.into_inner()?.finish()?;
+        let dir = tempfile::tempdir()?;
+        let bin = unpack_runtime(&bytes, dir.path())?;
+        assert_eq!(bin, dir.path().join(name));
+        assert_eq!(fs::read(bin)?, b"x");
+        Ok(())
+    }
 }

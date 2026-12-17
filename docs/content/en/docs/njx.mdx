@@ -153,7 +153,7 @@ Running `njx sync` from the root or any member solves the whole workspace into a
 
 ## SLSA provenance
 
-Both [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) (Linux, macOS and Windows runtimes + `SHA256SUMS.txt`) and [`.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml) (`.njp` archive + `nano-release.json`) sign artifacts with [actions/attest](https://github.com/actions/attest) and publish an offline Sigstore bundle named `provenance.intoto.jsonl`. Static Git mirrors serve it at `git/<host>/<repo>.git/@v/<version>.intoto.jsonl`.
+Both [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) (Linux, macOS and Windows archives for the selected tool + `SHA256SUMS.txt`) and [`.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml) (`.njp` archive + `nano-release.json`) sign artifacts with [actions/attest](https://github.com/actions/attest) and publish an offline Sigstore bundle named `provenance.intoto.jsonl`. Static Git mirrors serve it at `git/<host>/<repo>.git/@v/<version>.intoto.jsonl`.
 
 ```toml
 [security]

@@ -1,8 +1,17 @@
 name: Release
+run-name: Release ${{ inputs.package }} from ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
+      package:
+        description: Package to release
+        type: choice
+        required: true
+        options:
+          - nanojs
+          - njx
+        default: nanojs
       draft:
         description: Create as a draft release for review before publishing
         type: boolean
@@ -12,8 +21,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: release-${{ inputs.package }}
   cancel-in-progress: false
+
+env:
+  PACKAGE: ${{ inputs.package }}
 
 jobs:
   prepare:
@@ -32,15 +44,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          case "$PACKAGE" in
+            nanojs) manifest=Cargo.toml; prefix=alpha ;;
+            njx) manifest=njx/Cargo.toml; prefix=njx-alpha ;;
+            *) echo "::error::Unknown package: $PACKAGE"; exit 1 ;;
+          esac
+          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["package"]["version"])' "$manifest")"
           if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].+)?$ ]]; then
-            echo "::error::Invalid package version in Cargo.toml: ${version}"
+            echo "::error::Invalid package version in $manifest: ${version}"
             exit 1
           fi
 
           commit="${GITHUB_SHA}"
           sha="$(git rev-parse --short=7 HEAD)"
-          tag="alpha-${version}-${sha}"
+          tag="${prefix}-${version}-${sha}"
 
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
             echo "::error::Tag ${tag} already exists."
@@ -60,6 +77,7 @@ jobs:
 
           {
             echo "### Release metadata"
+            echo "- **Package**: \`${PACKAGE}\`"
             echo "- **Tag**: \`${tag}\`"
             echo "- **Version**: \`${version}\`"
             echo "- **Commit**: \`${commit}\`"
@@ -85,7 +103,6 @@ jobs:
             os: windows-2025
     runs-on: ${{ matrix.os }}
     env:
-      BUILD_FEATURES: full
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v6
@@ -94,14 +111,14 @@ jobs:
           persist-credentials: false
 
       - name: Install macOS build dependencies
-        if: runner.os == 'macOS'
+        if: inputs.package == 'nanojs' && runner.os == 'macOS'
         run: |
           brew install pkg-config openssl@3
           echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
           echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
 
       - name: Install Windows build dependencies
-        if: runner.os == 'Windows'
+        if: inputs.package == 'nanojs' && runner.os == 'Windows'
         shell: pwsh
         run: |
           vcpkg install openssl:x64-windows-static-md
@@ -111,17 +128,21 @@ jobs:
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
+        if: inputs.package == 'nanojs' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake libclang-dev libssl-dev perl pkg-config
 
-      - name: Build release binary
+      - name: Build ${{ inputs.package }} release binary
+        shell: bash
         run: |
+          set -euo pipefail
           rustc --version
           cargo --version
-          cargo build --release --locked --target "${{ matrix.target }}" --features "${{ env.BUILD_FEATURES }}"
+          args=(--release --locked --target "$TARGET" -p "$PACKAGE")
+          if [[ "$PACKAGE" == nanojs ]]; then args+=(--features full); fi
+          cargo build "${args[@]}"
 
       - name: Package release archive
         id: package
@@ -130,20 +151,23 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          archive="nanojs-$TAG-$TARGET-release-$BUILD_FEATURES"
+          archive="$TAG-$TARGET-release"
+          if [[ "$PACKAGE" == nanojs ]]; then archive="nanojs-$archive-full"; fi
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
           stage="stage/$archive"
           ext=""
           if [[ "$RUNNER_OS" == Windows ]]; then ext=".exe"; fi
           echo "ext=$ext" >> "$GITHUB_OUTPUT"
           mkdir -p "$stage" dist
-          cp "target/$TARGET/release/nanojs$ext" "target/$TARGET/release/njx$ext" LICENSE README.md "$stage/"
-          cp src/native/intl/LICENSE-ICU4X "$stage/"
-          cp src/native/intl/data/LICENSE "$stage/LICENSE-CLDR"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cp "$(cygpath -u "$OPENSSL_DIR")/share/openssl/copyright" "$stage/LICENSE-OpenSSL"
-          elif [[ "$RUNNER_OS" == macOS ]]; then
-            cp "$OPENSSL_DIR"/LICENSE* "$stage/LICENSE-OpenSSL"
+          cp "target/$TARGET/release/$PACKAGE$ext" LICENSE README.md "$stage/"
+          if [[ "$PACKAGE" == nanojs ]]; then
+            cp src/native/intl/LICENSE-ICU4X "$stage/"
+            cp src/native/intl/data/LICENSE "$stage/LICENSE-CLDR"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cp "$(cygpath -u "$OPENSSL_DIR")/share/openssl/copyright" "$stage/LICENSE-OpenSSL"
+            elif [[ "$RUNNER_OS" == macOS ]]; then
+              cp "$OPENSSL_DIR"/LICENSE* "$stage/LICENSE-OpenSSL"
+            fi
           fi
           COPYFILE_DISABLE=1 tar -czf "dist/$archive.tar.gz" -C stage "$archive"
 
@@ -158,15 +182,19 @@ jobs:
           smoke="$(mktemp -d "./smoke.XXXXXXXX")"
           tar -xzf "dist/${ARCHIVE}.tar.gz" -C "${smoke}"
 
-          bin="${smoke}/${ARCHIVE}/nanojs$EXT"
-          "${bin}" --version
-          "${smoke}/${ARCHIVE}/njx$EXT" --help
-          (
-            cd "${smoke}"
-            "./${ARCHIVE}/njx$EXT" init
-            "./${ARCHIVE}/njx$EXT" sync
-            "./${ARCHIVE}/njx$EXT" sync --frozen
-          )
+          cd "$smoke"
+          bin="./$ARCHIVE/$PACKAGE$EXT"
+          "$bin" --version | grep -Fx "$PACKAGE $EXPECTED_VERSION"
+          if [[ "$PACKAGE" == njx ]]; then
+            test ! -e "./$ARCHIVE/nanojs$EXT"
+            "$bin" --help
+            "$bin" init
+            test -s nano.toml
+            printf '\n[tasks]\nsmoke = "njx --version"\n' >> nano.toml
+            "$bin" task smoke | grep -Fx "njx $EXPECTED_VERSION"
+            exit 0
+          fi
+          test ! -e "./$ARCHIVE/njx$EXT"
           "${bin}" -e '
             const assert = require("node:assert");
             const { DatabaseSync } = require("node:sqlite");
@@ -200,19 +228,19 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: nanojs-*
+          pattern: ${{ inputs.package }}-*
           path: dist
           merge-multiple: true
       - name: Write release checksums
         working-directory: dist
-        run: sha256sum nanojs-*.tar.gz > SHA256SUMS.txt
+        run: sha256sum *.tar.gz > SHA256SUMS.txt
       - name: Sign release archives and checksums
         id: provenance
         uses: actions/attest@v4
         with:
           create-storage-record: false
           subject-path: |
-            dist/nanojs-*.tar.gz
+            dist/*.tar.gz
             dist/SHA256SUMS.txt
       - name: Check provenance before publishing
         env:
@@ -220,7 +248,7 @@ jobs:
         run: |
           set -euo pipefail
           gh attestation trusted-root > "$RUNNER_TEMP/trusted-root.jsonl"
-          for file in dist/nanojs-*.tar.gz dist/SHA256SUMS.txt; do
+          for file in dist/*.tar.gz dist/SHA256SUMS.txt; do
             gh attestation verify "$file" --bundle "$BUNDLE" \
               --custom-trusted-root "$RUNNER_TEMP/trusted-root.jsonl" \
               --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
@@ -242,9 +270,9 @@ jobs:
           cat SHA256SUMS.txt
 
           notes=$(cat <<EOF
-          Alpha pre-release built from \`${COMMIT}\` (Cargo package version \`${VERSION}\`).
+          Alpha pre-release of \`${PACKAGE} ${VERSION}\` built from \`${COMMIT}\`.
 
-          Archive names include the full Rust target triple, Cargo profile and feature set. Each archive bundles the \`nanojs\` and \`njx\` executables with embedded internationalization data. Verify downloads with \`SHA256SUMS.txt\`.
+          Each archive contains the \`${PACKAGE}\` executable for the Rust target in its filename. Verify downloads with \`SHA256SUMS.txt\`.
           EOF
           )
 
@@ -260,4 +288,4 @@ jobs:
             args+=(--draft)
           fi
 
-          gh "${args[@]}" nanojs-*.tar.gz SHA256SUMS.txt provenance.intoto.jsonl SOURCE_COMMIT
+          gh "${args[@]}" *.tar.gz SHA256SUMS.txt provenance.intoto.jsonl SOURCE_COMMIT

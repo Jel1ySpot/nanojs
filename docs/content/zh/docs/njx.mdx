@@ -157,7 +157,7 @@ helpers = { workspace = "utils", version = "^1" }
 
 ## SLSA 溯源验证
 
-[`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml)（Linux、macOS 和 Windows 运行时与 `SHA256SUMS.txt`）和 [`.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml)（`.njp` 归档与 `nano-release.json`）都会使用 [actions/attest](https://github.com/actions/attest) 签发离线 Sigstore 证明包 `provenance.intoto.jsonl`。静态 Git 镜像在 `git/<host>/<repo>.git/@v/<version>.intoto.jsonl` 提供该文件。
+[`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml)（所选工具的 Linux、macOS 和 Windows 压缩包与 `SHA256SUMS.txt`）和 [`.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml)（`.njp` 归档与 `nano-release.json`）都会使用 [actions/attest](https://github.com/actions/attest) 签发离线 Sigstore 证明包 `provenance.intoto.jsonl`。静态 Git 镜像在 `git/<host>/<repo>.git/@v/<version>.intoto.jsonl` 提供该文件。
 
 ```toml
 [security]

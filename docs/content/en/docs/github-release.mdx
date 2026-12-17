@@ -1,6 +1,6 @@
 # GitHub Release Workflow
 
-nanojs uses GitHub Actions and offline Sigstore SLSA provenance for both **publishing packages with `njx`** and **releasing prebuilt `nanojs` runtime binaries**.
+nanojs uses GitHub Actions and offline Sigstore SLSA provenance to publish packages with `njx` and to release prebuilt `nanojs` and `njx` binaries.
 
 ## Publishing packages with `njx pack`
 
@@ -93,24 +93,24 @@ You can also verify any release artifact manually:
 njx verify <archive-or-file> provenance.intoto.jsonl <owner/repo> <commit-sha> <signer-workflow>
 ```
 
-## Releasing nanojs runtime binaries
+## Releasing nanojs and njx binaries
 
-The nanojs repository itself publishes prebuilt alpha releases via [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) using `workflow_dispatch`:
+Run [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) once per package. Choose `nanojs` (the default) or `njx` in the **Run workflow** menu. The same commit can produce two independent releases. For example, to publish the runtime and prepare a draft of the package manager, run each command separately.
 
 ```sh
-gh workflow run release.yml --ref main
-gh workflow run release.yml --ref main -f draft=true
+gh workflow run release.yml --ref main -f package=nanojs
+gh workflow run release.yml --ref main -f package=njx -f draft=true
 ```
 
-The release pipeline:
-1. Reads `[package].version` from `Cargo.toml` and the 7-character commit SHA to compute the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`).
-2. Builds `nanojs` and `njx` with `--release --locked --features full` across five targets:
-   - `x86_64-unknown-linux-gnu`
-   - `aarch64-unknown-linux-gnu`
-   - `x86_64-apple-darwin`
-   - `aarch64-apple-darwin`
-   - `x86_64-pc-windows-msvc`
-3. Packages each target with `LICENSE`, `README.md`, `LICENSE-ICU4X`, and `LICENSE-CLDR` into `nanojs-<tag>-<target>-release-full.tar.gz`, and runs smoke tests (including `njx init`, `njx sync --frozen`, `Intl`, and `node:sqlite`) on the extracted archive.
-4. Generates `SHA256SUMS.txt` and `SOURCE_COMMIT`, signs all archives and checksums with `actions/attest` into `provenance.intoto.jsonl`, verifies them with `gh attestation verify`, and publishes the GitHub Pre-release.
+Each tag uses the selected Cargo package version and the short commit SHA. Each archive contains one executable, `LICENSE` and `README.md`.
 
-Once published, `njx setup` and `njx toolchain install nanojs@<tag>` automatically discover and verify these releases offline.
+| Package | Version source | Tag | Archive |
+| --- | --- | --- | --- |
+| `nanojs` | `Cargo.toml` | `alpha-<version>-<sha>` | `nanojs-<tag>-<target>-release-full.tar.gz` |
+| `njx` | `njx/Cargo.toml` | `njx-alpha-<version>-<sha>` | `<tag>-<target>-release.tar.gz` |
+
+Both packages use `--release --locked` on `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`. The runtime build enables `full` and includes the ICU4X and CLDR license notices.
+
+The workflow extracts each archive, checks the executable version and tests `Intl`, crypto and SQLite for `nanojs` or project initialization and task execution for `njx`. Once all five targets pass, it generates `SHA256SUMS.txt` and `SOURCE_COMMIT`, signs the archives and checksums with `actions/attest`, verifies `provenance.intoto.jsonl` with `gh attestation verify` and creates the GitHub pre-release.
+
+`njx setup` and `njx toolchain install nanojs@<tag>` use the `alpha-…` runtime releases. Upgrade older `njx` versions that expect both executables in the runtime archive before installing a runtime-only release.

@@ -58,12 +58,31 @@ struct DnsFixtureServer {
 
 impl DnsFixtureServer {
     fn start() -> Self {
-        let udp = UdpSocket::bind("127.0.0.1:0").expect("bind UDP DNS fixture");
+        let (udp, tcp) = bind_dns_sockets().expect("bind UDP and TCP DNS fixture");
         let port = udp.local_addr().expect("UDP address").port();
-        let tcp = TcpListener::bind(("127.0.0.1", port)).expect("bind TCP DNS fixture");
         thread::spawn(move || serve_dns_udp(udp));
         thread::spawn(move || serve_dns_tcp(tcp));
         Self { port }
+    }
+}
+
+fn bind_dns_sockets() -> std::io::Result<(UdpSocket, TcpListener)> {
+    // The ephemeral UDP allocator does not check TCP reservations. On
+    // Windows a TCP-excluded port reports WSAEACCES, even on loopback.
+    let mut remaining = 16;
+    loop {
+        let udp = UdpSocket::bind("127.0.0.1:0")?;
+        match TcpListener::bind(udp.local_addr()?) {
+            Ok(tcp) => return Ok((udp, tcp)),
+            Err(error)
+                if remaining > 0
+                    && (error.kind() == std::io::ErrorKind::AddrInUse
+                        || cfg!(windows) && error.raw_os_error() == Some(10013)) =>
+            {
+                remaining -= 1;
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 

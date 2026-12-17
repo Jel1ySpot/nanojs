@@ -41,6 +41,34 @@ function streamOptions(options) {
                 enumerable: true,
                 configurable: true,
             });
+    if (copy.windowsHandle != null) {
+        const handle = copy.windowsHandle;
+        if (copy.fd != null)
+            throw codedError(
+                "ERR_INCOMPATIBLE_OPTION_PAIR",
+                'Option "windowsHandle" cannot be used in combination with option "fd"',
+                TypeError
+            );
+        if (getBuiltin("node:process").platform !== "win32")
+            throw codedError(
+                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+                "windowsHandle requires Windows",
+                TypeError
+            );
+        if (copy.fs != null) throw new ERR_METHOD_NOT_IMPLEMENTED("windowsHandle with custom fs");
+        if (typeof handle !== "bigint")
+            throw new ERR_INVALID_ARG_TYPE("options.windowsHandle", "bigint", handle);
+        if (handle < 0n || handle > 0xffffffffffffffffn)
+            throw new ERR_OUT_OF_RANGE(
+                "options.windowsHandle",
+                "an unsigned 64-bit integer",
+                handle
+            );
+        throw codedError(
+            "ERR_NANOJS_UNSUPPORTED",
+            "Importing external Windows handles is unavailable"
+        );
+    }
     return copy;
 }
 export function fileStreams(fs) {
@@ -176,19 +204,7 @@ export function fileStreams(fs) {
             options.autoDestroy = false;
         }
 
-        if (options.fd != null && options.windowsHandle != null) {
-            throw codedError(
-                "ERR_INCOMPATIBLE_OPTION_PAIR",
-                'Option "windowsHandle" cannot be used in combination with option "fd"',
-                TypeError
-            );
-        } else if (options.windowsHandle != null) {
-            throw codedError(
-                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
-                "The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js",
-                TypeError
-            );
-        } else if (options.fd == null) {
+        if (options.fd == null) {
             this.fd = null;
             this[kFs] = options.fs || fs;
             validateFunction(this[kFs].open, "options.fs.open");
@@ -321,19 +337,7 @@ export function fileStreams(fs) {
 
         options.decodeStrings = true;
 
-        if (options.fd != null && options.windowsHandle != null) {
-            throw codedError(
-                "ERR_INCOMPATIBLE_OPTION_PAIR",
-                'Option "windowsHandle" cannot be used in combination with option "fd"',
-                TypeError
-            );
-        } else if (options.windowsHandle != null) {
-            throw codedError(
-                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
-                "The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js",
-                TypeError
-            );
-        } else if (options.fd == null) {
+        if (options.fd == null) {
             this.fd = null;
             this[kFs] = options.fs || fs;
             validateFunction(this[kFs].open, "options.fs.open");

@@ -8,6 +8,7 @@ import {
     owner,
     modeBits,
     mkdirOptions,
+    mkdirResult,
     flagsFor,
     fileBytes,
     encodeName,
@@ -236,7 +237,7 @@ export function asyncApis() {
     }
     async function mkdir(file, options) {
         const { recursive, mode } = mkdirOptions(options);
-        return (await nativeFs._mkdir(toPath(file), recursive, mode)) ?? undefined;
+        return mkdirResult(await nativeFs._mkdir(toPath(file), recursive, mode));
     }
     async function rm(file, options = {}) {
         await nativeFs._remove(toPath(file), Boolean(options.recursive), Boolean(options.force));

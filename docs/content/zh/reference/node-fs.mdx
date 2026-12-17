@@ -2,7 +2,7 @@
 
 同步、回调、流与 Promise 形式的文件系统 API。同步与文件描述符 API 需启用 `node`；Promise、回调与流式 API 需 `node` + `async-io`；`watch` 基于 Linux inotify 或 Windows ReadDirectoryChangesW，需 `async-io`。
 
-Windows 支持 `file`、`dir` 和 `junction` 链接。创建符号链接所需的权限不足时可能返回 `EPERM`。Windows 的 `statfs` 返回分配单元和磁盘空间，文件系统类型与 inode 数为零。创建模式通过所有者写入位控制只读属性。
+Windows 支持 `file`、`dir` 和 `junction` 链接。创建符号链接所需的权限不足时可能返回 `EPERM`。Windows 的 `statfs` 返回分配单元和磁盘空间，文件系统类型与 inode 数为零。创建模式通过所有者写入位控制只读属性。Windows 的所有权检查接受 `-1, -1`，更改所有者返回 `ENOSYS`。可用 `r+` 打开目录并更新时间戳。数字标志 `0x10000000` 请求独占打开。流选项会校验 `windowsHandle`，导入外部句柄返回 `ERR_NANOJS_UNSUPPORTED`。
 
 ## `node:fs`
 

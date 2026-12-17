@@ -1161,6 +1161,61 @@ assert.equal(process.debugPort,0);
 }
 
 #[test]
+fn windows_file_metadata_and_exclusive_open() {
+    run_node_fixture(
+        "file metadata",
+        r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+const dir=path.join(import.meta.dirname,'work');
+assert.equal(fs.mkdirSync(dir,{recursive:true}),path.toNamespacedPath(dir));
+const file=path.join(dir,'f');
+fs.writeFileSync(file,'data');
+for(const chown of [fs.chownSync,fs.lchownSync]){
+ chown(file,-1,-1);
+ assert.throws(()=>chown(file+'.missing',-1,-1),{code:'ENOENT'});
+ assert.throws(()=>chown(file,123,-1),{code:'ENOSYS'});
+}
+const fd=fs.openSync(file,fs.constants.O_RDWR|0x10000000);
+try{
+ fs.fchownSync(fd,-1,-1);
+ assert.throws(()=>fs.openSync(file,'r'),{code:'EBUSY'});
+ assert.throws(()=>fs.rmSync(dir,{recursive:true,maxRetries:1,retryDelay:1}),{code:'EPERM',syscall:'rm'});
+}finally{fs.closeSync(fd)}
+assert.throws(()=>fs.fchownSync(fd,-1,-1),{code:'EBADF'});
+assert.throws(()=>fs.mkdirSync(path.join(file,'sub'),{recursive:true}),{code:'ENOTDIR'});
+assert.throws(()=>fs.rmdirSync(file,{recursive:true}),{code:'ENOENT'});
+const folder=fs.openSync(dir,'r+');
+try{
+ fs.futimesSync(folder,1200000000,1200000001);
+ fs.fsyncSync(folder);
+ assert.equal(fs.fstatSync(folder).mtimeMs,1200000001000);
+}finally{fs.closeSync(folder)}
+fs.rmSync(dir,{recursive:true});
+"#,
+    );
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_stream_handle_validation() {
+    run_node_fixture(
+        "handle validation",
+        r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+for(const create of [fs.createReadStream,fs.createWriteStream]){
+ for(const [windowsHandle,code] of [[3,'ERR_INVALID_ARG_TYPE'],[-1n,'ERR_OUT_OF_RANGE'],[1n<<64n,'ERR_OUT_OF_RANGE'],[2n,'ERR_NANOJS_UNSUPPORTED']])
+ assert.throws(()=>create(null,{windowsHandle}),{code});
+ assert.throws(()=>create(null,{windowsHandle:1n,fd:2}),{code:'ERR_INCOMPATIBLE_OPTION_PAIR'});
+ assert.throws(()=>create(null,{windowsHandle:1n,fs:{}}),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+}
+"#,
+    );
+}
+
+#[test]
 fn windows_os_product_name() {
     run_node_fixture(
         "os version",

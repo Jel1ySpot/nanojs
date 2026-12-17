@@ -28,7 +28,14 @@ impl SysError {
     pub(crate) fn io(syscall: &'static str, path: &str, error: io::Error) -> Self {
         #[cfg(windows)]
         {
-            let code = if syscall == "open"
+            let code = if matches!(
+                (syscall, error.raw_os_error()),
+                ("mkdir", Some(5)) | ("rm", Some(5 | 32))
+            ) {
+                "EPERM"
+            } else if syscall == "rmdir" && error.raw_os_error() == Some(267) {
+                "ENOENT"
+            } else if syscall == "open"
                 && error.raw_os_error() == Some(5)
                 && std::path::Path::new(path).is_dir()
             {
@@ -453,6 +460,7 @@ pub(crate) fn mkdir(
     recursive: bool,
     mode: u32,
 ) -> std::result::Result<Option<String>, SysError> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -478,6 +486,14 @@ pub(crate) fn mkdir(
                 created.get_or_insert_with(|| cursor.to_string_lossy().into_owned());
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && cursor.is_dir() => {}
+            #[cfg(windows)]
+            Err(error) if cursor != target && error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(SysError::io(
+                    "mkdir",
+                    path,
+                    io::Error::from_raw_os_error(267),
+                ));
+            }
             Err(error) if !descending && error.kind() == io::ErrorKind::NotFound => {
                 if let Some(parent) = cursor.parent().filter(|p| !p.as_os_str().is_empty()) {
                     missing.push(cursor);
@@ -791,12 +807,23 @@ pub(crate) fn chown(
     }
     #[cfg(not(unix))]
     {
-        let _ = (path, uid, gid, follow);
+        let syscall = if follow { "chown" } else { "lchown" };
+        #[cfg(windows)]
+        if (uid, gid) == (u32::MAX, u32::MAX) {
+            return (if follow {
+                fs::metadata(path)
+            } else {
+                fs::symlink_metadata(path)
+            })
+            .map(|_| ())
+            .map_err(|e| SysError::io(syscall, path, e));
+        }
+        let _ = (uid, gid);
         Err(SysError::new(
             "ENOSYS",
             "chown is not supported on this platform",
             path,
-            "chown",
+            syscall,
         ))
     }
 }
@@ -1125,8 +1152,33 @@ pub fn mkdir_sync<'js>(
 }
 
 #[rquickjs::function]
-pub fn remove_sync(ctx: Ctx<'_>, path: String, recursive: bool, force: bool) -> Result<()> {
-    remove(&path, recursive, force).map_err(|error| throw(&ctx, error))
+pub fn remove_sync(
+    ctx: Ctx<'_>,
+    path: String,
+    recursive: bool,
+    force: bool,
+    retries: rquickjs::function::Opt<u32>,
+    delay: rquickjs::function::Opt<u32>,
+) -> Result<()> {
+    let limit = if recursive { retries.0.unwrap_or(0) } else { 0 };
+    let mut attempt = 0;
+    loop {
+        match remove(&path, recursive, force) {
+            Err(e)
+                if attempt < limit
+                    && matches!(
+                        e.code,
+                        "EBUSY" | "EMFILE" | "ENFILE" | "ENOTEMPTY" | "EPERM"
+                    ) =>
+            {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(
+                    u64::from(delay.0.unwrap_or(100)) * u64::from(attempt),
+                ));
+            }
+            result => return result.map_err(|error| throw(&ctx, error)),
+        }
+    }
 }
 
 #[rquickjs::function]

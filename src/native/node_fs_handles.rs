@@ -272,6 +272,12 @@ pub(crate) fn open_options_numeric(
             ))
         }
     }
+    #[cfg(windows)]
+    if flags & 0x1000_0000 != 0 {
+        // UV_FS_O_EXLOCK
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
     if flags & create != 0 {
         options.create(true);
     }
@@ -301,6 +307,11 @@ pub(crate) fn open(
     flags: &str,
     mode: Option<u32>,
 ) -> std::result::Result<File, SysError> {
+    #[cfg(windows)]
+    if matches!(flags, "r+" | "rs+" | "sr+") && std::path::Path::new(path).is_dir() {
+        return super::super::windows::file::open_directory_attributes(path)
+            .map_err(|error| syscall_error("open", path, error));
+    }
     open_options(flags, mode)?
         .open(path)
         .map_err(|error| syscall_error("open", path, error))
@@ -665,6 +676,10 @@ pub(crate) fn fchown(fd: u32, uid: u32, gid: u32) -> std::result::Result<(), Sys
     }
     #[cfg(not(unix))]
     {
+        #[cfg(windows)]
+        if (uid, gid) == (u32::MAX, u32::MAX) {
+            return lookup(fd, "fchown")?.with_file("fchown", |file| file.metadata().map(|_| ()));
+        }
         let _ = (fd, uid, gid);
         Err(SysError::new(
             "ENOSYS",

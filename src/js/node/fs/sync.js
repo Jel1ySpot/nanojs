@@ -1,12 +1,13 @@
 import { remember, forget } from "./descriptors.js";
 import { listing } from "./listing.js";
 import { tempPrefix, symlinkType, truncateLength } from "./inputs.js";
-import { validateObject } from "../validators.js";
+import { validateObject, validateUint32 } from "../validators.js";
 import {
     descriptor,
     owner,
     modeBits,
     mkdirOptions,
+    mkdirResult,
     flagsFor,
     fileBytes,
     encodeName,
@@ -116,12 +117,21 @@ function existsSync(file) {
 function mkdirSync(file, options) {
     runtime.traceSyncIo?.();
     const { recursive, mode } = mkdirOptions(options);
-    return nfs.mkdirSync(toPath(file), recursive, mode) ?? undefined;
+    return mkdirResult(nfs.mkdirSync(toPath(file), recursive, mode));
 }
 
 function rmSync(file, options = {}) {
     runtime.traceSyncIo?.();
-    nfs.removeSync(toPath(file), Boolean(options.recursive), Boolean(options.force));
+    const { maxRetries = 0, retryDelay = 100 } = options;
+    validateUint32(maxRetries, "options.maxRetries");
+    validateUint32(retryDelay, "options.retryDelay");
+    nfs.removeSync(
+        toPath(file),
+        Boolean(options.recursive),
+        Boolean(options.force),
+        maxRetries,
+        retryDelay
+    );
 }
 
 function readdirSync(file, options) {

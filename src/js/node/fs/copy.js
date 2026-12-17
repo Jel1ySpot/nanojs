@@ -69,7 +69,12 @@ function* copyLink(io, src, dest, target, options) {
         }
         yield io.unlink(dest);
     }
-    yield io.symlink(options.verbatimSymlinks ? link : absolute, dest);
+    // The destination tree may not contain the target yet.
+    const type =
+        path.sep === "\\" && (yield io.stat(src, { throwIfNoEntry: false }))?.isDirectory()
+            ? "dir"
+            : undefined;
+    yield io.symlink(options.verbatimSymlinks ? link : absolute, dest, type);
 }
 
 // The synchronous driver feeds each result back immediately. The asynchronous

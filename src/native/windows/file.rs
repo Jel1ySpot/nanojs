@@ -96,6 +96,19 @@ fn open_attributes(path: &str, follow: bool, access: u32) -> io::Result<fs::File
         .open(path)
 }
 
+pub(in crate::native) fn open_directory_attributes(path: &str) -> io::Result<fs::File> {
+    // FlushFileBuffers requires GENERIC_WRITE in addition to metadata access.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    if !file.metadata()?.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(file)
+}
+
 pub(in crate::native) fn stat(path: &str, follow: bool) -> io::Result<StatData> {
     fstat(&open_attributes(path, follow, FILE_READ_ATTRIBUTES)?)
 }

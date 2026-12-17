@@ -62,6 +62,9 @@ export function modeBits(mode, def) {
     validateUint32(mode, "mode");
     return mode;
 }
+export function mkdirResult(created) {
+    return created == null ? undefined : getBuiltin("node:path").toNamespacedPath(created);
+}
 export function mkdirOptions(options) {
     if (options == null) return { recursive: false, mode: 0o777 };
     if (typeof options === "number" || typeof options === "string")

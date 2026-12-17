@@ -2,7 +2,7 @@
 
 Synchronous, callback, stream, and Promise filesystem operations. Synchronous and fd APIs require `node`; Promise, callback, and stream APIs require `node` + `async-io`; `watch` uses Linux inotify or Windows ReadDirectoryChangesW and requires `async-io`.
 
-Windows accepts `file`, `dir` and `junction` links. Creating a symbolic link without the required privilege can fail with `EPERM`. Windows `statfs` reports the allocation unit and disk space, with zero for the filesystem type and inode counts. Creation modes control the read-only attribute through the owner write bit.
+Windows accepts `file`, `dir` and `junction` links. Creating a symbolic link without the required privilege can fail with `EPERM`. Windows `statfs` reports the allocation unit and disk space, with zero for the filesystem type and inode counts. Creation modes control the read-only attribute through the owner write bit. Windows accepts `-1, -1` for ownership checks and rejects owner changes with `ENOSYS`. Open a directory with `r+` to update timestamps. The numeric flag `0x10000000` requests exclusive sharing. Stream options validate `windowsHandle` and reject external handle import with `ERR_NANOJS_UNSUPPORTED`.
 
 ## `node:fs`
 

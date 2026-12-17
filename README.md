@@ -169,63 +169,70 @@ Linux x64 · nanojs release with default features · 4,910 files from
 in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is
 passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
-| Module | Passed | Failed | Ignored | Skipped | Pass rate |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3574 | 140 | 876 | 320 | 96.2% |
-| `assert` | 12 | 1 | 6 | 0 | 92.3% |
-| `async_hooks` | 43 | 0 | 13 | 0 | 100.0% |
-| `buffer` | 46 | 2 | 22 | 1 | 95.8% |
-| `child_process` | 106 | 0 | 13 | 2 | 100.0% |
-| `cluster` | 84 | 0 | 4 | 0 | 100.0% |
-| `console` | 21 | 0 | 1 | 0 | 100.0% |
-| `constants` | 0 | 0 | 1 | 0 | — |
-| `crypto` | 203 | 0 | 45 | 7 | 100.0% |
-| `dgram` | 72 | 0 | 12 | 0 | 100.0% |
-| `diagnostics_channel` | 57 | 0 | 3 | 1 | 100.0% |
-| `dns` | 22 | 0 | 10 | 0 | 100.0% |
-| `domain` | 0 | 0 | 50 | 0 | — |
-| `events` | 40 | 0 | 7 | 0 | 100.0% |
-| `fs` | 339 | 3 | 44 | 10 | 99.1% |
-| `http` | 393 | 0 | 32 | 0 | 100.0% |
-| `http2` | 272 | 0 | 43 | 1 | 100.0% |
-| `https` | 71 | 0 | 4 | 1 | 100.0% |
-| `inspector` | 2 | 79 | 80 | 0 | 2.5% |
-| `module` | 67 | 1 | 12 | 7 | 98.5% |
-| `net` | 166 | 0 | 11 | 0 | 100.0% |
-| `os` | 6 | 0 | 2 | 0 | 100.0% |
-| `other` | 254 | 16 | 212 | 9 | 94.1% |
-| `path` | 16 | 0 | 0 | 1 | 100.0% |
-| `perf_hooks` | 33 | 0 | 11 | 0 | 100.0% |
-| `process` | 140 | 4 | 35 | 4 | 97.2% |
-| `querystring` | 4 | 0 | 0 | 0 | 100.0% |
-| `quic` | 0 | 0 | 5 | 259 | — |
-| `readline` | 15 | 0 | 7 | 0 | 100.0% |
-| `repl` | 76 | 8 | 18 | 2 | 90.5% |
-| `sqlite` | 15 | 0 | 5 | 0 | 100.0% |
-| `stream` | 206 | 0 | 7 | 0 | 100.0% |
-| `stream/iter` | 46 | 0 | 1 | 0 | 100.0% |
-| `stream/web` | 34 | 0 | 16 | 0 | 100.0% |
-| `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
-| `test` | 66 | 8 | 12 | 0 | 89.2% |
-| `timers` | 40 | 0 | 21 | 0 | 100.0% |
-| `tls` | 216 | 2 | 16 | 14 | 99.1% |
-| `trace_events` | 0 | 0 | 29 | 0 | — |
-| `tty` | 2 | 0 | 1 | 0 | 100.0% |
-| `url` | 39 | 0 | 5 | 0 | 100.0% |
-| `util` | 29 | 1 | 17 | 1 | 96.7% |
-| `v8` | 5 | 5 | 13 | 0 | 50.0% |
-| `vm` | 90 | 6 | 4 | 0 | 93.8% |
-| `wasi` | 25 | 1 | 0 | 0 | 96.2% |
-| `wasm` | 6 | 0 | 1 | 0 | 100.0% |
-| `worker_threads` | 125 | 3 | 21 | 0 | 97.7% |
-| `zlib` | 67 | 0 | 4 | 0 | 100.0% |
+| Module | Passed | Failed | Ignored | Skipped | Overlay | Pass rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Total** | 3578 | 144 | 863 | 325 | 0 | 96.1% |
+| `assert` | 12 | 1 | 6 | 0 | 0 | 92.3% |
+| `async_hooks` | 43 | 0 | 13 | 0 | 0 | 100.0% |
+| `buffer` | 46 | 3 | 21 | 1 | 0 | 93.9% |
+| `child_process` | 106 | 0 | 13 | 2 | 0 | 100.0% |
+| `cluster` | 84 | 0 | 4 | 0 | 0 | 100.0% |
+| `console` | 21 | 0 | 1 | 0 | 0 | 100.0% |
+| `constants` | 0 | 0 | 1 | 0 | 0 | — |
+| `crypto` | 203 | 1 | 44 | 7 | 0 | 99.5% |
+| `dgram` | 72 | 0 | 12 | 0 | 0 | 100.0% |
+| `diagnostics_channel` | 57 | 0 | 3 | 1 | 0 | 100.0% |
+| `dns` | 22 | 0 | 10 | 0 | 0 | 100.0% |
+| `domain` | 0 | 0 | 50 | 0 | 0 | — |
+| `events` | 40 | 0 | 7 | 0 | 0 | 100.0% |
+| `fs` | 339 | 3 | 44 | 10 | 0 | 99.1% |
+| `http` | 393 | 0 | 32 | 0 | 0 | 100.0% |
+| `http2` | 272 | 0 | 43 | 1 | 0 | 100.0% |
+| `https` | 71 | 0 | 4 | 1 | 0 | 100.0% |
+| `inspector` | 2 | 79 | 80 | 0 | 0 | 2.5% |
+| `module` | 67 | 1 | 10 | 9 | 0 | 98.5% |
+| `net` | 166 | 0 | 11 | 0 | 0 | 100.0% |
+| `os` | 6 | 0 | 2 | 0 | 0 | 100.0% |
+| `other` | 254 | 16 | 211 | 10 | 0 | 94.1% |
+| `path` | 16 | 0 | 0 | 1 | 0 | 100.0% |
+| `perf_hooks` | 33 | 0 | 11 | 0 | 0 | 100.0% |
+| `process` | 144 | 5 | 29 | 5 | 0 | 96.6% |
+| `querystring` | 4 | 0 | 0 | 0 | 0 | 100.0% |
+| `quic` | 0 | 0 | 5 | 259 | 0 | — |
+| `readline` | 15 | 0 | 7 | 0 | 0 | 100.0% |
+| `repl` | 76 | 8 | 18 | 2 | 0 | 90.5% |
+| `sqlite` | 15 | 0 | 5 | 0 | 0 | 100.0% |
+| `stream` | 206 | 0 | 7 | 0 | 0 | 100.0% |
+| `stream/iter` | 46 | 0 | 1 | 0 | 0 | 100.0% |
+| `stream/web` | 34 | 0 | 16 | 0 | 0 | 100.0% |
+| `string_decoder` | 3 | 0 | 0 | 0 | 0 | 100.0% |
+| `test` | 66 | 8 | 12 | 0 | 0 | 89.2% |
+| `timers` | 40 | 0 | 21 | 0 | 0 | 100.0% |
+| `tls` | 216 | 2 | 16 | 14 | 0 | 99.1% |
+| `trace_events` | 0 | 0 | 29 | 0 | 0 | — |
+| `tty` | 2 | 0 | 1 | 0 | 0 | 100.0% |
+| `url` | 39 | 1 | 4 | 0 | 0 | 97.5% |
+| `util` | 29 | 1 | 16 | 2 | 0 | 96.7% |
+| `v8` | 5 | 5 | 13 | 0 | 0 | 50.0% |
+| `vm` | 90 | 6 | 4 | 0 | 0 | 93.8% |
+| `wasi` | 25 | 1 | 0 | 0 | 0 | 96.2% |
+| `wasm` | 6 | 0 | 1 | 0 | 0 | 100.0% |
+| `worker_threads` | 125 | 3 | 21 | 0 | 0 | 97.7% |
+| `zlib` | 67 | 0 | 4 | 0 | 0 | 100.0% |
 
-Ignored files by first matching reason — V8-specific (274), legacy API (155), private API (447).
+Ignored files by first matching reason — V8-specific (276), legacy API (146), private API (441).
 Skipped files reported a skip from the upstream harness. The WASI suite and
 Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 
 [Method and local commands](https://jel1yspot.github.io/nanojs/docs/development/#nodejs-test-suite) ·
 [Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
+
+### Verified divergences
+
+Each match requires the recorded exit status, diagnostic excerpts and full normalized output digest.
+
+| File | Platform | Category | Rationale |
+| --- | --- | --- | --- |
 <!-- node-suite:end -->
 
 ## Contributing

@@ -874,6 +874,8 @@ const constants = { MAX_LENGTH: maxLength, MAX_STRING_LENGTH: 0x1fffffe8 };
 let warned = false;
 function warnConstructor() {
     if (warned) return;
+    const filename = bridge.scriptFilename();
+    if (filename && /[\\/]node_modules[\\/]/.test(filename)) return;
     warned = true;
     process.emitWarning(
         "Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.",

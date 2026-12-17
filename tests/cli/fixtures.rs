@@ -1207,6 +1207,57 @@ fn node_fixture_data_extra() {
 
 #[cfg(feature = "node")]
 #[test]
+fn buffer_deprecation_uses_the_calling_script() {
+    let dir = TempDir::new("buffer-origin");
+    dir.write(
+        "node_modules/example/index.js",
+        "module.exports = () => new Buffer(2)",
+    );
+    dir.write(
+        "node_modules/example/use.mjs",
+        "export default () => Buffer(3);",
+    );
+    let entry=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import dependency from './node_modules/example/use.mjs';
+import {createRequire} from 'node:module';
+const require = createRequire(import.meta.url);
+const commonDependency = require('example');
+const saved = Error.prepareStackTrace;
+let formatted = 0;
+Error.prepareStackTrace = () => { formatted++; return 'fake'; };
+try {
+  assert.equal(dependency().length, 3);
+  assert.equal(commonDependency().length, 2);
+  for (const filename of ['/root/node_modules/a/dep.js',String.raw`C:\work\node_modules\pkg\lib.js`]) {
+    vm.runInNewContext('Reflect.construct(Buffer,[1])', {Buffer}, {filename});
+  }
+  assert.equal(formatted, 0);
+} finally { Error.prepareStackTrace=saved; }
+if (process.argv[2] !== 'dependencies') {
+  vm.runInNewContext('Buffer(1)', {Buffer}, {filename:'/app/node_modules_old/user.js'});
+  new Buffer(4);
+}
+"#);
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"));
+    cmd.env_remove("NODE_PENDING_DEPRECATION")
+        .env_remove("NODE_NO_WARNINGS")
+        .arg(entry);
+    let out = cmd.output().unwrap();
+    let log = stderr(&out);
+    assert!(out.status.success(), "{log}");
+    assert_eq!(log.matches("[DEP0005]").count(), 1, "{log}");
+    let out = cmd.arg("dependencies").output().unwrap();
+    assert!(
+        out.status.success() && !stderr(&out).contains("[DEP0005]"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn buffer_ranges_and_incremental_decoding() {
     let dir = TempDir::new("buffer-ranges");
     let entry = dir.write(

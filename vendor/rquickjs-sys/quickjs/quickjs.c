@@ -41686,6 +41686,24 @@ JSValue njs_take_throw_site(JSContext *ctx, int *line, int *column, JSValue *exc
     return name;
 }
 
+/* Return an owned string for the nearest non-embedded script. Native
+   frames (including proxy dispatch) do not change the script origin.
+   No stack formatting, user properties or realm switches are involved. */
+JSValue njs_script_filename(JSContext *ctx)
+{
+    JSStackFrame *sf;
+
+    for (sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
+        JSFunctionBytecode *b = JS_GetFunctionBytecode(sf->cur_func);
+        if (b && !b->njs_internal) {
+            if (b->filename == JS_ATOM_NULL)
+                return JS_UNDEFINED;
+            return JS_AtomToString(ctx, b->filename);
+        }
+    }
+    return JS_UNDEFINED;
+}
+
 void njs_mark_cjs_wrapper(JSValueConst value)
 {
     JSFunctionBytecode *b = JS_GetFunctionBytecode(value);

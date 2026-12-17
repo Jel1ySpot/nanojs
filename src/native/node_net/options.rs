@@ -162,9 +162,24 @@ pub(super) fn type_of_service(ctx: Ctx<'_>, id: u64, value: Option<i32>) -> Resu
         }
         Ok(result)
     }
-    #[cfg(not(unix))]
-    Err(Exception::throw_message(
-        &ctx,
-        "traffic class requires Unix",
-    ))
+    #[cfg(windows)]
+    {
+        let state = crate::native::state::<RefCell<State>>(&ctx);
+        let state = state.borrow();
+        let Some(Stream::Tcp(socket)) = state.sockets.get(&id).and_then(|s| s.stream.as_ref())
+        else {
+            return Err(Exception::throw_type(
+                &ctx,
+                "expected a connected TCP socket",
+            ));
+        };
+        crate::native::windows::net::traffic_class(socket, value).map_err(|e| {
+            let code = error_code(&e);
+            crate::native::node_child_process::throw_with_code(
+                &ctx,
+                code,
+                crate::native::windows::errno::message(code),
+            )
+        })
+    }
 }

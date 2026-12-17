@@ -119,3 +119,36 @@ pub(in crate::native) fn keep_alive(
         socket.set_keepalive(enable)
     }
 }
+
+pub(in crate::native) fn traffic_class(tcp: &TcpStream, value: Option<i32>) -> io::Result<i32> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::*;
+    let raw = tcp.as_raw_socket() as SOCKET;
+    let (level, option) = if tcp.local_addr()?.is_ipv6() {
+        (IPPROTO_IPV6, IPV6_TCLASS)
+    } else {
+        (IPPROTO_IP, IP_TOS)
+    };
+    // Winsock reserves the two ECN bits for TCP congestion control.
+    let mut data = value.unwrap_or_default() & 0xfc;
+    let mut size = std::mem::size_of_val(&data) as i32;
+    // SAFETY: the stream owns the socket and both calls operate on a DWORD.
+    let status = unsafe {
+        if value.is_some() {
+            setsockopt(raw, level, option, std::ptr::addr_of!(data).cast(), size)
+        } else {
+            getsockopt(
+                raw,
+                level,
+                option,
+                std::ptr::addr_of_mut!(data).cast(),
+                &mut size,
+            )
+        }
+    };
+    if status == SOCKET_ERROR {
+        // SAFETY: read the last Winsock error on the calling thread.
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
+    Ok(data)
+}

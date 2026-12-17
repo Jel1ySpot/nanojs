@@ -1160,6 +1160,37 @@ assert.equal(process.debugPort,0);
     );
 }
 
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_socket_descriptors_and_traffic_class() {
+    run_node_fixture(
+        "Windows socket descriptors",
+        r#"
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import {once} from 'node:events';
+for(const fd of [0,2,123456]){
+ const server=net.createServer();
+ const failure=once(server,'error');
+ server.listen({fd});
+ assert.equal((await failure)[0].code,'EINVAL');
+}
+const s=net.createServer(c=>c.resume());
+s.listen(0,'127.0.0.1');
+await once(s,'listening');
+assert.equal(s._handle.fd,-1);
+const c=net.connect(s.address().port,'127.0.0.1');
+await once(c,'connect');
+assert.equal(c._handle.fd,-1);
+for (const value of [16,255,63]) c.setTypeOfService(value);
+assert(Number.isInteger(c.getTypeOfService()));
+assert.throws(()=>c.setTypeOfService(-1),{code:'ERR_OUT_OF_RANGE'});
+c.end();
+await new Promise(resolve=>s.close(resolve));
+"#,
+    );
+}
+
 #[test]
 fn windows_file_metadata_and_exclusive_open() {
     run_node_fixture(

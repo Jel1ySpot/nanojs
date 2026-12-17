@@ -151,6 +151,8 @@ export class Server extends EventEmitter {
         const { port, path, backlog, signal } = options;
         const id = native._createServer();
         const handle = { id, onconnection: (err, client) => this._accept(err, client) };
+        // Winsock handles do not have a POSIX descriptor.
+        if (process.platform === "win32") handle.fd = -1;
         handle.close = () => {
             if (this._handle === handle) this.close();
         };

@@ -8,7 +8,7 @@ On Windows, `server.listen(path)` and `net.connect(path)` support local named pi
 
 On Windows and Unix, `new net.BoundSocket({ host, port })` reserves a numeric TCP endpoint synchronously. Unix also accepts `{ path }` for a local pipe. Call `address()` or `fd()` before passing it to `server.listen(bound)` or `new net.Socket({ handle: bound })`. Adoption or `close()` consumes the reservation.
 
-A local `listen(0)` assigns the port before returning, then emits `listening`. Servers support `pauseOnConnect`, `maxConnections`, `drop`, `blockList`, abort signals and asynchronous disposal. `connect()` supports custom `lookup`, `autoSelectFamily`, `autoSelectFamilyAttemptTimeout` and `onread` buffers. Set process defaults with `--no-network-family-autoselection` or `--network-family-autoselection-attempt-timeout=MS`. On Unix, `resetAndDestroy()` resets TCP connections; `setTypeOfService()` and `getTypeOfService()` control IP traffic class.
+A local `listen(0)` assigns the port before returning, then emits `listening`. Servers support `pauseOnConnect`, `maxConnections`, `drop`, `blockList`, abort signals and asynchronous disposal. `connect()` supports custom `lookup`, `autoSelectFamily`, `autoSelectFamilyAttemptTimeout` and `onread` buffers. Set process defaults with `--no-network-family-autoselection` or `--network-family-autoselection-attempt-timeout=MS`. On Unix, `resetAndDestroy()` resets TCP connections. On Windows and Unix, `setTypeOfService()` and `getTypeOfService()` control IP traffic class. Windows reserves the two low ECN bits for TCP.
 
 Import via `node:net` or `net`.
 

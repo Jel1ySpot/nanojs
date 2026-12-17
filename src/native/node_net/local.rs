@@ -60,9 +60,10 @@ fn tcp(
             .map(|tcp| Listener::Tcp(ServerListener::Local(tcp)));
     }
     let address = endpoint(host, port, 0).ok_or(io::ErrorKind::InvalidInput)?;
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     if fd.is_some() {
-        return Err(io::ErrorKind::Unsupported.into());
+        // The Windows descriptor table holds files and stdio, never listening sockets.
+        return Err(io::ErrorKind::InvalidInput.into());
     }
     #[cfg(any(unix, windows))]
     let listener = crate::native::node_cluster::tcp_listener(address, backlog, ipv6_only, reuse)?;

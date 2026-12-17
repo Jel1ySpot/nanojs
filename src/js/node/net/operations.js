@@ -52,7 +52,7 @@ export class SocketHandle {
         if (callback) native._queueClose(callback);
     }
     get fd() {
-        return native._descriptor?.(this.id);
+        return process.platform === "win32" ? -1 : native._descriptor(this.id);
     }
     getpeername(out) {
         const { remoteAddress: address, remoteFamily: family, remotePort: port } = this.info;

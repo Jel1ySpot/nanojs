@@ -102,10 +102,11 @@
       "exit": 1,
       "contains": [
         "test-module-version.js:6:1",
+        "assert(Object.hasOwn(process.config.variables, 'node_module_version'))",
         "actual: false",
         "expected: true"
       ],
-      "sha256": "c1c8a3d04ce27cbd20a83f91c16d3db137dc5681b53916dae22c432091ed5271"
+      "sha256": "d482b30d64150871308815e4cd275ef5586871683e06eee19ccb8c1197e4574f"
     }
   },
   {

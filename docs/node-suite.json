@@ -3,10 +3,10 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3565,
-      "failed": 141,
+      "passed": 3572,
+      "failed": 142,
       "ignored": 876,
-      "skipped": 328,
+      "skipped": 320,
       "rate": "96.2%"
     },
     {
@@ -43,10 +43,10 @@
     },
     {
       "name": "cluster",
-      "passed": 82,
+      "passed": 84,
       "failed": 0,
       "ignored": 4,
-      "skipped": 2,
+      "skipped": 0,
       "rate": "100.0%"
     },
     {
@@ -75,10 +75,10 @@
     },
     {
       "name": "dgram",
-      "passed": 71,
+      "passed": 72,
       "failed": 0,
       "ignored": 12,
-      "skipped": 1,
+      "skipped": 0,
       "rate": "100.0%"
     },
     {
@@ -115,18 +115,18 @@
     },
     {
       "name": "fs",
-      "passed": 336,
-      "failed": 4,
+      "passed": 339,
+      "failed": 3,
       "ignored": 44,
-      "skipped": 12,
-      "rate": "98.8%"
+      "skipped": 10,
+      "rate": "99.1%"
     },
     {
       "name": "http",
-      "passed": 392,
+      "passed": 393,
       "failed": 0,
       "ignored": 32,
-      "skipped": 1,
+      "skipped": 0,
       "rate": "100.0%"
     },
     {
@@ -155,10 +155,10 @@
     },
     {
       "name": "module",
-      "passed": 66,
+      "passed": 67,
       "failed": 1,
       "ignored": 12,
-      "skipped": 8,
+      "skipped": 7,
       "rate": "98.5%"
     },
     {
@@ -179,11 +179,11 @@
     },
     {
       "name": "other",
-      "passed": 255,
-      "failed": 15,
+      "passed": 254,
+      "failed": 16,
       "ignored": 212,
       "skipped": 9,
-      "rate": "94.4%"
+      "rate": "94.1%"
     },
     {
       "name": "path",
@@ -300,10 +300,10 @@
     {
       "name": "tls",
       "passed": 215,
-      "failed": 2,
+      "failed": 3,
       "ignored": 16,
-      "skipped": 15,
-      "rate": "99.1%"
+      "skipped": 14,
+      "rate": "98.6%"
     },
     {
       "name": "trace_events",

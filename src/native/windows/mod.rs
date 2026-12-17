@@ -6,7 +6,9 @@ pub(super) mod constants;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(super) mod dns;
 pub(super) mod errno;
+#[cfg(feature = "std-api")]
 pub(super) mod file;
+#[cfg(feature = "std-api")]
 pub(super) mod metrics;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(super) mod net;

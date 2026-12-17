@@ -627,3 +627,22 @@ for(const flag of ['O_NOATIME','O_NOCTTY','O_NONBLOCK','O_DIRECTORY','O_NOFOLLOW
 "#,
     );
 }
+
+#[cfg(feature = "winter-tc")]
+#[test]
+fn windows_fetch_reports_socket_code() {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = socket.local_addr().unwrap().port();
+    drop(socket);
+    run_node_fixture(
+        "fetch socket failure",
+        &format!(
+            r#"
+import assert from 'node:assert/strict';
+await assert.rejects(fetch('http://127.0.0.1:{port}/'),error=>
+    /ECONNREFUSED: connection refused/.test(error.message) ||
+    /ECONNREFUSED: connection refused/.test(error.cause?.message));
+"#
+        ),
+    );
+}

@@ -334,7 +334,7 @@ async fn read_body_chunk(body: Rc<FetchBody>) -> std::result::Result<Option<Vec<
             state.failed = true;
             Err(FetchError::new(
                 FetchErrorKind::Network,
-                format!("response body error: {error}"),
+                format!("response body error: {}", transport_error(&error)),
             ))
         }
     }
@@ -1105,7 +1105,10 @@ async fn send_request(
     let tcp = async_net::TcpStream::connect((connect_host, port))
         .await
         .map_err(|error| {
-            FetchError::new(FetchErrorKind::Network, format!("connect failed: {error}"))
+            FetchError::new(
+                FetchErrorKind::Network,
+                format!("connect failed: {}", transport_error(&error)),
+            )
         })?;
 
     let conn = if url.scheme() == "https" {
@@ -1125,12 +1128,12 @@ async fn send_request(
             {
                 return FetchError::new(
                     FetchErrorKind::Tls(super::tls_config::tls_error_code(tls)),
-                    format!("TLS handshake failed: {error}"),
+                    format!("TLS handshake failed: {}", transport_error(&error)),
                 );
             }
             FetchError::new(
                 FetchErrorKind::Network,
-                format!("TLS handshake failed: {error}"),
+                format!("TLS handshake failed: {}", transport_error(&error)),
             )
         })?;
         Conn::Tls(Box::new(stream))
@@ -1190,13 +1193,13 @@ async fn send_request(
     reader.get_mut().write_all(&wire).await.map_err(|error| {
         FetchError::new(
             FetchErrorKind::Network,
-            format!("request write failed: {error}"),
+            format!("request write failed: {}", transport_error(&error)),
         )
     })?;
     reader.get_mut().flush().await.map_err(|error| {
         FetchError::new(
             FetchErrorKind::Network,
-            format!("request flush failed: {error}"),
+            format!("request flush failed: {}", transport_error(&error)),
         )
     })?;
 
@@ -1305,6 +1308,18 @@ async fn send_request(
     Ok(response)
 }
 
+// Preserve protocol and TLS diagnostics. Raw Windows socket errors are
+// localized by the OS, so use the same stable names as the Node adapters.
+fn transport_error(error: &std::io::Error) -> String {
+    #[cfg(windows)]
+    if error.raw_os_error().is_some() {
+        use super::windows::errno;
+        let code = errno::code(error).unwrap_or("EIO");
+        return format!("{code}: {}", errno::message(code));
+    }
+    error.to_string()
+}
+
 async fn read_response_head(
     reader: &mut futures_lite::io::BufReader<Conn>,
 ) -> std::result::Result<Vec<u8>, FetchError> {
@@ -1314,7 +1329,7 @@ async fn read_response_head(
         let available = reader.fill_buf().await.map_err(|error| {
             FetchError::new(
                 FetchErrorKind::Network,
-                format!("response header read failed: {error}"),
+                format!("response header read failed: {}", transport_error(&error)),
             )
         })?;
         if available.is_empty() {

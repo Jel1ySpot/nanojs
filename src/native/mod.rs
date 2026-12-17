@@ -9,7 +9,7 @@ pub mod fs;
 pub mod heap;
 #[cfg(feature = "std-api")]
 pub mod process;
-#[cfg(all(windows, feature = "std-api"))]
+#[cfg(all(windows, any(feature = "std-api", feature = "winter-tc")))]
 mod windows;
 
 #[cfg(all(feature = "async-io", feature = "std-api"))]

@@ -43,7 +43,7 @@ nanojs 與 NJSAP2 封裝程式的 `isSea()` 會傳回 `false`。Node SEA 資產�
 
 ## `node:vm`
 
-`--experimental-shadow-realm` 會提供 `ShadowRealm`。多次呼叫 `evaluate()` 會共用該執行環境的全域變數。`importValue()` 可在獨立的 ES 模組圖中載入檔案 URL、相對或絕對路徑。跨環境傳遞的值限於基本型別或函式。僅適用於可信任的程式碼。
+`--experimental-shadow-realm` 會提供 `ShadowRealm`。多次呼叫 `evaluate()` 會共用該執行環境的全域變數。`importValue()` 可在獨立的 ES 模組圖中載入檔案 URL、相對或絕對路徑。跨環境傳遞的值限於基本型別或函式。只有主環境會對虛擬檔案 URL 使用自訂載入鉤子。僅適用於可信任的程式碼。
 
 可通过 `node:vm` 或 `vm` 导入。在共享运行时上创建真实的隔离 QuickJS 上下文。
 

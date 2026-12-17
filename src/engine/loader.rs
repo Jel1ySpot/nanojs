@@ -43,9 +43,12 @@ impl Resolver for NanoResolver {
         #[cfg(all(feature = "node", feature = "async-io"))]
         if let Some(url) = super::loader_thread::call(ctx, "resolve", name, base)? {
             if url.starts_with("file:") {
-                let path = crate::node_url::to_file_path(&url)
-                    .map_err(|e| Error::new_resolving_message(base, name, e.message()))?;
-                return Ok(path.to_string_lossy().into_owned());
+                // A loader can supply source for a virtual file URL that
+                // cannot be represented by a path on the current platform.
+                return Ok(match crate::node_url::to_file_path(&url) {
+                    Ok(path) => path.to_string_lossy().into_owned(),
+                    Err(_) => url,
+                });
             }
             super::internal::resolve(base, &url)?;
             return self.resolve_public(ctx, base, &url);
@@ -247,6 +250,18 @@ impl Loader for NanoLoader {
             let source: String = decode.call((name,))?;
             let module = Module::declare(ctx.clone(), name, source)?;
             module.meta()?.set("url", name)?;
+            return Ok(module);
+        }
+        #[cfg(all(feature = "node", feature = "async-io"))]
+        if name.starts_with("file:") {
+            // Only the resolve hook can return an unmapped file URL.
+            // Never interpret it as a local filename on fallback.
+            let source = super::loader_thread::call(ctx, "load", name, "")?
+                .ok_or_else(|| Error::new_loading(name))?;
+            let module = Module::declare(ctx.clone(), name, source)?;
+            let meta = module.meta()?;
+            meta.set("main", false)?;
+            meta.set("url", name)?;
             return Ok(module);
         }
         if let Some(module) = super::packages::load(ctx, name)? {

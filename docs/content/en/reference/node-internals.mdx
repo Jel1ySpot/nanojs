@@ -43,7 +43,7 @@ Import via `node:module` or `module`.
 
 ## `node:vm`
 
-`--experimental-shadow-realm` exposes `ShadowRealm`. `evaluate()` shares realm globals across calls. `importValue()` loads file URLs and relative or absolute paths in a separate ES module graph. Values crossing the boundary must be primitives or functions. Use this API with trusted code.
+`--experimental-shadow-realm` exposes `ShadowRealm`. `evaluate()` shares realm globals across calls. `importValue()` loads file URLs and relative or absolute paths in a separate ES module graph. Values crossing the boundary must be primitives or functions. Only the main context uses custom loader hooks for virtual file URLs. Use this API with trusted code.
 
 Import via `node:vm` or `vm`. Creates real isolated QuickJS contexts on the shared runtime.
 

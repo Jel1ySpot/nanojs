@@ -1338,3 +1338,38 @@ fn windows_option_diagnostics() {
     assert!(!output.status.success());
     assert!(output.stderr.ends_with(b"\r\n"));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_virtual_loader_isolation() {
+    let dir = TempDir::new("virtual modules");
+    let hook=dir.write("hooks.mjs",r#"
+export function resolve(name,context,next){
+ if (name.startsWith("file:///virtual/")) return {url:name,shortCircuit:true};
+ return next(name);
+}
+export function load(url,context,next){
+ if (url.startsWith("file:///virtual/")) return {format:'module',source:'export default import.meta.url',shortCircuit:true};
+ return next(url);
+}"#);
+    let app = dir.write(
+        "main.cjs",
+        r#"
+const assert=require('node:assert/strict');
+(async()=>{
+ const url='file:///virtual/example.mjs';
+ assert.equal((await import(url)).default,url);
+ await assert.rejects(new ShadowRealm().importValue(url,'default'),TypeError);
+ console.log('isolated');
+})();
+"#,
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args(["--experimental-shadow-realm", "--experimental-loader"])
+        .arg(hook)
+        .arg(app)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "isolated");
+}

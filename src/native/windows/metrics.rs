@@ -75,3 +75,43 @@ pub(in crate::native) fn parent_pid() -> u32 {
     }
     0
 }
+
+pub(in crate::native) fn signal(pid: u32, signal: i32) -> Result<(), &'static str> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::*;
+    if !matches!(signal, 0 | 1 | 2 | 9 | 15) {
+        return Err("ENOSYS");
+    }
+    let access = if signal == 0 {
+        PROCESS_QUERY_LIMITED_INFORMATION
+    } else {
+        PROCESS_TERMINATE
+    };
+    // SAFETY: OpenProcess returns an owned handle or NULL. Querying an exit
+    // status writes one DWORD. A zero signal never terminates the process.
+    unsafe {
+        let raw = OpenProcess(access, 0, pid);
+        if raw.is_null() {
+            return Err(
+                if std::io::Error::last_os_error().raw_os_error() == Some(87) {
+                    "ESRCH"
+                } else {
+                    "EPERM"
+                },
+            );
+        }
+        let handle = OwnedHandle::from_raw_handle(raw);
+        if signal == 0 {
+            let mut status = 0;
+            if GetExitCodeProcess(handle.as_raw_handle(), &mut status) == 0 {
+                return Err("EPERM");
+            }
+            if status != windows_sys::Win32::Foundation::STILL_ACTIVE as u32 {
+                return Err("ESRCH");
+            }
+        } else if TerminateProcess(handle.as_raw_handle(), 1) == 0 {
+            return Err("EPERM");
+        }
+    }
+    Ok(())
+}

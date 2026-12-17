@@ -246,3 +246,34 @@ import("http").then(()=>assert.equal(actual,expected));
     let out = run(&file);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_spawn_safety_environment_and_signals() {
+    run_node_fixture(
+        "windows child",
+        r#"
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+assert.throws(()=>spawn(process.execPath,[],{stdio:[{}]}),{code:"ERR_INVALID_ARG_VALUE"});
+for (const file of ['missing.CmD','missing.BAT','missing.cmd .']) {
+    assert.throws(()=>spawn(file),{code:'EINVAL',errno:-4071});
+    assert.equal(spawnSync(file).error.code,'EINVAL');
+}
+const r=spawnSync(process.execPath,['-p','process.env.DUP'],{env:{dup:'lower',DUP:'upper'},encoding:'utf8'});
+assert.equal(r.stdout.trim(),'upper');
+assert.throws(()=>spawn(process.execPath,[],{uid:0}),{code:'ENOTSUP'});
+assert.equal(spawnSync(process.execPath,[],{gid:0}).error.code,'ENOTSUP');
+assert.equal(spawnSync('missing-command.exe').error.errno,-4058);
+assert.equal(spawnSync(process.execPath,[],{cwd:'missing-folder'}).error.code,'ENOENT');
+assert.equal(spawnSync(process.execPath,['-e','process.abort()']).status,134);
+const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)']);
+const exit=once(c,'exit');
+assert(c.kill(0));
+assert(c.kill('SIGTERM'));
+assert.deepEqual(await exit,[null,'SIGTERM']);
+assert.equal(c.kill(),false);
+"#,
+    );
+}

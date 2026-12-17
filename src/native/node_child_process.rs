@@ -73,6 +73,8 @@ impl AsyncRead for Pipe {
 
 struct ChildHandle {
     pid: u32,
+    #[cfg(windows)]
+    termination: Cell<Option<i32>>,
     exited: Cell<bool>,
     child: RefCell<Option<Child>>,
     stdin: RefCell<Option<ChildStdin>>,
@@ -279,6 +281,7 @@ fn error_code(error: &io::Error) -> &'static str {
         io::ErrorKind::InvalidInput => "EINVAL",
         io::ErrorKind::InvalidData => "EINVAL",
         io::ErrorKind::BrokenPipe => "EPIPE",
+        io::ErrorKind::Unsupported => "ENOTSUP",
         io::ErrorKind::WriteZero => "EIO",
         io::ErrorKind::UnexpectedEof => "EIO",
         io::ErrorKind::WouldBlock => "EAGAIN",
@@ -335,8 +338,11 @@ pub fn wait<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
                 completion.stdin.borrow_mut().take();
                 completion.stdin_closed.set(true);
 
-                let code = status.code();
+                #[cfg(windows)]
+                let signal = completion.termination.get().map(signal_name);
+                #[cfg(not(windows))]
                 let signal = exit_signal(&status).map(signal_name);
+                let code = status.code().filter(|_| signal.is_none());
                 TaskDelivery::resolve(move |ctx| {
                     let info = Object::new(ctx.clone())?;
                     match code {
@@ -450,6 +456,26 @@ pub(super) fn received_socket(ctx: &Ctx, id: Option<f64>) -> Result<OwnedFd> {
         None => take_received_fd(ctx),
     };
     fd.ok_or_else(|| Exception::throw_type(ctx, "missing IPC descriptor"))
+}
+
+// Win32 can implicitly invoke the command interpreter for a batch file.
+// Check the resolved executable after explicit shell wrapping, before spawn.
+#[cfg(windows)]
+fn validate_executable(file: &str, options: &Object) -> Result<io::Result<()>> {
+    for key in ["uid", "gid"] {
+        let value: Value = options.get(key)?;
+        if !value.is_undefined() && !value.is_null() {
+            return Ok(Err(io::Error::from_raw_os_error(50)));
+        }
+    }
+    if file
+        .trim_end_matches([' ', '.'])
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        return Ok(Err(io::ErrorKind::InvalidInput.into()));
+    }
+    Ok(Ok(()))
 }
 
 fn command<'js>(ctx: &Ctx<'js>, file: &str, options: &Object<'js>) -> Result<StdCommand> {

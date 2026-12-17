@@ -47,6 +47,42 @@ pub(super) fn stdio_from_mode(ctx: &Ctx, mode: Value) -> Result<(Stdio, bool)> {
         };
         return Ok((Stdio::from(copy), false));
     }
+    #[cfg(windows)]
+    if let Some(obj) = mode.as_object() {
+        if obj.contains_key("socket")? {
+            return Err(throw_with_code(
+                ctx,
+                "ENOTSUP",
+                "Socket redirection is unavailable on Windows",
+            ));
+        }
+        let child = lookup(ctx, obj.get("child")?)?;
+        let which: i32 = obj.get("which")?;
+        let closed = || throw_with_code(ctx, "EBADF", "Child pipe is closed or busy");
+        // async-process exposes ownership transfer through into_stdio on Windows.
+        // Only idle pipes can be transferred synchronously.
+        let copy = match which {
+            0 => futures_lite::future::block_on(
+                child
+                    .stdin
+                    .borrow_mut()
+                    .take()
+                    .ok_or_else(closed)?
+                    .into_stdio(),
+            ),
+            1 | 2 => {
+                let (slot, _, _) = child.pipe_slot(which).unwrap();
+                match slot.borrow_mut().take().ok_or_else(closed)? {
+                    Pipe::Stdout(s) => futures_lite::future::block_on(s.into_stdio()),
+                    Pipe::Stderr(s) => futures_lite::future::block_on(s.into_stdio()),
+                }
+            }
+            _ => return Err(closed()),
+        };
+        return copy.map(|s| (s, false)).map_err(|e| {
+            crate::native::fs::throw(ctx, crate::native::fs::SysError::io("spawn", "", e))
+        });
+    }
     let mode: i32 = mode.get()?;
     Ok((descriptor(ctx, mode)?, mode == STDIO_PIPE))
 }

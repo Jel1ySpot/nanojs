@@ -716,6 +716,15 @@ pub fn set_umask(mask: f64) -> f64 {
 
 #[rquickjs::function]
 pub fn abort() {
+    #[cfg(all(windows, feature = "node"))]
+    {
+        // Windows has no signal field in a child exit status. The Node ABI
+        // uses the conventional 128 + POSIX SIGABRT status for this operation.
+        // _exit skips atexit handlers, buffered streams and JS exit hooks.
+        const POSIX_SIGABRT: i32 = 6;
+        unsafe { libc::_exit(128 + POSIX_SIGABRT) }
+    }
+    #[cfg(not(all(windows, feature = "node")))]
     std::process::abort()
 }
 
@@ -1003,7 +1012,35 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
             Err(throw(&ctx, errno_sys_error("kill")))
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let number = if let Some(text) = signal.as_string() {
+            match text.to_string()?.as_str() {
+                "SIGINT" => 2,
+                "SIGKILL" => 9,
+                "SIGTERM" => 15,
+                "SIGHUP" => 1,
+                _ => -1,
+            }
+        } else {
+            signal.as_int().unwrap_or(-1)
+        };
+        if pid <= 0.0 {
+            return Err(throw(
+                &ctx,
+                SysError::new("ESRCH", "no such process", "", "kill"),
+            ));
+        }
+        super::windows::metrics::signal(pid as u32, number)
+            .map(|_| true)
+            .map_err(|code| {
+                throw(
+                    &ctx,
+                    SysError::new(code, super::windows::errno::message(code), "", "kill"),
+                )
+            })
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (pid, signal);
         Err(Exception::throw_message(

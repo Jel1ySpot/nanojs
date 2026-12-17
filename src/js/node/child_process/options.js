@@ -150,7 +150,16 @@ function normalizeEnv(env) {
         throw typeError("The option 'env' must be an object");
     }
     const pairs = [];
-    for (const key in env) {
+    const keys = [];
+    for (const key in env) keys.push(key);
+    const seen = process.platform === "win32" ? new Set() : null;
+    if (seen) keys.sort();
+    for (const key of keys) {
+        if (seen) {
+            const canonical = key.toUpperCase();
+            if (seen.has(canonical)) continue;
+            seen.add(canonical);
+        }
         const value = env[key];
         if (value === undefined) continue;
         const text = String(value);

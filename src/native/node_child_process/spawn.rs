@@ -117,7 +117,9 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     // async-process creates its SIGCHLD pipe lazily and panics on descriptor exhaustion.
     #[cfg(unix)]
     let capacity = UnixStream::pair().map(drop);
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let capacity = validate_executable(&file, &options)?;
+    #[cfg(not(any(unix, windows)))]
     let capacity = Ok(());
     let mut child = match capacity.and_then(|_| command.spawn()) {
         Ok(child) => child,
@@ -149,6 +151,8 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
 
     let handle = Rc::new(ChildHandle {
         pid,
+        #[cfg(windows)]
+        termination: Cell::new(None),
         exited: Cell::new(false),
         child: RefCell::new(Some(child)),
         stdin: RefCell::new(stdin),

@@ -42,7 +42,11 @@ function normalizeStdio(value) {
             output[index] = fd;
             continue;
         }
-        if (!STDIO_MODES.has(entry)) throw valueError("Invalid stdio descriptor");
+        if (!STDIO_MODES.has(entry)) {
+            if (typeof entry === "object")
+                throw codeError("ERR_INVALID_ARG_VALUE", "Invalid stdio stream");
+            throw valueError("Invalid stdio descriptor");
+        }
         output[index] = entry;
     }
     return output;

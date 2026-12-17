@@ -51,7 +51,13 @@ pub(super) fn signal_name(signal: i32) -> String {
     }
     #[cfg(not(unix))]
     {
-        format!("SIG{signal}")
+        match signal {
+            1 => "SIGHUP".into(),
+            2 => "SIGINT".into(),
+            9 => "SIGKILL".into(),
+            15 => "SIGTERM".into(),
+            _ => format!("SIG{signal}"),
+        }
     }
 }
 
@@ -94,8 +100,13 @@ pub(super) fn signal_number(name: &str) -> Option<i32> {
     }
     #[cfg(not(unix))]
     {
-        let _ = name;
-        None
+        match name {
+            "SIGHUP" => Some(1),
+            "SIGINT" => Some(2),
+            "SIGKILL" => Some(9),
+            "SIGTERM" => Some(15),
+            _ => None,
+        }
     }
 }
 
@@ -152,7 +163,27 @@ pub fn kill<'js>(ctx: Ctx<'js>, id: f64, signal: Value<'js>) -> Result<bool> {
         }
         Ok(false)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        if handle.termination.get().is_some() {
+            return Ok(false);
+        }
+        match crate::native::windows::metrics::signal(handle.pid, number) {
+            Ok(()) => {
+                if number != 0 {
+                    handle.termination.set(Some(number));
+                }
+                Ok(true)
+            }
+            Err("ESRCH") => Ok(false),
+            Err(code) => Err(throw_with_code(
+                &ctx,
+                code,
+                crate::native::windows::errno::message(code),
+            )),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = number;
         let _ = handle;

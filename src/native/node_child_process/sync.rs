@@ -100,19 +100,16 @@ pub fn spawn_sync<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js
         None
     };
 
-    let mut child = match command.spawn() {
+    #[cfg(windows)]
+    let spawned = validate_executable(&file, &options)?.and_then(|_| command.spawn());
+    #[cfg(not(windows))]
+    let spawned = command.spawn();
+    let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
             let output = Object::new(ctx.clone())?;
             output.set("ok", false)?;
-            let detail = Object::new(ctx.clone())?;
-            detail.set("code", error_code(&error))?;
-            detail.set("message", error.to_string())?;
-            detail.set("syscall", "spawnSync")?;
-            detail.set("path", file.as_str())?;
-            if let Some(errno) = error.raw_os_error() {
-                detail.set("errno", -errno)?;
-            }
+            let detail = ChildError::from_io("spawnSync", Some(&file), error).to_js_value(&ctx)?;
             output.set("error", detail)?;
             return Ok(output);
         }
@@ -194,11 +191,18 @@ pub fn spawn_sync<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js
     let output = Object::new(ctx.clone())?;
     output.set("ok", true)?;
     output.set("pid", pid as f64)?;
-    match status.as_ref().and_then(|status| status.code()) {
+    let signal = status.as_ref().and_then(exit_signal);
+    #[cfg(windows)]
+    let signal = if timed_out { Some(kill_signal) } else { signal };
+    match status
+        .as_ref()
+        .and_then(|status| status.code())
+        .filter(|_| signal.is_none())
+    {
         Some(code) => output.set("status", code)?,
         None => output.set("status", Value::new_null(ctx.clone()))?,
     }
-    match status.as_ref().and_then(exit_signal) {
+    match signal {
         Some(signal) => output.set("signal", signal_name(signal))?,
         None => output.set("signal", Value::new_null(ctx.clone()))?,
     }

@@ -19,6 +19,7 @@ test("2xx responses are healthy", (t) => {
 ## 函数
 
 - **测试与套件注册**：`test(name?, options?, fn?)`、`it(...)`、`describe(...)`、`suite(...)`
+  顶层 `describe()` 和 `suite()` 返回 Promise，在套件及其清理钩子执行完毕后兑现。注册期间可以等待嵌套套件，父套件会继续定义其余子项。
 - **修饰符**：`skip`、`todo`、`only`、`expectFailure`（同时挂载在 `test`、`it`、`describe`、`suite` 上）
 - **生命周期钩子**：`before(fn?, options?)`、`after(fn?, options?)`、`beforeEach(fn?, options?)`、`afterEach(fn?, options?)`
 - **上下文与编程式运行**：`getTestContext(): TestContext | undefined`、`run(options?: RunOptions): TestsStream`

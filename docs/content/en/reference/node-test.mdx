@@ -19,6 +19,7 @@ Run directly with `nanojs monitor.test.mjs` or `nanojs --test monitor.test.mjs`.
 ## Functions
 
 - **Test & suite registration**: `test(name?, options?, fn?)`, `it(...)`, `describe(...)`, `suite(...)`
+  Top-level `describe()` and `suite()` return a Promise that resolves after the suite and its teardown hooks finish. Awaiting a nested suite during registration allows the parent to finish defining its children.
 - **Modifiers**: `skip`, `todo`, `only`, `expectFailure` (also available as methods on `test`, `it`, `describe`, and `suite`)
 - **Lifecycle hooks**: `before(fn?, options?)`, `after(fn?, options?)`, `beforeEach(fn?, options?)`, `afterEach(fn?, options?)`
 - **Context & runner**: `getTestContext(): TestContext | undefined`, `run(options?: RunOptions): TestsStream`

@@ -322,3 +322,36 @@ stream.resume();
         .unwrap();
     assert_eq!(stdout(&out).trim(), "b");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn suite_completion_follows_children_and_teardown() {
+    let dir = TempDir::new("suite-completion");
+    let entry = dir.write(
+        "test.cjs",
+        r#"
+const { describe, suite, after, it } = require('node:test');
+const assert = require('node:assert/strict');
+const events = [];
+const done = describe('outer', async () => {
+  await suite('inner', () => it('child', () => { events.push('child'); }));
+  events.push('registered');
+  after(async () => { await Promise.resolve(); events.push('after'); });
+});
+const skipped = suite.skip('skipped', () => assert.fail());
+assert(done instanceof Promise && skipped instanceof Promise);
+Promise.all([done, skipped]).then(values => {
+  assert.deepEqual(values, [undefined, undefined]);
+  assert.deepEqual(events, ['registered','child','after']);
+  console.log('suites settled');
+});
+"#,
+    );
+    let out = run(&entry);
+    assert!(
+        out.status.success() && stdout(&out).contains("suites settled"),
+        "{} {}",
+        stdout(&out),
+        stderr(&out)
+    );
+}

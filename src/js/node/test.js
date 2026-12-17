@@ -183,14 +183,13 @@ function begin(item, context, path) {
 }
 
 function settleSkippedTree(node) {
-    if (node.kind === "test") {
-        if (node.resolve) {
-            node.resolve();
-            node.resolve = null;
-        }
-        return;
+    if (node.kind === "suite") {
+        for (const child of node.children) settleSkippedTree(child);
     }
-    for (const child of node.children) settleSkippedTree(child);
+    if (node.resolve) {
+        node.resolve();
+        node.resolve = null;
+    }
 }
 
 function normalizeOptions(options) {
@@ -286,13 +285,18 @@ function registerTest(name, options, fn, forced) {
         promise: null,
         resolve: null,
     };
+    return registerItem(item);
+}
+
+function registerItem(item) {
+    // A suite must finish registering before any of its children can run.
+    // Awaiting a nested definition must not wait for its execution.
     item.promise = new Promise((resolve) => {
         item.resolve = resolve;
     });
     definition(item, registration()?.file ?? entryPath());
-    currentSuite().children.push(item);
+    item.parent.children.push(item);
     deferredStart();
-    // A suite must finish registering before any of its children can run.
     return item.parent.parent ? Promise.resolve() : item.promise;
 }
 
@@ -306,10 +310,8 @@ function describe(name, options, fn) {
     fn = normalized.fn;
     const parsed = normalized.options;
     const item = createSuite(currentSuite(), name, parsed);
-    definition(item, registration()?.file ?? entryPath());
-    currentSuite().children.push(item);
-    deferredStart();
-    if (parsed.skip || !fn) return item;
+    const completion = registerItem(item);
+    if (parsed.skip || !fn) return completion;
     const names = suiteChain(item)
         .map((s) => s.name)
         .filter(Boolean);
@@ -327,7 +329,7 @@ function describe(name, options, fn) {
     } catch (error) {
         item.loadError = error;
     }
-    return item;
+    return completion;
 }
 
 function addHook(kind, fn) {
@@ -890,6 +892,7 @@ async function runSuite(suite, path) {
     }
     reporterEvent("test:complete", data);
     reporterEvent(passed ? "test:pass" : "test:fail", data);
+    suite.resolve?.();
 }
 async function runChildren(suite, path) {
     const onlyMode = (sessions.getStore()?.settings ?? defaultSettings).only && containsOnly(suite);

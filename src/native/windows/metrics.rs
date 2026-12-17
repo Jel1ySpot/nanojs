@@ -139,41 +139,54 @@ pub(in crate::native) fn priority(pid: i32, set: Option<i32>) -> Result<i32, &'s
 }
 
 pub(in crate::native) fn signal(pid: u32, signal: i32) -> Result<(), &'static str> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::*;
     if !matches!(signal, 0 | 1 | 2 | 9 | 15) {
         return Err("ENOSYS");
     }
-    let access = if signal == 0 {
-        PROCESS_QUERY_LIMITED_INFORMATION
-    } else {
-        PROCESS_TERMINATE
+    let access = PROCESS_SYNCHRONIZE | if signal == 0 { 0 } else { PROCESS_TERMINATE };
+    // SAFETY: a successful OpenProcess returns a new owned reference.
+    let raw = unsafe { OpenProcess(access, 0, pid) };
+    if raw.is_null() {
+        return Err(
+            if std::io::Error::last_os_error().raw_os_error() == Some(87) {
+                "ESRCH"
+            } else {
+                "EPERM"
+            },
+        );
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    signal_process(&handle, signal)
+}
+
+pub(in crate::native) fn signal_process(
+    process: &std::os::windows::io::OwnedHandle,
+    signal: i32,
+) -> std::result::Result<(), &'static str> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{TerminateProcess, WaitForSingleObject},
     };
-    // SAFETY: OpenProcess returns an owned handle or NULL. Querying an exit
-    // status writes one DWORD. A zero signal never terminates the process.
-    unsafe {
-        let raw = OpenProcess(access, 0, pid);
-        if raw.is_null() {
-            return Err(
-                if std::io::Error::last_os_error().raw_os_error() == Some(87) {
-                    "ESRCH"
-                } else {
-                    "EPERM"
-                },
-            );
-        }
-        let handle = OwnedHandle::from_raw_handle(raw);
-        if signal == 0 {
-            let mut status = 0;
-            if GetExitCodeProcess(handle.as_raw_handle(), &mut status) == 0 {
-                return Err("EPERM");
-            }
-            if status != windows_sys::Win32::Foundation::STILL_ACTIVE as u32 {
-                return Err("ESRCH");
-            }
-        } else if TerminateProcess(handle.as_raw_handle(), 1) == 0 {
-            return Err("EPERM");
-        }
+    let raw = process.as_raw_handle();
+    // SAFETY: the borrowed process handle has SYNCHRONIZE and, for nonzero signals, PROCESS_TERMINATE
+    // rights. A zero-duration wait distinguishes exit code 259 from STILL_ACTIVE.
+    let live = || match unsafe { WaitForSingleObject(raw, 0) } {
+        WAIT_OBJECT_0 => Err("ESRCH"),
+        WAIT_TIMEOUT => Ok(()),
+        _ => Err("EPERM"),
+    };
+    live()?;
+    // SAFETY: raw remains valid even if the child exits concurrently.
+    if signal != 0 && unsafe { TerminateProcess(raw, 1) } == 0 {
+        let error = std::io::Error::last_os_error();
+        live()?;
+        return Err(if error.kind() == std::io::ErrorKind::PermissionDenied {
+            "EPERM"
+        } else {
+            super::errno::code(&error).unwrap_or("EIO")
+        });
     }
     Ok(())
 }

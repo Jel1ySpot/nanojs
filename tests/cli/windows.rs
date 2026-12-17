@@ -841,3 +841,30 @@ await new Promise(resolve=>server.close(resolve));
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_child_exit_race() {
+    run_node_fixture(
+        "windows child signal identity",
+        r#"
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+for (const [signal,expected] of [['SIGQUIT','SIGQUIT'],['SIGHUP','SIGKILL'],['SIGBREAK','SIGKILL']]) {
+    const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)']);
+    const closed=once(c,'close');
+    assert(c.kill(0));
+    assert(c.kill(signal));
+    assert.deepEqual(await closed,[null,expected]);
+    assert.equal(c.kill(0),false);
+}
+const c=spawn(process.execPath,['-e','process.exit(37)']);
+const closed=once(c,'close');
+await once(c.stdout,'end');
+assert.deepEqual(await closed,[37,null]);
+assert.throws(()=>process.kill(c.pid,0),{code:'ESRCH'});
+assert.equal(c.kill(),false);
+"#,
+    );
+}

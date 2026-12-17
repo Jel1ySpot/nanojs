@@ -54,6 +54,7 @@ pub(super) fn signal_name(signal: i32) -> String {
         match signal {
             1 => "SIGHUP".into(),
             2 => "SIGINT".into(),
+            3 => "SIGQUIT".into(),
             9 => "SIGKILL".into(),
             15 => "SIGTERM".into(),
             _ => format!("SIG{signal}"),
@@ -103,6 +104,7 @@ pub(super) fn signal_number(name: &str) -> Option<i32> {
         match name {
             "SIGHUP" => Some(1),
             "SIGINT" => Some(2),
+            "SIGQUIT" => Some(3),
             "SIGKILL" => Some(9),
             "SIGTERM" => Some(15),
             _ => None,
@@ -168,7 +170,11 @@ pub fn kill<'js>(ctx: Ctx<'js>, id: f64, signal: Value<'js>) -> Result<bool> {
         if handle.termination.get().is_some() {
             return Ok(false);
         }
-        match crate::native::windows::metrics::signal(handle.pid, number) {
+        let number = match number {
+            0 | 2 | 3 | 9 | 15 => number,
+            _ => 9,
+        };
+        match crate::native::windows::metrics::signal_process(&handle.process, number) {
             Ok(()) => {
                 if number != 0 {
                     handle.termination.set(Some(number));

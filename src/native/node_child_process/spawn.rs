@@ -154,6 +154,26 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
 
     let pid = child.id();
     #[cfg(windows)]
+    let process = {
+        use std::os::windows::io::{AsRawHandle, BorrowedHandle};
+        // SAFETY: child owns the process handle throughout duplication. The
+        // independent reference remains valid after status() takes the child.
+        let borrowed = unsafe { BorrowedHandle::borrow_raw(child.as_raw_handle()) };
+        match borrowed.try_clone_to_owned() {
+            Ok(process) => process,
+            Err(error) => {
+                let mut child = child;
+                let _ = child.kill();
+                let code = crate::native::windows::errno::code(&error).unwrap_or("EIO");
+                return Err(throw_with_code(
+                    &ctx,
+                    code,
+                    crate::native::windows::errno::message(code),
+                ));
+            }
+        }
+    };
+    #[cfg(windows)]
     if let Some(channel) = &ipc_channel {
         channel.expect_client(pid);
     }
@@ -180,7 +200,10 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let all = crate::native::state::<ChildData>(&ctx);
 
     let handle = Rc::new(ChildHandle {
+        #[cfg(unix)]
         pid,
+        #[cfg(windows)]
+        process,
         #[cfg(windows)]
         termination: Cell::new(None),
         exited: Cell::new(false),

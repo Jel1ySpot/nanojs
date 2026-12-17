@@ -84,7 +84,10 @@ impl AsyncRead for Pipe {
 }
 
 struct ChildHandle {
+    #[cfg(unix)]
     pid: u32,
+    #[cfg(windows)]
+    process: std::os::windows::io::OwnedHandle,
     #[cfg(windows)]
     termination: Cell<Option<i32>>,
     exited: Cell<bool>,

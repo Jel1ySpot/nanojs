@@ -594,7 +594,10 @@ class TLSSocket extends Socket {
             error ??= writeError;
             if (
                 process.platform === "win32" &&
-                raw?.writable &&
+                raw instanceof Socket &&
+                !(raw instanceof TLSSocket) &&
+                !raw._njsUnix &&
+                raw.writable &&
                 (!error || rejectedPeer) &&
                 this._secureEstablished &&
                 !this._njsEOF &&
@@ -602,6 +605,13 @@ class TLSSocket extends Socket {
             ) {
                 // A close_notify can cross the peer's final records. Leave
                 // the TCP receive half open to drain them after sending FIN.
+                // The TLS connection ends here. A background drain must
+                // not keep server.close() waiting on an unreferenced read.
+                if (raw._serverClose) {
+                    raw.off("close", raw._serverClose);
+                    this.once("close", raw._serverClose);
+                    raw._serverClose = null;
+                }
                 raw.once("end", () => raw.destroy());
                 raw.end();
                 raw.resume();

@@ -783,6 +783,18 @@ for(let i=0;i<5;i++){
 }
 await Promise.all([h2,secure].map(s=>new Promise(resolve=>s.close(resolve))));
 assert(!h2.listening && !secure.listening);
+const draining=tls.createServer(credentials);
+draining.listen(0,'127.0.0.1');
+await once(draining,'listening');
+const peer=once(draining,'secureConnection');
+const client=tls.connect({port:draining.address().port,host:'127.0.0.1',rejectUnauthorized:false});
+client.resume();
+const [accepted]=await peer;
+const drained=new Promise(resolve=>draining.close(resolve));
+accepted.destroy();
+await drained;
+assert.equal(draining.listening,false);
+client.destroy();
 const server=http2.createServer();
 server.listen(0,'127.0.0.1');
 await once(server,'listening');

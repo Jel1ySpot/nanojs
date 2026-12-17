@@ -24,10 +24,29 @@ function expression(code) {
         : code;
 }
 
+function compile(code, options, strict = false, asyncExpression = false) {
+    const prefix = strict ? '"use strict"; void 0;\n' : "";
+    const source = expression(code);
+    if (asyncExpression)
+        return new vm.Script(
+            prefix + "(async () => (" + source.trim().replace(/;$/, "") + "))()",
+            options
+        );
+    try {
+        return new vm.Script(prefix + source, options);
+    } catch (error) {
+        // A leading brace can also start a statement block. Retry only
+        // compilation, never evaluation, so a throwing body runs once.
+        if (source === code || !code.trimStart().startsWith("{") || error.name !== "SyntaxError")
+            throw error;
+        return new vm.Script(prefix + code, options);
+    }
+}
+
 export function isValidSyntax(code) {
     validateString(code, "code");
     try {
-        new vm.Script(expression(code));
+        compile(code);
         return true;
     } catch (error) {
         if (error.name !== "SyntaxError") throw error;
@@ -43,20 +62,22 @@ export function isValidSyntax(code) {
 }
 
 export function evaluate(code, context, filename, callback) {
-    let source = expression(code);
     const asyncExpression = /\bawait\b/.test(code) && !/\basync\b/.test(code);
-    if (asyncExpression) source = "(async () => (" + source.trim().replace(/;$/, "") + "))()";
-    if (this.replMode === REPL_MODE_STRICT) source = '"use strict"; void 0;\n' + source;
     let result;
     try {
         let script;
         const prepare = Error.prepareStackTrace;
         try {
             if (prepare) Error.prepareStackTrace = undefined;
-            script = new vm.Script(source, {
-                filename,
-                importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
-            });
+            script = compile(
+                code,
+                {
+                    filename,
+                    importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+                },
+                this.replMode === REPL_MODE_STRICT,
+                asyncExpression
+            );
         } finally {
             if (prepare) Error.prepareStackTrace = prepare;
         }

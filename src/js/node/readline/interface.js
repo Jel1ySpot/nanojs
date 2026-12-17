@@ -73,7 +73,7 @@ function writeOutput(output, text) {
     output.write(text);
 }
 
-function commonPrefix(strings) {
+export function commonPrefix(strings) {
     if (strings.length === 0) return "";
     if (strings.length === 1) return strings[0];
     const sorted = strings.slice().sort();

@@ -121,7 +121,7 @@ export class REPLServer extends Interface {
                 this.output.write("(To exit, press Ctrl+C again or Ctrl+D or type .exit)\n");
             return this.displayPrompt();
         }
-        if (this._preview) clearPreview(this);
+        if (this._preview) clearPreview(this, key);
         const result = super._ttyWrite(data, key);
         if (this._preview) showPreview(this);
         return result;

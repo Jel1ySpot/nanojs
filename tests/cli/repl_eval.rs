@@ -1424,3 +1424,103 @@ a.close();b.close();
 "#,
     );
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn repl_preview_tracks_the_typed_prefix_without_evaluating_calls() {
+    run_node_fixture(
+        "repl hints",
+        r#"
+import assert from 'node:assert/strict';
+import {PassThrough} from 'node:stream';
+import repl from 'node:repl';
+const input=new PassThrough(), output=new PassThrough();
+let text='', calls=0;
+output.on('data', bytes=>{text+=bytes});
+const r=repl.start({input,output,terminal:true,prompt:'',useColors:true});
+r.context.zebraOne=function zebraOne(){calls++};
+r.context.zebraTwo=function zebraTwo(){calls++};
+function type(key){ text=''; input.emit('data',key); return text }
+assert.match(type('zeb'),/\x1b\[90mra/);
+assert.equal(r.line,'zeb');
+assert.equal(r.cursor,3);
+assert(!type('r').includes('ReferenceError'));
+assert.match(type('aO'),/\[Function: zebraOne\]/);
+assert.equal(r.line,'zebraO');
+assert.match(type('ne()'),/\x1b\[0K/);
+assert.equal(calls,0);
+r.clearLine();
+r.context.values = { outstanding: 27 };
+assert.match(type('values.outst'), /anding/);
+assert.equal(r.line, 'values.outst');
+type('\r');
+assert.equal(r.last, 27);
+assert(!type('unknownVariable').includes('ReferenceError'));
+r.clearLine();
+assert.match(type('1n + 2'),/TypeError/);
+assert.match(type('n'),/3n/);
+r.clearLine();
+assert.match(type(" { answer: 21 }['answer'] + 1"),/22/);
+r.close();
+"#,
+    );
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn repl_non_callable_preview_is_one_line() {
+    run_node_fixture(
+        "repl call preview",
+        r#"
+import assert from 'node:assert/strict';
+import {PassThrough} from 'node:stream';
+import repl from 'node:repl';
+const input=new PassThrough(),output=new PassThrough();
+let log='',seen=0;
+output.on('data',data=>{log+=data});
+const r=repl.start({input,output,terminal:true,prompt:'',useColors:false});
+Object.defineProperty(r.context,'dangerous',{get(){seen++;return 1}});
+r.context.trap=new Proxy({}, {get(){seen++},getPrototypeOf(){seen++}});
+for(const s of ['"ab\\ncd"()',"'ab\\rcd'()",'"ab\\vcd"()','(42)()','false()']) {
+ log='';
+ input.emit('data',s);
+ const parts=log.split('\n');
+ assert.equal(parts.length,2);
+ assert.match(parts[1],/TypeError/);
+ assert(!/cd|[\r\v]/.test(parts[1]));
+ r.clearLine();
+}
+for(const s of ['dangerous()', 'trap()', 'trap.value()', 'dangerous(1)', 'dangerous.foo', 'trap.pr']){
+ log='';
+ input.emit('data',s);
+ assert(!log.includes('TypeError'));
+ r.clearLine();
+}
+assert.equal(seen,0);
+r.close();
+"#,
+    );
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn repl_distinguishes_expression_and_statement_blocks_before_running() {
+    run_node_fixture(
+        "repl blocks",
+        r#"
+import assert from 'node:assert/strict';
+import repl from 'node:repl';
+import {PassThrough} from 'node:stream';
+const r=repl.start({input:new PassThrough(),output:new PassThrough(),terminal:true});
+const evaluate=code=>new Promise((resolve,reject)=>r.eval(code,r.context,'line',(error,value)=>error==null?resolve(value):reject(error)));
+assert.equal((await evaluate('{answer: 42}')).answer,42);
+assert.equal(await evaluate('{} // trailing comment'),undefined);
+assert.equal(await evaluate('{let n=2; n+1}'),3);
+assert.equal(repl.isValidSyntax('{throw 1}'),true);
+r.context.calls=0;
+await assert.rejects(evaluate('{key:(()=>{ calls++; throw new SyntaxError("body") })()}'));
+assert.equal(r.context.calls,1);
+r.close();
+"#,
+    );
+}

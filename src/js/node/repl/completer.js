@@ -2,6 +2,7 @@ import { builtinModules, getBuiltin } from "../../registry.js";
 import bridge from "njs:native/registry";
 import nativeVm from "njs:native/vm";
 import { contextHandles } from "../vm/options.js";
+import { commonPrefix } from "../readline/interface.js";
 import { member } from "./member.js";
 
 export const modules = builtinModules.filter(
@@ -80,11 +81,12 @@ function packages(server, word, esm) {
 export function lexicalBindings(server) {
     return nativeVm.lexicalSnapshot(server.useGlobal ? 0 : contextHandles.get(server.context));
 }
-function rootValue(server, bindings, name) {
+function rootValue(server, bindings, name, loadModules) {
     if (Object.hasOwn(bindings, name)) return bindings[name];
     const context = server.context;
     if (Object.hasOwn(context, name)) {
         if (
+            loadModules &&
             server._loaders.has(name) &&
             Object.getOwnPropertyDescriptor(context, name)?.get === server._loaders.get(name)
         )
@@ -92,13 +94,12 @@ function rootValue(server, bindings, name) {
         return property(context, name);
     }
 }
-function objectNames(server, expression) {
+function objectNames(server, expression, bindings = lexicalBindings(server), loadModules = true) {
     const separator = expression.lastIndexOf(".") + 1;
     const prefix = expression.slice(0, separator);
     const text = prefix.endsWith("?.") ? prefix.slice(0, -2) : prefix.slice(0, -1);
-    const bindings = lexicalBindings(server);
     let object = separator
-        ? member(text, (name) => rootValue(server, bindings, name), property)
+        ? member(text, (name) => rootValue(server, bindings, name, loadModules), property)
         : server.context;
     const match = expression.slice(separator).toLowerCase();
     const seen = new Set();
@@ -127,6 +128,18 @@ function objectNames(server, expression) {
     }
     return groups(levels.reverse());
 }
+// Preview only identifiers. Explicit Tab completion also supports module
+// loading and file names, which must never run on individual keystrokes.
+export function suggest(server, bindings) {
+    const line = server.line;
+    const word = /(?:^|[\s:=(,+!?])([a-zA-Z_$][\w$]*(?:\??\.[a-zA-Z_$][\w$]*)*)$/.exec(line)?.[1];
+    if (!word || /['"`/]/.test(line) || /^\s*(?:let|var|const|function|class)\s/.test(line)) return;
+    const names = objectNames(server, word, bindings, false).filter(Boolean);
+    if (!names.length) return;
+    const prefix = commonPrefix(names);
+    return prefix.startsWith(word) ? prefix.slice(word.length) : "";
+}
+
 export function complete(line, callback) {
     const request = /\b(?:require|import)\s*\(\s*(['"`])([^'"`]*)$/.exec(line);
     if (request)

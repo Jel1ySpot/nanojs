@@ -178,7 +178,7 @@ export function workerServers(worker, cluster) {
     cluster._getServer = (server, options, callback) =>
         callback(null, register(server, options.address, options.port, options, options.udp));
     function register(server, host, port, options, udp) {
-        if (!native?.deliver)
+        if (!native?.deliver || (process.platform === "win32" && port === -1))
             throw Object.assign(
                 new Error("Cluster handle sharing is unavailable on this platform"),
                 { code: "ENOTSUP" }

@@ -561,30 +561,42 @@ process.stdout.write('message');
 
 #[cfg(feature = "async-io")]
 #[test]
-fn windows_cluster_shared_bind_reports_unsupported() {
+fn windows_cluster_shared_bind() {
     let dir = TempDir::new("cluster");
     let entry = dir.write(
         "entry.cjs",
         r#"
 const cluster=require('node:cluster');
 const assert=require('node:assert/strict');
-if (cluster.isPrimary) {
+const net=require('node:net');
+if(cluster.isPrimary){
     const worker=cluster.fork();
-    worker.on('exit',code=>assert.equal(code,0));
-} else {
-    const server=require('node:net').createServer();
-    server.on('error',error=>{
-        assert.equal(error.code,'ENOTSUP');
-        console.log(error.code);
-        process.disconnect();
+    worker.on('listening',({port})=>{
+        const c=net.connect(port,'127.0.0.1');
+        c.once('data',data=>{
+            assert.equal(String(data),'worker');
+            c.destroy();
+        });
+    });
+    worker.on('exit',code=>{assert.equal(code,0);console.log('done')});
+}else{
+    const server=net.createServer(s=>{
+        s.end('worker');
+        server.close(()=>process.disconnect());
     });
     server.listen(0,'127.0.0.1');
 }
 "#,
     );
-    let out = run(&entry);
-    assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(stdout(&out).trim(), "ENOTSUP");
+    for policy in ["none", "rr"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+            .env("NODE_CLUSTER_SCHED_POLICY", policy)
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out).trim(), "done");
+    }
 }
 
 #[cfg(feature = "async-io")]

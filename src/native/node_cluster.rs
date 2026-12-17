@@ -5,7 +5,6 @@ use async_channel::{Receiver, Sender};
 #[cfg(unix)]
 use async_net::unix::{UnixListener, UnixStream};
 use async_net::{TcpListener, TcpStream, UdpSocket};
-#[cfg(unix)]
 use rquickjs::Exception;
 use rquickjs::{Ctx, Object, Result};
 use std::cell::RefCell;
@@ -210,11 +209,8 @@ pub(super) fn bind_tcp(
 
 pub(super) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
-    #[cfg(unix)]
-    {
-        object.set("deliver", js_deliver)?;
-        object.set("decline", js_decline)?;
-    }
+    object.set("deliver", js_deliver)?;
+    object.set("decline", js_decline)?;
     object.set("close", js_close)?;
     Ok(object)
 }
@@ -224,13 +220,11 @@ fn close(ctx: Ctx<'_>, request: u64) {
     super::state::<Slots>(&ctx).borrow_mut().remove(&request);
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 fn decline(ctx: Ctx<'_>) {
     drop(super::node_child_process::take_received_fd(&ctx));
 }
 
-#[cfg(unix)]
 #[rquickjs::function]
 fn deliver(
     ctx: Ctx<'_>,
@@ -243,6 +237,9 @@ fn deliver(
     let fd = super::node_child_process::take_received_fd(&ctx);
     let state = super::state::<Slots>(&ctx);
     let mut slots = state.borrow_mut();
+    // A libuv errno on the wire is not a Win32 system error.
+    #[cfg(windows)]
+    let errno = errno.filter(|_| code.is_none());
     let error = errno
         .map(|n| io::Error::from_raw_os_error(n.saturating_abs()))
         .or_else(|| {
@@ -257,6 +254,7 @@ fn deliver(
         });
     match slots.remove(&request) {
         None => {} // Closed while the response was in flight.
+        #[cfg(unix)]
         Some(Slot::PipeBinding(tx)) => {
             let result = if let Some(error) = error {
                 Err(error)
@@ -271,6 +269,7 @@ fn deliver(
                 slots.remove(&request);
             }
         }
+        #[cfg(unix)]
         Some(Slot::PipeListening(tx)) => {
             let fd = fd.ok_or_else(|| Exception::throw_type(&ctx, "missing cluster pipe"))?;
             let stream = UnixStream::try_from(fd)

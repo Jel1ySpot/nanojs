@@ -133,7 +133,7 @@ On Unix, workers can take ownership of [TCP sockets and listeners](docs/content/
 
 [DNS resolvers](docs/content/en/reference/node-net.mdx) support source address selection, cancellation, capped retry delays, and TTL records. [TCP sockets](docs/content/en/reference/node-net.mdx#nodenet) support address-family selection, custom lookup, connection limits, and paused accepts. [UDP sockets](docs/content/en/reference/node-net.mdx#nodedgram) support custom address lookup, send and receive block lists, abort signals, and asynchronous disposal.
 
-On Unix, [`node:cluster`](docs/content/en/reference/node-runtime.mdx#nodecluster) starts nanojs worker processes that share TCP and UDP ports or Unix socket paths. Workers can exchange connected sockets and cyclic data over IPC. It requires the `node` and `async-io` features.
+On Windows and Unix, [`node:cluster`](docs/content/en/reference/node-runtime.mdx#nodecluster) starts nanojs workers that share TCP and UDP ports. Unix workers can also share local socket paths. Workers can exchange connected sockets and cyclic data over IPC. It requires the `node` and `async-io` features.
 
 ### Bundling dependencies
 

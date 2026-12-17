@@ -102,7 +102,7 @@ IPC 預設採用 JSON（編碼後每個訊框上限 4 MiB）。`serialization: "
 
 ## `node:cluster`
 
-可通过 `node:cluster` 或 `cluster` 导入，需 `node` + `async-io`。在 Unix 上，每次调用 `cluster.fork(env?)` 都会启动一个独立的 nanojs 进程。将示例保存为 `cluster.mjs`，执行 `nanojs cluster.mjs`。每次响应都会返回处理该请求的工作进程 PID。
+可通过 `node:cluster` 或 `cluster` 导入，需 `node` + `async-io`。在 Windows 和 Unix 上，每次调用 `cluster.fork(env?)` 都会启动一个独立的 nanojs 进程。将示例保存为 `cluster.mjs`，执行 `nanojs cluster.mjs`。每次响应都会返回处理该请求的工作进程 PID。
 
 ```js
 import cluster from "node:cluster";
@@ -119,7 +119,7 @@ if (cluster.isPrimary) {
 - 通过 `isPrimary`（别名 `isMaster`）或 `isWorker` 判断进程角色。主进程通过 `workers` 按 ID 管理工作进程。工作进程通过 `worker` 访问自身实例。
 - `setupPrimary(options?)`（别名 `setupMaster`）合并 `exec`、`args`、`cwd`、`silent`、`stdio` 等设置，供后续创建的工作进程使用。默认使用当前入口脚本及其参数。主进程会触发 `setup`、`fork`、`online`、`listening`、`message`、`disconnect` 和 `exit` 事件。
 - `Worker` 继承 `EventEmitter`，提供 `id`、`process`、`state`、`exitedAfterDisconnect`、`isConnected()`、`isDead()`、`send(message, socket?, options?, callback?)`、`disconnect()`、`kill(signal?)` 和 `destroy(signal?)`。调用 `cluster.disconnect(callback?)` 可关闭共享服务并等待工作进程的 IPC 通道断开。
-- TCP 服务在工作进程间共享端口，按相同顺序调用 `listen(0)` 也会共享对应的临时端口。在首次配置或创建工作进程前设置 `schedulingPolicy`。`SCHED_RR`（Unix 默认值，`NODE_CLUSTER_SCHED_POLICY=rr`）由主进程轮流分发已接受的连接。`SCHED_NONE`（`none`）由操作系统分配连接。两种策略下，显式异步绑定的 UDP 套接字都会共享。设置 `exclusive: true` 可让工作进程独占绑定。
+- TCP 服务在工作进程间共享端口，按相同顺序调用 `listen(0)` 也会共享对应的临时端口。在首次配置或创建工作进程前设置 `schedulingPolicy`。`SCHED_RR`（Unix 默认值，`NODE_CLUSTER_SCHED_POLICY=rr`）由主进程轮流分发已接受的连接。`SCHED_NONE`（Windows 默认值，`none`）由操作系统分配连接。两种策略下，显式异步绑定的 UDP 套接字都会共享。设置 `exclusive: true` 可让工作进程独占绑定。
 - `net` 与明文 `http` 服务也可共享 Unix 套接字路径。轮询调度会将达到 `maxConnections` 上限的 TCP 或 Unix 服务拒收的连接转交其他工作进程。
 - `setupPrimary({ serialization: "advanced" })` 与 `worker.send()` 沿用 [child_process](#nodechild_process) 的消息格式、大小限制和套接字传递规则。工作进程使用空的 `execArgv` 和父进程的用户、组身份。
 

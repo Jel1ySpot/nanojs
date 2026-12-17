@@ -301,7 +301,7 @@ pub fn send<'js>(
     data: TypedArray<'js, u8>,
     address: Option<String>,
     port: f64,
-) -> Result<Promise<'js>> {
+) -> Result<rquickjs::Object<'js>> {
     let state = super::state::<RefCell<State>>(&ctx);
     let id = parse_id(&ctx, id)?;
     let bytes = super::copy_typed_bytes(&data);
@@ -322,6 +322,7 @@ pub fn send<'js>(
         0
     };
 
+    let size = bytes.len();
     let future = async move {
         let Some(host) = address else {
             if !connected {
@@ -350,7 +351,26 @@ pub fn send<'js>(
             Some(Err(error)) => io_error_delivery(error, "send", Some(host), Some(target_port)),
         }
     };
-    super::promise::spawn_promise(&ctx, true, future)
+    // On Windows submit the send immediately, keeping completion delivery
+    // asynchronous. Only a pending send still owns queued payload bytes.
+    #[cfg(windows)]
+    let (completion, queued) = {
+        use futures_util::FutureExt;
+        let mut future = Box::pin(future);
+        match future.as_mut().now_or_never() {
+            Some(delivery) => (
+                super::promise::spawn_promise(&ctx, true, std::future::ready(delivery))?,
+                0,
+            ),
+            None => (super::promise::spawn_promise(&ctx, true, future)?, size),
+        }
+    };
+    #[cfg(not(windows))]
+    let (completion, queued) = (super::promise::spawn_promise(&ctx, true, future)?, size);
+    let request = rquickjs::Object::new(ctx.clone())?;
+    request.set("completion", completion)?;
+    request.set("queued", queued)?;
+    Ok(request)
 }
 
 #[rquickjs::function]

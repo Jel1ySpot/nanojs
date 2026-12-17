@@ -1724,3 +1724,34 @@ await new Promise(resolve=>b.close(resolve));
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_datagram_send_completion() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args([
+            "--test-udp-no-try-send",
+            "-e",
+            r#"
+const dgram=require('node:dgram'),assert=require('node:assert/strict');
+const receiver=dgram.createSocket('udp4');
+const sender=dgram.createSocket('udp4');
+receiver.bind(0,'127.0.0.1',()=>sender.connect(receiver.address().port,'127.0.0.1',()=>{
+ sender.send('bytes',(err,n)=>{
+    assert.ifError(err);
+    assert.equal(n,5);
+    assert.equal(sender.getSendQueueCount(),0);
+    console.log('sent');
+    sender.close();
+    receiver.close();
+ });
+ assert.equal(sender.getSendQueueCount(),1);
+ assert.equal(sender.getSendQueueSize(),0);
+}));
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "sent");
+}

@@ -598,12 +598,15 @@ class Socket extends EventEmitter {
             const count = syncNative(native._trySend, [id, data, address, port]);
             if (count >= 0) return count;
         }
-        this._queuedBytes += data.length;
+        const { completion, queued } = native._send(id, data, address, port);
+        this._queuedBytes += queued;
         this._queuedCount++;
         try {
-            return await nativePromise(native._send, [id, data, address, port]);
+            return await completion;
+        } catch (info) {
+            throw nodeError(info);
         } finally {
-            this._queuedBytes -= data.length;
+            this._queuedBytes -= queued;
             this._queuedCount--;
         }
     }

@@ -31,13 +31,13 @@ njx toolchain list
 njx check src/main.ts
 ```
 
-- **nanojs**: `njx` checks for a compatible `nanojs` binary next to itself or on `PATH`, then falls back to the managed cache and signed GitHub Releases (Linux GNU and macOS on `x86_64` and `aarch64`). Set `[toolchain].release` to an exact `alpha-VERSION-SHA` tag to pin a specific release, or pre-populate the cache with `njx toolchain install nanojs` / `njx toolchain install nanojs@TAG`. Each downloaded release is verified against `SOURCE_COMMIT` and `provenance.intoto.jsonl` before unpacking, and its tag and full commit are recorded in `nano.lock`.
+- **nanojs**: `njx` checks for a compatible `nanojs` binary next to itself or on `PATH`, then falls back to the managed cache and signed GitHub Releases (Linux GNU and macOS on `x86_64` and `aarch64`, Windows MSVC on `x86_64`). Set `[toolchain].release` to an exact `alpha-VERSION-SHA` tag to pin a specific release, or pre-populate the cache with `njx toolchain install nanojs` / `njx toolchain install nanojs@TAG`. Each downloaded release is verified against `SOURCE_COMMIT` and `provenance.intoto.jsonl` before unpacking, and its tag and full commit are recorded in `nano.lock`.
 - **esbuild & tsgo**: `njx` uses `esbuild` 0.27.2 from `PATH` when available and downloads it on demand otherwise. `njx check` runs `tsgo` 7.0.0-dev.20260707.2 with `--noEmit` using your project's TypeScript configuration. Both tools support Windows, Linux and macOS (`x86_64` and `arm64`) and are verified against [built-in SHA-512 pins](https://github.com/Jel1ySpot/nanojs/blob/main/njx/toolchains.json) before atomic installation under `$NJX_CACHE_DIR/toolchains`.
 - **Overrides & mirrors**: Set `NANOJS`, `ESBUILD`, or `TSC` to point to local binaries (a pinned `[toolchain].release` takes precedence over a local `nanojs`). Static mirrors serve GitHub release metadata at `toolchains/nanojs/releases.json`, release assets at `toolchains/nanojs/<tag>/<filename>`, and native npm tool binaries under the standard npm layout.
 
 ## Commands and tasks
 
-On Windows, put a locally built `nanojs.exe` next to `njx.exe` or on `PATH`. The default output of `njx build src/main.ts` is `src/main.exe`. Tasks use Windows PowerShell. The `njx setup` command copies executables to `$NJX_ROOT/bin` and prints a PowerShell command to update the current session’s `PATH`.
+On Windows, you can put a locally built `nanojs.exe` next to `njx.exe` or on `PATH`. The default output of `njx build src/main.ts` is `src/main.exe`. Tasks run in Windows PowerShell and forward empty arguments and the final external command’s exit code. `njx setup` installs or updates executables and the TypeScript standard library in `$NJX_ROOT/bin`, then prints a PowerShell command to update the current session’s `PATH`. Close running copies before upgrading.
 
 On Unix, run `njx setup` to initialize caches and link `njx`, `nanojs`, `esbuild`, and `tsgo` under `$NJX_ROOT/bin` (default `~/.njx/bin`). It appends a `PATH` export once to `.bashrc`, `.zshrc`, or `.profile` depending on your shell.
 
@@ -137,15 +137,15 @@ schema = 1
 helpers = { workspace = "utils", version = "^1" }
 ```
 
-Shorthand `utils = "workspace:*"` imports the member directly as `utils`. Members can use `nano.toml` or `package.json`, falling back to the directory name when unnamed.
+Shorthand `utils = "workspace:*"` imports the member directly as `utils`. Members can use `nano.toml` or `package.json`, falling back to the directory name when unnamed. Use `/` in member globs on all platforms. The lockfile uses the same separator.
 
 Running `njx sync` from the root or any member solves the whole workspace into a single root `nano.lock` and writes an isolated `deps/locked/index.njl` per member so each entry sees only its own declared dependencies. Root `[security]` and `[replace]` settings apply across the workspace. Resolution fails immediately if member names repeat, member globs escape the workspace root, or versions violate dependency constraints.
 
 ## Syncing, caches, and mirrors
 
-`njx sync` reads the manifest, reuses locked versions, verifies downloaded archives, compiles packages via `nanojs compile --stdio`, and writes `deps/locked/index.njl` atomically. `--frozen` enforces an exact match against `nano.lock` (including the manifest hash and runtime version). Package lifecycle scripts are skipped during installation.
+`njx sync` reads the manifest, reuses locked versions, verifies downloaded archives, compiles packages via `nanojs compile --stdio`, and writes `deps/locked/index.njl` atomically. `--frozen` enforces an exact match against `nano.lock` (including the manifest hash and runtime version). Package lifecycle scripts are skipped during installation. On Windows, npm `os` filters use `win32` and `[runtime].os` uses `windows`.
 
-- **Cache layout**: `$NJX_CACHE_DIR` defaults to `~/.cache/njx`. Extracted sources are keyed by directory digest (`h1:`), compiled NJC v2 archives are keyed by engine fingerprint and package routes, and project `deps/locked/*.njc` files are hard-linked from the cache where supported.
+- **Cache layout**: `$NJX_CACHE_DIR` defaults to `~/.cache/njx`. Extracted sources are keyed by directory digest (`h1:`). Compiled NJC v2 archives are keyed by engine fingerprint and package routes. Windows projects get independent, writable copies in `deps/locked/*.njc`. Unix uses hard links where supported.
 - **Discovery**: `nanojs` searches ancestors of the entry script for `deps/locked/index.njl`, or accepts `--deps-dir <path>` explicitly.
 - **Mirrors (`NJX_PROXY`)**: Accepts comma-separated static mirror URLs with an optional trailing `direct`. Mirrors serve Git version lists, release metadata, and `.njp` archives under `git/<host>/<repo>.git/@v/`, npm packuments and tarballs under `npm/<name>` and `npm/<name>/-/`, and JSR metadata and source files under `jsr/@scope/name/`.
 - **Git releases & snapshots**: Direct lookup paginates GitHub Releases and Gitea-compatible release APIs, supporting both `v1.2.3` and `1.2.3` tags. Release metadata filters `[runtime]` compatibility and carries `retract` notices (refreshed on normal sync and read from cache on `--frozen`). For unreleased commits, use a pseudo-version such as `{ git = "example.org/team/pkg.git", version = "0.0.0-20261214223000-abcdef123456" }`: `njx` bare-clones over HTTPS, verifies the 12-hex commit prefix and UTC committer timestamp, and locks the full commit and source digest.
@@ -153,7 +153,7 @@ Running `njx sync` from the root or any member solves the whole workspace into a
 
 ## SLSA provenance
 
-Both [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) (Linux/macOS runtimes + `SHA256SUMS.txt`) and [`.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml) (`.njp` archive + `nano-release.json`) sign artifacts with [actions/attest](https://github.com/actions/attest) and publish an offline Sigstore bundle named `provenance.intoto.jsonl`. Static Git mirrors serve it at `git/<host>/<repo>.git/@v/<version>.intoto.jsonl`.
+Both [`.github/workflows/release.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/release.yml) (Linux, macOS and Windows runtimes + `SHA256SUMS.txt`) and [`.github/workflows/njx-pack.yml`](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml) (`.njp` archive + `nano-release.json`) sign artifacts with [actions/attest](https://github.com/actions/attest) and publish an offline Sigstore bundle named `provenance.intoto.jsonl`. Static Git mirrors serve it at `git/<host>/<repo>.git/@v/<version>.intoto.jsonl`.
 
 ```toml
 [security]
@@ -199,7 +199,7 @@ The reusable [pack workflow](https://github.com/Jel1ySpot/nanojs/blob/main/.gith
 
 `njx build` traces static imports with `esbuild` and packages the host `nanojs` runtime with all reachable NJC v2 archives into a single `NJSAP2` executable:
 
-- `--bundle` stages the locked dependency graph for `esbuild` to tree-shake static JS/TS imports into a single bytecode entry (use the default multi-package mode when packages rely on per-module assets or dynamic lookups).
+- `--bundle` stages the locked dependency graph for `esbuild` to tree-shake static JS/TS imports into a single bytecode entry (use the default multi-package mode when packages rely on per-module assets or dynamic lookups). On Windows, use a local NTFS temporary directory. The bundler connects packages with directory junctions, which work with standard user privileges.
 - `--profile <node|node-io|winter-tc|wasm|full>` builds a smaller runtime binary via Cargo from a nanojs source checkout (`NJX_NANOJS_SOURCE` overrides the checkout path). Profiles require native build dependencies and an unpinned runtime.
 - `njx build --profile wasm app.mjs` selects the standalone WebAssembly runtime. Use `full` for `node:wasi`. For SIMD modules, declare `"wasm-simd"` in `[runtime].features` and use a runtime built with `--features wasm-simd`.
 - `[assets].embed` embeds package-relative bytes directly inside NJC v2 archives for zero-extraction reads via `import.meta.asset("data.txt")`.

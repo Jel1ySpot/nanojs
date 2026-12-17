@@ -269,9 +269,9 @@ gh workflow run release.yml --ref main
 gh workflow run release.yml --ref main -f draft=true
 ```
 
-The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It enables `full` and builds release binaries for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, and `aarch64-apple-darwin`, packages the executables with the ICU4X and CLDR license notices, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt`, `SOURCE_COMMIT`, and a verified SLSA provenance bundle once every target passes (see [SLSA provenance](../njx/#slsa-provenance)).
+The workflow reads `[package].version` from `Cargo.toml` and the 7-character commit hash from the checked-out commit to derive the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`). It enables `full` and builds release binaries for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, and `x86_64-pc-windows-msvc`, packages the executables with the ICU4X and CLDR license notices, runs smoke tests on the extracted archives, and creates the Git tag and GitHub Pre-release with `SHA256SUMS.txt`, `SOURCE_COMMIT`, and a verified SLSA provenance bundle once every target passes (see [SLSA provenance](../njx/#slsa-provenance)).
 
-Archive names include the release tag, full Rust target triple, Cargo profile and feature set. For example, `nanojs-alpha-0.1.0-8dca39f-x86_64-unknown-linux-gnu-release-full.tar.gz` extracts into a directory with the same base name. The executables retain their names.
+Archive names include the release tag, full Rust target triple, Cargo profile and feature set. For example, `nanojs-alpha-0.1.0-8dca39f-x86_64-unknown-linux-gnu-release-full.tar.gz` extracts into a directory with the same base name. Windows archives contain `nanojs.exe` and `njx.exe`. Windows and macOS releases link OpenSSL statically and include its license. Linux releases use the system OpenSSL shared libraries.
 
 ## Documentation site
 

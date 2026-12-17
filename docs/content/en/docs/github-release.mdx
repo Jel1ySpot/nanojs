@@ -104,11 +104,12 @@ gh workflow run release.yml --ref main -f draft=true
 
 The release pipeline:
 1. Reads `[package].version` from `Cargo.toml` and the 7-character commit SHA to compute the tag `alpha-<version>-<short-sha>` (for example, `alpha-0.1.0-8dca39f`).
-2. Builds `nanojs` and `njx` with `--release --locked --features full` across four targets:
+2. Builds `nanojs` and `njx` with `--release --locked --features full` across five targets:
    - `x86_64-unknown-linux-gnu`
    - `aarch64-unknown-linux-gnu`
    - `x86_64-apple-darwin`
    - `aarch64-apple-darwin`
+   - `x86_64-pc-windows-msvc`
 3. Packages each target with `LICENSE`, `README.md`, `LICENSE-ICU4X`, and `LICENSE-CLDR` into `nanojs-<tag>-<target>-release-full.tar.gz`, and runs smoke tests (including `njx init`, `njx sync --frozen`, `Intl`, and `node:sqlite`) on the extracted archive.
 4. Generates `SHA256SUMS.txt` and `SOURCE_COMMIT`, signs all archives and checksums with `actions/attest` into `provenance.intoto.jsonl`, verifies them with `gh attestation verify`, and publishes the GitHub Pre-release.
 

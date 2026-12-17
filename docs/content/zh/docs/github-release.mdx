@@ -104,11 +104,12 @@ gh workflow run release.yml --ref main -f draft=true
 
 发布流水线会执行以下步骤：
 1. 读取 `Cargo.toml` 中的 `[package].version` 与 7 位短提交哈希，生成标签 `alpha-<version>-<short-sha>`（例如 `alpha-0.1.0-8dca39f`）。
-2. 以 `--release --locked --features full` 为四个目标平台构建 `nanojs` 与 `njx`：
+2. 以 `--release --locked --features full` 为五个目标平台构建 `nanojs` 与 `njx`：
    - `x86_64-unknown-linux-gnu`
    - `aarch64-unknown-linux-gnu`
    - `x86_64-apple-darwin`
    - `aarch64-apple-darwin`
+   - `x86_64-pc-windows-msvc`
 3. 将可执行文件连同 `LICENSE`、`README.md`、`LICENSE-ICU4X` 与 `LICENSE-CLDR` 打包为 `nanojs-<tag>-<target>-release-full.tar.gz`，并在解压后的产物上运行冒烟测试（涵盖 `njx init`、`njx sync --frozen`、`Intl` 与 `node:sqlite`）。
 4. 生成 `SHA256SUMS.txt` 与 `SOURCE_COMMIT`，通过 `actions/attest` 为所有压缩包与校验和生成 `provenance.intoto.jsonl`，使用 `gh attestation verify` 复验后发布 GitHub Pre-release。
 

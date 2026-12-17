@@ -994,3 +994,23 @@ console.log('done');
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "done");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_sync_timeout_with_inherited_stdio() {
+    run_node_fixture(
+        "windows sync timeout",
+        r#"
+import {spawnSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+const start=Date.now();
+const result=spawnSync(process.execPath,['-e',`
+  require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},4000)'],{stdio:'inherit',detached:true});
+  console.log('spawned');
+`],{timeout:1500,encoding:'utf8',input:'a'.repeat(1024*1024)});
+assert.equal(result.error.code,'ETIMEDOUT');
+assert.equal(result.stdout.trim(),'spawned');
+assert(Date.now()-start<4000);
+"#,
+    );
+}

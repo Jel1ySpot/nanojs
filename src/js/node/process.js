@@ -251,6 +251,18 @@ if (runtime.workerEnv) {
 process.kill = (pid, signal = "SIGTERM") => {
     if (pid != (pid | 0)) throw invalidArgType("pid", "number", pid);
     pid = pid | 0;
+    if (typeof signal !== "number" || signal !== (signal | 0)) {
+        signal ||= "SIGTERM";
+        const names = getBuiltin("os").constants.signals;
+        if (typeof signal !== "string" || !Object.hasOwn(names, signal))
+            throw codedError(
+                "ERR_UNKNOWN_SIGNAL",
+                "Unknown signal: " +
+                    (typeof signal === "string" ? signal : getBuiltin("util").inspect(signal)),
+                TypeError
+            );
+        signal = names[signal];
+    }
     try {
         return process._kill(pid, signal);
     } catch (error) {

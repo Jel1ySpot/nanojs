@@ -1025,7 +1025,20 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
         } else {
             signal.as_int().unwrap_or(-1)
         };
-        if pid <= 0.0 {
+        // A zero PID addresses the caller on Windows. Validate before
+        // opening the process, including signal 0 (existence check).
+        let pid = if pid == 0.0 {
+            if !matches!(number, 0 | 1 | 2 | 9 | 15) {
+                return Err(throw(
+                    &ctx,
+                    SysError::new("EINVAL", "invalid argument", "", "kill"),
+                ));
+            }
+            std::process::id() as f64
+        } else {
+            pid
+        };
+        if pid < 0.0 {
             return Err(throw(
                 &ctx,
                 SysError::new("ESRCH", "no such process", "", "kill"),

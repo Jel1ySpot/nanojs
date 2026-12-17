@@ -92,7 +92,7 @@ pub(crate) fn configure_crypto(options: &Startup) -> std::result::Result<(), Str
         // A configured provider must supply a working CSPRNG before user code runs.
         if let Err(error) = openssl::rand::rand_bytes(&mut [0; 16]) {
             eprintln!("OpenSSL random generator initialization failed: {error}");
-            std::process::abort();
+            crate::native::process::abort();
         }
     }
     Ok(())

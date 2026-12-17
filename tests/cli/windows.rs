@@ -128,6 +128,12 @@ for (const key of ['getuid','geteuid','getgid','getegid','getgroups','setuid','s
     assert.equal(process[key], undefined);
 assert(process.ppid > 0);
 assert.throws(() => process.kill(undefined), {code:'ERR_INVALID_ARG_TYPE'});
+assert(process.kill(0, 0));
+assert.throws(() => process.kill(0, 'unknown'), {code:'ERR_UNKNOWN_SIGNAL'});
+assert.throws(() => process.kill(0, 987), {code:'EINVAL'});
+assert.throws(() => process.execve(process.execPath, []), {code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+process.env.TEMP = '\\';
+assert.equal(os.tmpdir(), '\\');
 process.env.TEMP = 'C:\\test\\';
 process.env.TMP = 'C:\\second';
 assert.equal(os.tmpdir(), 'C:\\test');

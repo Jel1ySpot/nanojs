@@ -10,6 +10,12 @@ export function execve(file, args, env = process.env) {
             "process.execve() is not supported in workers",
             TypeError
         );
+    if (process.platform === "win32")
+        throw codedError(
+            "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+            "process.execve is unavailable on Windows",
+            TypeError
+        );
     validateString(file, "execPath");
     checkPermission("child", file);
     validateArray(args, "args");

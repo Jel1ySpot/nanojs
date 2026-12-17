@@ -1952,3 +1952,27 @@ assert.deepEqual(events,['write','end','finish']);
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_sync_on_read_only_handle() {
+    run_node_fixture(
+        "readonly flush",
+        r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const f=fs.openSync(import.meta.filename,'r');
+try {
+    for (const name of ['fsync','fdatasync']) {
+        const expected={code:'EPERM',errno:-4048,syscall:name};
+        assert.throws(()=>fs[name+'Sync'](f),expected);
+        await assert.rejects(new Promise((resolve,reject)=>{
+            fs[name](f,error=>error?reject(error):resolve());
+        }),expected);
+    }
+    assert.throws(()=>fs.writeSync(f,'x'),{code:'EBADF'});
+} finally { fs.closeSync(f); }
+assert.throws(()=>fs.fsyncSync(f),{code:'EBADF'});
+"#,
+    );
+}

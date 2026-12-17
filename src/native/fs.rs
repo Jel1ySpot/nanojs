@@ -30,7 +30,7 @@ impl SysError {
         {
             let code = if matches!(
                 (syscall, error.raw_os_error()),
-                ("mkdir", Some(5)) | ("rm", Some(5 | 32))
+                ("mkdir" | "fsync" | "fdatasync", Some(5)) | ("rm", Some(5 | 32))
             ) {
                 "EPERM"
             } else if syscall == "rmdir" && error.raw_os_error() == Some(267) {

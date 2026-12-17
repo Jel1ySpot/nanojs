@@ -186,7 +186,7 @@ Set `ESBUILD` to override the esbuild binary; omit the binary argument to test `
 
 The Windows CI and release builds link OpenSSL statically so standalone executables can run with only the system directory on `PATH`. The commands below use vcpkg and the x64 MSVC runtime.
 
-On Windows x64, install Rust 1.89+ for MSVC, the Visual Studio Desktop development with C++ workload, the Windows SDK, LLVM with `libclang.dll`, CMake and Strawberry Perl. In PowerShell, check that `perl` resolves to native Windows Perl and run these commands from the checkout.
+On Windows x64, install Rust 1.89+ for MSVC, the Visual Studio Desktop development with C++ workload, the Windows SDK, LLVM with `clang-cl.exe` and `libclang.dll`, CMake and Strawberry Perl. In PowerShell, check that `perl` resolves to native Windows Perl and run these commands from the checkout.
 
 ```powershell
 vcpkg install openssl:x64-windows-static-md
@@ -202,7 +202,7 @@ cargo test --locked --test node_compat
 
 The expression prints `win32`. The last command tests TypeScript, argument forwarding and a standalone executable in a temporary project. Use `.\tests\windows.ps1 -CheckSetup` to test repeated tool installation and the TypeScript compiler's declaration files. These checks may download esbuild and tsgo using `curl`.
 
-For release binaries in `target\release`, use `cargo build --release --locked`. Windows uses embedded ICU4X. The MSVC binaries require the x64 Visual C++ runtime (`VCRUNTIME140.dll`). Windows uses named pipes for local sockets and fork messages. Fork IPC transfers TCP and UDP sockets with Winsock. Additional inherited descriptors require Unix. File watching uses ReadDirectoryChangesW on Windows and inotify on Linux.
+For release binaries in `target\release`, use `cargo build --release --locked`. Windows uses embedded ICU4X. On x64 MSVC the QuickJS translation unit defaults to `clang-cl` from `LIBCLANG_PATH` or `PATH` to reduce interpreter stack usage. Explicit `CC` settings take precedence. Using `cl` may reduce recursion depth. The MSVC binaries require the x64 Visual C++ runtime (`VCRUNTIME140.dll`). Windows uses named pipes for local sockets and fork messages. Fork IPC transfers TCP and UDP sockets with Winsock. Additional duplex pipes are available to nanojs children. Inherited server descriptors require Unix. File watching uses ReadDirectoryChangesW on Windows and inotify on Linux.
 
 ### Linux and macOS
 

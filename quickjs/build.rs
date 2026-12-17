@@ -19,7 +19,46 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build.define("WIN32_LEAN_AND_MEAN", None).std("c11");
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-            build.flag("/experimental:c11atomics").flag("/utf-8");
+            // cl's dispatch frame consumes several KiB per JS call. Keep
+            // the MSVC ABI and the native stack reserve, and honor cc-rs
+            // toolchain overrides for cross builds.
+            if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+                let target = std::env::var("TARGET").unwrap();
+                let prefix = if std::env::var("HOST").as_ref() == Ok(&target) {
+                    "HOST_CC"
+                } else {
+                    "TARGET_CC"
+                };
+                let keys = [
+                    format!("CC_{target}"),
+                    format!("CC_{}", target.replace('-', "_")),
+                    prefix.to_owned(),
+                    "CC".to_owned(),
+                ];
+                for key in &keys {
+                    println!("cargo:rerun-if-env-changed={key}");
+                }
+                println!("cargo:rerun-if-env-changed=LIBCLANG_PATH");
+                if !keys.iter().any(|k| std::env::var_os(k).is_some()) {
+                    let compiler = std::env::var_os("LIBCLANG_PATH")
+                        .map(std::path::PathBuf::from)
+                        .map(|dir| dir.join("clang-cl.exe"))
+                        .filter(|exe| exe.is_file())
+                        .unwrap_or_else(|| "clang-cl".into());
+                    build.compiler(compiler);
+                }
+            }
+            build.flag("/utf-8");
+            let compiler = build.get_compiler();
+            if compiler
+                .path()
+                .file_stem()
+                .is_some_and(|s| s.eq_ignore_ascii_case("clang-cl"))
+            {
+                build.flag("-Wno-unused-parameter");
+            } else {
+                build.flag("/experimental:c11atomics");
+            }
         }
     }
     build

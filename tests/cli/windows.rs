@@ -1629,3 +1629,28 @@ assert.equal(fs.realpathSync(root).toLowerCase(),root.toLowerCase());
 "#,
     );
 }
+
+#[test]
+fn windows_nested_async_contexts() {
+    run_node_fixture(
+        "async context nesting",
+        r#"
+import {AsyncLocalStorage,AsyncResource,executionAsyncId} from 'node:async_hooks';
+import assert from 'node:assert/strict';
+const store=new AsyncLocalStorage();
+function enter(depth){
+    if(depth)store.run(depth,enter,depth-1);
+    assert.equal(store.getStore(),depth===1000?undefined:depth+1);
+}
+enter(1000);
+function scope(depth){
+    const r=new AsyncResource('scope');
+    r.runInAsyncScope(()=>{
+        if(depth)scope(depth-1);
+        assert.equal(executionAsyncId(),r.asyncId());
+    });
+}
+scope(1000);
+"#,
+    );
+}

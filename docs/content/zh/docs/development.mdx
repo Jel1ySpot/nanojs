@@ -196,7 +196,7 @@ node tests/frameworks.mjs ./target/release/nanojs
 
 Windows CI 和发布构建静态链接 OpenSSL，便于独立程序在 `PATH` 仅包含系统目录时运行。以下命令使用 vcpkg 和 x64 MSVC 运行库。
 
-在 Windows x64 上，安装 Rust 1.89+ 的 MSVC 工具链、Visual Studio 的“使用 C++ 的桌面开发”工作负载、Windows SDK、LLVM（含 `libclang.dll`）、CMake 和 Strawberry Perl。在 PowerShell 中确认 `perl` 指向原生 Windows 版本，然后在仓库根目录运行以下命令。
+在 Windows x64 上，安装 Rust 1.89+ 的 MSVC 工具链、Visual Studio 的“使用 C++ 的桌面开发”工作负载、Windows SDK、LLVM（含 `clang-cl.exe` 和 `libclang.dll`）、CMake 和 Strawberry Perl。在 PowerShell 中确认 `perl` 指向原生 Windows 版本，然后在仓库根目录运行以下命令。
 
 ```powershell
 vcpkg install openssl:x64-windows-static-md
@@ -212,7 +212,7 @@ cargo test --locked --test node_compat
 
 表达式应输出 `win32`。最后一步在临时项目中测试 TypeScript、参数传递和独立可执行文件。运行 `.\tests\windows.ps1 -CheckSetup` 可额外验证重复安装及 TypeScript 编译器的声明文件。这些检查可能通过 `curl` 下载 esbuild 和 tsgo。
 
-发布构建使用 `cargo build --release --locked`，输出位于 `target\release`。Windows 使用内嵌 ICU4X。MSVC 生成的程序需要 x64 Visual C++ 运行库（`VCRUNTIME140.dll`）。Windows 的本地套接字和 fork 消息使用命名管道。fork IPC 通过 Winsock 传递 TCP 和 UDP 套接字。额外的继承描述符需要 Unix。Windows 文件监视使用 ReadDirectoryChangesW，Linux 使用 inotify。
+发布构建使用 `cargo build --release --locked`，输出位于 `target\release`。Windows 使用内嵌 ICU4X。x64 MSVC 构建默认从 `LIBCLANG_PATH` 或 `PATH` 选择 `clang-cl` 编译 QuickJS 翻译单元，减少解释器栈占用。显式 `CC` 设置优先，使用 `cl` 可能缩短可用递归深度。MSVC 生成的程序需要 x64 Visual C++ 运行库（`VCRUNTIME140.dll`）。Windows 的本地套接字和 fork 消息使用命名管道。fork IPC 通过 Winsock 传递 TCP 和 UDP 套接字。nanojs 子进程可使用额外双向管道，继承服务器描述符需要 Unix。Windows 文件监视使用 ReadDirectoryChangesW，Linux 使用 inotify。
 
 ### Linux 和 macOS
 

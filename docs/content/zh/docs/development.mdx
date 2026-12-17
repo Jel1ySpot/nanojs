@@ -107,7 +107,7 @@ python tests/node-suite/run.py
 python tests/node-suite/report.py
 ```
 
-执行器与 Linux 报告使用相同的 4,910 个 Node.js v24.24.0 测试文件、排除规则和跳过判定。Windows 的每个工作线程分别解压已校验的归档。每个测试使用独立的工作目录和 Windows 作业对象，超时为 30 秒，默认每进程内存上限为 1 GiB。上游的 `// RLIMIT_AS:` 可覆盖默认上限。关闭作业对象时会终止剩余的子进程。
+执行器与 Linux 报告使用相同的 4,910 个 Node.js v24.24.0 测试文件、排除规则和跳过判定。Windows 的每个工作线程分别解压已校验的归档。每个测试使用独立的工作目录和 Windows 作业对象，超时为 30 秒，默认每进程内存上限为 1 GiB。上游的 `// RLIMIT_AS:` 可覆盖默认上限。关闭作业对象时会终止剩余的子进程。若关闭作业对象五秒后进程仍未退出，执行器会将该文件记为超时失败，并为下个用例重新解压测试目录。
 
 在 `target/node-suite/windows/progress.jsonl` 中查看逐文件进度，全部完成后的结果存入同目录的 `results.json`。报告命令在该目录生成 `summary.md`、`summary.json` 和 `failures.json`，与已发布的 Linux 结果分开保存。可用 `python tests/node-suite/run.py test-path-win32` 筛选用例。如需直接检查 Cargo 构建的二进制、在测试失败时返回非零退出码并保留已有报告，执行以下命令。
 

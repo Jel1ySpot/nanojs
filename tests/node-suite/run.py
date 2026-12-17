@@ -238,8 +238,14 @@ def run(path, binary=BINARY):
     if WINDOWS:
         import windows
         directory = windows.checkout(path, [ROOT / "vendor/node" / name for name in ARCHIVES])
-    else:
-        directory = checkout(path)
+        try:
+            return run_in_checkout(directory, binary, result, source)
+        except windows.JobTerminationTimeout as error:
+            return dict(result, status="failed", reason="timeout", exit=None, output=str(error))
+    return run_in_checkout(checkout(path), binary, result, source)
+
+
+def run_in_checkout(directory, binary, result, source):
     with directory as (cwd, path), tempfile.TemporaryFile() as log:
         (Path(cwd) / "lib").mkdir()
         env = dict(PATH=os.environ["PATH"], HOME=cwd, TMPDIR=cwd,

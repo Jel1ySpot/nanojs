@@ -20,6 +20,10 @@ _spawn_lock = threading.Lock()
 _worker = threading.local()
 
 
+class JobTerminationTimeout(TimeoutError):
+    """The killed process may still hold files in its checkout."""
+
+
 def extract(bundle, directory):
     # bsdtar handles the vendored xz archives without requiring symlink rights.
     tar = Path(os.environ["SystemRoot"]) / "System32/tar.exe"
@@ -71,7 +75,12 @@ def checkout(path, bundles):
             for child in list(cache.iterdir()):
                 moved.append(move_tree(child, Path(cwd) / child.name))
             yield cwd, Path(cwd) / "test" / path.parent.name / path.name
-        finally:
+        except JobTerminationTimeout:
+            # The old checkout must never be supplied to the next test.
+            # work_directory handles disposal, including busy directories.
+            _worker.root = None
+            raise
+        else:
             # An interrupted test may leave Node's scratch directory behind.
             # Keep it with this cwd instead of carrying it to the next test.
             scratch = Path(cwd) / "test/.tmp.0"
@@ -124,7 +133,9 @@ def execute(command, cwd, env, log, memory, timeout=30):
         job.Close()
         # Job termination is asynchronous. The main process can still have
         # its cwd open when the timeout branch returns.
-        if win32event.WaitForSingleObject(proc, 5000) == win32event.WAIT_TIMEOUT:
-            raise TimeoutError("Windows job termination did not release the process")
-        thread.Close()
-        proc.Close()
+        try:
+            if win32event.WaitForSingleObject(proc, 5000) == win32event.WAIT_TIMEOUT:
+                raise JobTerminationTimeout("Windows job termination did not release the process")
+        finally:
+            thread.Close()
+            proc.Close()

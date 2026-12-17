@@ -135,6 +135,27 @@ class SuiteTests(unittest.TestCase):
                 with windows.work_directory(root):
                     pass
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows checkout")
+    def test_job_cleanup_timeout_is_a_failure_and_retires_checkout(self):
+        import run
+        import windows
+
+        def extract(bundle, cache):
+            (cache / "test/parallel").mkdir(parents=True)
+            (cache / "test/parallel/test-entry.js").write_text("1")
+
+        with TemporaryDirectory() as root, patch("windows.extract", side_effect=extract) as unpack:
+            path = Path(root) / "test/parallel/test-entry.js"
+            path.parent.mkdir(parents=True)
+            path.write_text("1")
+            error = windows.JobTerminationTimeout("process still exiting")
+            with patch("run.ARCHIVES", {"fixture": ""}), patch("windows.execute", side_effect=[error, 0]):
+                row = run.run(path)
+                self.assertEqual((row["status"], row["reason"], row["exit"]), ("failed", "timeout", None))
+                self.assertEqual(row["output"], str(error))
+                self.assertEqual(run.run(path)["status"], "passed")
+            self.assertEqual(unpack.call_count, 2)
+
     def test_exclusions(self):
         for source, reason in [
             ("require('internal/test/binding')", "private API"),

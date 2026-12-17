@@ -101,7 +101,7 @@ python tests/node-suite/run.py
 python tests/node-suite/report.py
 ```
 
-The runner uses the same 4,910 Node.js v24.24.0 files, exclusion rules and skip classifications as the Linux report. Windows workers unpack separate copies of the verified archives. Each test runs in a fresh working directory and a Windows Job Object with a 30-second timeout and a default 1 GiB per-process memory limit. The runner honors upstream `// RLIMIT_AS:` overrides. Closing the job terminates remaining child processes.
+The runner uses the same 4,910 Node.js v24.24.0 files, exclusion rules and skip classifications as the Linux report. Windows workers unpack separate copies of the verified archives. Each test runs in a fresh working directory and a Windows Job Object with a 30-second timeout and a default 1 GiB per-process memory limit. The runner honors upstream `// RLIMIT_AS:` overrides. Closing the job terminates remaining child processes. If the process is still exiting five seconds after the job closes, the runner reports a timeout for that file and uses a fresh checkout for the next one.
 
 Find per-file progress in `target/node-suite/windows/progress.jsonl` and the completed run in `results.json` in the same directory. The report command writes `summary.md`, `summary.json` and `failures.json` there. The published Linux results stay separate. Use `python tests/node-suite/run.py test-path-win32` for a filtered run. To check the Cargo-built binary and return a failing exit code on test failures while preserving the reports, run
 

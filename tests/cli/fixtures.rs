@@ -1650,3 +1650,21 @@ child.on('exit', code => assert.equal(code, 0));
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "42");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn inspect_styles_non_identifier_keys() {
+    run_node_fixture(
+        "inspect keys",
+        r#"
+import {inspect} from 'node:util';
+import assert from 'node:assert/strict';
+const value={plain:1,'two words':2,[Symbol('id')]:3};
+const text=inspect(value,{colors:true});
+assert(text.includes("plain: "));
+assert(text.includes("\x1b[32m'two words'\x1b[39m: "));
+assert(text.includes("\x1b[32mSymbol(id)\x1b[39m: "));
+assert(!inspect(value).includes('\x1b'));
+"#,
+    );
+}

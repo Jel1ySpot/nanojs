@@ -78,12 +78,6 @@ function quoteString(value, options) {
     return output + quote;
 }
 
-function formatKey(key, options) {
-    if (typeof key === "symbol") return String(key);
-    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)) return key;
-    return quoteString(key, options);
-}
-
 function formatNumber(value) {
     if (Object.is(value, -0)) return "-0";
     return String(value);
@@ -141,6 +135,11 @@ function inspect(value, options) {
         const codes = INSPECT_COLORS[INSPECT_STYLES[kind]];
         return codes ? "\x1b[" + codes[0] + "m" + text + "\x1b[" + codes[1] + "m" : text;
     };
+    function formatKey(key) {
+        if (typeof key === "symbol") return style(String(key), "symbol");
+        if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)) return key;
+        return style(quoteString(key, context), "string");
+    }
     function group(current, depth, prefix, parts, bracket = false) {
         const reference = context.references.has(current)
             ? "<ref *" + context.seen.get(current) + "> "
@@ -272,8 +271,7 @@ function inspect(value, options) {
                         : header;
                 }
                 const parts = keys.map(
-                    (key) =>
-                        formatKey(key, context) + ": " + formatWithDepth(current[key], depth + 1)
+                    (key) => formatKey(key) + ": " + formatWithDepth(current[key], depth + 1)
                 );
                 return header + " { " + parts.join(", ") + " }";
             }
@@ -356,9 +354,7 @@ function inspect(value, options) {
                 else gap(current.length - cursor);
                 if (context.showHidden) parts.push("[length]: " + current.length);
                 for (const key of extra)
-                    parts.push(
-                        formatKey(key, context) + ": " + formatWithDepth(current[key], depth + 1)
-                    );
+                    parts.push(formatKey(key) + ": " + formatWithDepth(current[key], depth + 1));
                 const name = current.constructor?.name;
                 return group(
                     current,
@@ -415,7 +411,7 @@ function inspect(value, options) {
             }
             const parts = [];
             function property(key, descriptor, hidden) {
-                const label = hidden ? "[" + String(key) + "]" : formatKey(key, context);
+                const label = hidden ? "[" + String(key) + "]" : formatKey(key);
                 let rendered;
                 if (hasOwn(descriptor, "value"))
                     rendered = formatWithDepth(descriptor.value, depth + 1);

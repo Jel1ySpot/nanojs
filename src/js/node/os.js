@@ -90,7 +90,14 @@ for (const name of [
 os.networkInterfaces = () => {
     const interfaces = {};
     for (const entry of nativeOs.networkInterfaces()) {
-        const list = interfaces[entry.name] || (interfaces[entry.name] = []);
+        if (!Object.hasOwn(interfaces, entry.name))
+            Object.defineProperty(interfaces, entry.name, {
+                value: [],
+                enumerable: true,
+                configurable: true,
+                writable: true,
+            });
+        const list = interfaces[entry.name];
         const item = {
             address: entry.address,
             netmask: entry.netmask,

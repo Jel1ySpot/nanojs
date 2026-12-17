@@ -154,7 +154,7 @@ interface NjsWriteStream {
 | `userInfo` | `(options?: { encoding?: string }) => NjsUserInfo` |
 | `getPriority` | `(pid?: number) => number` |
 | `setPriority` | `(pidOrPriority: number, priority?: number) => void` |
-| `networkInterfaces` | `() => NjsNetworkInterface[]` （需启用 `node`，仅 Linux 返回数据，其他平台返回空数组） |
+| `networkInterfaces` | `() => NjsNetworkInterface[]` （需启用 `node`，Linux 和 Windows 返回数据，其他平台返回空数组） |
 
 ### 接口与类型
 

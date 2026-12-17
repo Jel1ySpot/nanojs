@@ -154,7 +154,7 @@ interface NjsWriteStream {
 | `userInfo` | `(options?: { encoding?: string }) => NjsUserInfo` |
 | `getPriority` | `(pid?: number) => number` |
 | `setPriority` | `(pidOrPriority: number, priority?: number) => void` |
-| `networkInterfaces` | `() => NjsNetworkInterface[]` (requires `node`, returns entries on Linux and an empty array elsewhere) |
+| `networkInterfaces` | `() => NjsNetworkInterface[]` (requires `node`, returns entries on Linux and Windows and an empty array elsewhere) |
 
 ### Interfaces & Types
 

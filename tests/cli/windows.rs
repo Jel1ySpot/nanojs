@@ -800,3 +800,21 @@ assert.equal(connected,clients.length);
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[test]
+fn windows_network_interfaces() {
+    run_node_fixture(
+        "windows interfaces",
+        r#"
+import os from 'node:os';
+import assert from 'node:assert/strict';
+const ips=Object.values(os.networkInterfaces()).flat();
+assert(ips.some(i=>i.address==='127.0.0.1'&&i.internal&&i.family==='IPv4'));
+for(const i of ips){
+    assert(i.cidr.startsWith(i.address+'/'));
+    assert(i.netmask);
+    if(i.family==='IPv6') assert(Number.isInteger(i.scopeid));
+}
+"#,
+    );
+}

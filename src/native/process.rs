@@ -1315,7 +1315,7 @@ pub fn user_info<'js>(ctx: Ctx<'js>) -> Result<Object<'js>> {
     Ok(object)
 }
 
-#[cfg(all(feature = "node", target_os = "linux"))]
+#[cfg(all(feature = "node", any(windows, target_os = "linux")))]
 struct NetworkInterfaceEntry {
     name: String,
     address: String,
@@ -1418,11 +1418,75 @@ fn collect_network_interfaces() -> Vec<NetworkInterfaceEntry> {
     entries
 }
 
-#[cfg(all(feature = "node", target_os = "linux"))]
+#[cfg(all(feature = "node", windows))]
+fn windows_interfaces() -> std::io::Result<Vec<NetworkInterfaceEntry>> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let mut entries = Vec::new();
+    for adapter in ipconfig::get_adapters().map_err(std::io::Error::other)? {
+        if adapter.oper_status() != ipconfig::OperStatus::IfOperStatusUp {
+            continue;
+        }
+        let mac = adapter
+            .physical_address()
+            .unwrap_or(&[0; 6])
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .join(":");
+        for &ip in adapter.ip_addresses() {
+            // GetAdaptersAddresses includes host routes as well as network
+            // prefixes. Prefer the longest matching subnet over a host route.
+            let width = if ip.is_ipv4() { 32 } else { 128 };
+            let bits = |ip: IpAddr| match ip {
+                IpAddr::V4(v) => u128::from(u32::from(v)),
+                IpAddr::V6(v) => u128::from(v),
+            };
+            let mask = |n: u32| u128::MAX.checked_shl(width - n).unwrap_or(0);
+            let prefix = adapter
+                .prefixes()
+                .iter()
+                .filter_map(|&(network, n)| {
+                    (network.is_ipv4() == ip.is_ipv4()
+                        && n > 0
+                        && n < width
+                        && (bits(network) ^ bits(ip)) & mask(n) == 0)
+                        .then_some(n)
+                })
+                .max()
+                .unwrap_or(width);
+            let netmask = if ip.is_ipv4() {
+                Ipv4Addr::from(mask(prefix) as u32).to_string()
+            } else {
+                Ipv6Addr::from(mask(prefix)).to_string()
+            };
+            entries.push(NetworkInterfaceEntry {
+                name: adapter.friendly_name().to_owned(),
+                address: ip.to_string(),
+                netmask,
+                family: if ip.is_ipv4() { "IPv4" } else { "IPv6" },
+                mac: mac.clone(),
+                internal: adapter.if_type() == ipconfig::IfType::SoftwareLoopback,
+                scopeid: if matches!(ip,IpAddr::V6(a) if a.is_unicast_link_local()) {
+                    adapter.ipv6_if_index()
+                } else {
+                    0
+                },
+            });
+        }
+    }
+    Ok(entries)
+}
+
+#[cfg(all(feature = "node", any(windows, target_os = "linux")))]
 #[rquickjs::function]
 pub fn network_interfaces<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
     let output = Array::new(ctx.clone())?;
-    for (index, entry) in collect_network_interfaces().into_iter().enumerate() {
+    #[cfg(windows)]
+    let entries =
+        windows_interfaces().map_err(|e| throw(&ctx, SysError::io("getifaddrs", "", e)))?;
+    #[cfg(target_os = "linux")]
+    let entries = collect_network_interfaces();
+    for (index, entry) in entries.into_iter().enumerate() {
         let object = Object::new(ctx.clone())?;
         object.set("name", entry.name)?;
         object.set("address", entry.address)?;
@@ -1436,7 +1500,7 @@ pub fn network_interfaces<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
     Ok(output)
 }
 
-#[cfg(all(feature = "node", not(target_os = "linux")))]
+#[cfg(all(feature = "node", not(any(windows, target_os = "linux"))))]
 #[rquickjs::function]
 pub fn network_interfaces<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
     Array::new(ctx)

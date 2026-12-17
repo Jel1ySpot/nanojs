@@ -2032,3 +2032,53 @@ assert.equal(bad.stdout,'');
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_cluster_primary_distribution_and_disconnect() {
+    let dir = TempDir::new("cluster dispatch");
+    let entry = dir.write(
+        "main.cjs",
+        r#"
+const cluster=require('node:cluster'),net=require('node:net');
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+if(cluster.isWorker){
+ for(let i=0;i<2;i++)net.createServer(c=>c.end(String(cluster.worker.id))).listen(0,'127.0.0.1');
+}else (async()=>{
+ assert.equal(cluster.schedulingPolicy,cluster.SCHED_RR);
+ for(let i=0;i<2;i++){
+   const ports=new Set();
+   const listening=new Promise(resolve=>{
+     let left=4;
+     for(let j=0;j<2;j++)cluster.fork().on('listening',({port})=>{
+        ports.add(port);if(!--left)resolve();
+     });
+   });
+   await listening;
+   assert.equal(ports.size,2);
+   for(const port of ports){
+     const workers=new Set();
+     for(let j=0;j<2;j++){
+       const c=net.connect(port,'127.0.0.1');
+       let data='';
+       c.on('data',b=>data+=b);
+       await once(c,'end');
+       workers.add(data);
+     }
+     assert.equal(workers.size,2);
+   }
+   await new Promise(resolve=>cluster.disconnect(resolve));
+ }
+ console.log('drained');
+})().catch(e=>{console.error(e);process.exit(1)});
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env_remove("NODE_CLUSTER_SCHED_POLICY")
+        .arg(&entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "drained");
+}

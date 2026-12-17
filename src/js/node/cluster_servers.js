@@ -111,11 +111,11 @@ export function primaryServers(roundRobin) {
         if (port === -1 && process.platform === "win32") {
             const key = host.toLowerCase();
             let pipe = pipes.get(key);
-            if (roundRobin || pipe?.has(worker)) {
+            if (pipe?.has(worker)) {
                 sendControl(worker.process, {
                     act: "bound",
                     request,
-                    code: roundRobin ? "ENOTSUP" : "EADDRINUSE",
+                    code: "EADDRINUSE",
                 });
                 return;
             }

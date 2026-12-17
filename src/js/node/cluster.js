@@ -49,10 +49,7 @@ function setupPrimaryProcess() {
         settings: {},
         SCHED_NONE,
         SCHED_RR,
-        schedulingPolicy:
-            policy === "none" || (policy !== "rr" && process.platform === "win32")
-                ? SCHED_NONE
-                : SCHED_RR,
+        schedulingPolicy: policy === "none" ? SCHED_NONE : SCHED_RR,
     });
 
     cluster.setupMaster = cluster.setupPrimary = function (options) {

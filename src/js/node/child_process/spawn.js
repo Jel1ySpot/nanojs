@@ -180,6 +180,7 @@ class ChildProcess extends EventEmitter {
                 child.emit("error", error);
             }
             child._pumpSend();
+            child._maybeClose();
         };
         try {
             native.ipcWrite(this._njsId, item.text, item.handle?.id, item.handle?.kind).then(
@@ -293,7 +294,9 @@ class ChildProcess extends EventEmitter {
 
     _maybeClose() {
         if (this._closed || !this._exitKnown) return;
-        if (!this._stdoutDone || !this._stderrDone || !this._ipcDone) return;
+        // An exit and read EOF can precede delivery of the in-flight write.
+        // Keep its native channel until that operation has settled.
+        if (!this._stdoutDone || !this._stderrDone || !this._ipcDone || this._njsSending) return;
         this._closed = true;
         if (this._njsId) {
             try {

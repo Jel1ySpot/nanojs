@@ -20,3 +20,5 @@ pub(super) mod net;
 pub(super) mod pipe;
 #[cfg(all(feature = "node", feature = "async-io"))]
 pub(super) mod socket_transfer;
+#[cfg(all(feature = "node", feature = "async-io"))]
+mod wait;

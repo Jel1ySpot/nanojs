@@ -139,6 +139,7 @@ pub struct Command {
     cwd: Option<PathBuf>,
     vars: BTreeMap<String, (OsString, OsString)>,
     stdio: [Stdio; 3],
+    pipes: Vec<OwnedHandle>,
     terminate: bool,
 }
 
@@ -155,8 +156,15 @@ impl Command {
                 .map(|(k, v)| (k.to_string_lossy().to_uppercase(), (k, v)))
                 .collect(),
             stdio: [Stdio::Inherit, Stdio::Inherit, Stdio::Inherit],
+            pipes: Vec::new(),
             terminate: false,
         }
+    }
+    pub fn inherit_pipe(&mut self, pipe: OwnedHandle) -> io::Result<usize> {
+        let child = inheritable(pipe.as_raw_handle())?;
+        let value = child.as_raw_handle() as usize;
+        self.pipes.push(child);
+        Ok(value)
     }
     pub fn env(&mut self, key: &str, value: impl Into<OsString>) -> &mut Self {
         self.vars
@@ -286,7 +294,11 @@ impl Command {
         let (out, stdout) = out.prepare(1, output)?;
         let (err, stderr) = err.prepare(2, output)?;
         let handles = [input, out, err];
-        let raw = handles.each_ref().map(AsRawHandle::as_raw_handle);
+        let raw: Vec<_> = handles
+            .iter()
+            .chain(&self.pipes)
+            .map(AsRawHandle::as_raw_handle)
+            .collect();
         let mut size = 0;
         // SAFETY: the first call queries the required byte count, then the
         // pointer-aligned allocation remains live through list destruction.
@@ -301,7 +313,7 @@ impl Command {
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: all strings, the handle whitelist, and the attribute list
         // remain valid for CreateProcessW. The child receives only these
-        // three handles even when other workers launch concurrently.
+        // standard streams and IPC endpoints, including concurrent launches.
         unsafe {
             if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
                 return Err(io::Error::last_os_error());
@@ -313,14 +325,14 @@ impl Command {
                 startup.StartupInfo.hStdInput,
                 startup.StartupInfo.hStdOutput,
                 startup.StartupInfo.hStdError,
-            ] = raw;
+            ] = [raw[0], raw[1], raw[2]];
             startup.lpAttributeList = list;
             let ok = UpdateProcThreadAttribute(
                 list,
                 0,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
                 raw.as_ptr().cast(),
-                size_of_val(&raw),
+                size_of_val(raw.as_slice()),
                 null_mut(),
                 null(),
             ) != 0
@@ -351,5 +363,72 @@ impl Command {
                 terminate: self.terminate,
             })
         }
+    }
+}
+
+/// Consume a launcher's private IPC handle once. Environment strings select
+/// candidates only. The kernel must confirm the endpoint and both creators.
+pub(in crate::native) fn take_pipe(
+    value: usize,
+    parent: u32,
+    name: &str,
+) -> io::Result<OwnedHandle> {
+    use windows_sys::Win32::{
+        Foundation::{
+            GetHandleInformation, SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+        },
+        Storage::FileSystem::{FileNameInfo, GetFileInformationByHandleEx},
+        System::{Console::*, Pipes::*},
+    };
+    static CLAIM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = CLAIM.lock().unwrap_or_else(|p| p.into_inner());
+    let raw = value as HANDLE;
+    let mut flags = 0;
+    let mut server = 0;
+    let mut client = 0;
+    let mut info = 0;
+    // FILE_NAME_INFO starts with a byte count and a variable-length WCHAR
+    // string. Use aligned storage sized for the private pipe namespace.
+    let mut buffer = [0u32; 64];
+    // SAFETY: until all checks pass we only query the numeric handle.
+    // No I/O, close or mutation of an arbitrary supplied handle is allowed.
+    unsafe {
+        if parent == 0
+            || raw.is_null()
+            || raw == INVALID_HANDLE_VALUE
+            || [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+                .iter()
+                .any(|id| GetStdHandle(*id) == raw)
+            || GetHandleInformation(raw, &mut flags) == 0
+            || flags & HANDLE_FLAG_INHERIT == 0
+            || GetNamedPipeInfo(raw, &mut info, null_mut(), null_mut(), null_mut()) == 0
+            || info & PIPE_SERVER_END != 0
+            || GetNamedPipeServerProcessId(raw, &mut server) == 0
+            || server != parent
+            || GetNamedPipeClientProcessId(raw, &mut client) == 0
+            || client != parent
+            || GetFileInformationByHandleEx(
+                raw,
+                FileNameInfo,
+                buffer.as_mut_ptr().cast(),
+                size_of_val(&buffer) as u32,
+            ) == 0
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let bytes = buffer[0] as usize;
+        if bytes % 2 != 0 || bytes > size_of_val(&buffer) - 4 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let path = std::slice::from_raw_parts(buffer.as_ptr().add(1).cast::<u16>(), bytes / 2);
+        if !path.iter().copied().eq(name.encode_utf16()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if SetHandleInformation(raw, HANDLE_FLAG_INHERIT, 0) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // The launcher's extra handle is reserved for this bootstrap.
+        // Clearing inheritance also prevents a second successful claim.
+        Ok(OwnedHandle::from_raw_handle(raw))
     }
 }

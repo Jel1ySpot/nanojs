@@ -105,7 +105,7 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
             match mode?.get::<String>().as_deref() {
                 Ok("ipc") => continue,
                 Ok("pipe") => {
-                    let (name, pipe) = private_pipe().map_err(|e| {
+                    let (name, pipe) = private_pipe(&mut command).map_err(|e| {
                         crate::native::fs::throw(
                             &ctx,
                             crate::native::fs::SysError::io("pipe", "", e),
@@ -181,10 +181,7 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     };
     #[cfg(windows)]
     if let Some(channel) = &ipc_channel {
-        channel.expect_client(pid);
-        for pipe in &pipes {
-            pipe.expect_client(pid);
-        }
+        channel.set_peer(pid);
     }
     let mut child = child;
     #[cfg(not(windows))]

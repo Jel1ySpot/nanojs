@@ -1976,3 +1976,59 @@ assert.throws(()=>fs.fsyncSync(f),{code:'EBADF'});
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_preconnected_ipc_and_inheritance() {
+    let dir = TempDir::new("preconnected ipc");
+    dir.write("wait.cjs", "process.on('message',()=>{});");
+    dir.write(
+        "blocked.cjs",
+        "process.send('ready');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000)",
+    );
+    dir.write("nested.cjs",r#"
+const cp=require('child_process');
+const result=cp.spawnSync(process.execPath,['-p','JSON.stringify([process.connected,typeof process.send,process.env.NANOJS_IPC_PIPE])'],{encoding:'utf8'});
+process.send({nested:JSON.parse(result.stdout),private:process.env.NANOJS_IPC_PIPE},()=>process.disconnect());
+"#);
+    let entry=dir.write("run.mjs",r#"
+import {fork,spawnSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const wait=fork(new URL('wait.cjs',import.meta.url));
+const closed=once(wait,'close');
+const sent=new Promise((resolve,reject)=>{
+ assert(wait.send({value:'small'},e=>e?reject(e):resolve()));
+});
+wait.kill('SIGKILL');
+await sent;
+await closed;
+// A frame larger than the pipe buffer cannot complete while the peer
+// is blocked. Termination must return a write error, exactly once.
+const blocked=fork(new URL('blocked.cjs',import.meta.url));
+const exited=once(blocked,'close');
+const ready=once(blocked,'message');
+await ready;
+let calls=0;
+const failed=new Promise(resolve=>blocked.send('x'.repeat(1024*1024),error=>{
+    calls++;
+    resolve(error);
+}));
+blocked.kill('SIGKILL');
+assert.equal((await failed).code,'EPIPE');
+await exited;
+assert.equal(calls,1);
+const child=fork(new URL('nested.cjs',import.meta.url));
+const exit=once(child,'exit');
+const [reply]=await once(child,'message');
+assert.equal(reply.private,undefined);
+assert.equal(reply.nested[1],'undefined');
+assert.equal(reply.nested[2],null);
+assert.deepEqual(await exit,[0,null]);
+const bad=spawnSync(process.execPath,['-e',"console.log('started')"],{env:{...process.env,NANOJS_IPC_PIPE:'0:'+'a'.repeat(32)},encoding:'utf8'});
+assert.notEqual(bad.status,0);
+assert.equal(bad.stdout,'');
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

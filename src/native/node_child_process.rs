@@ -39,7 +39,9 @@ use async_process::{Child, Command, Stdio};
 use async_process::{ChildStderr, ChildStdin, ChildStdout};
 #[cfg(not(windows))]
 use futures_lite::AsyncRead;
-use futures_lite::{AsyncReadExt, AsyncWriteExt};
+use futures_lite::AsyncReadExt;
+#[cfg(not(windows))]
+use futures_lite::AsyncWriteExt;
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Result, TypedArray, Value};
 #[cfg(windows)]
 use std::io::PipeWriter as ChildStdin;
@@ -368,10 +370,6 @@ pub fn wait<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> {
         match child.status().await {
             Ok(status) => {
                 completion.exited.set(true);
-                #[cfg(windows)]
-                if let Some(ipc) = &completion.ipc {
-                    ipc.child_exited();
-                }
                 // `status()` no longer drops stdin because it was taken out
                 // of the Child at spawn time. Close the parent's end here so
                 // the descriptor is released together with the exit event.

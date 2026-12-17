@@ -1,5 +1,6 @@
 //! Bridge mio's overlapped named pipes to the runtime's futures. The IOCP
 //! thread only wakes tasks. All JS delivery stays on the owning event loop.
+mod frame;
 use futures_lite::io::{AsyncRead, AsyncWrite};
 use futures_util::task::AtomicWaker;
 use mio::{windows::NamedPipe, Events, Interest, Registry, Token};
@@ -10,7 +11,7 @@ use std::{
     os::windows::{
         ffi::OsStrExt,
         fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle, IntoRawHandle},
+        io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
     },
     pin::Pin,
     sync::{
@@ -165,7 +166,6 @@ struct Registration {
     token: Token,
     ready: Arc<Ready>,
     closed: AtomicBool,
-    expected: std::sync::atomic::AtomicU32,
     peeked: Mutex<Option<u8>>,
 }
 impl Drop for Registration {
@@ -221,7 +221,6 @@ impl Pipe {
             token,
             accepted: Default::default(),
             half: Default::default(),
-            expected: Default::default(),
             peeked: Default::default(),
             closed: AtomicBool::new(false),
         }));
@@ -236,10 +235,15 @@ impl Pipe {
         Ok(result)
     }
 
-    pub(in crate::native) fn server(name: &str, first: bool) -> io::Result<Self> {
-        Self::create(name, first, Access::default())
-    }
     fn create(name: &str, first: bool, access: Access) -> io::Result<Self> {
+        let handle = Self::server_handle(name, first, access)?;
+        // SAFETY: mio takes exclusive ownership of the overlapped server.
+        Self::register(
+            unsafe { NamedPipe::from_raw_handle(handle.into_raw_handle()) },
+            true,
+        )
+    }
+    fn server_handle(name: &str, first: bool, access: Access) -> io::Result<OwnedHandle> {
         validate(name)?;
         let wide: Vec<_> = std::ffi::OsStr::new(name)
             .encode_wide()
@@ -274,10 +278,11 @@ impl Pipe {
             }
             return Err(e);
         }
-        Self::register(unsafe { NamedPipe::from_raw_handle(handle) }, true)
+        // SAFETY: CreateNamedPipeW transferred a valid owned handle.
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
-    pub(in crate::native) fn connect(name: &str) -> io::Result<Self> {
+    fn client_handle(name: &str) -> io::Result<OwnedHandle> {
         validate(name)?;
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -285,11 +290,35 @@ impl Pipe {
             .custom_flags(FILE_FLAG_OVERLAPPED)
             .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(name)?;
-        // SAFETY: the owned overlapped handle has no outstanding I/O.
+        Ok(file.into())
+    }
+
+    fn connect(name: &str) -> io::Result<Self> {
+        Self::connected(Self::client_handle(name)?)
+    }
+
+    pub(in crate::native) fn connected(handle: OwnedHandle) -> io::Result<Self> {
+        // SAFETY: each connected overlapped endpoint is registered with
+        // exactly one completion port, in the process that uses it.
         Self::register(
-            unsafe { NamedPipe::from_raw_handle(file.into_raw_handle()) },
+            unsafe { NamedPipe::from_raw_handle(handle.into_raw_handle()) },
             false,
         )
+    }
+
+    pub(in crate::native) fn pair(name: &str) -> io::Result<(Self, OwnedHandle)> {
+        // Opening the client before ConnectNamedPipe is a valid connection.
+        // Keep it unregistered so the child can bind it to its own IOCP.
+        let server = Self::server_handle(name, true, Access::default())?;
+        let client = Self::client_handle(name)?;
+        let mut pid = 0;
+        // SAFETY: the server and output pointer remain live for this query.
+        if unsafe { GetNamedPipeClientProcessId(server.as_raw_handle(), &mut pid) } == 0
+            || pid != std::process::id()
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok((Self::connected(server)?, client))
     }
 
     fn listen_instance(
@@ -418,31 +447,6 @@ impl Pipe {
         Ok(())
     }
 
-    pub(in crate::native) fn expect_client(&self, pid: u32) {
-        self.0.expected.store(pid, Ordering::Release);
-    }
-
-    pub(in crate::native) fn has_client(&self) -> bool {
-        let mut pid = 0;
-        // SAFETY: the pipe handle stays alive through the query.
-        unsafe { GetNamedPipeClientProcessId(self.0.pipe.as_raw_handle(), &mut pid) != 0 }
-    }
-
-    pub(in crate::native) fn check_client(&self) -> io::Result<()> {
-        let expected = self.0.expected.load(Ordering::Acquire);
-        if expected != 0 {
-            let mut pid = 0;
-            // SAFETY: mio owns the handle and pid is valid for one DWORD.
-            if unsafe { GetNamedPipeClientProcessId(self.0.pipe.as_raw_handle(), &mut pid) } == 0
-                || pid != expected
-            {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
-            self.0.expected.store(0, Ordering::Release);
-        }
-        Ok(())
-    }
-
     pub(in crate::native) fn poll_connected(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let ready = &self.0.ready;
         if !ready.connected.load(Ordering::Acquire) {
@@ -488,7 +492,6 @@ impl AsyncRead for Pipe {
         if !self.0.ready.connected.load(Ordering::Acquire) {
             return Poll::Pending;
         }
-        self.check_client()?;
         if !buf.is_empty() {
             if let Some(byte) = self.0.peeked.lock().unwrap().take() {
                 buf[0] = byte;
@@ -515,7 +518,6 @@ impl AsyncWrite for Pipe {
     ) -> Poll<io::Result<usize>> {
         self.0.ready.write.register(cx.waker());
         std::task::ready!(self.poll_connected(cx))?;
-        self.check_client()?;
         // mio buffers one overlapped write. Its next writable event
         // signals completion, which must precede the IPC send callback.
         self.0.ready.writing.store(true, Ordering::Release);

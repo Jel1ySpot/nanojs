@@ -26,6 +26,8 @@ pub(super) struct IpcChannel {
     read_fd: RawFd,
     #[cfg(windows)]
     control: RefCell<Option<IpcStream>>,
+    #[cfg(windows)]
+    cancel: crate::native::handle::CancelToken,
     busy_read: Cell<bool>,
     busy_write: Cell<bool>,
     closed: Cell<bool>,
@@ -51,6 +53,8 @@ impl IpcChannel {
         Ok(Self {
             #[cfg(windows)]
             control: RefCell::new(Some(stream.clone())),
+            #[cfg(windows)]
+            cancel: Default::default(),
             read_stream: RefCell::new(Some(stream)),
             write_stream: RefCell::new(Some(write_stream)),
             #[cfg(unix)]
@@ -79,6 +83,8 @@ impl IpcChannel {
             libc::shutdown(self.read_fd, libc::SHUT_RDWR);
         }
         self.received.take();
+        #[cfg(windows)]
+        self.cancel.close();
         #[cfg(windows)]
         if let Some(control) = self.control.take() {
             let _ = control.shutdown(std::net::Shutdown::Both);
@@ -274,7 +280,6 @@ async fn write_frame(
     {
         let record = if let Some(socket) = fd.as_ref() {
             futures_lite::future::poll_fn(|cx| stream.poll_connected(cx)).await?;
-            stream.check_client()?;
             Some(socket_transfer::export(socket, peer)?)
         } else {
             None
@@ -287,7 +292,7 @@ async fn write_frame(
         if let Some(bytes) = record {
             frame.extend_from_slice(&bytes);
         }
-        stream.write_all(&frame).await?;
+        return stream.send_frame(&frame).await;
     }
     #[cfg(unix)]
     {
@@ -298,6 +303,7 @@ async fn write_frame(
     if let Some(fd) = fd {
         stream.write_with(|stream| send_fd(stream, &fd)).await?;
     }
+    #[cfg(unix)]
     stream.flush().await
 }
 
@@ -463,14 +469,21 @@ fn spawn_ipc_write<'js>(
     let future = async move {
         let outcome = match completion.take_write_stream() {
             Some(mut stream) => {
-                let result = write_frame(
+                let write = write_frame(
                     #[cfg(windows)]
                     completion.peer.get(),
                     &mut stream,
                     &payload,
                     fd,
-                )
+                );
+                #[cfg(windows)]
+                let result = futures_lite::future::or(write, async {
+                    completion.cancel.cancelled().await;
+                    Err(io::ErrorKind::BrokenPipe.into())
+                })
                 .await;
+                #[cfg(unix)]
+                let result = write.await;
                 if result.is_ok() && !completion.closed.get() {
                     completion.put_write_stream(stream);
                 }
@@ -638,21 +651,30 @@ fn transfer_fd(
 const PREFIX: &str = r"\\.\pipe\nanojs-ipc-";
 
 #[cfg(windows)]
-pub(super) fn private_pipe() -> io::Result<(String, IpcStream)> {
+pub(super) fn private_pipe(command: &mut StdCommand) -> io::Result<(String, IpcStream)> {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut nonce = [0u8; 16];
     SystemRandom::new()
         .fill(&mut nonce)
         .map_err(|_| io::Error::other("IPC randomness unavailable"))?;
     let name = format!("{PREFIX}{:032x}", u128::from_le_bytes(nonce));
-    let stream = IpcStream::server(&name, true)?;
-    Ok((name, stream))
+    let (stream, client) = IpcStream::pair(&name)?;
+    let raw = command.inherit_pipe(client)?;
+    Ok((format!("{raw}:{}", &name[PREFIX.len()..]), stream))
 }
 
 #[cfg(windows)]
-fn valid_name(name: &str) -> bool {
-    name.strip_prefix(PREFIX)
-        .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+fn inherited_endpoint(spec: &str, parent: u32) -> io::Result<IpcStream> {
+    let (value, nonce) = spec.split_once(':').ok_or(io::ErrorKind::InvalidInput)?;
+    if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let raw = value
+        .parse::<usize>()
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    let handle =
+        crate::native::windows::child::take_pipe(raw, parent, &format!(r"\nanojs-ipc-{nonce}"))?;
+    IpcStream::connected(handle)
 }
 
 #[cfg(windows)]
@@ -668,11 +690,10 @@ pub(super) fn inherited_pipes(
             .ok()
             .filter(|fd| *fd >= 3)
             .ok_or(io::ErrorKind::InvalidInput)? as i32;
-        if !valid_name(name) || pipes.contains_key(&fd) {
+        if pipes.contains_key(&fd) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let pipe = IpcStream::connect(name)?;
-        pipe.verify_server(parent)?;
+        let pipe = inherited_endpoint(name, parent)?;
         pipes.insert(fd, pipe);
     }
     Ok(pipes)
@@ -683,7 +704,7 @@ pub(super) fn create_channel(
     command: &mut StdCommand,
     advanced: bool,
 ) -> io::Result<Rc<IpcChannel>> {
-    let (name, stream) = private_pipe()?;
+    let (name, stream) = private_pipe(command)?;
     command.env("NANOJS_IPC_PIPE", &name).env(
         "NANOJS_IPC_SERIALIZATION",
         if advanced { "advanced" } else { "json" },
@@ -698,23 +719,8 @@ pub(super) fn take_child_ipc() -> io::Result<Option<Rc<IpcChannel>>> {
     };
     std::env::remove_var("NANOJS_IPC_PIPE");
     std::env::remove_var("NANOJS_IPC_SERIALIZATION");
-    if !valid_name(&name) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
     let parent = crate::native::windows::metrics::parent_pid();
-    // A detached fork can outlive its parent before opening the channel.
-    // Start disconnected only if the OS confirms that the parent is gone.
-    let pipe = match IpcStream::connect(&name) {
-        Err(e)
-            if e.kind() == io::ErrorKind::NotFound
-                && parent != 0
-                && crate::native::windows::metrics::signal(parent, 0) == Err("ESRCH") =>
-        {
-            return Ok(None)
-        }
-        result => result?,
-    };
-    pipe.verify_server(parent)?;
+    let pipe = inherited_endpoint(&name, parent)?;
     let channel = IpcChannel::new(pipe)?;
     channel.peer.set(parent);
     Ok(Some(Rc::new(channel)))
@@ -722,20 +728,7 @@ pub(super) fn take_child_ipc() -> io::Result<Option<Rc<IpcChannel>>> {
 
 #[cfg(windows)]
 impl IpcChannel {
-    pub(super) fn child_exited(&self) {
-        let connected = self
-            .control
-            .borrow()
-            .as_ref()
-            .is_some_and(IpcStream::has_client);
-        if !connected {
-            self.shutdown();
-        }
-    }
-    pub(super) fn expect_client(&self, pid: u32) {
+    pub(super) fn set_peer(&self, pid: u32) {
         self.peer.set(pid);
-        if let Some(control) = self.control.borrow().as_ref() {
-            control.expect_client(pid);
-        }
     }
 }

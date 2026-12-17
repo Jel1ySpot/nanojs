@@ -14,7 +14,8 @@
 
 - [ ] **Built-in TypeScript type stripping** — Run `.ts` files directly with zero configuration via built-in type stripping.
 - [ ] **Full Source Map stack restoration** — Map runtime stack traces back to original sources across TypeScript, bundles, and `.njc` bytecode.
-- [ ] **Debugging, observability & production diagnostics** — Support Chrome DevTools Protocol (`--inspect`), CPU/memory profiling, heap snapshots, and production diagnostics.
+- [ ] **Debugger protocol** — Connect Chrome DevTools Protocol clients to QuickJS through target discovery and WebSocket sessions. Implement `--inspect`, `--inspect-brk`, the interactive `inspect` command, breakpoints, stepping, stack inspection and worker targets. Report unsupported protocol methods explicitly.
+- [ ] **Profiling and diagnostics** — Expose CPU and memory profiles, heap snapshots and production diagnostics backed by engine measurements.
 
 ## Security & isolation
 

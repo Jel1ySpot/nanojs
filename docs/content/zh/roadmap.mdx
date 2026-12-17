@@ -14,7 +14,8 @@
 
 - [ ] **内置 TypeScript 类型擦除** — 通过内置 type stripping 零配置直接运行 `.ts` 文件。
 - [ ] **完整 Source Map 堆栈还原** — 在 TypeScript、打包产物与 `.njc` 字节码中将运行时堆栈还原至原始源码位置。
-- [ ] **调试、可观测性与生产排障** — 支持 Chrome DevTools 协议（`--inspect`）、CPU/内存 profiling、堆快照与生产诊断能力。
+- [ ] **调试协议** — 通过目标发现和 WebSocket 会话将 Chrome DevTools Protocol 客户端连接到 QuickJS。实现 `--inspect`、`--inspect-brk`、交互式 `inspect` 命令、断点、单步执行、调用栈检查和 worker 调试目标。显式报告不支持的协议方法。
+- [ ] **性能分析与诊断** — 基于引擎实测数据提供 CPU 和内存分析、堆快照及生产环境诊断。
 
 ## 安全与隔离
 

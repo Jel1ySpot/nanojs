@@ -14,11 +14,13 @@
 use super::handle::HandleTable;
 use std::cell::{Cell, RefCell};
 use std::io::{self, Read, Write};
+#[cfg(not(windows))]
 use std::pin::Pin;
 use std::process::{Child as StdChild, Command as StdCommand};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(not(windows))]
 use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
 
@@ -31,9 +33,15 @@ use std::os::unix::process::CommandExt;
 
 #[cfg(unix)]
 use async_io::Async;
-use async_process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use futures_lite::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use async_process::{Child, Command, Stdio};
+#[cfg(not(windows))]
+use async_process::{ChildStderr, ChildStdin, ChildStdout};
+#[cfg(not(windows))]
+use futures_lite::AsyncRead;
+use futures_lite::{AsyncReadExt, AsyncWriteExt};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Result, TypedArray, Value};
+#[cfg(windows)]
+use std::io::{PipeReader as Pipe, PipeWriter as ChildStdin};
 
 use crate::engine::event_loop::TaskDelivery;
 
@@ -53,11 +61,13 @@ use signals::*;
 use spawn::*;
 use stdio::*;
 use sync::*;
+#[cfg(not(windows))]
 enum Pipe {
     Stdout(ChildStdout),
     Stderr(ChildStderr),
 }
 
+#[cfg(not(windows))]
 impl AsyncRead for Pipe {
     fn poll_read(
         self: Pin<&mut Self>,

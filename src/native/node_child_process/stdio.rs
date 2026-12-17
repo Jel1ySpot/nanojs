@@ -1,4 +1,35 @@
 use super::*;
+
+// async-process cannot lend a Windows pipe handle for redirection. Create
+// the std pipes before spawn and retain the parent's clonable endpoints.
+#[cfg(windows)]
+fn pipe(ctx: &Ctx) -> Result<(Pipe, ChildStdin)> {
+    std::io::pipe()
+        .map_err(|e| crate::native::fs::throw(ctx, crate::native::fs::SysError::io("pipe", "", e)))
+}
+
+#[cfg(windows)]
+pub(super) fn pipe_input(
+    ctx: &Ctx,
+    input: Stdio,
+    piped: bool,
+) -> Result<(Stdio, Option<ChildStdin>)> {
+    if !piped {
+        return Ok((input, None));
+    }
+    let (reader, writer) = pipe(ctx)?;
+    Ok((Stdio::from(reader), Some(writer)))
+}
+
+#[cfg(windows)]
+pub(super) fn pipe_output(ctx: &Ctx, output: Stdio, piped: bool) -> Result<(Stdio, Option<Pipe>)> {
+    if !piped {
+        return Ok((output, None));
+    }
+    let (reader, writer) = pipe(ctx)?;
+    Ok((Stdio::from(writer), Some(reader)))
+}
+
 pub(super) fn stdio_from_mode(ctx: &Ctx, mode: Value) -> Result<(Stdio, bool)> {
     #[cfg(unix)]
     if let Some(obj) = mode.as_object() {
@@ -59,23 +90,23 @@ pub(super) fn stdio_from_mode(ctx: &Ctx, mode: Value) -> Result<(Stdio, bool)> {
         let child = lookup(ctx, obj.get("child")?)?;
         let which: i32 = obj.get("which")?;
         let closed = || throw_with_code(ctx, "EBADF", "Child pipe is closed or busy");
-        // async-process exposes ownership transfer through into_stdio on Windows.
-        // Only idle pipes can be transferred synchronously.
+        // Duplicate an idle endpoint without transferring ownership from
+        // the JS stream. Multiple children can write to the same reader.
         let copy = match which {
-            0 => futures_lite::future::block_on(
-                child
-                    .stdin
-                    .borrow_mut()
-                    .take()
-                    .ok_or_else(closed)?
-                    .into_stdio(),
-            ),
+            0 => child
+                .stdin
+                .borrow()
+                .as_ref()
+                .ok_or_else(closed)?
+                .try_clone()
+                .map(Stdio::from),
             1 | 2 => {
                 let (slot, _, _) = child.pipe_slot(which).unwrap();
-                match slot.borrow_mut().take().ok_or_else(closed)? {
-                    Pipe::Stdout(s) => futures_lite::future::block_on(s.into_stdio()),
-                    Pipe::Stderr(s) => futures_lite::future::block_on(s.into_stdio()),
-                }
+                slot.borrow()
+                    .as_ref()
+                    .ok_or_else(closed)?
+                    .try_clone()
+                    .map(Stdio::from)
             }
             _ => return Err(closed()),
         };
@@ -147,7 +178,14 @@ pub fn read<'js>(ctx: Ctx<'js>, id: f64, which: i32) -> Result<rquickjs::Promise
         };
 
         let mut buffer = vec![0_u8; READ_CHUNK];
+        #[cfg(not(windows))]
         let result = stream.read(&mut buffer).await;
+        #[cfg(windows)]
+        let (stream, mut buffer, result) = blocking::unblock(move || {
+            let result = stream.read(&mut buffer);
+            (stream, buffer, result)
+        })
+        .await;
         busy.set(false);
         match result {
             Ok(0) => {
@@ -213,7 +251,14 @@ pub fn write<'js>(
                 path: None,
             });
         };
+        #[cfg(not(windows))]
         let result = stdin.write_all(&bytes).await;
+        #[cfg(windows)]
+        let (stdin, result) = blocking::unblock(move || {
+            let result = stdin.write_all(&bytes);
+            (stdin, result)
+        })
+        .await;
         write_handle.stdin_busy.set(false);
         match result {
             Ok(()) => {
@@ -242,6 +287,12 @@ pub fn end_stdin<'js>(ctx: Ctx<'js>, id: f64) -> Result<rquickjs::Promise<'js>> 
     let future = async move {
         let taken = handle.stdin.borrow_mut().take();
         match taken {
+            #[cfg(windows)]
+            Some(stdin) => {
+                drop(stdin);
+                TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone())))
+            }
+            #[cfg(not(windows))]
             Some(mut stdin) => match stdin.close().await {
                 Ok(()) => TaskDelivery::resolve(|ctx| Ok(Value::new_undefined(ctx.clone()))),
                 Err(error) => reject_io("close", None, error),

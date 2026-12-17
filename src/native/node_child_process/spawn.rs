@@ -122,6 +122,12 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let (stdin, stdin_pipe) = stdio_from_mode(&ctx, options.get("stdin")?)?;
     let (stdout, stdout_pipe) = stdio_from_mode(&ctx, options.get("stdout")?)?;
     let (stderr, stderr_pipe) = stdio_from_mode(&ctx, options.get("stderr")?)?;
+    #[cfg(windows)]
+    let (stdin, parent_stdin) = pipe_input(&ctx, stdin, stdin_pipe)?;
+    #[cfg(windows)]
+    let (stdout, parent_stdout) = pipe_output(&ctx, stdout, stdout_pipe)?;
+    #[cfg(windows)]
+    let (stderr, parent_stderr) = pipe_output(&ctx, stderr, stderr_pipe)?;
     let mut command = Command::from(command);
     command.kill_on_drop(!options.get::<_, bool>("detached")?);
     command.stdin(stdin);
@@ -134,7 +140,7 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let capacity = validate_executable(&file, &options)?;
     #[cfg(not(any(unix, windows)))]
     let capacity = Ok(());
-    let mut child = match capacity.and_then(|_| command.spawn()) {
+    let child = match capacity.and_then(|_| command.spawn()) {
         Ok(child) => child,
         Err(error) => {
             let value = ChildError::from_io("spawn", Some(&file), error).to_js_value(&ctx)?;
@@ -151,9 +157,16 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     if let Some(channel) = &ipc_channel {
         channel.expect_client(pid);
     }
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take().map(Pipe::Stdout);
-    let stderr = child.stderr.take().map(Pipe::Stderr);
+    #[cfg(not(windows))]
+    let mut child = child;
+    #[cfg(not(windows))]
+    let (stdin, stdout, stderr) = (
+        child.stdin.take(),
+        child.stdout.take().map(Pipe::Stdout),
+        child.stderr.take().map(Pipe::Stderr),
+    );
+    #[cfg(windows)]
+    let (stdin, stdout, stderr) = (parent_stdin, parent_stdout, parent_stderr);
 
     // The child has its own duplicated end. Closing the parent's copy keeps
     // EOF accurate and prevents an unrelated process from holding the

@@ -565,3 +565,28 @@ if (cluster.isPrimary) {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "ENOTSUP");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_child_redirect_retains_parent_pipe() {
+    run_node_fixture(
+        "shared child stdin",
+        r#"
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+const sink=spawn(process.execPath,['-e','process.stdin.pipe(process.stdout)']);
+const closed=once(sink,'close');
+let received='';
+sink.stdout.on('data',chunk=>received+=chunk);
+for (const name of ['a','b']) {
+    const source=spawn(process.execPath,['-e','console.log("'+name+'")'],
+        {stdio:['ignore',sink.stdin,'inherit']});
+    assert.deepEqual(await once(source,'close'),[0,null]);
+}
+sink.stdin.end('c\n');
+assert.deepEqual(await closed,[0,null]);
+assert.equal(received.replace(/\r/g,''),'a\nb\nc\n');
+"#,
+    );
+}

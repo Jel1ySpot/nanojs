@@ -1842,3 +1842,30 @@ fn windows_permission_error_details() {
         "{error}"
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_http2_unread_upload() {
+    run_node_fixture(
+        "unread upload",
+        r#"
+import http2 from 'node:http2';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const server=http2.createServer((req,res)=>{res.writeHead(400);res.end()});
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const c=http2.connect('http://127.0.0.1:'+server.address().port);
+const req=c.request({':method':'POST'});
+const response=once(req,'response'),end=once(req,'end');
+req.resume();
+req.end(Buffer.alloc(512*1024));
+assert.equal((await response)[0][':status'],400);
+await end;
+const done=Promise.all([once(c,'close'),once(server,'close')]);
+c.close();
+server.close();
+await done;
+"#,
+    );
+}

@@ -176,6 +176,17 @@ class Http2ServerResponse extends EventEmitter {
         stream.once("finish", () => {
             this._finished = true;
             this.emit("finish");
+            // The compatibility request owns the readable queue. An early
+            // response must release flow control for an untouched body.
+            const request = stream._request;
+            if (
+                request &&
+                !request.complete &&
+                request.readableFlowing === null &&
+                !request.readableDidRead &&
+                !request.listenerCount("readable")
+            )
+                request.resume();
         });
     }
 

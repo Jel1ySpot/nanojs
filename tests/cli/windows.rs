@@ -1089,3 +1089,30 @@ if(entries.some(i=>i.family==='IPv6')){
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_loopback_refusal_releases_socket() {
+    run_node_fixture(
+        "loopback refusal",
+        r#"
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const server=net.createServer();
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const port=server.address().port;
+await new Promise(resolve=>server.close(resolve));
+const c=new net.Socket();
+let failures=0;
+c.on('error',err=>{assert.equal(err.code,'ECONNREFUSED');failures++});
+for(let i=0;i<3;i++){
+    const closed=new Promise(resolve=>c.once('close',resolve));
+    c.connect(port,'127.0.0.1');
+    await closed;
+}
+assert.equal(failures,3);
+"#,
+    );
+}

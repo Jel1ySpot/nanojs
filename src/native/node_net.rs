@@ -1077,6 +1077,15 @@ pub(super) async fn connect_one(
 ) -> io::Result<TcpStream> {
     match local {
         Some(local) => connect_bound(address, local).await,
+        #[cfg(windows)]
+        None if address.ip().is_loopback() => {
+            let socket = socket2::Socket::new(
+                socket2::Domain::for_address(address),
+                socket2::Type::STREAM,
+                None,
+            )?;
+            super::windows::net::connect_socket(socket, address).await
+        }
         None => TcpStream::connect(address).await,
     }
 }

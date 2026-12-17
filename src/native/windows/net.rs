@@ -44,6 +44,9 @@ pub(in crate::native) async fn connect_socket(
     socket: Socket,
     address: SocketAddr,
 ) -> io::Result<TcpStream> {
+    if address.ip().is_loopback() {
+        disable_loopback_retransmission(&socket)?;
+    }
     socket.set_nonblocking(true)?;
     match socket.connect(&address.into()) {
         Ok(()) => (),
@@ -57,6 +60,40 @@ pub(in crate::native) async fn connect_socket(
         return Err(error);
     }
     TcpStream::try_from(stream)
+}
+
+// A local refusal is definitive. Like libuv, ask Winsock to avoid SYN
+// retransmissions only on loopback. Older stacks can lack this option.
+fn disable_loopback_retransmission(tcp: &Socket) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::*;
+    let mut params = TCP_INITIAL_RTO_PARAMETERS::default();
+    params.Rtt = TCP_INITIAL_RTO_DEFAULT_RTT as u16;
+    params.MaxSynRetransmissions = TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS as u8;
+    let mut returned = 0;
+    // SAFETY: socket, params and returned stay valid for this synchronous
+    // request. SIO_TCP_INITIAL_RTO takes no output buffer.
+    let result = unsafe {
+        WSAIoctl(
+            tcp.as_raw_socket() as SOCKET,
+            SIO_TCP_INITIAL_RTO,
+            std::ptr::addr_of!(params).cast(),
+            std::mem::size_of_val(&params) as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+            None,
+        )
+    };
+    if result == SOCKET_ERROR {
+        // SAFETY: read the error on the same thread as WSAIoctl.
+        let error = unsafe { WSAGetLastError() };
+        if !matches!(error, WSAENOPROTOOPT | WSAEOPNOTSUPP | WSAEINVAL) {
+            return Err(io::Error::from_raw_os_error(error));
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::native) fn peek(stream: &TcpStream) -> io::Result<Option<usize>> {

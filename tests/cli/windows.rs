@@ -1529,3 +1529,35 @@ assert.deepEqual(fs.globSync(path.join(__dirname,'pkg','*.cjs')),[file]);
     let output = run(&app);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_directory_http2_response() {
+    run_node_fixture(
+        "HTTP2 directory",
+        r#"
+import http2 from 'node:http2';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const server=http2.createServer();
+server.on('stream',s=>s.respondWithFile(import.meta.dirname,{},{
+ onError(e){
+    assert.equal(e.code,'ERR_HTTP2_SEND_FILE');
+    s.respond({':status':400});
+    s.end();
+ }
+}));
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const client=http2.connect('http://127.0.0.1:'+server.address().port);
+const req=client.request();
+const response=once(req,'response');
+req.end();
+assert.equal((await response)[0][':status'],400);
+req.resume();
+await once(req,'end');
+client.close();
+server.close();
+"#,
+    );
+}

@@ -451,12 +451,18 @@ class ServerHttp2Stream extends Http2Stream {
         validateInteger(length, "length", -1);
         if (options.onError !== undefined) validateFunction(options.onError, "onError");
         if (options.statCheck !== undefined) validateFunction(options.statCheck, "statCheck");
+        const directoryError = () =>
+            codedError("ERR_HTTP2_SEND_FILE", "Directories cannot be sent");
         this._sendingFile = true;
         const send = async () => {
             const file =
                 fd === null
                     ? await new Promise((resolve, reject) =>
-                          fs.open(path, "r", (err, value) => (err ? reject(err) : resolve(value)))
+                          fs.open(path, "r", (err, value) => {
+                              if (err?.code === "EISDIR") reject(directoryError());
+                              else if (err) reject(err);
+                              else resolve(value);
+                          })
                       )
                     : null;
             try {
@@ -465,8 +471,7 @@ class ServerHttp2Stream extends Http2Stream {
                     fs.fstat(descriptor, (err, stats) => (err ? reject(err) : resolve(stats)))
                 );
                 if (this.destroyed || this[kResetSent]) return;
-                if (stat.isDirectory())
-                    throw codedError("ERR_HTTP2_SEND_FILE", "Directories cannot be sent");
+                if (stat.isDirectory()) throw directoryError();
                 if (
                     !stat.isFile() &&
                     (options.offset !== undefined || options.length !== undefined)

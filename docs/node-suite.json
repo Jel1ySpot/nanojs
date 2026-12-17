@@ -4,12 +4,12 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3578,
-      "failed": 144,
+      "passed": 3588,
+      "failed": 134,
       "ignored": 863,
       "skipped": 325,
       "overlay": 0,
-      "rate": "96.1%"
+      "rate": "96.4%"
     },
     {
       "name": "assert",
@@ -76,12 +76,12 @@
     },
     {
       "name": "crypto",
-      "passed": 203,
-      "failed": 1,
+      "passed": 204,
+      "failed": 0,
       "ignored": 44,
       "skipped": 7,
       "overlay": 0,
-      "rate": "99.5%"
+      "rate": "100.0%"
     },
     {
       "name": "dgram",
@@ -130,12 +130,12 @@
     },
     {
       "name": "fs",
-      "passed": 339,
-      "failed": 3,
+      "passed": 341,
+      "failed": 1,
       "ignored": 44,
       "skipped": 10,
       "overlay": 0,
-      "rate": "99.1%"
+      "rate": "99.7%"
     },
     {
       "name": "http",
@@ -184,12 +184,12 @@
     },
     {
       "name": "net",
-      "passed": 166,
-      "failed": 0,
+      "passed": 165,
+      "failed": 1,
       "ignored": 11,
       "skipped": 0,
       "overlay": 0,
-      "rate": "100.0%"
+      "rate": "99.4%"
     },
     {
       "name": "os",
@@ -229,12 +229,12 @@
     },
     {
       "name": "process",
-      "passed": 144,
-      "failed": 5,
+      "passed": 145,
+      "failed": 4,
       "ignored": 29,
       "skipped": 5,
       "overlay": 0,
-      "rate": "96.6%"
+      "rate": "97.3%"
     },
     {
       "name": "querystring",
@@ -265,12 +265,12 @@
     },
     {
       "name": "repl",
-      "passed": 76,
-      "failed": 8,
+      "passed": 81,
+      "failed": 3,
       "ignored": 18,
       "skipped": 2,
       "overlay": 0,
-      "rate": "90.5%"
+      "rate": "96.4%"
     },
     {
       "name": "sqlite",
@@ -337,12 +337,12 @@
     },
     {
       "name": "tls",
-      "passed": 216,
-      "failed": 2,
+      "passed": 217,
+      "failed": 1,
       "ignored": 16,
       "skipped": 14,
       "overlay": 0,
-      "rate": "99.1%"
+      "rate": "99.5%"
     },
     {
       "name": "trace_events",
@@ -364,12 +364,12 @@
     },
     {
       "name": "url",
-      "passed": 39,
-      "failed": 1,
+      "passed": 40,
+      "failed": 0,
       "ignored": 4,
       "skipped": 0,
       "overlay": 0,
-      "rate": "97.5%"
+      "rate": "100.0%"
     },
     {
       "name": "util",

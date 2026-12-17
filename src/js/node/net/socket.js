@@ -87,6 +87,7 @@ export class Socket extends Duplex {
             },
         });
         this.on("end", () => {
+            this.readyState = this.writable ? "writeOnly" : "closed";
             if (!this.allowHalfOpen) this._endedByPeer = true;
         });
         if (options.signal) {
@@ -712,6 +713,7 @@ Socket.prototype.read = function read(size) {
     return Duplex.prototype.read.call(this, size);
 };
 Socket.prototype.end = function end(...args) {
-    if (this.readyState === "open") this.readyState = this.readableEnded ? "closed" : "readOnly";
+    if (this.readyState === "open" || this.readyState === "writeOnly")
+        this.readyState = this.readableEnded ? "closed" : "readOnly";
     return Duplex.prototype.end.apply(this, args);
 };

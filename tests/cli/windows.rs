@@ -1427,3 +1427,32 @@ if(process.send){
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "done");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_socket_half_open_state() {
+    run_node_fixture(
+        "socket EOF state",
+        r#"
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const s=net.createServer({allowHalfOpen:true},c=>{
+ c.resume();
+ c.once('end',()=>{
+  assert.equal(c.readyState,'writeOnly');
+  c.end('reply');
+  assert.equal(c.readyState,'closed');
+ });
+});
+s.listen(0,'127.0.0.1');
+await once(s,'listening');
+const c=net.connect(s.address().port,'127.0.0.1');
+await once(c,'connect');
+c.end();
+assert.equal(c.readyState,'readOnly');
+assert.equal(String((await once(c,'data'))[0]),'reply');
+await new Promise(resolve=>s.close(resolve));
+"#,
+    );
+}

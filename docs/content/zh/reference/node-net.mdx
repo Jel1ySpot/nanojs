@@ -12,7 +12,7 @@ TCP 与 Unix 域套接字、OpenSSL TLS、UDP 数据报以及操作系统/直连
 
 可通过 `node:net` 或 `net` 导入。
 
-在 Unix 上，`server.listen({ host, port, backlog, ipv6Only, reusePort })` 在绑定时应用监听选项。`reusePort` 需要系统支持 `SO_REUSEPORT`，TCP 与 UDP 均可使用。通过 `new net.Socket({ fd })` 打开由 nanojs 父进程传入的额外双向管道。
+在 Unix 上，`server.listen({ host, port, backlog, ipv6Only, reusePort })` 在绑定时应用监听选项。`reusePort` 需要系统支持 `SO_REUSEPORT`，TCP 与 UDP 均可使用。Windows 和 Unix 均可通过 `new net.Socket({ fd })` 打开由 nanojs 父进程传入的额外双向管道。
 
 Linux 支援以 NUL 字元開頭的抽象 Unix 通訊端位址。這類位址不接受 `readableAll` 和 `writableAll`。`server.listen({ fd })` 可使用繼承的 TCP 監聽通訊端。
 

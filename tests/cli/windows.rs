@@ -1398,3 +1398,32 @@ for(const options of [{readableAll:true},{writableAll:true},{readableAll:true,wr
 "#,
     );
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_fork_duplex_descriptors() {
+    let dir = TempDir::new("duplex descriptors");
+    let app=dir.write("main.cjs",r#"
+const assert=require('node:assert/strict');
+const net=require('node:net');
+if(process.send){
+ const s=new net.Socket({fd:4});
+ assert.equal(process.env.NANOJS_IPC_PIPES,undefined);
+ assert.throws(()=>new net.Socket({fd:4}));
+ s.on('data',buf=>s.write(buf));
+ process.on('disconnect',()=>s.destroy());
+}else{
+ const child=require('child_process').fork(__filename,[],{stdio:['ignore','ignore','inherit','ipc','pipe']});
+ const s=child.stdio[4];
+ s.once('data',data=>{
+    assert.equal(data.toString(),'echo');
+    child.disconnect();
+ });
+ child.on('exit',code=>{assert.equal(code,0);console.log("done")});
+ s.write('echo');
+}
+"#);
+    let output = run(&app);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "done");
+}

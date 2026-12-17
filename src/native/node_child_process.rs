@@ -132,6 +132,8 @@ struct ChildData {
     child_ipc: RefCell<Option<Rc<IpcChannel>>>,
     #[cfg(unix)]
     pipes: RefCell<std::collections::HashMap<RawFd, OwnedFd>>,
+    #[cfg(windows)]
+    pipes: RefCell<std::collections::HashMap<i32, super::windows::pipe::Pipe>>,
 }
 
 fn lookup(ctx: &Ctx, id: f64) -> Result<Rc<ChildHandle>> {
@@ -154,6 +156,16 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
         .replace(take_child_ipc().map_err(|e| {
             crate::native::fs::throw(ctx, crate::native::fs::SysError::io("ipc", "", e))
         })?);
+    #[cfg(windows)]
+    if let Ok(descriptors) = std::env::var("NANOJS_IPC_PIPES") {
+        std::env::remove_var("NANOJS_IPC_PIPES");
+        if child_ipc(ctx).is_some() {
+            let pipes = inherited_pipes(&descriptors).map_err(|e| {
+                crate::native::fs::throw(ctx, crate::native::fs::SysError::io("pipe", "", e))
+            })?;
+            super::state::<ChildData>(ctx).pipes.replace(pipes);
+        }
+    }
     #[cfg(unix)]
     if let Ok(descriptors) = std::env::var("NANOJS_IPC_PIPES") {
         std::env::remove_var("NANOJS_IPC_PIPES");
@@ -469,8 +481,11 @@ pub(super) fn throw_with_code<'js>(ctx: &Ctx<'js>, code: &str, message: &str) ->
     }
 }
 
+#[cfg(windows)]
+type ExtraPipe = super::windows::pipe::Pipe;
 #[cfg(unix)]
-pub(super) fn take_pipe(ctx: &Ctx, fd: RawFd) -> Option<OwnedFd> {
+type ExtraPipe = OwnedFd;
+pub(super) fn take_pipe(ctx: &Ctx, fd: i32) -> Option<ExtraPipe> {
     super::state::<ChildData>(ctx)
         .pipes
         .borrow_mut()

@@ -139,8 +139,6 @@ export class Socket extends Duplex {
             this._stdio = options.fd === 1 ? process.stdout : process.stderr;
             this.readyState = "open";
         } else if (options.fd !== undefined) {
-            if (!native._openPipe)
-                throw invalidArgument("Inherited pipes require Unix", "ERR_NANOJS_UNSUPPORTED");
             this._handle = new SocketHandle(native._openPipe(options.fd));
             this._njsUnix = true;
             this.readyState = "open";

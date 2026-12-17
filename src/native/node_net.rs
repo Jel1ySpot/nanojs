@@ -207,9 +207,9 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         net.set("_adoptClient", bound::js_adopt_client)?;
         net.set("_receiveServer", bound::js_receive_server)?;
     }
+    net.set("_openPipe", js_open_pipe)?;
     #[cfg(unix)]
     {
-        net.set("_openPipe", js_open_pipe)?;
         net.set("_descriptor", options::js_descriptor)?;
     }
     #[cfg(any(unix, windows))]
@@ -1584,7 +1584,11 @@ pub(super) fn adopt_pipe(ctx: &Ctx, fd: std::os::fd::OwnedFd) -> Result<u64> {
     Ok(adopt_stream(ctx, Stream::Pipe(pipe)))
 }
 
-#[cfg(unix)]
+#[cfg(windows)]
+pub(super) fn adopt_pipe(ctx: &Ctx, pipe: WindowsPipe) -> Result<u64> {
+    Ok(adopt_stream(ctx, Stream::Pipe(pipe)))
+}
+
 #[rquickjs::function]
 fn open_pipe(ctx: Ctx<'_>, fd: i32) -> Result<u64> {
     let pipe = super::node_child_process::take_pipe(&ctx, fd)

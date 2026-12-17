@@ -5,7 +5,6 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     let mut command = command(&ctx, &file, &options)?;
     let ipc_value: Value<'js> = options.get("ipc")?;
     let ipc = ipc_value.as_bool().unwrap_or(false);
-    #[cfg(unix)]
     let mut pipes = Vec::new();
     #[cfg(unix)]
     let mut sources = Vec::new();
@@ -100,15 +99,32 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     #[cfg(windows)]
     let ipc_channel = if ipc {
         let extra: Array = options.get("descriptors")?;
-        if extra
-            .iter::<Value>()
-            .any(|mode| mode.ok().and_then(|m| m.get::<String>().ok()).as_deref() != Some("ipc"))
-        {
-            return Err(throw_with_code(
-                &ctx,
-                "ENOTSUP",
-                "Additional IPC descriptors are unavailable on Windows",
-            ));
+        let mut entries = Vec::new();
+        command.env_remove("NANOJS_IPC_PIPES");
+        for (index, mode) in extra.iter::<Value>().enumerate() {
+            match mode?.get::<String>().as_deref() {
+                Ok("ipc") => continue,
+                Ok("pipe") => {
+                    let (name, pipe) = private_pipe().map_err(|e| {
+                        crate::native::fs::throw(
+                            &ctx,
+                            crate::native::fs::SysError::io("pipe", "", e),
+                        )
+                    })?;
+                    entries.push(format!("{}={name}", index + 3));
+                    pipes.push(pipe);
+                }
+                _ => {
+                    return Err(throw_with_code(
+                        &ctx,
+                        "ENOTSUP",
+                        "Server descriptors require socket transfer over IPC",
+                    ))
+                }
+            }
+        }
+        if !entries.is_empty() {
+            command.env("NANOJS_IPC_PIPES", entries.join(","));
         }
         Some(
             create_channel(&mut command, options.get("advanced")?).map_err(|e| {
@@ -176,6 +192,9 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     #[cfg(windows)]
     if let Some(channel) = &ipc_channel {
         channel.expect_client(pid);
+        for pipe in &pipes {
+            pipe.expect_client(pid);
+        }
     }
     #[cfg(not(windows))]
     let mut child = child;
@@ -233,7 +252,6 @@ pub fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Object<'js>> {
     output.set("stdout", stdout_pipe)?;
     output.set("stderr", stderr_pipe)?;
     output.set("ipc", ipc)?;
-    #[cfg(unix)]
     if !pipes.is_empty() {
         let ids = Array::new(ctx.clone())?;
         for (index, pipe) in pipes.into_iter().enumerate() {

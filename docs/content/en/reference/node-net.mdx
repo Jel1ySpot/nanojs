@@ -12,7 +12,7 @@ A local `listen(0)` assigns the port before returning, then emits `listening`. S
 
 Import via `node:net` or `net`.
 
-On Unix, `server.listen({ host, port, backlog, ipv6Only, reusePort })` applies listener options at bind time. TCP and UDP support `reusePort` on systems with `SO_REUSEPORT`. Use `new net.Socket({ fd })` to open an extra duplex pipe inherited from a nanojs parent.
+On Unix, `server.listen({ host, port, backlog, ipv6Only, reusePort })` applies listener options at bind time. TCP and UDP support `reusePort` on systems with `SO_REUSEPORT`. On Windows and Unix use `new net.Socket({ fd })` to open an extra duplex pipe inherited from a nanojs parent.
 
 Linux supports abstract Unix addresses beginning with a NUL character. Abstract addresses reject `readableAll` and `writableAll`. `server.listen({ fd })` accepts an inherited TCP listener.
 

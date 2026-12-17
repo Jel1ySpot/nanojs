@@ -638,10 +638,7 @@ fn transfer_fd(
 const PREFIX: &str = r"\\.\pipe\nanojs-ipc-";
 
 #[cfg(windows)]
-pub(super) fn create_channel(
-    command: &mut StdCommand,
-    advanced: bool,
-) -> io::Result<Rc<IpcChannel>> {
+pub(super) fn private_pipe() -> io::Result<(String, IpcStream)> {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut nonce = [0u8; 16];
     SystemRandom::new()
@@ -649,6 +646,44 @@ pub(super) fn create_channel(
         .map_err(|_| io::Error::other("IPC randomness unavailable"))?;
     let name = format!("{PREFIX}{:032x}", u128::from_le_bytes(nonce));
     let stream = IpcStream::server(&name, true)?;
+    Ok((name, stream))
+}
+
+#[cfg(windows)]
+fn valid_name(name: &str) -> bool {
+    name.strip_prefix(PREFIX)
+        .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+#[cfg(windows)]
+pub(super) fn inherited_pipes(
+    descriptors: &str,
+) -> io::Result<std::collections::HashMap<i32, IpcStream>> {
+    let parent = crate::native::windows::metrics::parent_pid();
+    let mut pipes = std::collections::HashMap::new();
+    for spec in descriptors.split(',') {
+        let (index, name) = spec.split_once('=').ok_or(io::ErrorKind::InvalidInput)?;
+        let fd = index
+            .parse::<u16>()
+            .ok()
+            .filter(|fd| *fd >= 3)
+            .ok_or(io::ErrorKind::InvalidInput)? as i32;
+        if !valid_name(name) || pipes.contains_key(&fd) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let pipe = IpcStream::connect(name)?;
+        pipe.verify_server(parent)?;
+        pipes.insert(fd, pipe);
+    }
+    Ok(pipes)
+}
+
+#[cfg(windows)]
+pub(super) fn create_channel(
+    command: &mut StdCommand,
+    advanced: bool,
+) -> io::Result<Rc<IpcChannel>> {
+    let (name, stream) = private_pipe()?;
     command.env("NANOJS_IPC_PIPE", &name).env(
         "NANOJS_IPC_SERIALIZATION",
         if advanced { "advanced" } else { "json" },
@@ -663,10 +698,7 @@ pub(super) fn take_child_ipc() -> io::Result<Option<Rc<IpcChannel>>> {
     };
     std::env::remove_var("NANOJS_IPC_PIPE");
     std::env::remove_var("NANOJS_IPC_SERIALIZATION");
-    if !name
-        .strip_prefix(PREFIX)
-        .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-    {
+    if !valid_name(&name) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let parent = crate::native::windows::metrics::parent_pid();

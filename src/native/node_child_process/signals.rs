@@ -172,6 +172,14 @@ pub fn kill<'js>(ctx: Ctx<'js>, id: f64, signal: Value<'js>) -> Result<bool> {
         }
         let number = match number {
             0 | 2 | 3 | 9 | 15 => number,
+            // SIGWINCH is a resize notification, never a termination request.
+            28 => {
+                return Err(throw_with_code(
+                    &ctx,
+                    "ENOSYS",
+                    "SIGWINCH is unavailable on Windows",
+                ))
+            }
             _ => 9,
         };
         match crate::native::windows::metrics::signal_process(&handle.process, number) {

@@ -855,6 +855,8 @@ for (const [signal,expected] of [['SIGQUIT','SIGQUIT'],['SIGHUP','SIGKILL'],['SI
     const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)']);
     const closed=once(c,'close');
     assert(c.kill(0));
+    assert.throws(()=>c.kill('SIGWINCH'),{code:'ENOSYS'});
+    assert(c.kill(0));
     assert(c.kill(signal));
     assert.deepEqual(await closed,[null,expected]);
     assert.equal(c.kill(0),false);

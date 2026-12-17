@@ -1373,3 +1373,28 @@ const assert=require('node:assert/strict');
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "isolated");
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_named_pipe_access() {
+    run_node_fixture(
+        "pipe access",
+        r#"
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import {once} from 'node:events';
+const path='\\\\.\\pipe\\access-'+process.pid;
+for(const options of [{readableAll:true},{writableAll:true},{readableAll:true,writableAll:true}]){
+ const s=net.createServer(c=>c.end('ok'));
+ s.listen({path,...options});
+ await once(s,'listening');
+ for(let i=0;i<2;i++){
+  const c=net.connect(path);
+  assert.equal(String((await once(c,'data'))[0]),'ok');
+  c.destroy();
+ }
+ await new Promise(resolve=>s.close(resolve));
+}
+"#,
+    );
+}

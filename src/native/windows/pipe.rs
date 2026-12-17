@@ -23,6 +23,60 @@ use windows_sys::Win32::{
     Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem::*, System::Pipes::*,
 };
 
+// Construct the security descriptor before publishing a new instance.
+// FILE_GENERIC_WRITE includes FILE_CREATE_PIPE_INSTANCE. Grant data
+// access individually so clients cannot create a competing server.
+#[derive(Default, Clone, Copy)]
+struct Access {
+    read: bool,
+    write: bool,
+}
+struct Security(windows_sys::Win32::Security::SECURITY_ATTRIBUTES);
+impl Drop for Security {
+    fn drop(&mut self) {
+        // SAFETY: ConvertStringSecurityDescriptor allocates with LocalAlloc.
+        unsafe {
+            windows_sys::Win32::Foundation::LocalFree(self.0.lpSecurityDescriptor);
+        }
+    }
+}
+impl Access {
+    fn security(self) -> io::Result<Option<Security>> {
+        use windows_sys::Win32::Security::{Authorization::*, SECURITY_ATTRIBUTES};
+        if !self.read && !self.write {
+            return Ok(None);
+        }
+        let mut mask = 0x0012_0000u32; // SYNCHRONIZE | READ_CONTROL
+        if self.read {
+            mask |= FILE_READ_DATA | FILE_READ_ATTRIBUTES | FILE_READ_EA;
+        }
+        if self.write {
+            mask |= FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA;
+        }
+        let sddl: Vec<_> = format!("D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;;0x{mask:x};;;WD)")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the UTF-16 descriptor is terminated. The output pointer
+        // is owned by Security until CreateNamedPipeW returns.
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut attributes.lpSecurityDescriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Some(Security(attributes)))
+    }
+}
 #[derive(Default)]
 struct Ready {
     read: AtomicWaker,
@@ -164,6 +218,9 @@ impl Pipe {
     }
 
     pub(in crate::native) fn server(name: &str, first: bool) -> io::Result<Self> {
+        Self::create(name, first, Access::default())
+    }
+    fn create(name: &str, first: bool, access: Access) -> io::Result<Self> {
         validate(name)?;
         let wide: Vec<_> = std::ffi::OsStr::new(name)
             .encode_wide()
@@ -176,7 +233,8 @@ impl Pipe {
             } else {
                 0
             };
-        // SAFETY: a NUL-terminated local name, default ACL and no inheritance.
+        let security = access.security()?;
+        // SAFETY: a NUL-terminated local name, live optional ACL and no inheritance.
         // Each successful handle is transferred to mio exactly once.
         let handle = unsafe {
             CreateNamedPipeW(
@@ -187,7 +245,7 @@ impl Pipe {
                 65536,
                 65536,
                 0,
-                std::ptr::null(),
+                security.as_ref().map_or(std::ptr::null(), |s| &s.0),
             )
         };
         if handle == INVALID_HANDLE_VALUE {
@@ -215,10 +273,10 @@ impl Pipe {
         )
     }
 
-    fn listen_instance(name: &str, first: bool) -> io::Result<Self> {
+    fn listen_instance(name: &str, first: bool, access: Access) -> io::Result<Self> {
         validate(name)?;
         let mut pending = PENDING.lock().unwrap();
-        let pipe = Self::server(name, first)?;
+        let pipe = Self::create(name, first, access)?;
         pending.insert(pipe_key(name), Arc::downgrade(&pipe.0));
         Ok(pipe)
     }
@@ -443,6 +501,7 @@ impl AsyncWrite for Pipe {
 #[derive(Clone)]
 pub(in crate::native) struct Listener {
     name: String,
+    access: Access,
     pending: std::rc::Rc<std::cell::RefCell<Pipe>>,
 }
 impl Drop for Listener {
@@ -464,15 +523,28 @@ impl Listener {
         self.pending.borrow().0.pipe.as_raw_handle()
     }
     pub(in crate::native) fn bind(name: String) -> io::Result<Self> {
-        let pending =
-            std::rc::Rc::new(std::cell::RefCell::new(Pipe::listen_instance(&name, true)?));
-        Ok(Self { name, pending })
+        Self::bind_access(name, false, false)
+    }
+    pub(in crate::native) fn bind_access(
+        name: String,
+        read: bool,
+        write: bool,
+    ) -> io::Result<Self> {
+        let access = Access { read, write };
+        let pending = std::rc::Rc::new(std::cell::RefCell::new(Pipe::listen_instance(
+            &name, true, access,
+        )?));
+        Ok(Self {
+            name,
+            pending,
+            access,
+        })
     }
     pub(in crate::native) async fn accept(&self) -> io::Result<Pipe> {
         let pipe = self.pending.borrow().clone();
         std::future::poll_fn(|cx| pipe.poll_connected(cx)).await?;
         self.pending
-            .replace(Pipe::listen_instance(&self.name, false)?);
+            .replace(Pipe::listen_instance(&self.name, false, self.access)?);
         Ok(pipe)
     }
 }

@@ -100,11 +100,7 @@ pub(super) fn bind_local<'js>(
         }
         #[cfg(windows)]
         {
-            if readable || writable {
-                Err(io::ErrorKind::Unsupported.into())
-            } else {
-                PipeListener::bind(path.clone()).map(Listener::Pipe)
-            }
+            PipeListener::bind_access(path.clone(), readable, writable).map(Listener::Pipe)
         }
     } else {
         tcp(ip, port, backlog, ipv6_only, reuse, fd).or_else(|error| {

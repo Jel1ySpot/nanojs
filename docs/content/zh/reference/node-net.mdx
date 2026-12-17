@@ -2,7 +2,7 @@
 
 TCP 与 Unix 域套接字、OpenSSL TLS、UDP 数据报以及操作系统/直连 DNS 解析。本页所有模块均需 `node` + `async-io`。
 
-在 Windows 上，`server.listen(path)` 和 `net.connect(path)` 支持本地命名管道，例如 `\\.\pipe\example`。同进程内，调用 `end()` 后仍可接收对端回复。跨进程管道关闭写端时会结束双向通信。
+在 Windows 上，`server.listen(path)` 和 `net.connect(path)` 支持本地命名管道，例如 `\\.\pipe\example`。`readableAll` 和 `writableAll` 在创建时向本地用户授予相应数据访问权。同进程内，调用 `end()` 后仍可接收对端回复。跨进程管道关闭写端时会结束双向通信。
 
 ## `node:net`
 

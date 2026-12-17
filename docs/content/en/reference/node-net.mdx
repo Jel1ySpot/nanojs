@@ -2,7 +2,7 @@
 
 TCP and Unix-domain sockets, OpenSSL TLS, UDP datagrams, and OS/direct DNS resolution. All modules on this page require `node` + `async-io`.
 
-On Windows, `server.listen(path)` and `net.connect(path)` support local named pipes such as `\\.\pipe\example`. Within a process, `end()` lets the peer finish its reply. Closing the write side of a cross-process pipe ends both directions.
+On Windows, `server.listen(path)` and `net.connect(path)` support local named pipes such as `\\.\pipe\example`. `readableAll` and `writableAll` grant local users data access when creating a pipe. Within a process, `end()` lets the peer finish its reply. Closing the write side of a cross-process pipe ends both directions.
 
 ## `node:net`
 

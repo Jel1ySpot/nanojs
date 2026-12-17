@@ -20,6 +20,8 @@ import native from "njs:native/std";
 import codec from "../../codec.js";
 import { Buffer } from "../buffer.js";
 import { process } from "../process.js";
+import { check as checkPermission } from "../permission.js";
+import { path } from "../../core.js";
 import {
     asView,
     asBufferList,
@@ -142,10 +144,18 @@ function readdirSync(file, options) {
     return step.value;
 }
 
-function realpathSync(file, options) {
+function resolveRealpath(file, options, nativePath) {
     runtime.traceSyncIo?.();
     const encoding = optionEncoding(options, "utf8");
-    return encodeName(nfs.realpathSync(toPath(file)), encoding);
+    const name = toPath(file);
+    // The JS facade reports the absolute input. The native variant reports
+    // the system path from the shared permission check at the binding.
+    if (!nativePath && process.permission && typeof name === "string")
+        checkPermission("fs.read", name, path.resolve(name));
+    return encodeName(nfs.realpathSync(name), encoding);
+}
+function realpathSync(file, options) {
+    return resolveRealpath(file, options, false);
 }
 
 function makeSyncStats(file, follow, options) {
@@ -185,7 +195,7 @@ export {
     realpathSync,
     toUnixTimestamp as _toUnixTimestamp,
 };
-realpathSync.native = realpathSync;
+realpathSync.native = (file, options) => resolveRealpath(file, options, true);
 Object.defineProperty(exists, Symbol.for("nodejs.util.promisify.custom"), {
     value: async function exists(file) {
         return existsSync(file);

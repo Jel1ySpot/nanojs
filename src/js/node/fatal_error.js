@@ -22,8 +22,7 @@ function details(error, seen) {
     const fields = [];
     for (const key of ["code", "permission", "resource"]) {
         const value = Object.getOwnPropertyDescriptor(error, key)?.value;
-        if (typeof value === "string")
-            fields.push(key + ": " + (key === "resource" ? JSON.stringify(value) : inspect(value)));
+        if (typeof value === "string") fields.push(key + ": " + inspect(value));
     }
     const errors = Object.getOwnPropertyDescriptor(error, "errors")?.value;
     if (Array.isArray(errors)) {

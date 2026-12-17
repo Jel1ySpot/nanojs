@@ -222,6 +222,9 @@ const path=require('node:path');
 const fs=require('node:fs');
 const resource=path.join(__dirname,'denied.txt');
 assert(process.permission.has('fs.read',path.toNamespacedPath(__filename)));
+assert.throws(()=>process.chdir('missing'),{code:'ERR_ACCESS_DENIED',resource:'missing'});
+assert.throws(()=>fs.realpathSync('missing'),{code:'ERR_ACCESS_DENIED',resource:path.resolve('missing')});
+assert.throws(()=>fs.realpathSync.native('missing'),{code:'ERR_ACCESS_DENIED',resource:path.toNamespacedPath('missing')});
 assert.throws(()=>process.report.writeReport('./denied.json'),
     {code:'ERR_ACCESS_DENIED',resource:'./denied.json'});
 assert.throws(()=>process.report.writeReport(),
@@ -1818,5 +1821,24 @@ assert.equal(String((await once(client,'data'))[0]),'hello');
 assert(called);
 peer.end(); client.end(); server.close();
 "#,
+    );
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_permission_error_details() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args([
+            "--permission",
+            "-e",
+            "require('fs').readFileSync('denied.txt')",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let error = stderr(&out);
+    assert!(
+        error.contains("resource: '") && error.contains("denied.txt'"),
+        "{error}"
     );
 }

@@ -204,7 +204,7 @@ process.chdir = function chdir(directory) {
             "process.chdir() is not supported in workers"
         );
     validateString(directory, "directory");
-    checkPermission("fs.read", directory);
+    checkPermission("fs.read", directory, directory);
     try {
         return nativeProcess.chdir(directory);
     } catch (error) {

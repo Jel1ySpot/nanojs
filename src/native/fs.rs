@@ -688,7 +688,7 @@ pub(crate) fn stat(path: &str, follow: bool) -> std::result::Result<StatData, Sy
 pub(crate) fn realpath(path: &str) -> std::result::Result<String, SysError> {
     match dunce::canonicalize(path) {
         #[cfg(windows)]
-        Ok(path) => Ok(super::windows::file::display_path(&path)),
+        Ok(resolved) => Ok(super::windows::file::realpath(path, &resolved)),
         #[cfg(not(windows))]
         Ok(path) => Ok(path.to_string_lossy().into_owned()),
         Err(error) => {

@@ -30,6 +30,34 @@ pub(in crate::native) fn link_target(path: &str) -> io::Result<std::path::PathBu
     Ok(path.to_owned())
 }
 
+// Keep the logical drive of a SUBST mapping when the resolved target
+// remains beneath its physical root. Links outside that root keep their
+// actual target. UNC share roots require a final directory separator.
+pub(in crate::native) fn realpath(input: &str, resolved: &std::path::Path) -> String {
+    use std::path::{Component, Path, Prefix};
+    let path = Path::new(input);
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        if let Prefix::Disk(letter) = prefix.kind() {
+            let root = std::path::PathBuf::from(format!("{}:\\", char::from(letter)));
+            if !resolved.starts_with(&root) {
+                if let Ok(actual) = dunce::canonicalize(&root) {
+                    if let Ok(suffix) = resolved.strip_prefix(actual) {
+                        return display_path(&root.join(suffix));
+                    }
+                }
+            }
+        }
+    }
+    let mut result = display_path(resolved);
+    if matches!(resolved.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::UNC(..)|Prefix::VerbatimUNC(..)))
+        && resolved.parent().is_none()
+        && !result.ends_with('\\')
+    {
+        result.push('\\');
+    }
+    result
+}
+
 pub(in crate::native) fn display_path(path: &std::path::Path) -> String {
     use std::path::{Component, Prefix};
     let text = path.to_string_lossy();

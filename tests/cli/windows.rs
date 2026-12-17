@@ -1615,3 +1615,17 @@ fn windows_hook_failure_is_not_reentrant() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stderr(&output).lines().count(), 1, "{}", stderr(&output));
 }
+
+#[test]
+fn windows_realpath_preserves_drive_root() {
+    run_node_fixture(
+        "drive roots",
+        r#"
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const root=path.parse(process.cwd()).root;
+assert.equal(fs.realpathSync(root).toLowerCase(),root.toLowerCase());
+"#,
+    );
+}

@@ -79,7 +79,15 @@ pub fn unpack(reader: impl Read, dest: &Path, npm: bool) -> Result<()> {
         let mut file = fs::File::create_new(&target)?;
         std::io::copy(&mut e, &mut file)?;
         #[cfg(unix)]
-        if e.header().mode()? & 0o111 != 0 || nanojs_format::app::native_library(&target) {
+        let executable = e
+            .header()
+            .as_old()
+            .mode
+            .iter()
+            .any(|b| !matches!(*b, 0 | b' '))
+            && e.header().mode()? & 0o111 != 0;
+        #[cfg(unix)]
+        if executable || nanojs_format::app::native_library(&target) {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(fs::Permissions::from_mode(0o755))?;
         }

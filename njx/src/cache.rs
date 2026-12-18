@@ -14,7 +14,6 @@ pub fn try_link(source: &Path, dest: &Path) -> bool {
     !cfg!(windows) && fs::hard_link(source, dest).is_ok()
 }
 
-// Windows' read-only attribute also prevents unlinking files during rollback.
 pub fn executable(path: &Path) -> Result<bool> {
     if nanojs_format::app::native_library(path) {
         return Ok(true);
@@ -28,6 +27,7 @@ pub fn executable(path: &Path) -> Result<bool> {
     Ok(false)
 }
 
+// Windows' read-only attribute also prevents unlinking files during rollback.
 #[cfg(not(windows))]
 pub fn protect_copy(path: &Path, original: &Path) -> Result<()> {
     #[cfg(unix)]

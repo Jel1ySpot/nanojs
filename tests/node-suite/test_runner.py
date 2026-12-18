@@ -156,6 +156,16 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(run.run(path)["status"], "passed")
             self.assertEqual(unpack.call_count, 2)
 
+    @unittest.skipUnless(os.name == "nt", "Windows read-only scratch cleanup")
+    def test_readonly_scratch(self):
+        import windows
+        with TemporaryDirectory() as root:
+            with windows.work_directory(root) as cwd:
+                db = Path(cwd) / "backup.db"
+                db.touch()
+                db.chmod(0o444)
+            self.assertFalse(Path(cwd).exists())
+
     def test_exclusions(self):
         for source, reason in [
             ("require('internal/test/binding')", "private API"),

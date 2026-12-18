@@ -3,6 +3,7 @@ import msvcrt
 import os
 import subprocess
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -41,6 +42,17 @@ def move_tree(source, dest):
             time.sleep(0.04)
 
 
+def remove_readonly(func, path, error):
+    # Some tests deliberately leave mode 0444 files in their scratch tree.
+    if func is os.unlink and isinstance(error, PermissionError) and error.winerror == 5:
+        info = os.lstat(path)
+        if (stat.S_ISREG(info.st_mode) and info.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+                and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            os.chmod(path, stat.S_IWRITE)
+            return func(path)
+    raise error
+
+
 @contextmanager
 def work_directory(root):
     # The suite root owns every checkout. A terminated descendant can keep
@@ -50,7 +62,7 @@ def work_directory(root):
         yield cwd
     finally:
         try:
-            shutil.rmtree(cwd)
+            shutil.rmtree(cwd, onexc=remove_readonly)
         except PermissionError as error:
             if error.winerror != 32:
                 raise

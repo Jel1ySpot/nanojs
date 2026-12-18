@@ -208,6 +208,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn both_manifests_resolve_npm_ranges_identically() {
+        let versions = serde_json::json!({
+            "1.0.0": {}, "1.0.9": {}, "1.0.10": {}, "1.1.0-beta.1": {}, "2.0.0": {}
+        });
+        for (range, expected) in [
+            ("^1", "1.0.10"),
+            ("1.0.x", "1.0.10"),
+            ("1.0.0 - 1.0.9 || ^3", "1.0.9"),
+            (" v1.0.0 ", "1.0.0"),
+            ("", "2.0.0"),
+        ] {
+            let json =
+                npm(format!(r#"{{"dependencies":{{"pkg":"{range}"}}}}"#).as_bytes()).unwrap();
+            let toml = nano(
+                &format!("schema = 1\n[dependencies]\npkg = 'npm:pkg@{range}'"),
+                true,
+            )
+            .unwrap();
+            for manifest in [json, toml] {
+                let (source, constraint) =
+                    spec::parse("pkg", &manifest.dependencies["pkg"]).unwrap();
+                assert_eq!(source, "npm:pkg");
+                let candidates = version::latest_versions(&versions, &constraint).unwrap();
+                assert_eq!(candidates[0].to_string(), expected, "{range}");
+            }
+        }
+    }
+
+    #[test]
     fn manifest_fingerprint_preserves_schema_one_locks() {
         let m = nano("schema = 1\n[dependencies]\nz = {path = './z'}\n", true).unwrap();
         assert_eq!(

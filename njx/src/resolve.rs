@@ -129,7 +129,12 @@ impl Resolver {
                     for range in &constraints {
                         matches &= p.satisfies(range)?;
                     }
-                    if matches || semver::Version::parse(range.trim_start_matches('v')).is_ok() {
+                    if matches
+                        || matches!(
+                            version::Requirement::parse(range)?,
+                            version::Requirement::Exact(_)
+                        )
+                    {
                         continue;
                     }
                     Dependency::Range(format!("{}@{range}", p.meta.source))

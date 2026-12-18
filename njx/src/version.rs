@@ -5,18 +5,37 @@ use semver::Version;
 use serde_json::Value as V;
 use std::collections::BTreeMap;
 
-pub fn matches(range: &str, v: &Version) -> Result<bool> {
-    let range = range.trim();
-    if let Ok(exact) = Version::parse(range.trim_start_matches('v')) {
-        return Ok(*v == exact);
+/// Both manifest formats use npm ranges. Keep exact pins (including build
+/// metadata) distinct so peer resolution cannot replace them.
+pub enum Requirement {
+    Exact(Version),
+    Range(node_semver::Range),
+}
+
+impl Requirement {
+    pub fn parse(range: &str) -> Result<Self> {
+        let range = range.trim();
+        if let Ok(exact) = Version::parse(range.trim_start_matches('v')) {
+            return Ok(Self::Exact(exact));
+        }
+        let range = if range.is_empty() { "*" } else { range };
+        Ok(Self::Range(node_semver::Range::parse(range)?))
     }
-    Ok(
-        node_semver::Range::parse(if range.is_empty() { "*" } else { range })?
-            .satisfies(&node_semver::Version::parse(v.to_string())?),
-    )
+
+    fn accepts(&self, v: &Version) -> Result<bool> {
+        match self {
+            Self::Exact(exact) => Ok(v == exact),
+            Self::Range(range) => Ok(range.satisfies(&node_semver::Version::parse(v.to_string())?)),
+        }
+    }
+}
+
+pub fn matches(range: &str, v: &Version) -> Result<bool> {
+    Requirement::parse(range)?.accepts(v)
 }
 
 pub fn latest_versions(value: &V, range: &str) -> Result<Vec<Version>> {
+    let requirement = Requirement::parse(range)?;
     let mut candidates = vec![];
     for k in value
         .as_object()
@@ -24,7 +43,7 @@ pub fn latest_versions(value: &V, range: &str) -> Result<Vec<Version>> {
         .keys()
     {
         if let Ok(v) = Version::parse(k) {
-            if matches(range, &v)? {
+            if requirement.accepts(&v)? {
                 candidates.push(v)
             }
         }

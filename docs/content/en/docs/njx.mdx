@@ -114,7 +114,7 @@ Key resolution rules:
 - For `.js` files without a declared module type, `njx` first compiles as CommonJS and retries as ESM on a parse error. A syntax error in a packaged JavaScript file surfaces when that file is loaded.
 - ESM imports of CommonJS archives expose the default value and statically detected named exports, including relative `module.exports = require("./file")` re-exports. Run `njx sync` to regenerate existing archives with this metadata.
 - When an npm dependency requests an undeclared package, nanojs checks its direct children for a single matching dependency target. Conflicting targets fail with `MODULE_NOT_FOUND`. Legacy `main` paths may point to a directory containing an index file.
-- Loading a native `.node` addon from an npm archive raises `ERR_DLOPEN_FAILED`. The archive stores its path and diagnostic only.
+- npm archives route `.node` files to the package instance on disk. Use a trusted Node-API binary built for the host OS and architecture. Run `njx sync` again to refresh older archives.
 - JSR resolution reads versioned `jsr:` and `npm:` specifiers from module graphs and records publication timestamps in the lockfile.
 
 ## Workspaces

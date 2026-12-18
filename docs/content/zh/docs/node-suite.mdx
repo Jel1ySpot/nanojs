@@ -3,7 +3,7 @@ import summary from '../../../node-suite.json';
 
 # Node.js 兼容性
 
-nanojs 基于 QuickJS 实现常用的 Node.js API。选择模块名可查看它的类、函数和子入口。依赖原生 `.node` 扩展的包需要另选纯 JavaScript 实现。
+nanojs 基于 QuickJS 实现常用的 Node.js API。选择模块名可查看它的类、函数和子入口。
 
 ## 测试概览
 
@@ -131,7 +131,7 @@ HTTP/1.1 客户端和服务端支持流式传输、协议升级和长连接池�
 
 <NodeSuite name="module" lang={props.lang} />
 
-支持 CommonJS、ESM、`createRequire()` 和加载钩子。同步 `require()` 可加载整个依赖图都不含顶层 `await` 的 ES 模块。暂不支持 `.node` 原生扩展。
+支持 CommonJS、ESM、`createRequire()` 和加载钩子。同步 `require()` 可加载整个依赖图都不含顶层 `await` 的 ES 模块。`require()` 可加载受支持的 Node-API `.node` 原生扩展。
 
 ### [`node:net`](../../reference/node-net/)
 

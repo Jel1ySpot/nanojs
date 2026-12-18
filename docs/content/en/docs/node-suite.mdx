@@ -3,7 +3,7 @@ import summary from '../../../node-suite.json';
 
 # Node.js compatibility
 
-nanojs implements common Node.js APIs on QuickJS. Select a module name to see its classes, functions and subpaths. Packages that depend on native `.node` addons need a JavaScript alternative.
+nanojs implements common Node.js APIs on QuickJS. Select a module name to see its classes, functions and subpaths.
 
 ## Test overview
 
@@ -131,7 +131,7 @@ Local `Session` objects can evaluate expressions and inspect properties in the c
 
 <NodeSuite name="module" lang={props.lang} />
 
-Supports CommonJS, ESM, `createRequire()` and loader hooks. Synchronous `require()` can load ES module graphs without top-level `await`. Native `.node` addons are unavailable.
+Supports CommonJS, ESM, `createRequire()` and loader hooks. Synchronous `require()` can load ES module graphs without top-level `await`. `require()` loads supported Node-API `.node` addons.
 
 ### [`node:net`](../../reference/node-net/)
 

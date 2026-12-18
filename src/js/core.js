@@ -855,14 +855,6 @@ function cjsModuleRecord(filename, parentFilename, exports, loaded) {
     };
 }
 
-function rejectNativeAddon(_module, filename) {
-    const size = std.fs.statSync(filename, true).size;
-    const reason = size < 16 ? "file too short" : "nanojs does not support native addons";
-    throw cjsError(filename + ": " + reason, "ERR_DLOPEN_FAILED", filename);
-}
-
-export { rejectNativeAddon };
-
 function cjsLoadResolved(filename, parentFilename) {
     cjsHooks.reportDependency?.(filename);
     if (cjsCache[filename]) {
@@ -882,7 +874,7 @@ function cjsLoadResolved(filename, parentFilename) {
         hookedSource === undefined &&
         cjsHooks.loadExtension &&
         ext !== ".mjs" &&
-        !cjsHooks.packageRead
+        (!cjsHooks.packageRead || ext === ".node")
     ) {
         const module = cjsModuleRecord(filename, parentFilename, {}, false);
         cjsCache[filename] = module;
@@ -894,7 +886,8 @@ function cjsLoadResolved(filename, parentFilename) {
             throw error;
         }
     }
-    if (ext === ".node") rejectNativeAddon(null, filename);
+    if (ext === ".node")
+        throw cjsError("Native addons require the Node loader", "ERR_DLOPEN_DISABLED", filename);
     if (ext === ".json") {
         const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
         let exports;

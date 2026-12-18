@@ -27,7 +27,7 @@ import {
     findSourceMap,
 } from "./module/source_map_cache.js";
 import urlModule from "./url.js";
-import { path, cjsHooks, cjsCache, cjsResolve, cjsEvaluate, rejectNativeAddon } from "../core.js";
+import { path, cjsHooks, cjsCache, cjsResolve, cjsEvaluate } from "../core.js";
 import { getBuiltin, loadedBuiltin, resolveBuiltin, syncBuiltinESMExports } from "../registry.js";
 
 // Adds the Node `Module` surface, synchronous CommonJS loader hooks, source
@@ -1161,7 +1161,9 @@ Module._extensions[".json"] = function compileJson(module, filename) {
     }
     module.loaded = true;
 };
-Module._extensions[".node"] = rejectNativeAddon;
+Module._extensions[".node"] = function loadAddon(module, filename) {
+    processObject.dlopen(module, filename);
+};
 Module._findPath = findPath;
 Module._initPaths = initializeGlobalPaths;
 Module._nodeModulePaths = nodeModulePaths;

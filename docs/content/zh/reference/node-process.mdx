@@ -2,6 +2,10 @@
 
 `process.version`、`process.versions` 和 `process.release` 为只读属性。`process.versions.nanojs` 是可枚举的运行时版本。
 
+启用 `node` 后，`process.dlopen(module, filename[, flags])` 初始化可信原生库并更新 `module.exports`。CommonJS 的 `require()` 使用同一加载器。原生代码拥有整个进程的访问权限，可用 `--no-addons` 禁止加载。权限模式需要 `--allow-addons` 和对应文件的读取权限。
+
+加载器识别带或不带 `node_api_module_get_api_version_v1` 的 `napi_register_module_v1`，以及旧式 `napi_module_register`。当前部分支持至第 10 版的 ABI，包括句柄、基本类型、属性、类、回调和异常。缺少导入符号、版本不兼容或二进制格式错误可能引发 `ERR_DLOPEN_FAILED`。依赖 V8 C++ 的扩展需使用其他运行时。Windows 库须能从宿主可执行文件解析导入符号。Unix 支持传递动态加载参数。
+
 `process.release.name` 为 `"nanojs"`。`process.versions.node` 表示兼容目标。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
 
 目前不支持 Node 原生扩展，`process.versions.modules` 和 `process.config.variables.node_module_version` 均未定义。

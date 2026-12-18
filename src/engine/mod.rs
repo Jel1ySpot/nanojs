@@ -392,6 +392,8 @@ impl Engine {
 
         let result = context.with(|ctx| {
             let result = self.run_in_context(&ctx, &shared, bytes, output);
+            #[cfg(feature = "node")]
+            crate::native::napi::cleanup(&ctx);
             #[cfg(all(feature = "node", feature = "async-io"))]
             if let Some(budget) = shared.worker_heap.get() {
                 budget.finish(&ctx)?;

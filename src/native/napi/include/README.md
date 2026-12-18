@@ -1,0 +1,1 @@
+These four public C headers are from [Node.js v24.24.0](https://nodejs.org/dist/v24.24.0/node-v24.24.0-headers.tar.gz), under the [Node.js MIT license](../../../js/node/LICENSE.node). They define the addon ABI. The runtime links against QuickJS.

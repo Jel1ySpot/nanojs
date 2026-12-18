@@ -412,8 +412,25 @@ process.binding = function binding(name) {
         );
     throw new Error("No such module: " + String(name));
 };
-process.dlopen = function dlopen() {
-    throw new Error("process.dlopen() is not supported by nanojs");
+// Preserve new.target and the JS receiver without inspecting QuickJS stack frames.
+function addonFunction(dispatch) {
+    return function (...args) {
+        return dispatch(this, new.target, ...args);
+    };
+}
+process.dlopen = function dlopen(module, filename, flags = 0) {
+    if (runtime.noAddons)
+        throw codedError(
+            "ERR_DLOPEN_DISABLED",
+            "Cannot load native addon because loading addons is disabled."
+        );
+    checkPermission("addon");
+    validateObject(module, "module");
+    validateString(filename, "filename");
+    validateInteger(flags, "flags", -2147483648, 2147483647);
+    if (filename.includes("\0")) throw invalidArgValue("filename", filename);
+    checkPermission("fs.read", filename);
+    module.exports = runtime.dlopen(filename, flags, module.exports, addonFunction);
 };
 
 Object.defineProperty(process, "sourceMapsEnabled", {

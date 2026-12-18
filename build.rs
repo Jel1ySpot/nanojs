@@ -15,6 +15,8 @@ fn main() {
     {
         println!("cargo:rustc-cfg=nanojs_cert_comp");
     }
+    #[cfg(feature = "node")]
+    build_napi();
     engine_fingerprint();
     javascript::build();
     let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
@@ -29,6 +31,30 @@ fn main() {
     if !windows {
         icu4c::build();
     }
+}
+
+#[cfg(feature = "node")]
+fn build_napi() {
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let mut build = cc::Build::new();
+    build
+        .cpp(true)
+        .std("c++17")
+        .file("src/native/napi/addon.cc")
+        .include(std::env::var_os("DEP_NANOJS_QUICKJS_INCLUDE").unwrap())
+        .include("src/native/napi/include");
+    if os == "windows" {
+        build.flag_if_supported("/EHsc").flag_if_supported("/utf-8");
+    } else {
+        let export = if os == "macos" {
+            "-Wl,-export_dynamic"
+        } else {
+            "-Wl,--export-dynamic"
+        };
+        println!("cargo:rustc-link-arg-bin=nanojs={export}");
+    }
+    println!("cargo:rerun-if-changed=src/native/napi");
+    build.compile("nanojs_napi");
 }
 
 // Include local engine patches even when the upstream version stays fixed.

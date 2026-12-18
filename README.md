@@ -95,6 +95,8 @@ Read the [benchmark methodology](https://jel1yspot.github.io/nanojs/benchmarks/)
 
 ## Running & deploying services
 
+The `node` feature loads trusted native Node-API addons through `require()` and `process.dlopen()`. See the [supported ABI and limitations](docs/content/en/reference/node-process.mdx). Use `--no-addons` to disable native loading.
+
 The Node compatibility baseline is 24.24.0. The REPL banner and fatal error footer identify nanojs. `process.version` and `process.versions.node` indicate the compatibility target. Use `nanojs --version` or `process.versions.nanojs` to identify the runtime. File-based ES modules can check `import.meta.main` to identify the entry point. On Linux, `--use-largepages=on` requests transparent huge pages for executable code.
 
 [`process.versions`](docs/content/en/reference/node-process.mdx) reports the linked OpenSSL, SQLite, Brotli and Zstandard versions. Builds with HTTP/2 also report nghttp2. ICU4C builds include the ICU, Unicode, CLDR and time zone data versions.

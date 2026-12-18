@@ -11,6 +11,10 @@ fn main() {
     } else {
         "../vendor/rquickjs-sys/build.rs"
     };
+    println!(
+        "cargo:include={}",
+        std::env::current_dir().unwrap().join(engine).display()
+    );
     println!("cargo:rustc-env=NJS_ENGINE={engine}");
     println!("cargo:rustc-env=NJS_UPSTREAM_BUILD={upstream}");
     // The patched translation unit must precede the upstream static archive.

@@ -23,6 +23,8 @@ pub(crate) mod env_trace;
 #[cfg(feature = "winter-tc")]
 mod fetch;
 #[cfg(feature = "node")]
+pub(crate) mod napi;
+#[cfg(feature = "node")]
 mod node_async_hooks;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod node_child_process;
@@ -120,6 +122,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
         "runtime" => {
             let obj = Object::new(ctx.clone())?;
             obj.set("load", js_load_internal)?;
+            #[cfg(feature = "node")]
+            obj.set("dlopen", Function::new(ctx.clone(), napi::open)?)?;
             #[cfg(all(feature = "node", feature = "async-io"))]
             obj.set("sharedView", shared_buffer::js_shared_view)?;
             #[cfg(any(feature = "node", feature = "winter-tc"))]

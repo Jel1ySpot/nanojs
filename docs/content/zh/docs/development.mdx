@@ -107,7 +107,7 @@ python tests/node-suite/run.py
 python tests/node-suite/report.py
 ```
 
-执行器与 Linux 报告使用相同的 4,910 个 Node.js v24.24.0 测试文件、排除规则和跳过判定。Windows 的每个工作线程分别解压已校验的归档。每个测试使用独立的工作目录和 Windows 作业对象，超时为 30 秒，默认每进程内存上限为 1 GiB。上游的 `// RLIMIT_AS:` 可覆盖默认上限。关闭作业对象时会终止剩余的子进程。若关闭作业对象五秒后进程仍未退出，执行器会将该文件记为超时失败，并为下个用例重新解压测试目录。
+执行器与 Linux 报告使用相同的 4,910 个 Node.js v24.24.0 测试文件和结果分类。Windows 的每个工作线程分别解压已校验的归档。每个测试使用独立的工作目录和 Windows 作业对象，超时为 30 秒，默认每进程内存上限为 1 GiB。上游的 `// RLIMIT_AS:` 可覆盖默认上限。关闭作业对象时会终止剩余的子进程。若关闭作业对象五秒后进程仍未退出，执行器会将该文件记为超时失败，并为下个用例重新解压测试目录。
 
 在 `target/node-suite/windows/progress.jsonl` 中查看逐文件进度，全部完成后的结果存入同目录的 `results.json`。报告命令在该目录生成 `summary.md`、`summary.json` 和 `failures.json`，与已发布的 Linux 结果分开保存。可用 `python tests/node-suite/run.py test-path-win32` 筛选用例。如需直接检查 Cargo 构建的二进制、在测试失败时返回非零退出码并保留已有报告，执行以下命令。
 
@@ -152,8 +152,9 @@ cargo test --release --locked --test node_compat linux_full_suite -- --ignored -
 - 比照 Node 的 `tools/test.py`，`parallel` 和 `wasi` 目錄中的 `TEST_PARALLEL` 為 `1`，其餘目錄為 `0`。測試可據此避免同時存取同一份測試資料。
 - 每個測試檔案都在獨立的 nanojs 行程中執行。`parallel` 目錄最多同時執行 8 個檔案，其餘目錄逐一執行。每個行程限時 30 秒，位址空間上限預設為 1 GiB（上游 `// RLIMIT_AS:` 可用位元組指定上限），檔案大小上限為 2 GiB，以支援稀疏檔案的邊界測試。逾時、因訊號終止或不支援必要的 CLI 參數均計為失敗。
 - 使用執行環境的全域 `structuredClone` 直接執行各測試檔案。保留上游的全域變數外洩檢查。測試以各自工作目錄的 `test/` 為暫存路徑根目錄。執行器透過 `NODE_SKIP_FLAG_CHECK=1` 統一處理參數。執行器套用測試宣告的環境變數與 CLI 參數，保留 `--experimental-quic` 關閉狀態，讓上游在未啟用 QUIC 時自行跳過。需要此參數的測試不計為通過。
-- 执行器仅静态排除私有 API、V8 专属功能和旧版 API。上游跳过和已核验差异分别计数。通过率的分母只含通过和失败。
-- `tests/node-suite/overlay.json` 的每条规则指定单个文件、平台、类别和技术理由。命中须同时满足退出码 1、所有诊断片段和完整输出的 SHA-256。计算摘要前会归一化临时工作目录和内部栈帧位置。超时、崩溃、混合 TAP 失败和截断输出仍计失败。修改摘要前请核对完整输出。Windows 报告还生成 `overlay-report.json`，列出全部候选文件的实际结果。
+- 两个平台都会运行每个选中的文件，包括涉及私有 API、V8 专属功能和旧版 API 的测试。通过率的分母只含通过和失败的文件。上游跳过和已核验差异分别计数。
+- `tests/node-suite/overlay.json` 的每条规则指定单个文件、平台、类别和技术理由。对于 TAP 输出，使用 `test.number` 和 `test.name` 精确指定用例序号和标题。命中须同时满足退出码 1、所有诊断片段和该失败块的 SHA-256，摘要包含标题行和末尾换行。执行器会归一化临时目录、内部栈帧位置以及 TAP 诊断中的可执行文件路径。独立脚本使用完整的归一化输出。
+- 报告列出每个命中的用例。只有全部失败均通过核验，文件才计入 overlay。同文件内其他失败、TAP 输出不完整、用例取消、崩溃、超时和失败日志截断均计为失败。修改摘要前请核对完整输出。Windows 会在 `overlay-report.json` 中列出候选文件的实际结果。
 - 執行環境、引擎或測試集變動時會自動觸發 CI（Ubuntu 26.04）。可透過 apt 安裝原生相依套件，重現建置流程：
 
 ```sh

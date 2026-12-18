@@ -222,7 +222,8 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `worker_threads` | 125 | 3 | 21 | 0 | 0 | 97.7% |
 | `zlib` | 67 | 0 | 4 | 0 | 0 | 100.0% |
 
-Ignored files by first matching reason — V8-specific (276), legacy API (146), private API (441).
+This snapshot predates the switch to [per-test verification](docs/content/en/docs/development.mdx#nodejs-test-suite).
+Its historical exclusions were V8-specific (276), legacy API (146), and private API (441).
 Skipped files reported a skip from the upstream harness. The WASI suite and
 Wasm filenames have dedicated groups. Other groups follow filename prefixes.
 

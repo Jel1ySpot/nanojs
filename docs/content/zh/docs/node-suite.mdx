@@ -1,16 +1,306 @@
 import NodeSuite from '../../../src/NodeSuite.astro';
 import summary from '../../../node-suite.json';
 
-# Node.js 测试结果
+# Node.js 兼容性
 
-Linux x64 · 默认 Release 构建 · 来自 [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) 的 {summary.files.toLocaleString('zh-CN')} 个测试文件（`parallel`、`sequential`、`wasi`、`wasm-allocation`）。
+nanojs 基于 QuickJS 实现常用的 Node.js API。选择模块名可查看它的类、函数和子入口。依赖原生 `.node` 扩展的包需要另选纯 JavaScript 实现。
 
-条形图默认展示通过与失败比例。鼠标悬停或点击条形可查看各状态的文件数及占比。通过率按 `通过 ÷ (通过 + 失败)` 计算，`—` 表示该模块暂无计入通过率的文件。
+## 测试概览
 
-<NodeSuite lang={props.lang} />
+下面的数据来自 Linux x64 默认 Release 构建，覆盖 [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) 的 {summary.files.toLocaleString('zh-CN')} 个测试文件。
 
-{'reasons' in summary && <p>本次快照生成于逐用例核验启用之前。历史排除项包括 {summary.reasons}。</p>}
+<NodeSuite name="Total" lang={props.lang} />
 
-当前执行器会尝试运行每个选中的文件，逐项核验 TAP 失败。只要有一项失败未通过核验，整个文件就计为失败。上游主动跳过的文件单独计数。`wasi` 目录和文件名含独立 `wasm` 字段的测试单独分组，其他模块按测试文件名前缀归类，其余归入 `other`。
+色条按文件数展示各项结果。通过率按 `通过 ÷ (通过 + 失败)` 计算。即使通过率为 100%，也可能有未覆盖的 API 或平台差异。
 
-[测试方法与本地运行](../development/#nodejs-test-suite) · [GitHub Actions 逐文件结果](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
+{'reasons' in summary && <p>这份快照仍包含旧规则排除的文件。当前运行器已改为逐项核验失败的子测试。</p>}
+
+[测试方法](../development/#nodejs-test-suite) · [逐文件结果](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
+
+## 内置模块
+
+### [`node:assert`](../../reference/node-assert/)
+
+<NodeSuite name="assert" lang={props.lang} />
+
+`assert` 和 `assert/strict` 支持深度比较、`throws()` 和 `rejects()`。QuickJS 的报错措辞和栈帧格式与 V8 有差异，断言时优先检查错误类型和 `code`。
+
+### [`node:async_hooks`](../../reference/node-async-hooks/)
+
+<NodeSuite name="async_hooks" lang={props.lang} />
+
+`AsyncLocalStorage` 可跨异步调用传递上下文。`destroy` 钩子的触发时机取决于 QuickJS 垃圾回收。需要明确控制清理时机时，可用 `AsyncResource` 的 `emitDestroy()`。
+
+### [`node:buffer`](../../reference/node-buffer/)
+
+<NodeSuite name="buffer" lang={props.lang} />
+
+全局 `Buffer` 支持二进制读写、编码转换和共享 `ArrayBuffer` 内存的视图。处理大块数据时，请分别检查 `buffer.constants.MAX_LENGTH` 和字符串长度上限 `MAX_STRING_LENGTH`。
+
+### [`node:child_process`](../../reference/node-child-process/)
+
+<NodeSuite name="child_process" lang={props.lang} />
+
+支持 `spawn()`、`exec()`、`execFile()`、`fork()` 和进程间通信。Windows 直接启动 `.cmd` 或 `.bat` 会返回 `EINVAL`。通过 IPC 传递管道句柄仅限 Unix。
+
+### [`node:cluster`](../../reference/node-cluster/)
+
+<NodeSuite name="cluster" lang={props.lang} />
+
+工作进程可以共享 TCP 监听端口。nanojs 在 Windows 上也默认轮询分发连接。Windows 上共享 UDP 绑定会触发 `ENOTSUP`，可用 `exclusive: true` 让各进程独立绑定。
+
+### [`node:console`](../../reference/node-console/)
+
+<NodeSuite name="console" lang={props.lang} />
+
+`Console` 支持自定义输出流、分组、表格和计时器。`log()`、`warn()` 等方法会在格式化之前通过 `diagnostics_channel` 发布原始参数。
+
+### [`node:constants`](../../reference/node-constants/)
+
+<NodeSuite name="constants" lang={props.lang} />
+
+这个旧模块把文件系统、操作系统和加密常量合并到一个冻结对象中。按类别读取时可使用 `fs.constants`、`os.constants`、`crypto.constants` 或 `zlib.constants`。
+
+### [`node:crypto`](../../reference/node-crypto/)
+
+<NodeSuite name="crypto" lang={props.lang} />
+
+哈希、HMAC、加解密、签名和密钥处理由 OpenSSL 和 `ring` 提供。可用算法取决于构建配置和 OpenSSL 提供程序。暂不支持 `setEngine()`。
+
+### [`node:dgram`](../../reference/node-dgram/)
+
+<NodeSuite name="dgram" lang={props.lang} />
+
+UDP 套接字支持 IPv4、IPv6、组播和连接后发送。指定来源的组播仅适用于 Linux，暂不支持绑定已有文件描述符。
+
+### [`node:diagnostics_channel`](../../reference/node-diagnostics-channel/)
+
+<NodeSuite name="diagnostics_channel" lang={props.lang} />
+
+支持命名通道和调用追踪。模块加载、HTTP、套接字、工作线程和子进程都有内置事件。SQLite 查询目前不会发布 `sqlite.db.query` 事件。
+
+### [`node:dns`](../../reference/node-dns/)
+
+<NodeSuite name="dns" lang={props.lang} />
+
+支持回调和 Promise 两种接口。`lookup()` 使用系统解析器，会读取本地主机映射。`resolve*()` 直接通过 UDP 查询 DNS，必要时切换到 TCP。
+
+### [`node:domain`](../../reference/node-domain/)
+
+<NodeSuite name="domain" lang={props.lang} />
+
+旧版 domain 支持捕获同步异常和成员对象未处理的 `error` 事件。需要跨异步调用保留上下文时，建议使用 `AsyncLocalStorage`。
+
+### [`node:events`](../../reference/node-events/)
+
+<NodeSuite name="events" lang={props.lang} />
+
+支持 `EventEmitter`、`once()`、`on()` 和 `addAbortListener()`。未处理的 `error` 事件会在致命错误诊断中标出触发位置，捕获到的错误保留原始调用栈。
+
+### [`node:fs`](../../reference/node-fs/)
+
+<NodeSuite name="fs" lang={props.lang} />
+
+支持同步读写、回调、流和 `fs/promises`。文件监听在 Linux 使用 inotify，在 Windows 使用 `ReadDirectoryChangesW`。Windows 上更改文件所有者会返回 `ENOSYS`。
+
+### [`node:http`](../../reference/node-http/)
+
+<NodeSuite name="http" lang={props.lang} />
+
+HTTP/1.1 客户端和服务端支持流式传输、协议升级和长连接池。调用 `setGlobalProxyFromEnv()` 会抛出 `ERR_NANOJS_UNSUPPORTED`。
+
+### [`node:http2`](../../reference/node-http2/)
+
+<NodeSuite name="http2" lang={props.lang} />
+
+客户端和服务端支持多路复用、请求头和流量控制。明文连接要求双方预先约定使用 HTTP/2，TLS 连接通过 ALPN 协商 `h2`。
+
+### [`node:https`](../../reference/node-https/)
+
+<NodeSuite name="https" lang={props.lang} />
+
+`request()`、`get()` 和 `createServer()` 复用 `node:tls`。HTTPS 代理按信任根证书和服务器名称区分连接池。服务端可使用 PEM 或 PKCS#12 证书。
+
+### [`node:inspector`](../../reference/node-inspector/)
+
+<NodeSuite name="inspector" lang={props.lang} />
+
+本地 `Session` 可以在当前 QuickJS 上下文中求值和检查属性。暂不支持远程调试、断点和 V8 性能分析。未支持的协议命令返回 `ERR_INSPECTOR_COMMAND`。
+
+### [`node:module`](../../reference/node-module/)
+
+<NodeSuite name="module" lang={props.lang} />
+
+支持 CommonJS、ESM、`createRequire()` 和加载钩子。同步 `require()` 可加载整个依赖图都不含顶层 `await` 的 ES 模块。暂不支持 `.node` 原生扩展。
+
+### [`node:net`](../../reference/node-net/)
+
+<NodeSuite name="net" lang={props.lang} />
+
+支持 TCP、Unix 域套接字和 Windows 命名管道。Windows 跨进程管道关闭写端时会同时关闭两个方向。Linux 还支持抽象套接字地址。
+
+### [`node:os`](../../reference/node-os/)
+
+<NodeSuite name="os" lang={props.lang} />
+
+支持查询主机、CPU、内存和用户信息。`networkInterfaces()` 在 Linux 和 Windows 上列出网络接口，在其他系统上返回空对象。
+
+### [`node:path`](../../reference/node-path/)
+
+<NodeSuite name="path" lang={props.lang} />
+
+`path` 默认遵循宿主系统的路径规则。所有平台都可显式使用 `path.posix` 或 `path.win32` 处理目标系统的路径。
+
+### [`node:perf_hooks`](../../reference/node-perf-hooks/)
+
+<NodeSuite name="perf_hooks" lang={props.lang} />
+
+支持时间标记、耗时测量、直方图、`PerformanceObserver` 和事件循环监控。各工作线程共享时间原点，事件循环计数则按线程独立统计。
+
+### [`node:process`](../../reference/node-process/)
+
+<NodeSuite name="process" lang={props.lang} />
+
+`process` 提供启动参数、环境变量、标准流和进程生命周期事件。`process.release.name` 为 `nanojs`。无法通过 `process.binding('constants')` 等私有接口访问 Node 内部绑定。
+
+### [`node:punycode`](../../reference/node-punycode/)
+
+<NodeSuite name="punycode" lang={props.lang} />
+
+旧版编解码器支持 `encode()`、`decode()`、`toASCII()` 和 `toUnicode()`。加载时会触发 `DEP0040`。处理域名时建议使用 `node:url`。
+
+### [`node:querystring`](../../reference/node-querystring/)
+
+<NodeSuite name="querystring" lang={props.lang} />
+
+`parse()` 和 `stringify()` 支持自定义分隔符和编解码函数。重复的键会解析为数组，`maxKeys` 可限制解析的字段数。
+
+### `node:quic`
+
+<NodeSuite name="quic" lang={props.lang} />
+
+暂不提供 QUIC 传输。依赖此功能的上游测试可能在初始化时自行跳过。
+
+### [`node:readline`](../../reference/node-readline/)
+
+<NodeSuite name="readline" lang={props.lang} />
+
+支持回调、`readline/promises`、自动补全和异步迭代。同一 `Interface` 上的迭代器共享行队列。积压超过 1,024 行时会暂停输入。
+
+### [`node:repl`](../../reference/node-repl/)
+
+<NodeSuite name="repl" lang={props.lang} />
+
+`start()` 默认创建独立的 QuickJS 上下文。终端预览支持简单表达式，会跳过用户函数、getter、代理和文件系统查询。
+
+### [`node:sea`](../../reference/node-sea/)
+
+<NodeSuite name="sea" lang={props.lang} />
+
+对 nanojs 可执行文件及 NJSAP2 包，`isSea()` 均返回 `false`。调用 Node SEA 资源读取接口会抛出 `ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION`。
+
+### [`node:sqlite`](../../reference/node-sqlite/)
+
+<NodeSuite name="sqlite" lang={props.lang} />
+
+`DatabaseSync` 支持预编译语句、会话和自定义函数。`iterate()` 首次读取时加载全部行，`backup()` 同步复制数据。给 `SELECT ? / 2` 绑定 `1` 可能因整数除法得到 `0`。
+
+暂缺 `expandedSQL` 和 `constants.SQLITE_DELETE`。如果授权回调只用 `action === constants.SQLITE_DELETE` 判断删除操作，删除请求会漏过这项检查。
+
+### [`node:stream`](../../reference/node-stream/)
+
+<NodeSuite name="stream" lang={props.lang} />
+
+支持 `Readable`、`Writable`、`Duplex`、`Transform`、流管道以及 `stream/promises` 和 `stream/consumers`。`stream/web` 与 WinterTC 全局对象共享构造函数。`stream/iter` 需要 `--experimental-stream-iter`。
+
+### [`node:string_decoder`](../../reference/node-string-decoder/)
+
+<NodeSuite name="string_decoder" lang={props.lang} />
+
+`StringDecoder` 会缓存跨数据块的不完整字符。最后调用 `end()` 处理剩余字节。支持 UTF-8、UTF-16LE、Latin-1、Base64 和十六进制等编码。
+
+### [`node:test`](../../reference/node-test/)
+
+<NodeSuite name="test" lang={props.lang} />
+
+TAP 测试运行器支持测试套件、钩子、模拟对象、虚拟计时器和快照。`mock.module()` 需要 `--experimental-test-module-mocks`。暂不支持 V8 代码覆盖率。
+
+### [`node:timers`](../../reference/node-timers/)
+
+<NodeSuite name="timers" lang={props.lang} />
+
+支持延时、间隔、`setImmediate()` 和 `timers/promises`。调用 `unref()` 后，若只剩该计时器，进程可以退出。计时器需要 `async-io`。
+
+### [`node:tls`](../../reference/node-tls/)
+
+<NodeSuite name="tls" lang={props.lang} />
+
+TLS 套接字、SNI、ALPN、客户端证书和会话票据由 OpenSSL 提供。`getCiphers()` 的结果取决于所链接的 OpenSSL。可通过 `tls.connect({ socket })` 在已有连接上建立 TLS。
+
+### `node:trace_events`
+
+<NodeSuite name="trace_events" lang={props.lang} />
+
+暂不提供 V8 跟踪事件模块。可用 `diagnostics_channel` 订阅应用事件，用 `perf_hooks` 测量耗时。
+
+### [`node:tty`](../../reference/node-tty/)
+
+<NodeSuite name="tty" lang={props.lang} />
+
+`isatty()`、`ReadStream` 和 `WriteStream` 支持终端检测、输入模式、窗口尺寸和光标控制。窗口大小和色深取决于所连接的终端。
+
+### [`node:url`](../../reference/node-url/)
+
+<NodeSuite name="url" lang={props.lang} />
+
+支持 WHATWG `URL` 和 `URLSearchParams`、旧版解析函数和文件 URL 转换。`fileURLToPath()` 和 `pathToFileURL()` 默认使用宿主系统的路径规则，可通过 `options.windows` 指定目标平台。
+
+### [`node:util`](../../reference/node-util/)
+
+<NodeSuite name="util" lang={props.lang} />
+
+支持 `inspect()`、`format()`、`promisify()` 和 `util/types`。`getCallSites()` 需要 `full` 构建，其他构建会抛出 `ERR_METHOD_NOT_IMPLEMENTED`。旧别名 `sys` 会触发 `DEP0025`。
+
+### [`node:v8`](../../reference/node-v8/)
+
+<NodeSuite name="v8" lang={props.lang} />
+
+堆统计和堆快照反映 QuickJS 的内存分配情况。`setFlagsFromString()`、`startCpuProfile()` 和 `new GCProfiler()` 会抛出 `ERR_NANOJS_UNSUPPORTED`。
+
+### [`node:vm`](../../reference/node-vm/)
+
+<NodeSuite name="vm" lang={props.lang} />
+
+支持 `Script`、`SourceTextModule` 和 `SyntheticModule`。不同上下文共享同一个 QuickJS 运行时。缓存数据会与重新编译的源码进行核验，无法复用 V8 字节码缓存。
+
+### [`node:wasi`](../../reference/node-wasi/)
+
+<NodeSuite name="wasi" lang={props.lang} />
+
+`WASI` 支持同步文件读写、时钟和随机数。每次绑定模块都需要新的 `WASI` 实例，重复绑定会触发 `ERR_WASI_ALREADY_STARTED`。
+
+### [`node:worker_threads`](../../reference/node-worker-threads/)
+
+<NodeSuite name="worker_threads" lang={props.lang} />
+
+每个工作线程都在独立的系统线程上运行 QuickJS。支持消息端口、缓冲区转移和共享内存。`maxOldGenerationSizeMb` 限制整个 QuickJS 堆，包括启动时分配的内存。
+
+### [`node:zlib`](../../reference/node-zlib/)
+
+<NodeSuite name="zlib" lang={props.lang} />
+
+支持 gzip、Deflate、Brotli 和 Zstandard。解压输出默认上限为 256 MiB，可通过 `maxOutputLength` 调整。`zlib/iter` 需要 `--experimental-stream-iter`。
+
+## 其他测试分组
+
+### [`WebAssembly`](../../reference/wasm/)
+
+<NodeSuite name="wasm" lang={props.lang} />
+
+全局 `WebAssembly` 由 wasmi 提供，支持 wasm32 和 memory64。每份内存上限为 256 MiB。使用 SIMD 需要启用 `wasm-simd` 构建特性。
+
+### 其他测试
+
+<NodeSuite name="other" lang={props.lang} />
+
+这里汇总跨模块测试，以及无法根据文件名确定所属模块的测试。这些文件计入总体结果。

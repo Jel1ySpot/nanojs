@@ -94,7 +94,7 @@ export const sidebar: Record<SectionId, NavGroup[]> = {
       zh: '测试与开发',
       items: [
         { path: 'docs/test', en: 'Testing with node:test', zh: '使用 node:test 测试' },
-        { path: 'docs/node-suite', en: 'Node.js Test Results', zh: 'Node.js 测试结果' },
+        { path: 'docs/node-suite', en: 'Node.js Compatibility', zh: 'Node.js 兼容性' },
         { path: 'docs/verification', en: 'Verification', zh: '测试与验证' },
         { path: 'docs/development', en: 'Development Guide', zh: '开发指南' },
       ],

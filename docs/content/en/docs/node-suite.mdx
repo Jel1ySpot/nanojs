@@ -1,16 +1,306 @@
 import NodeSuite from '../../../src/NodeSuite.astro';
 import summary from '../../../node-suite.json';
 
-# Node.js test results
+# Node.js compatibility
 
-Linux x64 · default release build · {summary.files.toLocaleString('en-US')} test files from [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) (`parallel`, `sequential`, `wasi`, `wasm-allocation`).
+nanojs implements common Node.js APIs on QuickJS. Select a module name to see its classes, functions and subpaths. Packages that depend on native `.node` addons need a JavaScript alternative.
 
-Each bar compares passed and failed files. Hover or tap a bar for all outcomes. The pass rate is `passed ÷ (passed + failed)`. A dash indicates no files contributed to the rate.
+## Test overview
 
-<NodeSuite lang={props.lang} />
+These results cover {summary.files.toLocaleString('en-US')} test files from [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) on Linux x64 with the default release build.
 
-{'reasons' in summary && <p>This snapshot predates per-test verification. Its historical exclusions were {summary.reasons}.</p>}
+<NodeSuite name="Total" lang={props.lang} />
 
-The current runner attempts every selected file. It verifies individual TAP failures and counts a file as failed if any failure remains unmatched. Upstream skips are counted separately. The `wasi` suite and filenames containing a `wasm` segment have dedicated groups. Other module names follow filename prefixes (`other` holds the rest).
+Bars show the share of files in each outcome. The pass rate is `passed ÷ (passed + failed)`. A 100% pass rate can still leave gaps in API coverage or differences on other platforms.
 
-[Methodology & local runner](../development/#nodejs-test-suite) · [Per-file logs in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
+{'reasons' in summary && <p>This snapshot still includes files excluded by the old rules. The current runner verifies individual subtest failures.</p>}
+
+[Test methodology](../development/#nodejs-test-suite) · [Per-file results](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
+
+## Built-in modules
+
+### [`node:assert`](../../reference/node-assert/)
+
+<NodeSuite name="assert" lang={props.lang} />
+
+`assert` and `assert/strict` support deep comparisons, `throws()` and `rejects()`. QuickJS error messages and stack frames can differ from V8. Match the error class and `code` when possible.
+
+### [`node:async_hooks`](../../reference/node-async-hooks/)
+
+<NodeSuite name="async_hooks" lang={props.lang} />
+
+`AsyncLocalStorage` propagates state through asynchronous calls. `AsyncResource` supports explicit cleanup with `emitDestroy()`. Automatic `destroy` hooks follow QuickJS collection timing.
+
+### [`node:buffer`](../../reference/node-buffer/)
+
+<NodeSuite name="buffer" lang={props.lang} />
+
+The global `Buffer` supports binary I/O, encodings and shared views over `ArrayBuffer`. For large allocations, check `buffer.constants.MAX_LENGTH` and `MAX_STRING_LENGTH` before converting to a string.
+
+### [`node:child_process`](../../reference/node-child-process/)
+
+<NodeSuite name="child_process" lang={props.lang} />
+
+`spawn()`, `exec()`, `execFile()` and `fork()` support subprocesses and IPC. On Windows, launching `.cmd` or `.bat` directly fails with `EINVAL`. Passing pipe handles over IPC requires Unix.
+
+### [`node:cluster`](../../reference/node-cluster/)
+
+<NodeSuite name="cluster" lang={props.lang} />
+
+Workers can share TCP listeners. nanojs defaults to round-robin scheduling on Windows too. For UDP on Windows, bind each worker with `exclusive: true` to avoid `ENOTSUP`.
+
+### [`node:console`](../../reference/node-console/)
+
+<NodeSuite name="console" lang={props.lang} />
+
+`Console` supports custom output streams, groups, tables and timers. Methods such as `log()` and `warn()` publish their arguments to `diagnostics_channel` before formatting.
+
+### [`node:constants`](../../reference/node-constants/)
+
+<NodeSuite name="constants" lang={props.lang} />
+
+The legacy module combines filesystem, OS and crypto constants in a frozen object. Use `fs.constants`, `os.constants`, `crypto.constants` or `zlib.constants` for the individual groups.
+
+### [`node:crypto`](../../reference/node-crypto/)
+
+<NodeSuite name="crypto" lang={props.lang} />
+
+Hashing, HMAC, encryption, signatures and key handling use OpenSSL and `ring`. Available algorithms depend on the build and OpenSSL providers. `setEngine()` is unsupported.
+
+### [`node:dgram`](../../reference/node-dgram/)
+
+<NodeSuite name="dgram" lang={props.lang} />
+
+UDP sockets support IPv4, IPv6, multicast and connected sends. Source-specific multicast requires Linux. Binding an existing file descriptor is unsupported.
+
+### [`node:diagnostics_channel`](../../reference/node-diagnostics-channel/)
+
+<NodeSuite name="diagnostics_channel" lang={props.lang} />
+
+Supports named channels and tracing. Built-in publishers cover module loads, HTTP, sockets, workers and child processes. SQLite queries currently emit no `sqlite.db.query` events.
+
+### [`node:dns`](../../reference/node-dns/)
+
+<NodeSuite name="dns" lang={props.lang} />
+
+Both callback and Promise APIs are available. `lookup()` follows the OS resolver, including local host mappings. `resolve*()` sends DNS queries over UDP with TCP fallback.
+
+### [`node:domain`](../../reference/node-domain/)
+
+<NodeSuite name="domain" lang={props.lang} />
+
+Legacy domains handle synchronous exceptions and unhandled `error` events on member emitters. For context that must survive asynchronous calls, use `AsyncLocalStorage`.
+
+### [`node:events`](../../reference/node-events/)
+
+<NodeSuite name="events" lang={props.lang} />
+
+`EventEmitter`, `once()`, `on()` and `addAbortListener()` are available. Unhandled `error` events include the emission site in fatal diagnostics. Caught errors keep their original stack.
+
+### [`node:fs`](../../reference/node-fs/)
+
+<NodeSuite name="fs" lang={props.lang} />
+
+Supports synchronous I/O, callbacks, streams and `fs/promises`. File watching uses inotify on Linux and `ReadDirectoryChangesW` on Windows. Windows ownership changes return `ENOSYS`.
+
+### [`node:http`](../../reference/node-http/)
+
+<NodeSuite name="http" lang={props.lang} />
+
+HTTP/1.1 clients and servers support streaming bodies, upgrades and keep-alive connection pools. `setGlobalProxyFromEnv()` throws `ERR_NANOJS_UNSUPPORTED`.
+
+### [`node:http2`](../../reference/node-http2/)
+
+<NodeSuite name="http2" lang={props.lang} />
+
+Clients and servers support multiplexed streams, headers and flow control. Cleartext connections use HTTP/2 prior knowledge. TLS connections negotiate `h2` through ALPN.
+
+### [`node:https`](../../reference/node-https/)
+
+<NodeSuite name="https" lang={props.lang} />
+
+`request()`, `get()` and `createServer()` use `node:tls`. The HTTPS agent separates connection pools by trust roots and server name. Servers accept PEM or PKCS#12 credentials.
+
+### [`node:inspector`](../../reference/node-inspector/)
+
+<NodeSuite name="inspector" lang={props.lang} />
+
+Local `Session` objects can evaluate expressions and inspect properties in the current QuickJS context. Remote debugging, breakpoints and V8 profiling are unavailable. Unsupported commands return `ERR_INSPECTOR_COMMAND`.
+
+### [`node:module`](../../reference/node-module/)
+
+<NodeSuite name="module" lang={props.lang} />
+
+Supports CommonJS, ESM, `createRequire()` and loader hooks. Synchronous `require()` can load ES module graphs without top-level `await`. Native `.node` addons are unavailable.
+
+### [`node:net`](../../reference/node-net/)
+
+<NodeSuite name="net" lang={props.lang} />
+
+Supports TCP, Unix domain sockets and Windows named pipes. On a cross-process Windows pipe, closing the write side closes both directions. Linux also supports abstract socket addresses.
+
+### [`node:os`](../../reference/node-os/)
+
+<NodeSuite name="os" lang={props.lang} />
+
+Host, CPU, memory and user information are available. `networkInterfaces()` lists interfaces on Linux and Windows and returns an empty object on other systems.
+
+### [`node:path`](../../reference/node-path/)
+
+<NodeSuite name="path" lang={props.lang} />
+
+`path` follows the host platform. Use `path.posix` or `path.win32` on any host to parse paths for a specific target.
+
+### [`node:perf_hooks`](../../reference/node-perf-hooks/)
+
+<NodeSuite name="perf_hooks" lang={props.lang} />
+
+Supports marks, measures, histograms, `PerformanceObserver` and event loop monitoring. Workers share a time origin, while event loop counters are local to each thread.
+
+### [`node:process`](../../reference/node-process/)
+
+<NodeSuite name="process" lang={props.lang} />
+
+`process` exposes arguments, environment variables, standard streams and lifecycle events. `process.release.name` is `nanojs`. Private bindings such as `process.binding('constants')` are unavailable.
+
+### [`node:punycode`](../../reference/node-punycode/)
+
+<NodeSuite name="punycode" lang={props.lang} />
+
+The legacy codec supports `encode()`, `decode()`, `toASCII()` and `toUnicode()`. Loading the module emits `DEP0040`. For domain names, use `node:url`.
+
+### [`node:querystring`](../../reference/node-querystring/)
+
+<NodeSuite name="querystring" lang={props.lang} />
+
+`parse()` and `stringify()` support custom separators and codecs. Repeated keys become arrays. `maxKeys` limits the number of fields parsed.
+
+### `node:quic`
+
+<NodeSuite name="quic" lang={props.lang} />
+
+QUIC transport is unavailable. Upstream tests that require it may skip themselves during setup.
+
+### [`node:readline`](../../reference/node-readline/)
+
+<NodeSuite name="readline" lang={props.lang} />
+
+Supports callbacks, `readline/promises`, completion and async iteration. Iterators on the same `Interface` share one line queue. Input pauses when the queue exceeds 1,024 lines.
+
+### [`node:repl`](../../reference/node-repl/)
+
+<NodeSuite name="repl" lang={props.lang} />
+
+`start()` creates a separate QuickJS context by default. Terminal previews handle simple expressions and skip user functions, getters, proxies and filesystem lookups.
+
+### [`node:sea`](../../reference/node-sea/)
+
+<NodeSuite name="sea" lang={props.lang} />
+
+`isSea()` returns `false` for nanojs executables, including NJSAP2 packages. Node SEA asset accessors throw `ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION`.
+
+### [`node:sqlite`](../../reference/node-sqlite/)
+
+<NodeSuite name="sqlite" lang={props.lang} />
+
+`DatabaseSync` supports prepared statements, sessions and user-defined functions. `iterate()` loads all rows on first use, and `backup()` copies synchronously. Binding `1` in `SELECT ? / 2` can return `0` through integer division.
+
+`expandedSQL` and `constants.SQLITE_DELETE` are missing. An authorizer that checks only `action === constants.SQLITE_DELETE` will miss deletions.
+
+### [`node:stream`](../../reference/node-stream/)
+
+<NodeSuite name="stream" lang={props.lang} />
+
+Supports `Readable`, `Writable`, `Duplex`, `Transform`, pipelines and the `stream/promises` and `stream/consumers` helpers. `stream/web` shares its constructors with the WinterTC globals. `stream/iter` requires `--experimental-stream-iter`.
+
+### [`node:string_decoder`](../../reference/node-string-decoder/)
+
+<NodeSuite name="string_decoder" lang={props.lang} />
+
+`StringDecoder` buffers partial characters across writes. Call `end()` to flush the last bytes. Supported encodings include UTF-8, UTF-16LE, Latin-1, Base64 and hex.
+
+### [`node:test`](../../reference/node-test/)
+
+<NodeSuite name="test" lang={props.lang} />
+
+The TAP runner supports suites, hooks, mocks, virtual timers and snapshots. `mock.module()` requires `--experimental-test-module-mocks`. V8 code coverage is unavailable.
+
+### [`node:timers`](../../reference/node-timers/)
+
+<NodeSuite name="timers" lang={props.lang} />
+
+Supports timeouts, intervals, immediates and `timers/promises`. A timer with `unref()` lets the process exit when it is the only remaining work. Timers require `async-io`.
+
+### [`node:tls`](../../reference/node-tls/)
+
+<NodeSuite name="tls" lang={props.lang} />
+
+OpenSSL handles TLS sockets, SNI, ALPN, client certificates and session tickets. `getCiphers()` reflects the linked OpenSSL build. A stream passed to `tls.connect({ socket })` can be upgraded in place.
+
+### `node:trace_events`
+
+<NodeSuite name="trace_events" lang={props.lang} />
+
+The V8 trace event module is unavailable. Use `diagnostics_channel` for application events and `perf_hooks` for timing measurements.
+
+### [`node:tty`](../../reference/node-tty/)
+
+<NodeSuite name="tty" lang={props.lang} />
+
+`isatty()`, `ReadStream` and `WriteStream` expose terminal detection, input modes, dimensions and cursor controls. Window size and color depth depend on the attached terminal.
+
+### [`node:url`](../../reference/node-url/)
+
+<NodeSuite name="url" lang={props.lang} />
+
+Supports WHATWG `URL` and `URLSearchParams`, legacy parsing and file URL conversion. `fileURLToPath()` and `pathToFileURL()` use host path rules unless you set `options.windows`.
+
+### [`node:util`](../../reference/node-util/)
+
+<NodeSuite name="util" lang={props.lang} />
+
+Supports `inspect()`, `format()`, `promisify()` and `util/types`. `getCallSites()` requires a `full` build. Other builds throw `ERR_METHOD_NOT_IMPLEMENTED`. The legacy `sys` alias emits `DEP0025`.
+
+### [`node:v8`](../../reference/node-v8/)
+
+<NodeSuite name="v8" lang={props.lang} />
+
+Heap statistics and snapshots describe QuickJS allocations. `setFlagsFromString()`, `startCpuProfile()` and `new GCProfiler()` throw `ERR_NANOJS_UNSUPPORTED`.
+
+### [`node:vm`](../../reference/node-vm/)
+
+<NodeSuite name="vm" lang={props.lang} />
+
+`Script`, `SourceTextModule` and `SyntheticModule` run in separate contexts on a shared QuickJS runtime. Cached data is validated against freshly compiled source. V8 bytecode caches are incompatible.
+
+### [`node:wasi`](../../reference/node-wasi/)
+
+<NodeSuite name="wasi" lang={props.lang} />
+
+`WASI` supports synchronous file I/O, clocks and randomness. Use a fresh `WASI` instance for each module binding. A second binding raises `ERR_WASI_ALREADY_STARTED`.
+
+### [`node:worker_threads`](../../reference/node-worker-threads/)
+
+<NodeSuite name="worker_threads" lang={props.lang} />
+
+Each worker runs QuickJS on its own OS thread. Message ports, transferable buffers and shared memory are supported. `maxOldGenerationSizeMb` limits the entire QuickJS heap, including startup allocations.
+
+### [`node:zlib`](../../reference/node-zlib/)
+
+<NodeSuite name="zlib" lang={props.lang} />
+
+Supports gzip, Deflate, Brotli and Zstandard. The default decompression limit is 256 MiB. Set `maxOutputLength` to change it. `zlib/iter` requires `--experimental-stream-iter`.
+
+## Additional test groups
+
+### [`WebAssembly`](../../reference/wasm/)
+
+<NodeSuite name="wasm" lang={props.lang} />
+
+The `WebAssembly` global uses wasmi and supports wasm32 and memory64. Each memory is capped at 256 MiB. SIMD requires a build with `wasm-simd`.
+
+### Other tests
+
+<NodeSuite name="other" lang={props.lang} />
+
+These tests span several modules or have filenames that do not identify a single module. They count toward the overall result.

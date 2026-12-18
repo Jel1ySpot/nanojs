@@ -1,118 +1,50 @@
 ---
 import { results } from '../node-suite.json';
 
-const { lang = 'en' } = Astro.props;
-const zh = lang === 'zh';
+interface Props {
+  name: string;
+  lang: 'en' | 'zh';
+}
 
-const outcomes = [
-  { key: 'passed', label: zh ? '通过' : 'Passed', color: '#21865e' },
-  { key: 'failed', label: zh ? '失败' : 'Failed', color: '#d94c40' },
-  { key: 'ignored', label: zh ? '历史排除' : 'Historical exclusions', color: '#e6a126' },
-  { key: 'overlay', label: zh ? '已核验差异' : 'Verified divergence', color: '#8864b3' },
-  { key: 'skipped', label: zh ? '跳过' : 'Skipped', color: '#6683b3' },
-] as const;
+const { name, lang } = Astro.props;
+const zh = lang === 'zh';
+const result = results.find(row => row.name === name);
+
+const outcomes = result ? [
+  { count: result.passed, label: zh ? '通过' : 'passed', color: '#21865e' },
+  { count: result.failed, label: zh ? '失败' : 'failed', color: '#cd493d' },
+  { count: result.skipped, label: zh ? '跳过' : 'skipped', color: '#6981a2' },
+  { count: result.overlay, label: zh ? '已核验差异' : 'verified divergences', color: '#8864b3' },
+  { count: 'ignored' in result ? Number(result.ignored) : 0, label: zh ? '历史排除' : 'historical exclusions', color: '#c58c29' },
+].filter(item => item.count > 0) : [];
+let rate = zh ? '未单独统计' : 'No separate results';
+if (result) {
+  rate = result.passed + result.failed
+    ? (zh ? `通过率 ${result.rate}` : `${result.rate} pass rate`)
+    : (zh ? '暂无通过率' : 'No pass rate');
+}
 ---
-<div class="results">
-  <div class="legend">
-    {outcomes.filter(({ key }) => key !== 'ignored' || 'ignored' in results[0]).map(({ label, color }) => (
-      <span><i style={{ background: color }}></i>{label}</span>
+<div class:list={['outcomes', { overall: name === 'Total' }]}>
+  <div class="track" aria-hidden="true">
+    {outcomes.map(({ count, color }) => <span style={{ flex: count, background: color }}></span>)}
+  </div>
+  <div class="summary">
+    <strong>{rate}</strong>
+    {outcomes.map(({ count, label, color }) => (
+      <span><i style={{ background: color }}></i>{count.toLocaleString(zh ? 'zh-CN' : 'en-US')} {label}</span>
     ))}
   </div>
-  {results.map(result => {
-    const row = { ignored: 0, overlay: 0, ...result };
-    const total = outcomes.reduce((sum, { key }) => sum + row[key], 0);
-    const tested = row.passed + row.failed;
-    const segments = outcomes.filter(({ key }) => row[key] > 0).map(({ key, label, color }) => ({
-      label, color, count: row[key],
-      width: key === 'passed' || key === 'failed' ? 100 * row[key] / tested + '%' : '0%',
-      expanded: 100 * row[key] / total,
-    }));
-    const displayName = row.name === 'Total' && zh ? '总计' : row.name;
-    return (
-      <div class="result">
-        {row.name === 'Total' ? <strong>{displayName}</strong> : <span class="module">{displayName}</span>}
-        <button type="button" class="bar" aria-label={zh ? `${displayName} 测试结果` : `${row.name} test outcomes`}
-          aria-describedby={'outcomes-' + row.name} aria-expanded="false">
-          <span class="track">
-            {segments.map(({ width, expanded, color }) => (
-              <span style={{ '--width': width, '--expanded': expanded + '%', background: color }}></span>
-            ))}
-          </span>
-        </button>
-        <span class="rate" aria-label={zh ? `通过率 ${row.rate}` : `Pass rate ${row.rate}`}>{row.rate}</span>
-        <div class="tip" id={'outcomes-' + row.name} role="tooltip">
-          {segments.map(({ label, count, expanded, color }) => (
-            <div>
-              <span><i style={{ background: color }}></i>{label}</span>
-              <b>{count}</b><span>{expanded.toFixed(1)}%</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  })}
 </div>
-<script>
-  for (const bar of document.querySelectorAll<HTMLButtonElement>('.results .bar')) {
-    const show = (visible: boolean) => {
-      bar.setAttribute('aria-expanded', String(visible));
-      if (visible) bar.classList.toggle('below', bar.getBoundingClientRect().top < 140);
-    };
-    bar.onpointerenter = event => { if (event.pointerType === 'mouse') show(true) };
-    bar.onpointerleave = event => { if (event.pointerType === 'mouse') show(false) };
-    bar.onfocus = () => { if (bar.matches(':focus-visible')) show(true) };
-    bar.onblur = () => show(false);
-    bar.onclick = () => {
-      bar.focus({ preventScroll: true });
-      show(true);
-    };
-    bar.onkeydown = event => { if (event.key === 'Escape') show(false) };
-  }
-</script>
 <style>
-  .results { font-size: 13px; font-variant-numeric: tabular-nums }
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 1.2em; color: var(--muted); margin-bottom: 8px }
-  i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px }
-  .result {
-    display: grid;
-    grid-template-columns: 155px 1fr 58px;
-    align-items: center;
-    column-gap: 12px;
-    position: relative;
-    border-top: 1px solid var(--line);
-  }
-  .module { font-family: var(--mono) }
-  .rate { text-align: right; font-weight: 600 }
-  .bar { padding: 7px 0; cursor: help }
-  .track { display: flex; height: 20px; border-radius: 4px; overflow: hidden; background: var(--line) }
-  .track span { width: var(--width) }
-  .bar[aria-expanded="true"] .track span { width: var(--expanded) }
-  @media (prefers-reduced-motion: no-preference) {
-    .track span { transition: width 220ms ease-out }
-  }
-  strong + .bar .track { height: 28px }
-  .tip {
-    display: none;
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 1;
-    width: min(225px, 100%);
-    padding: 8px 12px;
-    border-radius: 7px;
-    color: white;
-    background: var(--ink);
-    box-shadow: 0 3px 12px #0002;
-    pointer-events: none;
-  }
-  .bar[aria-expanded="true"] ~ .tip { display: block }
-  .bar.below ~ .tip { top: 100%; bottom: auto }
-  .tip div { display: grid; grid-template-columns: 1fr max-content 7ch; gap: 8px; text-align: right; white-space: nowrap }
-  .tip span:first-child { text-align: left }
+  .outcomes { margin: 14px 0 0; font-variant-numeric: tabular-nums }
+  .track { display: flex; height: 10px; border-radius: 3px; overflow: hidden; background: var(--line) }
+  .overall .track { height: 16px }
+  .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 16px; margin-top: 7px; color: var(--muted); font-size: 13px; line-height: 1.55 }
+  strong { color: var(--ink) }
+  .summary span { white-space: nowrap }
+  i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px }
+  .outcomes + :global(p) { margin-top: 9px }
   @media (max-width: 780px) {
-    .legend { font-size: 12px; column-gap: 10px }
-    .result { grid-template-columns: 1fr auto; padding-top: 4px }
-    .bar { grid-column: 1 / -1; grid-row: 2; padding: 3px 0 7px }
+    .summary { column-gap: 12px }
   }
 </style>

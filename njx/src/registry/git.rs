@@ -4,7 +4,7 @@ use crate::files::{digest, files};
 use crate::provenance;
 use crate::transport::{get, unpack};
 use crate::util::{atomic, hash, output, safe};
-use crate::version::{latest_versions, matches, mvs_versions};
+use crate::version::{latest_versions, matches};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use semver::Version;
@@ -204,7 +204,9 @@ pub(super) fn fetch(
     let all = releases(name, tag)?;
     let mut found = None;
     let mut latest_doc = V::Null;
-    let mut order = mvs_versions(&all, pin)?;
+    let mut order = latest_versions(&all, pin)?;
+    // Read withdrawal notices from the latest stable release even if it
+    // falls outside the requested range or cannot run on this toolchain.
     if let Some(latest) = latest_versions(&all, "*")?.into_iter().next() {
         order.insert(0, latest)
     }

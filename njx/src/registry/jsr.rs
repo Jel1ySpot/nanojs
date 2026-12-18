@@ -3,7 +3,7 @@ use super::{eligible, Registry, Request};
 use crate::spec::{split, valid_npm};
 use crate::transport::get;
 use crate::util::{atomic, hash, safe};
-use crate::version::mvs_versions;
+use crate::version::latest_versions;
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value as V};
 
@@ -54,7 +54,7 @@ pub(super) fn fetch(
     };
     let doc: V = serde_json::from_slice(&fetch("meta.json")?)?;
     let mut found = None;
-    for v in mvs_versions(&doc["versions"], pin)? {
+    for v in latest_versions(&doc["versions"], pin)? {
         let v = v.to_string();
         let info = &doc["versions"][&v];
         if prior.is_some()

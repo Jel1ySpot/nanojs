@@ -74,6 +74,32 @@ echo 'import v from "pkg"; console.log(v)' > main.mjs
 njx sync
 test "$(nanojs main.mjs)" = 1.2.0
 njx sync --frozen
+# With cooldown disabled, both 1.1 and 1.2 are eligible. Prefer 1.2 for
+# the explicit Git range and skip the yanked JSR release.
+mkdir "$work/latest"
+(
+    cd "$work/latest"
+    python3 - "$work/mirror/jsr/@test/pkg" <<'PYJSR'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+root.mkdir(parents=True)
+versions = {"1.0.0": {}, "1.0.10": {}, "1.1.0": {"yanked": True}, "2.0.0": {}}
+(root / "meta.json").write_text(json.dumps({"versions": versions}))
+for version in versions:
+    (root / version).mkdir()
+    data = f"export default '{version}'".encode()
+    (root / version / "index.js").write_bytes(data)
+    info = {"exports": {".": "./index.js"},
+            "manifest": {"/index.js": {"checksum": "sha256-" + hashlib.sha256(data).hexdigest()}}}
+    (root / f"{version}_meta.json").write_text(json.dumps(info))
+PYJSR
+    cp ../client/nano.toml nano.toml
+    echo 'other = "jsr:@test/pkg@^1"' >> nano.toml
+    echo 'import a from "pkg"; import b from "other"; console.log(a, b)' > main.mjs
+    njx sync --no-cooldown
+    test "$(nanojs main.mjs)" = "1.2.0 1.0.10"
+    NJX_PROXY=http://127.0.0.1:1 njx sync --frozen
+)
 mkdir "$work/tag"
 (
     cd "$work/tag"

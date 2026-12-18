@@ -51,14 +51,7 @@ pub fn latest_versions(value: &V, range: &str) -> Result<Vec<Version>> {
     candidates.sort_by(|a, b| b.cmp(a));
     Ok(candidates)
 }
-// Git and JSR use minimum version selection for explicit constraints.
-pub fn mvs_versions(value: &V, range: &str) -> Result<Vec<Version>> {
-    let mut candidates = latest_versions(value, range)?;
-    if !matches!(range.trim(), "*" | "") {
-        candidates.reverse()
-    }
-    Ok(candidates)
-}
+
 // Only merge versions in the same major when each edge accepts the result.
 pub fn unify(lock: &[LockedPackage]) -> Result<Option<Vec<LockedPackage>>> {
     let mut groups: BTreeMap<(&str, u64), Vec<(Version, &LockedPackage)>> = BTreeMap::new();
@@ -115,8 +108,7 @@ pub fn locked<'a>(
     tag: Option<&str>,
     peers: &[String],
 ) -> Result<Option<&'a LockedPackage>> {
-    // One npm range can select several versions when sibling peer constraints
-    // differ. Start with the highest compatible pin regardless of lock order.
+    // Start with the highest compatible pin regardless of lock order.
     let mut prior = None;
     let mut best = None;
     for entry in &previous.package {
@@ -130,9 +122,6 @@ pub fn locked<'a>(
         if compatible(&version, peers)? && best.as_ref().is_none_or(|v| version > *v) {
             prior = Some(entry);
             best = Some(version);
-            if !source.starts_with("npm:") {
-                break;
-            }
         }
     }
 
@@ -169,16 +158,30 @@ mod tests {
             latest_versions(&versions_doc, "1.2.0").unwrap()[0].to_string(),
             "1.2.0"
         );
-        assert_eq!(
-            mvs_versions(&versions_doc, "^1").unwrap()[0].to_string(),
-            "1.2.0"
-        );
-        assert_eq!(mvs_versions(&versions_doc, "*").unwrap()[0], version);
         assert!(spec::parse("owner/repo", &Dependency::Range("*".into())).is_err());
         assert!(spec::parse("@owner/repo", &Dependency::Range("*".into())).is_ok());
     }
     #[test]
-    fn minimum_compatible_versions() {
+    fn highest_compatible_pin_is_independent_of_source_and_lock_order() {
+        for source in ["npm:pkg", "git:example.org/pkg.git", "jsr:@test/pkg"] {
+            let mut lock = Lock::default();
+            for version in ["1.0.0", "1.2.0", "1.1.0"] {
+                lock.package.push(LockedPackage {
+                    source: source.into(),
+                    version: Some(version.into()),
+                    range: Some("^1".into()),
+                    ..Default::default()
+                });
+            }
+            for _ in 0..2 {
+                let pin = locked(&lock, source, "^1", None, &[]).unwrap().unwrap();
+                assert_eq!(pin.version.as_deref(), Some("1.2.0"));
+                lock.package.reverse();
+            }
+        }
+    }
+    #[test]
+    fn merge_compatible_versions_within_each_major() {
         let lock =
             [("1.0.0", "^1"), ("1.3.0", "^1.3"), ("2.0.0", "^2")].map(|(v, r)| LockedPackage {
                 source: "npm:a".into(),

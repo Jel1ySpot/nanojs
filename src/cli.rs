@@ -424,6 +424,18 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long)]
     pub no_addons: bool,
+    /// Write a diagnostic report for fatal native addon errors.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub report_on_fatalerror: bool,
+    /// Route uncaught native callback exceptions to uncaughtException.
+    #[cfg(feature = "node")]
+    #[arg(long, overrides_with = "no_force_node_api_uncaught_exceptions_policy")]
+    pub force_node_api_uncaught_exceptions_policy: bool,
+    /// Use legacy exception delivery for pre-v10 addons.
+    #[cfg(feature = "node")]
+    #[arg(long, overrides_with = "force_node_api_uncaught_exceptions_policy")]
+    pub no_force_node_api_uncaught_exceptions_policy: bool,
     /// Append warnings to a file.
     #[cfg(feature = "node")]
     #[arg(long)]
@@ -594,6 +606,14 @@ impl Startup {
             no_require_module: self.no_experimental_require_module,
             module_mocks: self.experimental_test_module_mocks,
             no_addons: self.no_addons,
+            report_on_fatalerror: self.report_on_fatalerror,
+            force_napi_exceptions: if self.force_node_api_uncaught_exceptions_policy {
+                Some(true)
+            } else if self.no_force_node_api_uncaught_exceptions_policy {
+                Some(false)
+            } else {
+                None
+            },
             package_map: self.experimental_package_map.clone(),
             disable_proto: self.disable_proto.clone(),
             title: self.title.clone(),

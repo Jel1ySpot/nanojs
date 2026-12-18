@@ -16,6 +16,9 @@ static JSValue dispatch(JSContext* ctx, JSValue, int argc, JSValue* argv, int, v
     if (argc < 2 || ctx != cb.env->ctx)
         return JS_ThrowTypeError(ctx, "Invalid native callback context");
     Frame frame(cb.env);
+    if (!drain_finalizers(cb.env, true))
+        return JS_EXCEPTION;
+    cb.env->status();
     napi_callback_info__ info{size_t(argc - 2), argv, cb.data};
     return frame.result(cb.fn(cb.env, &info));
 }

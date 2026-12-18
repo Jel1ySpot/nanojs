@@ -5,11 +5,25 @@
 #include "quickjs.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include <unordered_set>
+struct Attachment;
+struct Finalizer {
+    napi_finalize cb;
+    void* data;
+    void* hint;
+    std::shared_ptr<bool> cancelled{};
+};
+struct napi_deferred__ {
+    JSValue funcs[2];
+};
 
 #ifdef _WIN32
 #ifdef _MSC_VER
@@ -44,6 +58,21 @@ struct napi_env__ {
     JSValue factory;
     std::string url;
     int version;
+    std::unordered_set<napi_ref> refs;
+    std::unordered_set<napi_deferred> promises;
+    std::unordered_map<void*, std::shared_ptr<Attachment>> attached;
+    std::deque<Finalizer> pending;
+    std::unordered_map<void*, Finalizer> buffers;
+    int64_t external_memory = 0;
+    bool shutdown = false;
+    uv_loop_s* loop = nullptr;
+    bool force_exceptions = false;
+    std::unordered_set<napi_async_context> contexts;
+    std::unordered_set<napi_async_work> work;
+    std::unordered_set<napi_threadsafe_function> threads;
+    std::vector<napi_async_cleanup_hook_handle> hooks;
+    bool basic = false;
+    std::deque<Finalizer> immediate;
     napi_extended_error_info last{};
     napi_handle_scope scope = nullptr;
     std::vector<std::pair<napi_cleanup_hook, void*>> cleanup;
@@ -52,6 +81,15 @@ struct napi_env__ {
 
     napi_env__(JSContext* ctx, JSValue factory, const char* url, int version)
         : ctx(ctx), factory(JS_DupValue(ctx, factory)), url(url), version(version) {}
+    JSValue helper(const char* name, std::initializer_list<JSValue> args) {
+        auto fn = JS_GetPropertyStr(ctx, factory, name);
+        if (JS_IsException(fn))
+            return JS_EXCEPTION;
+        auto result =
+            JS_Call(ctx, fn, JS_UNDEFINED, int(args.size()), const_cast<JSValue*>(args.begin()));
+        JS_FreeValue(ctx, fn);
+        return result;
+    }
     napi_status status(napi_status code = napi_ok) {
         static const char* messages[] = {nullptr,
                                          "Invalid argument",
@@ -130,6 +168,11 @@ struct Frame {
 #define READY(test)                                                                                \
     do {                                                                                           \
         CHECK(test);                                                                               \
+        if (e->basic) {                                                                            \
+            std::fputs("Finalizer is calling a function that may affect GC state\n", stderr);      \
+            std::fflush(stderr);                                                                   \
+            std::_Exit(134);                                                                       \
+        }                                                                                          \
         REQUIRE(!JS_HasException(e->ctx), napi_pending_exception);                                 \
     } while (0)
 inline JSValue val(napi_value v) { return v ? v->value : JS_UNDEFINED; }

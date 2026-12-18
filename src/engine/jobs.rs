@@ -27,6 +27,11 @@ pub(super) fn checkpoint(
     }
     while !shared.exiting.get() {
         drain_jobs(ctx, shared)?;
+        #[cfg(feature = "node")]
+        if let Err(error) = crate::native::napi::flush(ctx) {
+            uncaught(ctx, error)?;
+            continue;
+        }
         if shared.exiting.get() || shared.unhandled.borrow().is_empty() {
             break;
         }

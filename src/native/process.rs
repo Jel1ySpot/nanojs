@@ -616,6 +616,30 @@ fn proc_io_bytes(name: &str) -> Option<u64> {
     None
 }
 
+#[cfg(feature = "node")]
+pub(super) fn report_usage() -> serde_json::Value {
+    let (user, system) = cpu_micros();
+    let elapsed = crate::engine::clock::now().max(0.001) * 1000.;
+    let percent = |time: u64| time as f64 / elapsed * 100.;
+    let fields = proc_stat_fields().unwrap_or_default();
+    let counter = |index: usize| {
+        fields
+            .get(index)
+            .and_then(|x| x.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let rss = rss_bytes();
+    serde_json::json!({
+        "userCpuSeconds":user as f64/1e6,"kernelCpuSeconds":system as f64/1e6,
+        "cpuConsumptionPercent":percent(user+system),"userCpuConsumptionPercent":percent(user),
+        "kernelCpuConsumptionPercent":percent(system),"rss":rss.to_string(),
+        "available_memory":available_memory().to_string(),"free_memory":freemem().to_string(),
+        "total_memory":totalmem().to_string(),
+        "maxRss":status_kilobytes("VmHWM:").map(|v|v*1024).unwrap_or(rss).to_string(),
+        "pageFaults":{"IORequired":counter(9),"IONotRequired":counter(7)},
+        "fsActivity":{"reads":proc_io_bytes("read_bytes:").unwrap_or(0),"writes":proc_io_bytes("write_bytes:").unwrap_or(0)}
+    })
+}
 #[rquickjs::function]
 pub fn resource_usage<'js>(ctx: Ctx<'js>) -> Result<Object<'js>> {
     let (user, system) = cpu_micros();

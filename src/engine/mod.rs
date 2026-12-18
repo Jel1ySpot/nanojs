@@ -35,7 +35,7 @@ pub(crate) mod worker_heap;
 #[cfg(feature = "node")]
 pub use startup::{CryptoOptions, Diagnostics, NetworkOptions, Startup, TestOptions};
 #[cfg(feature = "node")]
-pub(crate) const NODE_COMPATIBILITY_VERSION: &str = "24.24.0";
+pub(crate) const NODE_COMPATIBILITY_VERSION: &str = env!("NJS_NODE_COMPAT");
 #[cfg(all(test, feature = "node", feature = "async-io"))]
 mod tests;
 #[cfg(feature = "wasm")]

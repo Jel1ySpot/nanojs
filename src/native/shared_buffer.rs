@@ -23,11 +23,75 @@ unsafe extern "C" fn allocate(_: *mut c_void, size: qjs::size_t) -> *mut c_void 
     });
     header.add(1).cast()
 }
+// External addon allocations have no room for our private prefix. Keep their
+// ownership in a side table shared by worker runtimes and release the last
+// owner outside the lock. The callback is the Node-API no-env variant.
+#[cfg(feature = "node")]
+struct External {
+    owners: usize,
+    finalize: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    hint: usize,
+}
+#[cfg(feature = "node")]
+static EXTERNAL: std::sync::LazyLock<Mutex<std::collections::HashMap<usize, External>>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[cfg(feature = "node")]
+#[no_mangle]
+unsafe extern "C" fn njs_external_sab(
+    ctx: *mut qjs::JSContext,
+    data: *mut u8,
+    len: usize,
+    finalize: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    hint: *mut c_void,
+    result: *mut qjs::JSValue,
+) -> bool {
+    {
+        let mut map = EXTERNAL.lock().unwrap();
+        if data.is_null() || map.contains_key(&(data as usize)) {
+            return false;
+        }
+        map.insert(
+            data as usize,
+            External {
+                owners: 0,
+                finalize,
+                hint: hint as usize,
+            },
+        );
+    }
+    *result = qjs::JS_NewArrayBuffer(ctx, data, len as _, 0, None, ptr::null_mut(), true);
+    if qjs::JS_IsException(*result) {
+        EXTERNAL.lock().unwrap().remove(&(data as usize));
+    }
+    true
+}
+
 unsafe extern "C" fn retain(_: *mut c_void, data: *mut c_void) {
+    #[cfg(feature = "node")]
+    if let Some(ext) = EXTERNAL.lock().unwrap().get_mut(&(data as usize)) {
+        ext.owners += 1;
+        return;
+    }
     let header = data.cast::<Header>().sub(1);
     (*header).owners.fetch_add(1, Ordering::Relaxed);
 }
 unsafe extern "C" fn release(_: *mut c_void, data: *mut c_void) {
+    #[cfg(feature = "node")]
+    {
+        let mut map = EXTERNAL.lock().unwrap();
+        if let Some(ext) = map.get_mut(&(data as usize)) {
+            ext.owners -= 1;
+            if ext.owners == 0 {
+                let ext = map.remove(&(data as usize)).unwrap();
+                drop(map);
+                if let Some(f) = ext.finalize {
+                    f(data, ext.hint as *mut c_void);
+                }
+            }
+            return;
+        }
+    }
     let header = data.cast::<Header>().sub(1);
     if (*header).owners.fetch_sub(1, Ordering::AcqRel) == 1 {
         libc::free(header.cast())

@@ -9,6 +9,9 @@
 #include "env.hpp"
 #include <mutex>
 #include <unordered_map>
+#ifdef NJS_ASYNC_IO
+#include "uv.hpp"
+#endif
 
 namespace {
 thread_local napi_module* registration = nullptr;
@@ -110,14 +113,50 @@ extern "C" int njs_addon_open(JSContext* ctx, const char* path, const char* url,
     auto& list = environments[ctx];
     list.emplace_back(std::make_unique<napi_env__>(ctx, *factory, url, entry.version));
     napi_env e = list.back().get();
+    Local force(ctx, JS_GetPropertyStr(ctx, *factory, "forceExceptions"));
+    e->force_exceptions = JS_ToBool(ctx, force) > 0;
+#ifdef NJS_ASYNC_IO
+    e->loop = list.size() == 1 ? njs_uv_new(ctx) : list.front()->loop;
+#endif
     Frame frame(e);
     *out = frame.result(entry.init(e, e->dup(*exports)), *exports);
     return JS_IsException(*out) ? -1 : 0;
+}
+#include "references.hpp"
+#include "values.hpp"
+#include "objects.hpp"
+#include "extra.hpp"
+#include "buffers.hpp"
+#ifdef NJS_ASYNC_IO
+#include "threadsafe.hpp"
+#endif
+
+extern "C" int njs_addon_flush(JSContext* ctx) {
+    auto it = environments.find(ctx);
+    if (it == environments.end())
+        return 0;
+    for (size_t i = 0; i < it->second.size(); i++) {
+        auto e = it->second[i].get();
+        if (!drain_finalizers(e))
+            return -1;
+    }
+    return 0;
 }
 extern "C" void njs_addon_cleanup(JSContext* ctx) {
     auto it = environments.find(ctx);
     if (it == environments.end())
         return;
+#ifdef NJS_ASYNC_IO
+    auto loop = it->second.front()->loop;
+    njs_uv_begin_shutdown(loop);
+    for (auto& owner : it->second)
+        for (auto f : owner->threads)
+            stop_thread_function(f);
+    njs_uv_drain(loop, false);
+    for (auto& owner : it->second)
+        run_cleanup_hooks(owner.get());
+    njs_uv_finish_work(loop);
+#endif
     while (!it->second.empty()) {
         auto owner = std::move(it->second.back());
         it->second.pop_back();
@@ -128,10 +167,41 @@ extern "C" void njs_addon_cleanup(JSContext* ctx) {
             e->cleanup.pop_back();
             hook.first(hook.second);
         }
+        e->shutdown = true;
+        while (!e->attached.empty()) {
+            auto record = e->attached.begin()->second;
+            release_attachment(record);
+        }
+        drain_finalizers(e);
+        while (!e->buffers.empty()) {
+            auto it = e->buffers.begin();
+            *static_cast<napi_env*>(it->first) = nullptr;
+            e->pending.push_back(it->second);
+            e->buffers.erase(it);
+        }
+        drain_finalizers(e);
         if (e->finalize)
             e->finalize(e, e->instance, e->hint);
+#ifdef NJS_ASYNC_IO
+        for (auto w : e->work)
+            delete w;
+        for (auto context : e->contexts) {
+            JS_FreeValue(ctx, context->frame);
+            delete context;
+        }
+#endif
+        while (!e->refs.empty())
+            napi_delete_reference(e, *e->refs.begin());
+        for (auto promise : e->promises) {
+            for (auto fn : promise->funcs)
+                JS_FreeValue(ctx, fn);
+            delete promise;
+        }
         JS_FreeValue(ctx, e->factory);
     }
+#ifdef NJS_ASYNC_IO
+    njs_uv_drop(loop);
+#endif
     environments.erase(ctx);
 }
 API(napi_get_version)(napi_env e, uint32_t* out) {
@@ -201,5 +271,59 @@ API(napi_escape_handle)(napi_env e, napi_escapable_handle_scope scope, napi_valu
     return e->status();
 }
 
-#include "values.hpp"
-#include "objects.hpp"
+#include <ctime>
+#if defined(__APPLE__) || defined(__GLIBC__)
+#include <execinfo.h>
+#endif
+extern "C" void njs_fatal_report(const char*, const char*, void**, size_t);
+EXPORT(napi_fatal_error)
+NAPI_NO_RETURN void NAPI_CDECL
+    napi_fatal_error(const char* location, size_t len, const char* message, size_t n) {
+    auto write = [](const char* str, size_t size) {
+        if (str)
+            std::fwrite(str, 1, size == NAPI_AUTO_LENGTH ? std::strlen(str) : size, stderr);
+    };
+    std::fputs("FATAL ERROR: ", stderr);
+    write(location, len);
+    std::fputc(' ', stderr);
+    write(message, n);
+    std::fputc('\n', stderr);
+    std::fflush(stderr);
+    std::time_t now = std::time(nullptr);
+    std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    char stamp[32] = {};
+    void* frames[64];
+    size_t count = 0;
+#ifdef _WIN32
+    count = CaptureStackBackTrace(0, 64, frames, nullptr);
+#elif defined(__APPLE__) || defined(__GLIBC__)
+    count = static_cast<size_t>(backtrace(frames, 64));
+#endif
+    if (std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc)) {
+        std::string event = message
+                                ? std::string(message, n == NAPI_AUTO_LENGTH ? strlen(message) : n)
+                                : "Fatal error";
+        njs_fatal_report(event.c_str(), stamp, frames, count);
+    }
+    std::_Exit(134);
+}
+API(napi_fatal_exception)(napi_env e, napi_value err) {
+    READY(err);
+    Local handled(e->ctx, e->helper("fatalException", {val(err)}));
+    REQUIRE(!JS_IsException(handled), napi_pending_exception);
+    if (!JS_ToBool(e->ctx, handled))
+        return napi_throw(e, err);
+    return e->status();
+}
+API(napi_get_node_version)(napi_env e, const napi_node_version** out) {
+    CHECK(out);
+    static const napi_node_version version = {NJS_NODE_MAJOR, NJS_NODE_MINOR, NJS_NODE_PATCH,
+                                              "nanojs"};
+    *out = &version;
+    return e->status();
+}

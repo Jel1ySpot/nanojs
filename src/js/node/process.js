@@ -412,12 +412,22 @@ process.binding = function binding(name) {
         );
     throw new Error("No such module: " + String(name));
 };
-// Preserve new.target and the JS receiver without inspecting QuickJS stack frames.
-function addonFunction(dispatch) {
-    return function (...args) {
-        return dispatch(this, new.target, ...args);
-    };
-}
+import { addonFunction } from "./napi.js";
+addonFunction.fatalException = (err) => process._fatalException(err, false);
+addonFunction.legacyWarning = () =>
+    process.emitWarning(
+        "Uncaught Node-API callback exception. Use --force-node-api-uncaught-exceptions-policy to route it to uncaughtException.",
+        "DeprecationWarning",
+        "DEP0168"
+    );
+addonFunction.enterDomain = (receiver) => {
+    const domain = receiver?.domain;
+    if (typeof domain?.enter !== "function" || typeof domain.exit !== "function") return;
+    domain.enter();
+    return domain;
+};
+addonFunction.leaveDomain = (domain) => domain?.exit();
+addonFunction.forceExceptions = runtime.forceNapiExceptions === true;
 process.dlopen = function dlopen(module, filename, flags = 0) {
     if (runtime.noAddons)
         throw codedError(
@@ -430,6 +440,38 @@ process.dlopen = function dlopen(module, filename, flags = 0) {
     validateInteger(flags, "flags", -2147483648, 2147483647);
     if (filename.includes("\0")) throw invalidArgValue("filename", filename);
     checkPermission("fs.read", filename);
+    if (process.report.reportOnFatalError) {
+        const directory = getBuiltin("path").resolve(process.report.directory || process.cwd());
+        checkPermission("fs.write", directory);
+        const os = getBuiltin("os");
+        const networkInterfaces = process.report.excludeNetwork
+            ? []
+            : Object.entries(os.networkInterfaces()).flatMap(([name, entries]) =>
+                  entries.map((entry) => ({ name, ...entry }))
+              );
+        // A native worker may fail while the JS thread is busy. Capture the
+        // JS-owned metadata here, and collect process counters on failure.
+        runtime.addonReport(
+            directory,
+            JSON.stringify({
+                commandLine: [process.execPath, ...process.execArgv, ...process.argv.slice(1)],
+                nodejsVersion: process.version,
+                arch: process.arch,
+                platform: process.platform,
+                componentVersions: process.versions,
+                release: process.release,
+                osName: os.type(),
+                osRelease: os.release(),
+                osVersion: os.version(),
+                osMachine: os.machine(),
+                host: os.hostname(),
+                cpus: os.cpus().map(({ model, speed, times }) => ({ model, speed, ...times })),
+                networkInterfaces,
+            }),
+            process.report.excludeEnv,
+            process.report.compact
+        );
+    }
     module.exports = runtime.dlopen(filename, flags, module.exports, addonFunction);
 };
 
@@ -806,7 +848,7 @@ process.report = {
     excludeNetwork: false,
     excludeEnv: false,
     signal: "SIGUSR2",
-    reportOnFatalError: false,
+    reportOnFatalError: !!runtime.reportOnFatalError,
     reportOnSignal: false,
     reportOnUncaughtException: false,
     getReport(error) {

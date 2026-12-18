@@ -4,7 +4,11 @@
 
 With `node`, `process.dlopen(module, filename[, flags])` initializes a trusted native library and updates `module.exports`. CommonJS `require()` uses the same loader. Native code has full process access. Use `--no-addons` to disable loading. Permission mode requires `--allow-addons` and read access to the library.
 
-The loader recognizes `napi_register_module_v1` with or without `node_api_module_get_api_version_v1` and legacy `napi_module_register`. The ABI includes handles, primitive values, properties, classes, callbacks and exceptions. Support is partial through version 10. Missing imports, unsupported ABI versions and invalid images can produce `ERR_DLOPEN_FAILED`. V8 C++ addons require a different runtime. Windows libraries must resolve imports against the host executable. Unix accepts dynamic loader flags.
+The loader recognizes `napi_register_module_v1` with or without `node_api_module_get_api_version_v1` and legacy `napi_module_register`. The ABI includes handles, primitive values, properties, classes, callbacks and exceptions. Support is partial through version 10. Missing imports, unsupported ABI versions and invalid images can produce `ERR_DLOPEN_FAILED`. V8 C++ addons require a different runtime. Windows libraries must resolve imports against the host executable. Unix accepts dynamic loader flags. The runtime keeps loaded libraries mapped for the life of the process.
+
+The bridge supports references, wrapping, finalizers, promises, typed arrays and buffers. External strings are copied. With `node` and `async-io`, native async work and thread-safe functions return to the owning event loop. The standalone uv compatibility layer covers threads, sleep, monotonic time, async wakeups, work queues, cancellation and handle closure. Plugins requiring libuv network or filesystem operations are outside this scope.
+
+`--force-node-api-uncaught-exceptions-policy` routes exceptions from legacy thread-safe callbacks to `uncaughtException`. The negative form restores legacy warning behavior. `--report-on-fatalerror` enables diagnostic files for native addon fatal errors. JavaScript-owned system metadata is captured at addon load so a failing foreign thread can write a report without entering QuickJS. Reports can contain environment variables.
 
 `process.release.name` is `"nanojs"`. `process.versions.node` reports the compatibility target. `getActiveResourcesInfo()` lists referenced timers, sockets, file watchers and pending file opens.
 

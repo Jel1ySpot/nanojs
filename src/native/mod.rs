@@ -123,7 +123,13 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             let obj = Object::new(ctx.clone())?;
             obj.set("load", js_load_internal)?;
             #[cfg(feature = "node")]
-            obj.set("dlopen", Function::new(ctx.clone(), napi::open)?)?;
+            {
+                obj.set("dlopen", Function::new(ctx.clone(), napi::open)?)?;
+                obj.set(
+                    "addonReport",
+                    Function::new(ctx.clone(), napi::report::configure)?,
+                )?;
+            }
             #[cfg(all(feature = "node", feature = "async-io"))]
             obj.set("sharedView", shared_buffer::js_shared_view)?;
             #[cfg(any(feature = "node", feature = "winter-tc"))]
@@ -213,6 +219,21 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 }
                 if options.preserve_symlinks {
                     flags.push("--preserve-symlinks".to_owned());
+                }
+                if let Some(force) = options.force_napi_exceptions {
+                    obj.set("forceNapiExceptions", force)?;
+                    flags.push(
+                        if force {
+                            "--force-node-api-uncaught-exceptions-policy"
+                        } else {
+                            "--no-force-node-api-uncaught-exceptions-policy"
+                        }
+                        .into(),
+                    );
+                }
+                if options.report_on_fatalerror {
+                    obj.set("reportOnFatalError", true)?;
+                    flags.push("--report-on-fatalerror".into());
                 }
                 if options.no_addons {
                     obj.set("noAddons", true)?;

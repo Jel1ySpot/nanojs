@@ -83,6 +83,8 @@ pub struct Startup {
     pub no_require_module: bool,
     pub module_mocks: bool,
     pub no_addons: bool,
+    pub report_on_fatalerror: bool,
+    pub force_napi_exceptions: Option<bool>,
     pub disable_proto: Option<String>,
     pub title: Option<String>,
     pub set_title: Option<fn(String) -> String>,

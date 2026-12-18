@@ -169,7 +169,7 @@ runtime.tickContext = {
     },
     enter(frame) {
         const prior = current;
-        current = frame;
+        current = frame.weak ? { ...frame, resource: frame.weak.deref() ?? {} } : frame;
         notify("before", frame.id);
         return prior;
     },
@@ -207,6 +207,29 @@ function createHook(callbacks) {
         },
     });
 }
+// Node-API callback scopes span separate native enter and leave calls.
+export const addonHooks = {
+    init(resource, name) {
+        const frame = init(String(name), resource ?? {});
+        if (resource != null && (typeof resource === "object" || typeof resource === "function")) {
+            frame.weak = new WeakRef(resource);
+            frame.resource = undefined;
+        }
+        return frame;
+    },
+    enter(frame) {
+        const prior = current;
+        current = frame.weak ? { ...frame, resource: frame.weak.deref() ?? {} } : frame;
+        notify("before", frame.id);
+        return prior;
+    },
+    leave(prior) {
+        notify("after", current.id);
+        current = prior;
+    },
+    destroy,
+};
+
 function executionAsyncId() {
     return current.id;
 }

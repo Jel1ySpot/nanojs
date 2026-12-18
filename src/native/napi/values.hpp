@@ -26,7 +26,7 @@ API(napi_create_array)(napi_env e, napi_value* out) {
     return e->put(out, JS_NewArray(e->ctx));
 }
 API(napi_create_array_with_length)(napi_env e, size_t n, napi_value* out) {
-    READY(out && n <= UINT32_MAX);
+    READY(out);
     auto a = JS_NewArray(e->ctx);
     if (!JS_IsException(a) &&
         JS_SetPropertyStr(e->ctx, a, "length", JS_NewUint32(e->ctx, uint32_t(n))) < 0) {
@@ -59,6 +59,7 @@ API(napi_typeof)(napi_env e, napi_value v, napi_valuetype* out) {
            : JS_IsSymbol(x)           ? napi_symbol
            : JS_IsBigInt(x)           ? napi_bigint
            : JS_IsFunction(e->ctx, x) ? napi_function
+           : is_external(e, x)        ? napi_external
                                       : napi_object;
     return e->status();
 }
@@ -159,8 +160,9 @@ API(napi_create_string_latin1)(napi_env e, const char* s, size_t n, napi_value* 
 }
 template <class T>
 static napi_status copy_units(napi_env e, napi_value v, T* buf, size_t cap, size_t* out) {
-    CHECK(v && (buf || out));
+    CHECK(v);
     REQUIRE(JS_IsString(val(v)), napi_string_expected);
+    CHECK(buf || out);
     size_t n;
     auto p = JS_ToCStringLenUTF16(e->ctx, &n, val(v));
     REQUIRE(p, napi_pending_exception);
@@ -183,8 +185,9 @@ API(napi_get_value_string_latin1)(napi_env e, napi_value v, char* buf, size_t ca
     return copy_units(e, v, buf, cap, out);
 }
 API(napi_get_value_string_utf8)(napi_env e, napi_value v, char* buf, size_t cap, size_t* out) {
-    CHECK(v && (buf || out));
+    CHECK(v);
     REQUIRE(JS_IsString(val(v)), napi_string_expected);
+    CHECK(buf || out);
     size_t n;
     auto p = JS_ToCStringLen(e->ctx, &n, val(v));
     REQUIRE(p, napi_pending_exception);

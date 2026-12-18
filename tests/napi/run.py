@@ -50,6 +50,8 @@ def registration(binary):
         build(binary, WORK / f"{kind}.node", [str(ROOT / "tests/napi/registration.c")], [kind.upper()])
     source = """
         const assert = require('node:assert/strict');
+        assert.equal(process.versions.napi, '10');
+        assert.equal(process.config.variables.napi_build_version, process.versions.napi);
         for (const name of ['./versioned', './unversioned', './legacy']) {
             assert.equal(require(name), 42);
             const id = require.resolve(name);

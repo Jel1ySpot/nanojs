@@ -277,7 +277,7 @@
     "file": "parallel/test-module-version.js",
     "platform": "windows",
     "category": "honest-metadata",
-    "rationale": "nanojs has no Node native addon ABI. Line 6 checks ownership of node_module_version.",
+    "rationale": "nanojs exposes Node-API independently of the Node/V8 C++ module ABI. Line 6 checks ownership of node_module_version.",
     "verify": {
       "exit": 1,
       "contains": [

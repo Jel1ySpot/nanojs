@@ -601,6 +601,7 @@ process.features = {
 
 process.config = {
     variables: {
+        napi_build_version: versions.napi,
         host_arch: process.arch,
         target_arch: process.arch,
         node_byteorder: njs.os.endianness() === "LE" ? "little" : "big",

@@ -4,6 +4,10 @@
 #include <chrono>
 #ifndef _WIN32
 #include <pthread.h>
+#include <cerrno>
+constexpr int invalid_argument = -EINVAL;
+#else
+constexpr int invalid_argument = -4071;
 #endif
 
 // libuv 1.x public prefixes, validated against Node's uv.h by the ABI test.
@@ -60,11 +64,11 @@ static void* start_thread(void* p) {
 }
 EXPORT(uv_thread_create) int uv_thread_create(Thread* out, NativeCall cb, void* data) {
     if (!out || !cb)
-        return -22;
+        return invalid_argument;
     auto entry = new ThreadEntry{cb, data};
 #ifdef _WIN32
     *out = CreateThread(nullptr, 0, start_thread, entry, 0, nullptr);
-    int err = *out ? 0 : -11;
+    int err = *out ? 0 : -4088;
 #else
     int err = -pthread_create(out, nullptr, start_thread, entry);
 #endif
@@ -74,10 +78,10 @@ EXPORT(uv_thread_create) int uv_thread_create(Thread* out, NativeCall cb, void* 
 }
 EXPORT(uv_thread_join) int uv_thread_join(Thread* thread) {
     if (!thread)
-        return -22;
+        return invalid_argument;
 #ifdef _WIN32
     if (WaitForSingleObject(*thread, INFINITE) != WAIT_OBJECT_0)
-        return -22;
+        return invalid_argument;
     CloseHandle(*thread);
     return 0;
 #else
@@ -86,7 +90,7 @@ EXPORT(uv_thread_join) int uv_thread_join(Thread* thread) {
 }
 EXPORT(uv_async_init) int uv_async_init(uv_loop_s* loop, HandlePrefix* handle, NativeCall cb) {
     if (!loop || !handle || !cb)
-        return -22;
+        return invalid_argument;
     int status = njs_uv_init(loop, handle, cb);
     if (!status) {
         handle->loop = loop;
@@ -102,7 +106,7 @@ EXPORT(uv_unref) void uv_unref(HandlePrefix* h) { njs_uv_ref(h->loop, h, 0); }
 EXPORT(uv_queue_work)
 int uv_queue_work(uv_loop_s* loop, RequestPrefix* req, NativeCall execute, NativeAfter after) {
     if (!loop || !req || !execute)
-        return -22;
+        return invalid_argument;
     req->type = 7;
     return njs_uv_work(loop, req, execute, after);
 }

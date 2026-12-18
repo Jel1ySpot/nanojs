@@ -106,6 +106,9 @@ EXPORT(napi_module_register) void NAPI_CDECL napi_module_register(napi_module* m
 
 extern "C" int njs_addon_open(JSContext* ctx, const char* path, const char* url, int flags,
                               const JSValue* exports, const JSValue* factory, JSValue* out) {
+    auto existing = environments.find(ctx);
+    if (existing != environments.end() && existing->second.front()->closing)
+        return fail(ctx, "Cannot load an addon during environment shutdown");
     std::string message;
     auto entry = lookup(path, flags, message);
     if (!entry.init)
@@ -146,6 +149,8 @@ extern "C" void njs_addon_cleanup(JSContext* ctx) {
     auto it = environments.find(ctx);
     if (it == environments.end())
         return;
+    for (auto& owner : it->second)
+        owner->closing = true;
 #ifdef NJS_ASYNC_IO
     auto loop = it->second.front()->loop;
     njs_uv_begin_shutdown(loop);
@@ -157,16 +162,20 @@ extern "C" void njs_addon_cleanup(JSContext* ctx) {
         run_cleanup_hooks(owner.get());
     njs_uv_finish_work(loop);
 #endif
-    while (!it->second.empty()) {
-        auto owner = std::move(it->second.back());
-        it->second.pop_back();
-        auto e = owner.get();
+    // Keep every environment address valid until the last callback has
+    // returned. A finalizer may still hold a function from a sibling addon.
+    for (auto owner = it->second.rbegin(); owner != it->second.rend(); ++owner) {
+        auto e = owner->get();
         Frame frame(e);
         while (!e->cleanup.empty()) {
             auto hook = e->cleanup.back();
             e->cleanup.pop_back();
             hook.first(hook.second);
         }
+    }
+    for (auto owner = it->second.rbegin(); owner != it->second.rend(); ++owner) {
+        auto e = owner->get();
+        Frame frame(e);
         e->shutdown = true;
         while (!e->attached.empty()) {
             auto record = e->attached.begin()->second;
@@ -277,8 +286,8 @@ API(napi_escape_handle)(napi_env e, napi_escapable_handle_scope scope, napi_valu
 #endif
 extern "C" void njs_fatal_report(const char*, const char*, void**, size_t);
 EXPORT(napi_fatal_error)
-NAPI_NO_RETURN void NAPI_CDECL
-    napi_fatal_error(const char* location, size_t len, const char* message, size_t n) {
+NAPI_NO_RETURN void NAPI_CDECL napi_fatal_error(const char* location, size_t len,
+                                                const char* message, size_t n) {
     auto write = [](const char* str, size_t size) {
         if (str)
             std::fwrite(str, 1, size == NAPI_AUTO_LENGTH ? std::strlen(str) : size, stderr);

@@ -36,6 +36,8 @@ fn main() {
 #[cfg(feature = "node")]
 fn build_napi() {
     let target = "24.24.0";
+    let napi = "10";
+    println!("cargo:rustc-env=NJS_NAPI_VERSION={napi}");
     println!("cargo:rustc-env=NJS_NODE_COMPAT={target}");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     let mut build = cc::Build::new();
@@ -45,6 +47,7 @@ fn build_napi() {
     {
         build.define(field, value);
     }
+    build.define("NAPI_VERSION", napi);
     if cfg!(feature = "async-io") {
         build.define("NJS_ASYNC_IO", None);
     }

@@ -1,5 +1,4 @@
 #pragma once
-#define NAPI_VERSION 10
 #define NAPI_EXTERN
 #include "node_api.h"
 #include "quickjs.h"
@@ -64,6 +63,7 @@ struct napi_env__ {
     std::deque<Finalizer> pending;
     std::unordered_map<void*, Finalizer> buffers;
     int64_t external_memory = 0;
+    bool closing = false;
     bool shutdown = false;
     uv_loop_s* loop = nullptr;
     bool force_exceptions = false;

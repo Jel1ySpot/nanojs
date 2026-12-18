@@ -13,7 +13,7 @@ struct Callback {
 };
 static JSValue dispatch(JSContext* ctx, JSValue, int argc, JSValue* argv, int, void* opaque) {
     const auto& cb = *static_cast<Callback*>(opaque);
-    if (argc < 2 || ctx != cb.env->ctx)
+    if (argc < 2 || ctx != cb.env->ctx || cb.env->shutdown)
         return JS_ThrowTypeError(ctx, "Invalid native callback context");
     Frame frame(cb.env);
     if (!drain_finalizers(cb.env, true))
@@ -48,8 +48,10 @@ static JSValue function(napi_env e, const char* name, size_t len, napi_callback 
     Local fn(
         c, JS_NewCClosure(
                c, dispatch, "", [](void* p) { delete static_cast<Callback*>(p); }, 0, 0, payload));
-    if (JS_IsException(fn))
+    if (JS_IsException(fn)) {
+        delete payload;
         return JS_EXCEPTION;
+    }
     auto result = JS_Call(c, e->factory, JS_UNDEFINED, 1, &fn.v);
     if (name && !JS_IsException(result)) {
         auto label = JS_NewStringLen(c, name, len == NAPI_AUTO_LENGTH ? strlen(name) : len);

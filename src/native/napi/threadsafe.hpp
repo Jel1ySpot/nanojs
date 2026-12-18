@@ -125,6 +125,7 @@ API(napi_create_threadsafe_function)(napi_env e, napi_value fn, napi_value obj, 
                                      napi_threadsafe_function* out) {
     READY(out && name && threads && (fn || cb));
     REQUIRE(!fn || JS_IsFunction(e->ctx, val(fn)), napi_function_expected);
+    REQUIRE(!e->closing, napi_closing);
     auto f = std::make_shared<napi_threadsafe_function__>();
     auto status = napi_async_init(e, obj, name, &f->resource);
     if (status != napi_ok)

@@ -126,6 +126,7 @@ static void complete_work(void* ptr, int status) {
 }
 API(napi_queue_async_work)(napi_env e, napi_async_work w) {
     CHECK(w && e->work.count(w) && !w->queued && !w->deleted);
+    REQUIRE(!e->closing, napi_closing);
     REQUIRE(!njs_uv_work(e->loop, w, execute_work, complete_work), napi_generic_failure);
     w->queued = true;
     return e->status();

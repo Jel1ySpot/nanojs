@@ -38,6 +38,18 @@ struct Request {
     execute: Call,
     complete: Option<After>,
 }
+#[cfg(windows)]
+const INVALID: i32 = -4071;
+#[cfg(windows)]
+const BUSY: i32 = -4082;
+#[cfg(windows)]
+const NO_MEMORY: i32 = -4057;
+#[cfg(unix)]
+const INVALID: i32 = -libc::EINVAL;
+#[cfg(unix)]
+const BUSY: i32 = -libc::EBUSY;
+#[cfg(unix)]
+const NO_MEMORY: i32 = -libc::ENOMEM;
 const QUEUED: u8 = 0;
 const RUNNING: u8 = 1;
 const CANCELLED: u8 = 2;
@@ -220,7 +232,7 @@ unsafe extern "C" fn njs_uv_init(owner: &UvLoopShim, key: usize, callback: Call)
     {
         let mut table = SIGNALS.lock().unwrap();
         if table.contains_key(&key) {
-            return -16;
+            return BUSY;
         }
         table.insert(key, wake.clone());
     }
@@ -236,17 +248,17 @@ unsafe extern "C" fn njs_uv_init(owner: &UvLoopShim, key: usize, callback: Call)
     );
     if owner.refresh().is_err() {
         owner.finish_close(key);
-        return -12;
+        return NO_MEMORY;
     }
     0
 }
 #[no_mangle]
 extern "C" fn njs_uv_send(key: usize) -> i32 {
     let Some(wake) = SIGNALS.lock().unwrap().get(&key).cloned() else {
-        return -22;
+        return INVALID;
     };
     if !wake.pending.swap(true, AcqRel) && wake.tx.try_send(Event::Async(wake.clone())).is_err() {
-        return -22;
+        return INVALID;
     }
     0
 }
@@ -262,7 +274,7 @@ unsafe extern "C" fn njs_uv_ref(owner: &UvLoopShim, key: usize, mode: i32) -> i3
     handle.referenced = mode != 0;
     drop(handles);
     if owner.refresh().is_err() {
-        return -12;
+        return NO_MEMORY;
     }
     0
 }
@@ -310,7 +322,7 @@ unsafe extern "C" fn njs_uv_work(
     {
         let mut table = REQUESTS.lock().unwrap();
         if table.contains_key(&key) {
-            return -16;
+            return BUSY;
         }
         table.insert(key, state.clone());
     }
@@ -324,7 +336,7 @@ unsafe extern "C" fn njs_uv_work(
     if owner.refresh().is_err() {
         owner.requests.borrow_mut().remove(&key);
         REQUESTS.lock().unwrap().remove(&key);
-        return -12;
+        return NO_MEMORY;
     }
     owner.waiting.borrow_mut().push_back(job);
     owner.pump();
@@ -334,7 +346,7 @@ unsafe extern "C" fn njs_uv_work(
 extern "C" fn njs_uv_cancel(key: usize) -> i32 {
     let table = REQUESTS.lock().unwrap();
     let Some(state) = table.get(&key) else {
-        return -22;
+        return INVALID;
     };
     if state
         .compare_exchange(QUEUED, CANCELLED, AcqRel, Acquire)
@@ -342,7 +354,7 @@ extern "C" fn njs_uv_cancel(key: usize) -> i32 {
     {
         0
     } else {
-        -16
+        BUSY
     }
 }
 

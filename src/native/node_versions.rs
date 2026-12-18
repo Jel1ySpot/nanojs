@@ -19,6 +19,7 @@ pub(super) fn install(runtime: &Object) -> Result<()> {
         versions.prop(key, Property::from(value).enumerable().configurable())
     };
     add("node", crate::engine::NODE_COMPATIBILITY_VERSION)?;
+    add("napi", env!("NJS_NAPI_VERSION"))?;
     add("brotli", &BROTLI)?;
     #[cfg(not(nanojs_icu4x))]
     let intl = crate::engine::intl::versions();

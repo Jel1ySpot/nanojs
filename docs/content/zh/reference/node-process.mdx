@@ -4,7 +4,7 @@
 
 启用 `node` 后，`process.dlopen(module, filename[, flags])` 初始化可信原生库并更新 `module.exports`。CommonJS 的 `require()` 使用同一加载器。原生代码拥有整个进程的访问权限，可用 `--no-addons` 禁止加载。权限模式需要 `--allow-addons` 和对应文件的读取权限。
 
-加载器识别带或不带 `node_api_module_get_api_version_v1` 的 `napi_register_module_v1`，以及旧式 `napi_module_register`。当前部分支持至第 10 版的 ABI，包括句柄、基本类型、属性、类、回调和异常。缺少导入符号、版本不兼容或二进制格式错误可能引发 `ERR_DLOPEN_FAILED`。依赖 V8 C++ 的扩展需使用其他运行时。Windows 库须能从宿主可执行文件解析导入符号。Unix 支持传递动态加载参数。已加载的库在进程生命周期内保持映射。
+加载器识别带或不带 `node_api_module_get_api_version_v1` 的 `napi_register_module_v1`，以及旧式 `napi_module_register`。`process.versions.napi` 和 `process.config.variables.napi_build_version` 显示可识别的最高版本 10。当前部分支持该 ABI，包括句柄、基本类型、属性、类、回调和异常。缺少导入符号、版本不兼容或二进制格式错误可能引发 `ERR_DLOPEN_FAILED`。依赖 V8 C++ 的扩展需使用其他运行时。Windows 库须能从宿主可执行文件解析导入符号。Unix 支持传递动态加载参数。已加载的库在进程生命周期内保持映射。
 
 原生桥接支持引用、对象包装、终结回调、Promise、类型化数组和 Buffer。外部字符串采用复制方式。同时启用 `node` 和 `async-io` 时，异步任务和线程安全函数回到所属事件循环执行回调。独立的 uv 兼容层支持线程、休眠、单调时钟、异步唤醒、工作队列、取消与句柄关闭。依赖 libuv 网络或文件系统操作的插件超出当前支持范围。
 

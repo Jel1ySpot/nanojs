@@ -1,0 +1,50 @@
+# `node:util`
+
+Import via `node:util`, `util`, `node:util/types`, or `util/types` (`util.types === require("node:util/types")`).
+
+`sys` and `node:sys` share the `util` default export and emit deprecation warning `DEP0025` on first load.
+
+## Functions (`node:util`)
+
+- **Formatting & inspection**: `format(format, ...param)`, `formatWithOptions(options, format, ...param)`, `inspect(object, options?)`, `styleText(format, text)`, `stripVTControlCharacters(str)`, `diff(actual, expected)`, `toUSVString(str)`
+- **Async & wrappers**: `promisify(fn)`, `callbackify(fn)`, `deprecate(fn, msg, code?)`, `debuglog(section, callback?)`, `debug(section)`, `inherits(ctor, superCtor)`, `aborted(signal, resource)`, `markPromiseAsHandled(promise)`
+- **Parsing & errors**: `parseArgs(config?)`, `parseEnv(content)`, `getSystemErrorName(err)`, `getSystemErrorMap()`, `getSystemErrorMessage(err)`, `convertProcessSignalToExitCode(signal)`, `getCallSites(frameCount?, { sourceMap }?)`, `setTraceSigInt(enable)`
+- `parseArgs()` uses the current script arguments when `args` is omitted. Inline evaluation starts at `process.argv[1]`, files at `process.argv[2]`. It supports option groups, `multiple`, typed defaults, `tokens` and `allowNegative` for boolean flags.
+- **Equality & rate-limiting**: `isDeepStrictEqual(val1, val2)`, `isPartialDeepStrictEqual(actual, expected)`, `isArray(object)`, `transferableAbortController()`, `transferableAbortSignal(signal)`, plus (`async-io`) `debounce(fn, delay)`, `throttle(fn, delay)`
+
+`getCallSites()` requires a `full` build. It reads up to 200 synchronous script frames without accessing `Error.prepareStackTrace` or `Error.stackTraceLimit`. Other builds validate arguments and throw `ERR_METHOD_NOT_IMPLEMENTED`. They retain immediate source locations for test and assertion diagnostics. Assertion source from eval requires `full`.
+
+## Functions (`node:util/types`)
+
+`isAnyArrayBuffer`, `isArgumentsObject`, `isArrayBuffer`, `isArrayBufferView`, `isAsyncFunction`, `isBigInt64Array`, `isBigIntObject`, `isBigUint64Array`, `isBooleanObject`, `isBoxedPrimitive`, `isCryptoKey`, `isDataView`, `isDate`, `isExternal`, `isFloat16Array`, `isFloat32Array`, `isFloat64Array`, `isGeneratorFunction`, `isGeneratorObject`, `isInt8Array`, `isInt16Array`, `isInt32Array`, `isKeyObject`, `isMap`, `isMapIterator`, `isModuleNamespaceObject`, `isNativeError`, `isNumberObject`, `isPromise`, `isProxy`, `isRegExp`, `isSet`, `isSetIterator`, `isSharedArrayBuffer`, `isStringObject`, `isSymbolObject`, `isTypedArray`, `isUint8Array`, `isUint8ClampedArray`, `isUint16Array`, `isUint32Array`, `isWeakMap`, `isWeakSet`.
+
+## Classes & Interfaces
+
+- **`TextEncoder`**, **`TextDecoder`**: shared with Web globals
+- **`MIMEType`**, **`MIMEParams`**: WHATWG MIME parser and parameter map. `MIMEType.parse(input)` returns `null` for invalid MIME syntax.
+
+```ts
+interface InspectOptions {
+  showHidden?: boolean;
+  depth?: number | null;
+  customInspect?: boolean;
+  maxArrayLength?: number | null;
+  maxStringLength?: number | null;
+  breakLength?: number;
+  compact?: boolean | number;
+  sorted?: boolean | ((a: string, b: string) => number);
+}
+
+interface ParseArgsConfig {
+  args?: string[];
+  options?: Record<string, { type: "string" | "boolean"; multiple?: boolean; short?: string; default?: unknown }>;
+  strict?: boolean;
+  allowPositionals?: boolean;
+  allowNegative?: boolean;
+  tokens?: boolean;
+}
+```
+
+## Variables
+
+- `types: typeof import("node:util/types")`

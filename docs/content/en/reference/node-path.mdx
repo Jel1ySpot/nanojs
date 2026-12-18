@@ -1,0 +1,45 @@
+# `node:path`
+
+Import via `node:path`, `path`, `node:path/posix`, `path/posix`, `node:path/win32`, or `path/win32`. On Windows, `path === path.win32`. On Unix, `path === path.posix`. Both implementations are available on every platform. File URL conversions in `node:url` use host rules unless overridden with `options.windows`.
+
+## Functions
+
+- `resolve(...paths: string[]): string`
+- `normalize(path: string): string`
+- `isAbsolute(path: string): boolean`
+- `join(...paths: string[]): string`
+- `relative(from: string, to: string): string`
+- `dirname(path: string): string`
+- `basename(path: string, suffix?: string): string`
+- `extname(path: string): string`
+- `parse(path: string): ParsedPath`
+- `format(pathObject: FormatInputPathObject): string`
+- `matchesGlob(path: string, pattern: string): boolean` (supports `*`, `?`, `**`, braces, character/POSIX classes, extglobs)
+- `toNamespacedPath(path: string): string`
+
+## Interfaces
+
+```ts
+interface ParsedPath {
+  root: string;
+  dir: string;
+  base: string;
+  ext: string;
+  name: string;
+}
+
+interface FormatInputPathObject {
+  root?: string;
+  dir?: string;
+  base?: string;
+  ext?: string;
+  name?: string;
+}
+```
+
+## Variables
+
+- `sep: "/" | "\\"`
+- `delimiter: ":" | ";"`
+- `posix: PlatformPath`
+- `win32: PlatformPath`

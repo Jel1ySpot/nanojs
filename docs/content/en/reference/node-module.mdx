@@ -1,0 +1,34 @@
+# `node:module`
+
+Import via `node:module` or `module`.
+
+## Functions
+
+- `createRequire(filename: string | URL): NodeRequire` accepts absolute paths and file URLs. Invalid arguments throw `ERR_INVALID_ARG_VALUE`.
+- CommonJS and ES modules search ancestor `node_modules` directories, respecting package `main` and explicit `exports` subpaths with `require` or `import` conditions. CommonJS also uses `NODE_PATH` and global search paths. Use `require.resolve(id, { paths })` for custom lookup roots and `require.extensions` for custom CommonJS handlers.
+- `--no-addons` omits the `node-addons` export condition.
+- `--experimental-package-map FILE` reads local package URLs and dependency IDs from a JSON `packages` object. The closest enclosing package selects dependency versions. Relative URLs are based on the map file. Local `#` imports and wildcard export paths use package metadata.
+- `--preserve-symlinks` or `NODE_PRESERVE_SYMLINKS=1` keeps dependency paths through symbolic links. `--no-experimental-require-module` makes `require()` of `.mjs` files throw `ERR_REQUIRE_ESM`.
+- `isBuiltin(moduleName: string): boolean`
+- `syncBuiltinESMExports(): void`
+- `registerHooks(options: RegisterHooksOptions): { deregister(): void }` (sync CJS resolve/load hooks)
+- With `async-io`, `--loader=MODULE` (alias `--experimental-loader`) runs ESM `initialize`, `resolve` and file `load` hooks in a separate QuickJS thread. Resolution hooks can return a file URL and a load hook can provide JavaScript module source. Hooks run in reverse registration order and must call the next hook or set `shortCircuit: true`.
+- `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
+- `findPackageJSON(specifier, base?)`, `findSourceMap(path, error?)`
+- `getSourceMapsSupport()`, `setSourceMapsSupport(enabled, options?)`. Enable source maps before loading CommonJS or ES modules to use original file positions in JavaScript stacks.
+- `eval()` honors `//# sourceURL=` as a display name. Set `generatedCode: true` to map generated scripts with a source URL and `nodeModules: true` to map dependencies under `node_modules`.
+- `enableCompileCache(directory?)` also accepts `{ directory, portable }`. The cache stores per-function buffer sizes to preallocate compiler memory for unchanged CommonJS and ES modules. QuickJS always compiles the source; disk profiles contain no executable bytecode. The default directory is `node-compile-cache` under the system temporary directory.
+- `NODE_COMPILE_CACHE=DIR` enables caching before preloads. `NODE_COMPILE_CACHE_PORTABLE=1` uses paths relative to the cache, so a project and its cache can move together. The `portable` option overrides this setting. `NODE_DISABLE_COMPILE_CACHE=1` returns `DISABLED`. Missing read or write permission returns `FAILED`.
+- `getCompileCacheDir()` returns the active versioned directory or `undefined`. `flushCompileCache()` persists pending profiles before shutdown, for example before starting a child process. Revoking directory access discards pending profiles.
+- `runMain(main?)`, `register` (async off-thread hooks unsupported)
+
+## Classes & Interfaces
+
+- **`Module`**: `id`, `filename`, `loaded`, `exports`, `children`, `paths`, `parent`, `isPreloading`, `require()`, `load()`, `_compile()`, static `_cache`, `_pathCache`, `_extensions`, `wrap()`, `wrapper`, `_resolveFilename()`, `_findPath()`, `_nodeModulePaths()`, `_load()`
+- **`SourceMap`**: v3 source map parser (`payload`, `findEntry(lineOffset, columnOffset)`, `findOrigin(lineNumber, columnNumber)`)
+
+## Variables
+
+- `builtinModules: string[]` (catalog lookup without initializing modules)
+- `globalPaths: string[]`
+- `constants: { compileCacheStatus: object }`

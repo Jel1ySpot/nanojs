@@ -1,0 +1,67 @@
+# `node:process`
+
+`process.version`、`process.versions` 和 `process.release` 为只读属性。`process.versions.nanojs` 是可枚举的运行时版本。
+
+`process.release.name` 为 `"nanojs"`。`process.versions.node` 表示兼容目标。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
+
+目前不支持 Node 原生扩展，`process.versions.modules` 和 `process.config.variables.node_module_version` 均未定义。
+
+`process.versions` 先列出 `node`，再依字母順序列出實際連結的相依元件。`nghttp2` 需要啟用 `async-io`。ICU4C 建置提供 `icu`、`unicode` 和可取得的 `cldr`、`tz` 資料版本。`process.config.variables.icu_ver_major` 是字串形式的 ICU4C 主版本號。
+
+在 Windows 上，`Date` 和新建的 `Intl.DateTimeFormat` 实例读取 `TZ` 中的 IANA 时区名称。内嵌的 jiff 数据库提供历史偏移和夏令时转换规则。
+
+可透過 `node:process` 或 `process` 匯入，兩者與 `globalThis.process` 是同一個物件。
+
+## 函式
+
+- **目錄與執行控制**：`cwd()`、`chdir(directory)`、`exit(code?)`、`reallyExit(code?)`、`abort()`、`nextTick(fn, ...args)`、`kill(pid, signal?)`、`execve(file, args?, env?)`、`ref(value)`、`unref(value)`
+- **計時與診斷**：`hrtime(time?)`（含 `hrtime.bigint()`）、`uptime()`、`memoryUsage()`（含 `memoryUsage.rss()`）、`cpuUsage(previous?)`、`threadCpuUsage(previous?)`、`resourceUsage()`、`availableMemory()`、`constrainedMemory()`、`getActiveResourcesInfo()`、`emitWarning(warning, options?)`
+- **POSIX 身分與權限**：`getuid()`、`geteuid()`、`getgid()`、`getegid()`、`getgroups()`、`setuid(id)`、`seteuid(id)`、`setgid(id)`、`setegid(id)`、`setgroups(groups)`、`initgroups(user, extraGroup)`、`umask(mask?)`
+- **模組與工具**：`getBuiltinModule(id)`、`loadEnvFile(path?)`、`openStdin()`、`setSourceMapsEnabled(val)`、`hasUncaughtExceptionCaptureCallback()`、`setUncaughtExceptionCaptureCallback(fn)`
+- **EventEmitter 介面**：`on`、`once`、`off`、`emit`、`addListener`、`removeListener`、`removeAllListeners`、`listeners`、`eventNames`（支援 `beforeExit`、`exit`、`unhandledRejection`、`rejectionHandled` 與 Unix `SIG*` 訊號）
+
+若只剩 Unix 訊號監聽器，事件迴圈就會結束。
+
+## 介面與型別
+
+```ts
+interface ProcessVersions {
+  readonly node: string;   // "24.24.0"
+  readonly nanojs: string; // 例如 "0.1.0"
+  readonly brotli: string;
+  readonly cldr?: string;
+  readonly icu?: string;
+  readonly nghttp2?: string;
+  readonly openssl: string;
+  readonly sqlite: string;
+  readonly tz?: string;
+  readonly unicode?: string;
+  readonly zstd: string;
+  [key: string]: string | undefined;
+}
+
+interface ProcessRelease {
+  readonly name: "nanojs";
+  [key: string]: string | undefined;
+}
+
+interface MemoryUsage {
+  rss: number;
+  heapTotal: number;
+  heapUsed: number;
+  external: number;
+  arrayBuffers: number;
+}
+
+interface CpuUsage {
+  user: number;
+  system: number;
+}
+```
+
+## 变量
+
+- `argv: string[]`、`argv0: string`、`execArgv: string[]`、`execPath: string`、`env: Record<string, string | undefined>`、`exitCode: number | undefined`、`title: string`
+- `platform: string`、`arch: string`、`pid: number`、`ppid: number`、`version: string`、`versions: ProcessVersions`、`release: ProcessRelease`
+- `stdin`、`stdout`、`stderr`（启用 `async-io` 时为 TTY 流）
+- `debugPort: number`、`sourceMapsEnabled: boolean`、`features: object`、`config: object`、`allowedNodeEnvironmentFlags: Set<string>`、`finalization: object`、`report: object`、`moduleLoadList: string[]`

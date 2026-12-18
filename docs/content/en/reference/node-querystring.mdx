@@ -1,0 +1,24 @@
+# `node:querystring`
+
+Import via `node:querystring` or `querystring`.
+
+## Functions
+
+- `parse(str: string, sep?: string, eq?: string, options?: ParseOptions): Record<string, string | string[]>` (alias `decode`)
+- `stringify(obj: Record<string, unknown>, sep?: string, eq?: string, options?: StringifyOptions): string` (alias `encode`)
+- `escape(str: string): string`
+- `unescape(str: string): string`
+- `unescapeBuffer(str: string, decodeSpaces?: boolean): Buffer`
+
+## Interfaces
+
+```ts
+interface ParseOptions {
+  decodeURIComponent?: (str: string) => string;
+  maxKeys?: number;
+}
+
+interface StringifyOptions {
+  encodeURIComponent?: (str: string) => string;
+}
+```

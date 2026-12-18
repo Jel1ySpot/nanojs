@@ -1,0 +1,12 @@
+# `node:constants`
+
+Import via `node:constants` or `constants`.
+
+## Variables
+
+A frozen flat table combining:
+- **Filesystem flags**: `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_NOCTTY`, `O_TRUNC`, `O_APPEND`, `O_DIRECTORY`, `O_NOATIME`, `O_NOFOLLOW`, `O_SYNC`, `O_DSYNC`, `O_DIRECT`, `O_NONBLOCK`, `S_IF*`, `S_IR*`, `S_IW*`, `S_IX*`, `F_OK`, `R_OK`, `W_OK`, `X_OK`, `COPYFILE_EXCL`, `COPYFILE_FICLONE`, `COPYFILE_FICLONE_FORCE`, `UV_DIRENT_*`, `UV_FS_*`
+- **POSIX errno**: `E2BIG`, `EACCES`, `EADDRINUSE`, `EAGAIN`, `EBADF`, `EBUSY`, `ECANCELED`, `ECONNREFUSED`, `ECONNRESET`, `EEXIST`, `EINVAL`, `EIO`, `EISDIR`, `EMFILE`, `ENOENT`, `ENOMEM`, `ENOSPC`, `ENOTDIR`, `ENOTEMPTY`, `ENOTSUP`, `EPERM`, `EPIPE`, `ERANGE`, `EROFS`, `ETIMEDOUT`, `EXDEV`, and related codes
+- **POSIX signals**: `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGBUS`, `SIGFPE`, `SIGKILL`, `SIGUSR1`, `SIGSEGV`, `SIGUSR2`, `SIGPIPE`, `SIGALRM`, `SIGTERM`, `SIGCHLD`, `SIGCONT`, `SIGSTOP`, `SIGTSTP`, `SIGWINCH`, and related signals
+- **dlopen & priority**: `RTLD_LAZY`, `RTLD_NOW`, `RTLD_GLOBAL`, `RTLD_LOCAL`, `RTLD_DEEPBIND`, `PRIORITY_LOW`, `PRIORITY_BELOW_NORMAL`, `PRIORITY_NORMAL`, `PRIORITY_ABOVE_NORMAL`, `PRIORITY_HIGH`, `PRIORITY_HIGHEST`
+- **OpenSSL / TLS**: `OPENSSL_VERSION_NUMBER`, `SSL_OP_*`, `ENGINE_METHOD_*`, `DH_CHECK_*`, `RSA_*`, `TLS1_*_VERSION`, `POINT_CONVERSION_*`, `defaultCipherList`, `defaultCoreCipherList`

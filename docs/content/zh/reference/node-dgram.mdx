@@ -1,0 +1,41 @@
+# `node:dgram`
+
+需要 `node` 和 `async-io`。
+
+自訂 `lookup` 可解析綁定、連線與傳送位址。使用預設解析器時，符合通訊協定的數字位址會略過 DNS。`sendBlockList` 以 `ERR_IP_BLOCKED` 拒絕傳送，`receiveBlockList` 會丟棄符合規則的封包。中止訊號會關閉通訊端。關閉後仍可呼叫 `await socket[Symbol.asyncDispose]()`。`getSendQueueSize()` 和 `getSendQueueCount()` 分別回報等候傳送的位元組數與封包數。
+
+可通过 `node:dgram` 或 `dgram` 导入。
+
+`Socket(typeOrOptions, callback?)` 可省略 `new`。`socket.send()` 可把字符串、Buffer、类型化数组和 DataView 组成的数组作为单个数据报发送。空数组发送零字节数据报。回调接收总字节数。偏移量和长度参数适用于单个载荷。非法数组元素会触发 `ERR_INVALID_ARG_TYPE`。
+
+## 函数
+
+- `createSocket(typeOrOptions: SocketType | SocketOptions, callback?): Socket`
+
+## 类与接口
+
+- **`Socket`**（继承 `EventEmitter`）：`bind`、`bindSync`、`connect`、`connectSync`、`disconnect`、`send`、`sendto`、`close`、`address`、`remoteAddress`、`setBroadcast`、`setTTL`、`setMulticastTTL`、`setMulticastLoopback`、`setMulticastInterface`、`addMembership`、`dropMembership`、`addSourceSpecificMembership`（Linux）、`dropSourceSpecificMembership`（Linux）、`getRecvBufferSize`、`setRecvBufferSize`、`getSendBufferSize`、`setSendBufferSize`、`ref`、`unref`
+
+```ts
+type SocketType = "udp4" | "udp6";
+
+interface SocketOptions {
+  type: SocketType;
+  reuseAddr?: boolean;
+  reusePort?: boolean;
+  ipv6Only?: boolean;
+  recvBufferSize?: number;
+  sendBufferSize?: number;
+  signal?: AbortSignal;
+  lookup?: typeof import('node:dns').lookup;
+  sendBlockList?: import('node:net').BlockList;
+  receiveBlockList?: import('node:net').BlockList;
+}
+
+interface RemoteInfo {
+  address: string;
+  family: "IPv4" | "IPv6";
+  port: number;
+  size: number;
+}
+```

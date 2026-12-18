@@ -1,0 +1,22 @@
+# `node:assert`
+
+Import via `node:assert`, `assert`, `node:assert/strict`, or `assert/strict`. Default export is callable (alias for `ok`).
+
+## Functions
+
+- `ok(value, message?)`, `fail(message?)`, `ifError(value)`
+- `equal(actual, expected, message?)`, `notEqual(actual, expected, message?)`
+- `strictEqual(actual, expected, message?)`, `notStrictEqual(actual, expected, message?)`
+- `deepEqual(actual, expected, message?)`, `notDeepEqual(actual, expected, message?)`
+- `deepStrictEqual(actual, expected, message?)`, `notDeepStrictEqual(actual, expected, message?)`
+- `partialDeepStrictEqual(actual, expected, message?)`
+- `throws(fn, error?, message?)`, `doesNotThrow(fn, error?, message?)`
+- `rejects(asyncFn, error?, message?)`, `doesNotReject(asyncFn, error?, message?)`
+- `match(string, regexp, message?)`, `doesNotMatch(string, regexp, message?)`
+- `strict`: callable strict assertion namespace (default export of `node:assert/strict`)
+
+## Classes & Interfaces
+
+- **`AssertionError`** (extends `Error`): `actual`, `expected`, `operator`, `generatedMessage`, `code: "ERR_ASSERTION"`
+- **`Assert`**: `new Assert({ strict, diff, skipPrototype })`. Strict aliases are enabled by default. `diff` selects `simple` or `full` output. `skipPrototype` applies recursively in strict deep comparisons. Detached methods use default comparison and diff settings.
+- **`CallTracker`**: `calls(fn?, exact?)`, `getCalls(fn)`, `report()`, `reset(fn?)`, `verify()`

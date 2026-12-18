@@ -1,0 +1,46 @@
+# `node:timers`
+
+支持 `node:timers`、`timers`、`node:timers/promises`、`timers/promises`。需 `node` + `async-io`。
+
+## 函数（`node:timers`）
+
+- `setTimeout(callback, delay?, ...args): Timeout`
+- `clearTimeout(timeout?: Timeout): void`
+- `setInterval(callback, delay?, ...args): Timeout`
+- `clearInterval(timeout?: Timeout): void`
+- `setImmediate(callback, ...args): Immediate`
+- `clearImmediate(immediate?: Immediate): void`
+
+## 函数（`node:timers/promises`）
+
+- `setTimeout(delay?, value?, options?: TimerOptions): Promise<T>`
+- `setImmediate(value?, options?: TimerOptions): Promise<T>`
+- `setInterval(delay?, value?, options?: TimerOptions): AsyncIterable<T>`
+
+## 接口与变量
+
+```ts
+interface Timeout {
+  ref(): this;
+  unref(): this;
+  hasRef(): boolean;
+  refresh(): this;
+  close(): this;
+  [Symbol.dispose](): void;
+}
+
+interface Immediate {
+  ref(): this;
+  unref(): this;
+  hasRef(): boolean;
+  [Symbol.dispose](): void;
+}
+
+interface TimerOptions {
+  ref?: boolean;
+  signal?: AbortSignal;
+}
+```
+
+- `promises: typeof import("node:timers/promises")`（位于 `node:timers`）
+- `scheduler: { wait(delay?: number, options?: TimerOptions): Promise<void>; yield(): Promise<void> }`（位于 `node:timers/promises`）

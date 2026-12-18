@@ -1,0 +1,22 @@
+# `node:url`
+
+Import via `node:url` or `url`. Shares WHATWG `URL` and `URLSearchParams` identity with `winter-tc` globals.
+
+Missing required URL arguments raise `ERR_MISSING_ARGS`. Invalid URLs report `ERR_INVALID_URL` with `input` and the supplied `base`. `fileURLToPath()` includes the URL in `error.input` for `ERR_INVALID_FILE_URL_PATH`. Calling URL accessors on an invalid receiver throws a TypeError. URLSearchParams reports `ERR_INVALID_THIS` for invalid receivers and `ERR_INVALID_TUPLE` for malformed pairs.
+
+## Functions
+
+- `pathToFileURL(path: string, options?: { windows?: boolean }): URL`
+- `fileURLToPath(url: string | URL, options?: { windows?: boolean }): string`
+- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer` preserves percent-encoded non-UTF-8 bytes in POSIX paths.
+- `domainToASCII(domain: string): string`
+- `domainToUnicode(domain: string): string`
+- `urlToHttpOptions(url: URL): HttpOptions`
+- Legacy helpers: `parse(urlString, parseQueryString?, slashesDenoteHost?)`, `format(urlObject, options?)`, `resolve(from, to)`, `resolveObject(source, relative)`
+
+## Classes & Interfaces
+
+- **`URL`**: WHATWG URL class (`href`, `origin`, `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search`, `searchParams`, `hash`, `URL.parse()`, `URL.canParse()`, `URL.createObjectURL()`, `URL.revokeObjectURL()`)
+- **`URLSearchParams`**: query parameter container
+- **`URLPattern`**: match strings or component dictionaries with `test` and `exec`. Pass a base URL for relative string inputs and `{ ignoreCase: true }` for case-insensitive matching.
+- **`Url`**: legacy parsed URL class

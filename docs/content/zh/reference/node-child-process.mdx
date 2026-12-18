@@ -1,0 +1,52 @@
+# `node:child_process`
+
+可通过 `node:child_process` 或 `child_process` 导入。需 `node` + `async-io`。
+
+## 函数
+
+- `spawn(command, args?, options?): ChildProcess`
+- `spawnSync(command, args?, options?): SpawnSyncReturns`
+- `exec(command, options?, callback?): ChildProcess`
+- `execSync(command, options?): Buffer | string`
+- `execFile(file, args?, options?, callback?): ChildProcess`
+- `execFileSync(file, args?, options?): Buffer | string`
+- `fork(modulePath, args?, options?): ChildProcess` — `options.execArgv` 在模組路徑前傳入執行環境參數。（支持 JSON 或高级 IPC）
+
+## 类与接口
+
+`spawnSync`、`execFileSync` 和 `execSync` 預設以 Buffer 輸出，指定編碼即可取得字串。`exec` 和 `execFile` 預設使用 UTF-8。透過 `promisify` 呼叫可取得 `.child`，完成時回傳 `{ stdout, stderr }`。`timeout` 和 `signal` 使用 `killSignal`（預設 `SIGTERM`），中止錯誤保留原因。
+
+- **`ChildProcess`**（继承 `EventEmitter`）：`pid`、`stdin`、`stdout`、`stderr`、`stdio`、`connected`、`killed`、`exitCode`、`signalCode`、`spawnargs`、`spawnfile`、`kill(signal?)`、`send(message, socket?, options?, callback?)`、`disconnect()`、`ref()`、`unref()`
+
+```ts
+interface SpawnOptions {
+  argv0?: string;
+  uid?: number;
+  gid?: number;
+  killSignal?: string | number;
+  maxBuffer?: number;
+  encoding?: string | null;
+  cwd?: string | URL;
+  env?: Record<string, string | undefined>;
+  serialization?: "json" | "advanced";
+  detached?: boolean;
+  stdio?: "pipe" | "overlapped" | "inherit" | "ignore" | Array<unknown>;
+  shell?: boolean | string;
+  signal?: AbortSignal;
+  timeout?: number;
+}
+```
+
+在 Windows 和 Unix 上，`fork()` 将参数值转换为字符串，并打开 IPC 通道。子进程注册 `message` 或 `disconnect` 监听器期间，通道会保持事件循环运行。`process.disconnect()` 停止接受新消息，待队列中的消息发送完毕后触发 `disconnect`。
+
+在 Windows 主线程中，通过 `process.kill(process.pid, signal)` 向自身发送 `SIGINT` 或 `SIGTERM` 时，已注册的监听器会在下一个 tick 收到信号以便清理资源。Windows 上的 Node 会直接终止进程。没有监听器或目标为其他进程时，nanojs 仍会终止目标。`--watch` 和 `--test --watch` 使用目录变更通知。每个监听会话执行一次全局初始化，在协作退出时执行全局清理。
+
+Windows 上的 `spawn()`、`spawnSync()` 和 `fork()` 将 `argv0` 与可执行文件路径分开传递。查找程序时使用子进程的工作目录和 `PATH`。子进程只继承指定的三个标准流句柄和显式请求的 IPC 端点。父进程在启动前接好管道，子进程核验管道身份并清除继承标记。`windowsVerbatimArguments` 将原始参数传给目标程序。
+
+Windows 直接启动 `.bat` 或 `.cmd` 会报 `EINVAL`。仅对可信命令启用 shell。子进程支持信号 0 探测。终止时保留 `SIGINT`、`SIGQUIT`、`SIGKILL` 或 `SIGTERM`。`SIGWINCH` 抛出 `ENOSYS`，子进程继续运行。其他有效的非零信号按 `SIGKILL` 报告。命名管道可传输 JSON 和 advanced IPC 消息。Windows 使用 Winsock 为已连接的 IPC 对端复制 TCP 和 UDP 套接字。在 `"ipc"` 之外添加 `"pipe"` 可向 nanojs 子进程提供额外双向流。Windows 异步 `spawn()` 通过子进程管道转发套接字标准流，并处理背压。同步套接字重定向暂不可用。传递管道句柄需要 Unix。
+
+IPC 預設採用 JSON（編碼後每個訊框上限 4 MiB）。`serialization: "advanced"` 使用 nanojs 物件格式（編碼後每個訊框上限 16 MiB），保留循環參照、BigInt 和型別陣列。Windows 和 Unix 上可傳送已連線的 TCP 通訊端、TCP 伺服器、已繫結的 TCP 通訊端或 UDP 通訊端。傳送已連線的通訊端時會移交所有權，除非指定 `keepOpen: true`。
+
+在 Unix 上，`spawn()` 和 `fork()` 支持 `detached: true` 创建独立会话。将 `stdio[3]` 设为 `"ipc"`，后续项设为 `"pipe"` 即可创建额外的双向管道。子进程通过 `new net.Socket({ fd: 4 })` 打开第一个额外管道。 啟用 IPC 的子行程可透過另一個 `stdio` 項目繼承 TCP 監聽通訊端，陣列索引就是子行程的檔案描述符。
+
+`spawn`、`spawnSync` 與 `fork` 的前三個 `stdio` 項目可使用已開啟的檔案描述元。啟動後關閉父處理程序的描述元，不會關閉子處理程序的副本。

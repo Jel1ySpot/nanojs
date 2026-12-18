@@ -1,0 +1,67 @@
+# `node:process`
+
+`process.version`, `process.versions` and `process.release` are read-only. The enumerable `process.versions.nanojs` identifies the runtime.
+
+`process.release.name` is `"nanojs"`. `process.versions.node` reports the compatibility target. `getActiveResourcesInfo()` lists referenced timers, sockets, file watchers and pending file opens.
+
+Native Node addons are unavailable. Both `process.versions.modules` and `process.config.variables.node_module_version` are absent.
+
+`process.versions` lists linked dependencies in alphabetical order after `node`. `nghttp2` requires `async-io`. ICU4C builds expose `icu`, `unicode` and the available `cldr` and `tz` data versions. `process.config.variables.icu_ver_major` is the ICU4C major version as a string.
+
+On Windows, `Date` and new `Intl.DateTimeFormat` instances use IANA names from `TZ`. The bundled jiff database supplies historical offsets and daylight saving transitions.
+
+Import via `node:process` or `process` (same object as `globalThis.process`).
+
+## Functions
+
+- **Directory & execution**: `cwd()`, `chdir(directory)`, `exit(code?)`, `reallyExit(code?)`, `abort()`, `nextTick(fn, ...args)`, `kill(pid, signal?)`, `execve(file, args?, env?)`, `ref(value)`, `unref(value)`
+- **Timing & diagnostics**: `hrtime(time?)` (with `hrtime.bigint()`), `uptime()`, `memoryUsage()` (with `memoryUsage.rss()`), `cpuUsage(previous?)`, `threadCpuUsage(previous?)`, `resourceUsage()`, `availableMemory()`, `constrainedMemory()`, `getActiveResourcesInfo()`, `emitWarning(warning, options?)`
+- **POSIX identity & permissions**: `getuid()`, `geteuid()`, `getgid()`, `getegid()`, `getgroups()`, `setuid(id)`, `seteuid(id)`, `setgid(id)`, `setegid(id)`, `setgroups(groups)`, `initgroups(user, extraGroup)`, `umask(mask?)`
+- **Modules & tooling**: `getBuiltinModule(id)`, `loadEnvFile(path?)`, `openStdin()`, `setSourceMapsEnabled(val)`, `hasUncaughtExceptionCaptureCallback()`, `setUncaughtExceptionCaptureCallback(fn)`
+- **EventEmitter methods**: `on`, `once`, `off`, `emit`, `addListener`, `removeListener`, `removeAllListeners`, `listeners`, `eventNames` (emits `beforeExit`, `exit`, `unhandledRejection`, `rejectionHandled`, Unix `SIG*` signals)
+
+Unix signal listeners alone do not keep the event loop alive.
+
+## Interfaces & Types
+
+```ts
+interface ProcessVersions {
+  readonly node: string;   // "24.24.0"
+  readonly nanojs: string; // e.g. "0.1.0"
+  readonly brotli: string;
+  readonly cldr?: string;
+  readonly icu?: string;
+  readonly nghttp2?: string;
+  readonly openssl: string;
+  readonly sqlite: string;
+  readonly tz?: string;
+  readonly unicode?: string;
+  readonly zstd: string;
+  [key: string]: string | undefined;
+}
+
+interface ProcessRelease {
+  readonly name: "nanojs";
+  [key: string]: string | undefined;
+}
+
+interface MemoryUsage {
+  rss: number;
+  heapTotal: number;
+  heapUsed: number;
+  external: number;
+  arrayBuffers: number;
+}
+
+interface CpuUsage {
+  user: number;
+  system: number;
+}
+```
+
+## Variables
+
+- `argv: string[]`, `argv0: string`, `execArgv: string[]`, `execPath: string`, `env: Record<string, string | undefined>`, `exitCode: number | undefined`, `title: string`
+- `platform: string`, `arch: string`, `pid: number`, `ppid: number`, `version: string`, `versions: ProcessVersions`, `release: ProcessRelease`
+- `stdin`, `stdout`, `stderr` (TTY streams when `async-io` is enabled)
+- `debugPort: number`, `sourceMapsEnabled: boolean`, `features: object`, `config: object`, `allowedNodeEnvironmentFlags: Set<string>`, `finalization: object`, `report: object`, `moduleLoadList: string[]`

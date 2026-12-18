@@ -1,8 +1,8 @@
-# `WebAssembly` 与 `node:wasi`
+# `WebAssembly`
 
 独立的 `wasm` 特性基于 wasmi 安装 `globalThis.WebAssembly`（支持 wasm32 与 memory64）。与 `node` 特性组合时同时提供 `node:wasi`。添加 `--features wasm-simd` 可在 Wasm 模块内启用 SIMD 指令。
 
-## `WebAssembly`
+[查看 WASI 接口](../node-wasi/)
 
 啟用 `node` 和 `async-io` 後，設定 `shared: true` 並指定 `maximum`，即可讓 Worker 共用記憶體與頁數。擴充後請重新讀取 `memory.buffer` 取得較大的檢視，原有檢視的長度保持不變。每份記憶體上限為 256 MiB。
 
@@ -10,7 +10,7 @@
 
 在 64 位元 Linux 上，獨立的非共用記憶體會為 wasm32 預留 8 GiB 虛擬位址空間，為 memory64 預留 16 GiB。若行程的位址空間上限不超過此數值，nanojs 只配置目前需要的頁面，並在擴充時複製內容。無法預留保護區時會拋出 `RangeError`。
 
-### 函数
+## 函数
 
 | 函数 | 签名 |
 | --- | --- |
@@ -21,7 +21,7 @@
 | `WebAssembly.instantiateStreaming` | `(source: Response \| Promise<Response>, imports?: WebAssembly.Imports) => Promise<WebAssemblyInstantiatedSource>` |
 | `WebAssembly.promising` | `(fn: Function) => (...args: unknown[]) => Promise<unknown>` |
 
-### 类与接口
+## 类与接口
 
 - **`WebAssembly.Module`**：`new Module(bytes)`、静态方法 `Module.exports(module)`、`Module.imports(module)`、`Module.customSections(module, sectionName)`
 - **`WebAssembly.Instance`**：`new Instance(module, imports?)`、`exports`
@@ -31,7 +31,7 @@
 - **`WebAssembly.Suspending`**：`new Suspending(fn)`，用于包装返回 Promise 的 JS 导入函数
 - **`WebAssembly.CompileError`**、**`WebAssembly.LinkError`**、**`WebAssembly.RuntimeError`**
 
-### 类型
+## 类型
 
 ```ts
 type AddressType = "i32" | "i64";
@@ -60,46 +60,3 @@ interface WebAssemblyInstantiatedSource {
   instance: WebAssembly.Instance;
 }
 ```
-
-## `node:wasi`
-
-需要同时启用 `node` 与 `wasm` 特性，支持 `node:wasi` 与 `wasi` 导入。
-
-```js
-import { WASI } from "node:wasi";
-import { readFileSync } from "node:fs";
-
-const wasi = new WASI({ version: "preview1", args: ["app"] });
-const { instance } = await WebAssembly.instantiate(
-  readFileSync("app.wasm"),
-  wasi.getImportObject()
-);
-process.exitCode = wasi.start(instance);
-```
-
-### 类与接口
-
-- **`WASI`**：
-  - `new WASI(options: WASIOptions)`
-  - `wasiImport`：底层 WASI 导入表
-  - `getImportObject()`：返回 `{ [namespace]: wasiImport }`
-  - `start(instance)`：运行导出 `memory` 与 `_start` 的命令模块并返回退出码
-  - `initialize(instance)`：初始化可选导出 `_initialize` 的反应器模块
-  - `finalizeBindings(instance, options?)`：手动绑定 Wasm 内存
-
-### 类型
-
-```ts
-interface WASIOptions {
-  version: "preview1" | "unstable";
-  args?: string[];
-  env?: Record<string, string>;
-  preopens?: Record<string, string>;
-  stdin?: number;
-  stdout?: number;
-  stderr?: number;
-  returnOnExit?: boolean;
-}
-```
-
-同步提供器支持文件 I/O、时钟与随机数。重复绑定抛出 `ERR_WASI_ALREADY_STARTED`，未绑定前调用抛出 `ERR_WASI_NOT_STARTED`。 使用 `--turbo-fast-api-calls` 預先綁定 WASI 呼叫（預設），或用 `--no-turbo-fast-api-calls` 依系統呼叫名稱查詢。

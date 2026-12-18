@@ -1,0 +1,21 @@
+# `node:readline`
+
+支持 `node:readline`、`readline`、`node:readline/promises`、`readline/promises`。需 `node` 特性。
+
+## 函数
+
+- `createInterface(inputOrOptions, output?, completer?, terminal?): Interface`
+- `emitKeypressEvents(stream, iface?)`
+
+同一個介面的非同步迭代器共用一個行佇列。待讀行數超過 1024 行時暫停輸入，佇列清空後恢復。
+
+- `cursorTo(stream, x, y?, callback?)`、`moveCursor(stream, dx, dy, callback?)`、`clearLine(stream, dir, callback?)`、`clearScreenDown(stream, callback?)`
+
+## 类与接口
+
+- **`Interface`**（继承 `EventEmitter`）：`question`、`prompt`、`write`、`pause`、`resume`、`close`、`setPrompt`、`getPrompt`、`line`、`cursor`、`[Symbol.asyncIterator]()`
+- **`Readline`**（`node:readline/promises`）：批量终端操作队列（`cursorTo`、`moveCursor`、`clearLine`、`clearScreenDown`、`commit`、`rollback`、`autoCommit`）
+
+## 变量
+
+- `promises: typeof import("node:readline/promises")`（位于 `node:readline`）

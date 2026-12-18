@@ -1,10 +1,8 @@
-# `net`, `tls`, `dgram`, `dns`
+# `node:net`
 
-TCP and Unix-domain sockets, OpenSSL TLS, UDP datagrams, and OS/direct DNS resolution. All modules on this page require `node` + `async-io`.
+Requires `node` and `async-io`.
 
 On Windows, `server.listen(path)` and `net.connect(path)` support local named pipes such as `\\.\pipe\example`. `readableAll` and `writableAll` grant local users data access when creating a pipe. Within a process, `end()` lets the peer finish its reply. Closing the write side of a cross-process pipe ends both directions.
-
-## `node:net`
 
 On Windows and Unix, `new net.BoundSocket({ host, port })` reserves a numeric TCP endpoint synchronously. Both platforms accept `{ path }` for a local pipe. Windows reserves the pipe for server use only. Call `address()` or `fd()` before passing it to `server.listen(bound)` or `new net.Socket({ handle: bound })`. Adoption or `close()` consumes the reservation.
 
@@ -16,7 +14,7 @@ On Unix, `server.listen({ host, port, backlog, ipv6Only, reusePort })` applies l
 
 Linux supports abstract Unix addresses beginning with a NUL character. Abstract addresses reject `readableAll` and `writableAll`. `server.listen({ fd })` accepts an inherited TCP listener.
 
-### Functions
+## Functions
 
 - `createServer(options?, connectionListener?): Server`
 - `createConnection(optionsOrPort, hostOrListener?, listener?): Socket` (alias `connect`)
@@ -26,7 +24,7 @@ Linux supports abstract Unix addresses beginning with a NUL character. Abstract 
 - `getDefaultAutoSelectFamily(): boolean` / `setDefaultAutoSelectFamily(val: boolean): void`
 - `getDefaultAutoSelectFamilyAttemptTimeout(): number` / `setDefaultAutoSelectFamilyAttemptTimeout(val: number): void`
 
-### Classes & Interfaces
+## Classes & Interfaces
 
 - **`Socket`** (alias `Stream`, extends `Duplex`): `connect`, `write`, `end`, `destroy`, `setTimeout`, `setKeepAlive`, `setNoDelay`, `ref`, `unref`, `hasRef`, `address`, `localAddress`, `localPort`, `remoteAddress`, `remotePort`, `remoteFamily`, `bytesRead`, `bytesWritten`
 - **`Server`** (extends `EventEmitter`): `listen`, `close`, `address`, `getConnections`, `ref`, `unref`, `listening`
@@ -40,129 +38,3 @@ interface AddressInfo {
   port: number;
 }
 ```
-
-## `node:tls`
-
-Import via `node:tls` or `tls`. Backed by `OpenSSL` over `async-net`.
-
-### Functions
-
-- `connect(optionsOrPort, hostOrOptions?, optionsOrListener?, listener?): TLSSocket`
-- `createServer(options: TlsServerOptions, secureConnectionListener?): Server`
-- `createSecureContext(options?): SecureContext`
-- `getCiphers(): string[]`
-- `getCertificateCompressionAlgorithms()` lists TLS 1.3 certificate compression algorithms available in the linked OpenSSL. Pass an ordered `certificateCompression` array to the secure context. Builds without compression return an empty list and reject unavailable algorithms with `ERR_NANOJS_UNSUPPORTED`.
-- `getCACertificates(type?: "default" | "system" | "bundled" | "extra"): string[]`
-- `setDefaultCACertificates(certs: string[]): void`
-- `convertALPNProtocols(protocols, out)`
-- `checkServerIdentity(hostname: string, cert: PeerCertificate): Error | undefined`
-
-### Classes & Interfaces
-
-- **`TLSSocket`** (extends `net.Socket`): `encrypted`, `authorized`, `alpnProtocol`, `servername`, `getProtocol()`, `getCipher()`, `getPeerCertificate()`, `getPeerX509Certificate()`, `setTimeout`, `ref`, `unref`, `hasRef`
-- **`Server`** (extends `net.Server`): handles up to 64 concurrent handshakes; emits `secureConnection` and `tlsClientError`
-- **`SecureContext`**
-
-```ts
-interface TlsConnectionOptions {
-  host?: string;
-  port?: number;
-  servername?: string;
-  socket?: Duplex;
-  ca?: string | Buffer | Array<string | Buffer>;
-  cert?: string | Buffer;
-  key?: string | Buffer;
-  pfx?: Buffer;
-  passphrase?: string;
-  crl?: string | Buffer;
-  minVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
-  maxVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
-  ALPNProtocols?: string[] | Uint8Array[];
-  rejectUnauthorized?: boolean;
-  checkServerIdentity?: (host: string, cert: PeerCertificate) => Error | undefined;
-}
-```
-
-With `requestCert: true`, a TLS server requires a trusted client certificate. Set `rejectUnauthorized: false` on the server to allow missing or untrusted client certificates and inspect `socket.authorized` and `socket.authorizationError`. Use PEM credentials or a PKCS#12 `pfx`. `getCiphers()` lists OpenSSL suites. `tls.connect({ socket })` upgrades an existing duplex stream. `server.addContext()` selects certificates by SNI.
-
-TLS sockets support PSK callbacks, OCSP stapling (`requestOCSP`, `OCSPRequest` and `OCSPResponse`), and session tickets scoped to the server name. Cluster workers sharing a listener share its initial ticket keys. Use `--tls-keylog=FILE` only for local debugging: the file contains session secrets. `node:_tls_common` exposes the secure context constructors and `translatePeerCertificate()`.
-
-Clients verify certificate chains and hostnames by default. `checkServerIdentity` replaces the hostname check after chain validation. A directly trusted X.509 v1 leaf uses its exact DNS common name. `rejectUnauthorized: false` allows an untrusted peer; check `socket.authorized` and `socket.authorizationError`. `NODE_TLS_REJECT_UNAUTHORIZED=0` changes the default for Node TLS, HTTPS and HTTP/2 clients. An explicit `true` restores strict verification.
-
-The CLI accepts `--tls-min-v1.0`, `--tls-min-v1.1`, `--tls-min-v1.2`, `--tls-min-v1.3`, `--tls-max-v1.2`, `--tls-max-v1.3`, `--tls-cipher-list`, `--use-bundled-ca`, `--use-system-ca` and `--use-openssl-ca`.
-
-### Variables
-
-- `rootCertificates: string[]` (Mozilla roots from `webpki-roots`)
-- `DEFAULT_CIPHERS: string`
-- `DEFAULT_ECDH_CURVE: string`
-- `DEFAULT_MIN_VERSION: string`
-- `DEFAULT_MAX_VERSION: string`
-- `CLIENT_RENEG_LIMIT: number`
-- `CLIENT_RENEG_WINDOW: number`
-
-## `node:dgram`
-
-A custom `lookup` resolves bind, connect and send addresses. Without one, matching numeric addresses skip DNS. `sendBlockList` rejects blocked destinations with `ERR_IP_BLOCKED`; `receiveBlockList` drops matching packets. An abort signal closes the socket. `await socket[Symbol.asyncDispose]()` also works after close. `getSendQueueSize()` and `getSendQueueCount()` report pending bytes and datagrams.
-
-Import via `node:dgram` or `dgram`.
-
-`Socket(typeOrOptions, callback?)` also works without `new`. `socket.send()` accepts an array of strings, Buffers, typed arrays and DataViews as a single datagram, including an empty array for a zero-byte datagram. The callback receives the combined byte count. Offset and length apply to single payloads. Invalid elements raise `ERR_INVALID_ARG_TYPE`.
-
-### Functions
-
-- `createSocket(typeOrOptions: SocketType | SocketOptions, callback?): Socket`
-
-### Classes & Interfaces
-
-- **`Socket`** (extends `EventEmitter`): `bind`, `bindSync`, `connect`, `connectSync`, `disconnect`, `send`, `sendto`, `close`, `address`, `remoteAddress`, `setBroadcast`, `setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setMulticastInterface`, `addMembership`, `dropMembership`, `addSourceSpecificMembership` (Linux), `dropSourceSpecificMembership` (Linux), `getRecvBufferSize`, `setRecvBufferSize`, `getSendBufferSize`, `setSendBufferSize`, `ref`, `unref`
-
-```ts
-type SocketType = "udp4" | "udp6";
-
-interface SocketOptions {
-  type: SocketType;
-  reuseAddr?: boolean;
-  reusePort?: boolean;
-  ipv6Only?: boolean;
-  recvBufferSize?: number;
-  sendBufferSize?: number;
-  signal?: AbortSignal;
-  lookup?: typeof import('node:dns').lookup;
-  sendBlockList?: import('node:net').BlockList;
-  receiveBlockList?: import('node:net').BlockList;
-}
-
-interface RemoteInfo {
-  address: string;
-  family: "IPv4" | "IPv6";
-  port: number;
-  size: number;
-}
-```
-
-## `node:dns` & `node:dns/promises`
-
-Import via `node:dns`, `dns`, `node:dns/promises`, or `dns/promises`. `lookup` / `lookupService` use the OS resolver; `resolve*` and `Resolver` query DNS directly via `hickory-proto` over UDP with TCP fallback.
-
-### Functions
-
-- **OS resolver**: `lookup(hostname, options?, callback)`, `lookupService(address, port, callback)`
-- **DNS queries**: `resolve`, `resolve4`, `resolve6`, `resolveAny`, `resolveCaa`, `resolveCname`, `resolveMx`, `resolveNaptr`, `resolveNs`, `resolvePtr`, `resolveSoa`, `resolveSrv`, `resolveTlsa`, `resolveTxt`, `reverse`
-
-On Unix, `reverse()` checks `/etc/hosts` before issuing a PTR query. `resolvePtr()` queries DNS directly. A TLS socket can serve as the transport for another TLS connection.
-- **Configuration**: `getServers()`, `setServers(servers: string[])`, `getDefaultResultOrder()`, `setDefaultResultOrder(order)`
-
-`node:dns/promises` exposes the same functions returning Promises instead of taking callbacks.
-
-### Classes & Interfaces
-
-`setLocalAddress(ipv4, ipv6?)` selects source addresses for UDP and TCP. `maxTimeout` caps retry backoff in milliseconds. `cancel()` stops pending requests with `ECANCELLED`. `resolve4` and `resolve6` accept `{ ttl: true }` to return `{ address, ttl }` records. Successful operations emit `dns` performance entries.
-
-- **`Resolver`**: `new Resolver(options?: { timeout?: number; tries?: number; maxTimeout?: number })`, `setServers`, `getServers`, `cancel`, plus all `resolve*` and `reverse` methods
-
-### Variables
-
-- `promises: typeof import("node:dns/promises")` (on `node:dns`)
-- Lookup flags (`node:dns`): `ADDRCONFIG`, `ALL`, `V4MAPPED`
-- Error code strings: `NODATA`, `FORMERR`, `SERVFAIL`, `NOTFOUND`, `NOTIMP`, `REFUSED`, `BADQUERY`, `BADNAME`, `BADFAMILY`, `BADRESP`, `CONNREFUSED`, `TIMEOUT`, `EOF`, `FILE`, `NOMEM`, `DESTRUCTION`, `BADSTR`, `BADFLAGS`, `NONAME`, `BADHINTS`, `NOTINITIALIZED`, `LOADIPHLPAPI`, `ADDRGETNETWORKPARAMS`, `CANCELLED`

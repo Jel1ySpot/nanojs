@@ -1,0 +1,42 @@
+# `node:wasi`
+
+需要同时启用 `node` 与 `wasm` 特性，支持 `node:wasi` 与 `wasi` 导入。
+
+```js
+import { WASI } from "node:wasi";
+import { readFileSync } from "node:fs";
+
+const wasi = new WASI({ version: "preview1", args: ["app"] });
+const { instance } = await WebAssembly.instantiate(
+  readFileSync("app.wasm"),
+  wasi.getImportObject()
+);
+process.exitCode = wasi.start(instance);
+```
+
+## 类与接口
+
+- **`WASI`**：
+  - `new WASI(options: WASIOptions)`
+  - `wasiImport`：底层 WASI 导入表
+  - `getImportObject()`：返回 `{ [namespace]: wasiImport }`
+  - `start(instance)`：运行导出 `memory` 与 `_start` 的命令模块并返回退出码
+  - `initialize(instance)`：初始化可选导出 `_initialize` 的反应器模块
+  - `finalizeBindings(instance, options?)`：手动绑定 Wasm 内存
+
+## 类型
+
+```ts
+interface WASIOptions {
+  version: "preview1" | "unstable";
+  args?: string[];
+  env?: Record<string, string>;
+  preopens?: Record<string, string>;
+  stdin?: number;
+  stdout?: number;
+  stderr?: number;
+  returnOnExit?: boolean;
+}
+```
+
+同步提供器支持文件 I/O、时钟与随机数。重复绑定抛出 `ERR_WASI_ALREADY_STARTED`，未绑定前调用抛出 `ERR_WASI_NOT_STARTED`。 使用 `--turbo-fast-api-calls` 預先綁定 WASI 呼叫（預設），或用 `--no-turbo-fast-api-calls` 依系統呼叫名稱查詢。

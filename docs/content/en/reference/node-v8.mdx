@@ -1,0 +1,27 @@
+# `node:v8`
+
+`--expose-gc` exposes QuickJS cycle collection via `gc()` and `gc({ execution: "async" })`. On Unix with `async-io`, `--heapsnapshot-signal=SIGUSR2` writes a snapshot for each delivered signal. `--diagnostic-dir=DIR` selects the directory for generated filenames. Snapshots accept string paths, Buffers and file URLs. The QuickJS graph excludes V8-specific internals and numeric value nodes; requesting either raises `ERR_NANOJS_UNSUPPORTED`. C++ heap statistics accept `brief` or `detailed` (default); QuickJS has no managed C++ heap.
+
+When QuickJS has no allocator limit, `getHeapStatistics().heap_size_limit` estimates the memory budget from physical RAM, cgroup limits and the process address-space limit. The raw allocator limit remains available as `quickjs.mallocLimit`.
+
+Import via `node:v8` or `v8`. Built on [`njs.heap`](../njs/#njsheap).
+
+Calling `Serializer` or `Deserializer` without `new` throws a `TypeError` with code `ERR_CONSTRUCT_CALL_REQUIRED`.
+
+## Functions
+
+- **Heap & snapshots**: `getHeapStatistics()`, `getHeapSpaceStatistics()`, `getHeapSnapshot(options?): Readable`, `writeHeapSnapshot(filename?, options?): string | Buffer`, `getHeapCodeStatistics()`, `getCppHeapStatistics(type?)`, `cachedDataVersionTag(): number`, `isStringOneByteRepresentation(content: string): boolean`
+- **Serialization**: `serialize(value: unknown): Buffer`, `deserialize(buffer: ArrayBufferView): unknown`
+- `setFlagsFromString`, `startCpuProfile` and `new GCProfiler()` throw `ERR_NANOJS_UNSUPPORTED`. With `NODE_V8_COVERAGE` set, `takeCoverage` and `stopCoverage` also throw.
+- In workers with a heap limit, `setHeapSnapshotNearHeapLimit(count)` or `execArgv: ["--heapsnapshot-near-heap-limit=1"]` requests snapshots at event-loop checkpoints as live allocations grow. A single allocation can exceed the limit before the next checkpoint. The API throws `ERR_NANOJS_UNSUPPORTED` without a worker heap limit.
+
+## Classes & Interfaces
+
+- **`Serializer`**, **`DefaultSerializer`**: `writeHeader`, `writeValue`, `releaseBuffer`, `transferArrayBuffer`, `writeUint32`, `writeUint64`, `writeDouble`, `writeRawBytes`
+- **`Deserializer`**, **`DefaultDeserializer`**: `readHeader`, `readValue`, `transferArrayBuffer`, `readUint32`, `readUint64`, `readDouble`, `readRawBytes`
+- **`GCProfiler`**: `start()`, `stop()`
+
+## Variables
+
+- `promiseHooks: { createHook(callbacks): () => void; onInit; onBefore; onAfter; onSettled }`
+- `startupSnapshot: object`

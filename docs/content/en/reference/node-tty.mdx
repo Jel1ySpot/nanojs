@@ -1,0 +1,12 @@
+# `node:tty`
+
+Import via `node:tty` or `tty`. Requires `node` + `async-io`.
+
+## Functions
+
+- `isatty(fd: number): boolean`
+
+## Classes & Interfaces
+
+- **`ReadStream`** (extends `Readable`): `isTTY`, `isRaw`, `setRawMode(mode: boolean)` (Unix termios), `ref()`, `unref()`
+- **`WriteStream`** (extends `Writable`): `isTTY`, `columns`, `rows`, `getWindowSize()`, `getColorDepth(env?)`, `hasColors(count?, env?)`, `cursorTo`, `moveCursor`, `clearLine`, `clearScreenDown`, emits `resize`

@@ -1,0 +1,32 @@
+# `node:vm`
+
+`--experimental-shadow-realm` 會提供 `ShadowRealm`。多次呼叫 `evaluate()` 會共用該執行環境的全域變數。`importValue()` 可在獨立的 ES 模組圖中載入檔案 URL、相對或絕對路徑。跨環境傳遞的值限於基本型別或函式。只有主環境會對虛擬檔案 URL 使用自訂載入鉤子。僅適用於可信任的程式碼。
+
+可通过 `node:vm` 或 `vm` 导入。在共享运行时上创建真实的隔离 QuickJS 上下文。
+
+## 函数
+
+- `createContext(contextObject?, options?): Context` 會保留沙箱的存取子與符號屬性，並即時反映後續寫入。將 `codeGeneration.strings` 或 `codeGeneration.wasm` 設為 `false`，可在該環境停用字串求值或 WebAssembly 編譯。
+- `microtaskMode: "afterEvaluate"` 在指令碼求值返回前處理該環境的微任務，並套用執行逾時限制。動態匯入回呼會收到模組名稱、匯入端、屬性與匯入階段。使用 `--experimental-vm-modules` 啟用回呼，或以 `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` 選用主環境載入器。
+- `isContext(object: object): boolean`
+- `runInContext(code: string, contextifiedObject: Context, options?): unknown`
+- `runInNewContext(code: string, contextObject?, options?): unknown`
+- `runInThisContext(code: string, options?): unknown`
+- `compileFunction(code: string, params?, options?): Function`
+- `createScript(code: string, options?): Script`
+在啟用非同步 I/O 的 Unix 環境，`breakOnSigint: true` 會中斷執行中的指令碼，並保留行程訊號監聽器供後續使用。詳細記憶體估計值計入執行環境與模組直接配置的空間，上限包含共用的執行階段配置。
+
+- `measureMemory(options?): Promise<{ total: { jsMemoryEstimate: number; jsMemoryRange: [number, number] } }>`
+
+## 类与接口
+
+- **`Script`**：`new Script(code, options?)`、`runInContext`、`runInNewContext`、`runInThisContext`（支持 `filename`、`lineOffset`、`columnOffset` 与中断式 `timeout`）
+- **`SourceTextModule`**：`new SourceTextModule(code, options?)`、`dependencySpecifiers`、`identifier`、`context`、`status`、`namespace`、`link(linker)`、`evaluate(options?)`
+  - 使用 `moduleRequests`、`linkRequests(dependencies)`、`instantiate()`、`hasTopLevelAwait()` 與 `hasAsyncGraph()` 管理模組圖，透過 `initializeImportMeta(meta, module)` 初始化中繼資料。
+  - `--js-source-phase-imports` 可在 VM 模組圖中使用 `import source` 請求。將來源階段請求連結到 JavaScript 模組時會拋出 `ERR_SOURCE_PHASE_NOT_DEFINED`。
+  - `Script` 和 `SourceTextModule` 提供 `createCachedData()`。VM 會比對新編譯的 QuickJS 輸出來驗證快取，執行時只使用提供的原始碼，不執行呼叫端提供的位元組碼。
+- **`SyntheticModule`**：`new SyntheticModule(exportNames, evaluateCallback, options?)` 建立已連結模組。`setExport(name, value)` 可更新即時繫結。兩種模組均繼承 `vm.Module`。
+
+## 变量
+
+- `constants: { DONT_CONTEXTIFY: symbol; USE_MAIN_CONTEXT_DEFAULT_LOADER: symbol }`

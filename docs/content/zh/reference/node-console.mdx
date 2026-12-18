@@ -1,0 +1,24 @@
+# `node:console`
+
+同時啟用 `winter-tc` 與 `node` 時，全域 console 與 `node:console` 共用物件。`log`、`info`、`debug`、`warn` 和 `error` 會在格式化之前，將引數陣列發佈至 `console.<method>` 診斷通道。
+
+可通过 `node:console` 或 `console` 导入。
+
+## 函数
+
+`log`、`info`、`debug`、`warn`、`error`、`dir`、`dirxml`、`trace`、`assert`、`clear`、`time`、`timeLog`、`timeEnd`、`count`、`countReset`、`group`、`groupCollapsed`、`groupEnd`、`table`、`context`、`createTask`（集成 `AsyncLocalStorage`）、`profile`、`profileEnd`、`timeStamp`。
+
+## 类与接口
+
+- **`Console`**：`new Console(stdout, stderr?, ignoreErrors?)` 或 `new Console(options: ConsoleConstructorOptions)`
+
+```ts
+interface ConsoleConstructorOptions {
+  stdout: NodeJS.WritableStream;
+  stderr?: NodeJS.WritableStream;
+  ignoreErrors?: boolean;
+  colorMode?: boolean | "auto";
+  inspectOptions?: InspectOptions;
+  groupIndentation?: number;
+}
+```

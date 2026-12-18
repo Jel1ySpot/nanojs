@@ -1,0 +1,18 @@
+# `node:diagnostics_channel`
+
+Import via `node:diagnostics_channel` or `diagnostics_channel`.
+
+Built-in publishers cover `module.require` and `module.import` tracing, HTTP requests and responses, HTTP/2 stream events, TCP sockets and listen operations, UDP sockets, workers, Web Locks and child process creation and spawning.
+
+## Functions
+
+- `channel(name: string | symbol): Channel`
+- `hasSubscribers(name: string | symbol): boolean`
+- `subscribe(name: string | symbol, onMessage: (message: unknown, name: string | symbol) => void): void`
+- `unsubscribe(name: string | symbol, onMessage): boolean`
+- `tracingChannel(nameOrChannels): TracingChannel`
+
+## Classes & Interfaces
+
+- **`Channel`**: `name`, `hasSubscribers`, `publish(message)`, `subscribe(onMessage)`, `unsubscribe(onMessage)`, `bindStore(store, transform?)`, `unbindStore(store)`, `runStores(context, fn, thisArg?, ...args)`
+- **`TracingChannel`**: `start`, `end`, `asyncStart`, `asyncEnd`, `error`, `hasSubscribers`, `subscribe(subscribers)`, `unsubscribe(subscribers)`, `traceSync`, `tracePromise`, `traceCallback`

@@ -1,0 +1,49 @@
+# `node:stream`
+
+Import via `node:stream`, `stream`, `node:stream/promises`, `node:stream/web`, or `node:stream/consumers`.
+
+## Functions (`node:stream`)
+
+- `pipeline(...streams, callback)`
+- `finished(stream, options?, callback)`
+- `compose(...streams): Duplex`
+- `addAbortSignal(signal, stream)`
+- `destroy(stream, err?)`
+- `duplexPair(options?): [Duplex, Duplex]`
+- `isReadable(stream): boolean`, `isWritable(stream): boolean`, `isDestroyed(stream): boolean`, `isDisturbed(stream): boolean`, `isErrored(stream): boolean`
+- `getDefaultHighWaterMark(objectMode: boolean): number` (defaults: 64 KiB bytes, 16 objects)
+- `setDefaultHighWaterMark(objectMode: boolean, value: number): void`
+
+## Classes & Interfaces (`node:stream`)
+
+- **`Stream`** (base class with legacy `pipe()`)
+- **`Readable`** (`Readable.from`, `Readable.wrap`, `Readable.toWeb`, `Readable.fromWeb`, async helpers `drop`, `take`, `flatMap`, `every`, `some`, `find`)
+- **`Writable`** (`Writable.toWeb`, `Writable.fromWeb`)
+- **`Duplex`** (`Duplex.from`, `Duplex.toWeb`, `Duplex.fromWeb`)
+- **`Transform`**
+- **`PassThrough`**
+
+## Variables (`node:stream`)
+
+- `promises: typeof import("node:stream/promises")`
+
+## `node:stream/promises`
+
+- **Functions**: `pipeline(...streams, options?): Promise<void>`, `finished(stream, options?): Promise<void>`
+
+## `node:stream/consumers`
+
+- **Functions**: `arrayBuffer(stream)`, `blob(stream)`, `buffer(stream)`, `bytes(stream)`, `json(stream)`, `text(stream)` (supports both Node and Web readable streams)
+
+## `node:stream/iter`
+
+`push()` connects a writer to an async iterable; `duplex()` connects two endpoints. Use `pipeTo` or `pipeToSync` to write batches, `merge` to combine sources, `broadcast` to distribute writes, and `share` or `shareSync` to share reads. `fromReadable`, `fromWritable`, `toReadable`, `toReadableSync` and `toWritable` bridge classic streams.
+
+Use `--experimental-stream-iter` to enable both `stream/iter` and `node:stream/iter`. `from` and `fromSync` normalize strings, binary data and iterables to batches of byte views. `pull` and `tap` apply transforms. `bytes`, `array`, `arrayBuffer` and `text` collect data with an optional byte `limit`. Synchronous variants use the `Sync` suffix.
+
+## `node:stream/web`
+
+With WinterTC enabled, the module shares its stream constructors with the globals. `finished()` and `addAbortSignal()` also work with Web streams. BYOB readers accept `read(view, { min })`.
+
+- **Functions**: `ReadableStreamTee`
+- **Classes**: `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamBYOBReader`, `ReadableStreamDefaultController`, `ReadableByteStreamController`, `ReadableStreamBYOBRequest`, `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `ByteLengthQueuingStrategy`, `CountQueuingStrategy`, `TextEncoderStream`, `TextDecoderStream`, `CompressionStream`, `DecompressionStream` (`deflate`, `deflate-raw`, `gzip`, `brotli`)

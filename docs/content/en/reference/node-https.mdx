@@ -1,0 +1,39 @@
+# `node:https`
+
+Requires `node` and `async-io`.
+
+Import via `node:https` or `https`.
+
+## Functions
+
+- `createServer(options?: HttpsServerOptions, requestListener?): Server`
+- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+
+## Classes & Interfaces
+
+- **`Server`** (extends `tls.Server`)
+- **`Agent`** (extends `http.Agent`, keyed by trust roots and SNI)
+
+```ts
+interface HttpsServerOptions {
+  key?: string | Buffer | Array<string | Buffer>;
+  cert?: string | Buffer | Array<string | Buffer>;
+  pfx?: Buffer;
+  passphrase?: string;
+}
+
+interface HttpsRequestOptions extends RequestOptions {
+  socket?: net.Socket;
+  cert?: string | Buffer | Array<string | Buffer>;
+  key?: string | Buffer;
+  ca?: string | Buffer | Array<string | Buffer>;
+  servername?: string;
+}
+```
+
+## Variables
+
+- `globalAgent: Agent`
+
+`rejectUnauthorized: false` allows untrusted HTTPS servers. A connected TCP `socket` can carry HTTPS through a CONNECT tunnel. Use `cert` and `key` for PEM client credentials. Servers accept OpenSSL `ciphers`, `minVersion`, and `maxVersion`. HTTPS uses `node:tls` sockets for client certificates, session reuse, and upgrades.

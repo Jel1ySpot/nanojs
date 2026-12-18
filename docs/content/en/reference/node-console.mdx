@@ -1,0 +1,24 @@
+# `node:console`
+
+With `winter-tc` and `node`, the global console shares the `node:console` singleton. `log`, `info`, `debug`, `warn` and `error` publish their argument arrays to `console.<method>` diagnostics channels before formatting.
+
+Import via `node:console` or `console`.
+
+## Functions
+
+`log`, `info`, `debug`, `warn`, `error`, `dir`, `dirxml`, `trace`, `assert`, `clear`, `time`, `timeLog`, `timeEnd`, `count`, `countReset`, `group`, `groupCollapsed`, `groupEnd`, `table`, `context`, `createTask` (with `AsyncLocalStorage`), `profile`, `profileEnd`, `timeStamp`.
+
+## Classes & Interfaces
+
+- **`Console`**: `new Console(stdout, stderr?, ignoreErrors?)` or `new Console(options: ConsoleConstructorOptions)`
+
+```ts
+interface ConsoleConstructorOptions {
+  stdout: NodeJS.WritableStream;
+  stderr?: NodeJS.WritableStream;
+  ignoreErrors?: boolean;
+  colorMode?: boolean | "auto";
+  inspectOptions?: InspectOptions;
+  groupIndentation?: number;
+}
+```

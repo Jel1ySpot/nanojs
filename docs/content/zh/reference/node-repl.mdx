@@ -1,0 +1,9 @@
+# `node:repl`
+
+需要 `node` 和 `async-io`。`start(options)` 创建 `REPLServer`，默认使用独立的 QuickJS 上下文。
+
+## 交互会话
+
+使用 `input`、`output` 和 `prompt` 配置输入流、输出流和提示符。`setupHistory(path, callback)` 将终端历史记录写入文件。使用 `.help` 查看命令，`.save` 和 `.load` 保存和加载会话，`.exit` 退出。
+
+终端预览支持基本表达式和简单对象字面量。预览会跳过用户函数、getter、代理和文件系统查询。自定义求值器需设置 `preview: true` 开启预览。

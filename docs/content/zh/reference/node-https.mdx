@@ -1,0 +1,39 @@
+# `node:https`
+
+需要 `node` 和 `async-io`。
+
+可通过 `node:https` 或 `https` 导入。
+
+## 函数
+
+- `createServer(options?: HttpsServerOptions, requestListener?): Server`
+- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
+
+## 类与接口
+
+- **`Server`**（继承 `tls.Server`）
+- **`Agent`**（继承 `http.Agent`，按信任根与 SNI 隔离连接池）
+
+```ts
+interface HttpsServerOptions {
+  key?: string | Buffer | Array<string | Buffer>;
+  cert?: string | Buffer | Array<string | Buffer>;
+  pfx?: Buffer;
+  passphrase?: string;
+}
+
+interface HttpsRequestOptions extends RequestOptions {
+  socket?: net.Socket;
+  cert?: string | Buffer | Array<string | Buffer>;
+  key?: string | Buffer;
+  ca?: string | Buffer | Array<string | Buffer>;
+  servername?: string;
+}
+```
+
+## 变量
+
+- `globalAgent: Agent`
+
+`rejectUnauthorized: false` 允許連線至未受信任的 HTTPS 伺服器。可透過已連線的 TCP `socket` 在 CONNECT 通道中傳送 HTTPS，並以 `cert` 和 `key` 提供 PEM 用戶端憑證與金鑰。伺服器支援 OpenSSL `ciphers`、`minVersion` 和 `maxVersion`。HTTPS 透過 `node:tls` 通訊端處理用戶端憑證、工作階段重用與連線升級。

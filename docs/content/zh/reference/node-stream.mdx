@@ -1,0 +1,49 @@
+# `node:stream`
+
+支持 `node:stream`、`stream`、`node:stream/promises`、`node:stream/web` 与 `node:stream/consumers`。
+
+## 函数（`node:stream`）
+
+- `pipeline(...streams, callback)`
+- `finished(stream, options?, callback)`
+- `compose(...streams): Duplex`
+- `addAbortSignal(signal, stream)`
+- `destroy(stream, err?)`
+- `duplexPair(options?): [Duplex, Duplex]`
+- `isReadable(stream): boolean`、`isWritable(stream): boolean`、`isDestroyed(stream): boolean`、`isDisturbed(stream): boolean`、`isErrored(stream): boolean`
+- `getDefaultHighWaterMark(objectMode: boolean): number`（默认 64 KiB 字节 / 16 个对象）
+- `setDefaultHighWaterMark(objectMode: boolean, value: number): void`
+
+## 类与接口（`node:stream`）
+
+- **`Stream`**（基类，包含传统 `pipe()`）
+- **`Readable`**（`Readable.from`、`Readable.wrap`、`Readable.toWeb`、`Readable.fromWeb`，以及异步迭代器辅助方法 `drop`、`take`、`flatMap`、`every`、`some`、`find`）
+- **`Writable`**（`Writable.toWeb`、`Writable.fromWeb`）
+- **`Duplex`**（`Duplex.from`、`Duplex.toWeb`、`Duplex.fromWeb`）
+- **`Transform`**
+- **`PassThrough`**
+
+## 变量（`node:stream`）
+
+- `promises: typeof import("node:stream/promises")`
+
+## `node:stream/promises`
+
+- **函数**：`pipeline(...streams, options?): Promise<void>`、`finished(stream, options?): Promise<void>`
+
+## `node:stream/consumers`
+
+- **函数**：`arrayBuffer(stream)`、`blob(stream)`、`buffer(stream)`、`bytes(stream)`、`json(stream)`、`text(stream)`（同时兼容 Node 与 Web 可读流）
+
+## `node:stream/iter`
+
+`push()` 將寫入端接到非同步可迭代物件，`duplex()` 連接兩個端點。用 `pipeTo` 或 `pipeToSync` 寫入批次，`merge` 合併來源，`broadcast` 分送寫入資料，`share` 或 `shareSync` 共用讀取結果。`fromReadable`、`fromWritable`、`toReadable`、`toReadableSync` 與 `toWritable` 可轉換傳統串流。
+
+使用 `--experimental-stream-iter` 啟用 `stream/iter` 與 `node:stream/iter`。`from` 和 `fromSync` 將字串、二進位資料與可迭代物件轉成一批批位元組檢視。`pull` 和 `tap` 用於轉換資料。`bytes`、`array`、`arrayBuffer` 和 `text` 會收集資料，可用 `limit` 限制位元組數。同步版本以 `Sync` 結尾。
+
+## `node:stream/web`
+
+啟用 WinterTC 時，此模組與全域物件共用串流建構函式。`finished()` 與 `addAbortSignal()` 也支援 Web 串流。BYOB 讀取器可使用 `read(view, { min })`。
+
+- **函数**：`ReadableStreamTee`
+- **类**：`ReadableStream`、`ReadableStreamDefaultReader`、`ReadableStreamBYOBReader`、`ReadableStreamDefaultController`、`ReadableByteStreamController`、`ReadableStreamBYOBRequest`、`WritableStream`、`WritableStreamDefaultWriter`、`WritableStreamDefaultController`、`TransformStream`、`TransformStreamDefaultController`、`ByteLengthQueuingStrategy`、`CountQueuingStrategy`、`TextEncoderStream`、`TextDecoderStream`、`CompressionStream`、`DecompressionStream`（`deflate`、`deflate-raw`、`gzip`、`brotli`）

@@ -1,0 +1,34 @@
+# `node:os`
+
+Import via `node:os` or `os`.
+
+## Functions
+
+- **Host & system**: `platform()`, `arch()`, `type()`, `release()`, `machine()`, `version()`, `hostname()`, `endianness()`, `uptime()`, `loadavg()`
+- **Directories & user**: `homedir()`, `tmpdir()`, `userInfo(options?)`. With `encoding: "buffer"`, `userInfo()` returns buffers for the user name, home directory and shell.
+- **Hardware & network**: `availableParallelism()`, `cpus()`, `totalmem()`, `freemem()`, `networkInterfaces()` (real interfaces on Linux and Windows, `{}` elsewhere)
+- **Process scheduling**: `getPriority(pid?)`, `setPriority(pidOrPriority, priority?)`
+
+## Interfaces
+
+```ts
+interface CpuInfo {
+  model: string;
+  speed: number;
+  times: { user: number; nice: number; sys: number; idle: number; irq: number };
+}
+
+interface UserInfo {
+  uid: number;
+  gid: number;
+  username: string;
+  homedir: string;
+  shell: string | null;
+}
+```
+
+## Variables
+
+- `EOL: string`
+- `devNull: string`
+- `constants: { UV_UDP_REUSEADDR: number; dlopen: object; errno: object; signals: object; priority: object }`

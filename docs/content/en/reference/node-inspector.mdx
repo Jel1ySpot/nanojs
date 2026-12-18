@@ -1,0 +1,5 @@
+# `node:inspector`
+
+`inspector` and `inspector/promises` expose local QuickJS `Session` objects. Use `connect()`, `post(method, params)` and `disconnect()`. With `--permission`, connecting requires `--allow-inspector`. `Runtime.evaluate` runs trusted code in the current global context and supports `awaitPromise`, `returnByValue` and `objectGroup`. Use `Runtime.getProperties` to inspect descriptors, `Runtime.releaseObject` or `Runtime.releaseObjectGroup` to release handles and `Runtime.getHeapUsage` for QuickJS allocation counts.
+
+`Runtime.enable` subscribes to `inspector.console` messages. `Network` and `DOMStorage` accept manually published events. Remote debugging, cross-thread connections, V8 profiling and breakpoints are unavailable. `process.features.inspector` is `true` for local sessions. Unsupported protocol methods return `ERR_INSPECTOR_COMMAND`.

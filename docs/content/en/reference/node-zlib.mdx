@@ -1,0 +1,51 @@
+# `node:zlib`
+
+With `async-io`, callback APIs run compression work on the blocking worker pool. Stream constructors support calls such as `Deflate()` and initialize inherited receivers through `.call()`.
+
+Deflate, Brotli and Zstandard support dictionaries. Use `info: true` to obtain `{ buffer, engine }` and `rejectGarbageAfterEnd: true` for strict decompression. Streams support `flush(kind?, callback?)`, `close(callback?)` and `reset()`. Resetting incomplete gzip or Zstandard output raises `ERR_ZLIB_INCOMPLETE_FRAME`. Deflate `params(level, strategy, callback)` flushes queued writes before changing settings.
+
+With `--experimental-stream-iter`, `node:zlib/iter` and `zlib/iter` provide `compressGzip`, `compressDeflate`, `compressBrotli`, `compressZstd`, their `decompress` counterparts, and `Sync` variants for `pullSync`.
+
+Import via `node:zlib` or `zlib`. Backed by `flate2`, `brotlic-sys`, and `zstd` (default decompression cap: 256 MiB, configurable via `maxOutputLength`).
+
+## Functions
+
+- **Sync**: `deflateSync`, `deflateRawSync`, `gzipSync`, `inflateSync`, `inflateRawSync`, `gunzipSync`, `unzipSync`, `brotliCompressSync`, `brotliDecompressSync`, `zstdCompressSync`, `zstdDecompressSync`
+- **Callback**: `deflate`, `deflateRaw`, `gzip`, `inflate`, `inflateRaw`, `gunzip`, `unzip`, `brotliCompress`, `brotliDecompress`, `zstdCompress`, `zstdDecompress`
+- **Stream factories**: `createDeflate`, `createDeflateRaw`, `createGzip`, `createInflate`, `createInflateRaw`, `createGunzip`, `createUnzip`, `createBrotliCompress`, `createBrotliDecompress`, `createZstdCompress`, `createZstdDecompress`
+- **Checksum**: `crc32(data: string | ArrayBufferView, value?: number): number`
+
+## Classes & Interfaces
+
+- `Deflate`, `DeflateRaw`, `Gzip`, `Inflate`, `InflateRaw`, `Gunzip`, `Unzip`
+- `BrotliCompress`, `BrotliDecompress`
+- `ZstdCompress`, `ZstdDecompress`
+
+```ts
+interface ZlibOptions {
+  flush?: number;
+  finishFlush?: number;
+  chunkSize?: number;
+  level?: number;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
+  maxOutputLength?: number;
+}
+
+interface BrotliOptions {
+  flush?: number;
+  finishFlush?: number;
+  chunkSize?: number;
+  params?: Record<number, number | boolean>;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
+  maxOutputLength?: number;
+}
+```
+
+## Variables
+
+- `constants: Record<string, number>` (flush modes, compression levels, Brotli/zstd parameter constants)
+- `codes: Record<string, number | string>`

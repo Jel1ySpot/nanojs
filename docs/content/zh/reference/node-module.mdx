@@ -1,0 +1,34 @@
+# `node:module`
+
+可通过 `node:module` 或 `module` 导入。
+
+## 函数
+
+- `createRequire(filename: string | URL): NodeRequire` 接受絕對路徑與檔案 URL。無效引數會拋出 `ERR_INVALID_ARG_VALUE`。
+- CommonJS 與 ES 模組會逐層查找上層目錄的 `node_modules`，支援套件 `main` 及明確列出的 `exports` 子路徑，分別使用 `require` 或 `import` 條件。CommonJS 也會查找 `NODE_PATH` 與全域路徑。使用 `require.resolve(id, { paths })` 指定查找起點，或透過 `require.extensions` 自訂 CommonJS 副檔名處理方式。
+- `--no-addons` 會移除 `node-addons` 匯出條件。
+- `--experimental-package-map FILE` 從 JSON 的 `packages` 物件讀取本機套件 URL 與相依套件識別碼。以最接近匯入端的套件決定相依版本，相對 URL 則以對應檔所在目錄為準。本機 `#` 匯入與萬用字元匯出路徑使用套件中繼資料。
+- `--preserve-symlinks` 或 `NODE_PRESERVE_SYMLINKS=1` 可保留相依模組的符號連結路徑。指定 `--no-experimental-require-module` 後，以 `require()` 載入 `.mjs` 會拋出 `ERR_REQUIRE_ESM`。
+- `isBuiltin(moduleName: string): boolean`
+- `syncBuiltinESMExports(): void`
+- `registerHooks(options: RegisterHooksOptions): { deregister(): void }`（同步 CJS resolve/load 钩子）
+- 搭配 `async-io`，`--loader=MODULE`（別名 `--experimental-loader`）會在獨立的 QuickJS 執行緒中執行 ESM 的 `initialize`、`resolve` 和檔案 `load` 掛鉤。解析掛鉤可回傳檔案 URL，載入掛鉤可提供 JavaScript 模組原始碼。掛鉤依註冊的相反順序執行，必須呼叫下一個掛鉤或設定 `shortCircuit: true`。
+- `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
+- `findPackageJSON(specifier, base?)`、`findSourceMap(path, error?)`
+- `getSourceMapsSupport()`、`setSourceMapsSupport(enabled, options?)`。在載入 CommonJS 或 ES 模組前啟用來源對映，JavaScript 堆疊就會顯示原始檔案位置。
+- `eval()` 會使用 `//# sourceURL=` 指定的顯示名稱。設定 `generatedCode: true` 可對映有來源網址的動態腳本；`nodeModules: true` 則會對映 `node_modules` 下的相依套件。
+- `enableCompileCache(directory?)` 也接受 `{ directory, portable }`。快取會記錄各函式的緩衝區大小，讓編譯器為內容未變的 CommonJS 與 ES 模組預先配置記憶體。QuickJS 每次都會編譯原始碼，磁碟快取不含可執行的位元碼。預設目錄為系統暫存目錄下的 `node-compile-cache`。
+- `NODE_COMPILE_CACHE=DIR` 會在預載前啟用快取。`NODE_COMPILE_CACHE_PORTABLE=1` 使用相對於快取目錄的路徑，方便一併移動專案與快取。`portable` 選項優先於環境變數。設定 `NODE_DISABLE_COMPILE_CACHE=1` 時回傳 `DISABLED`；缺少讀取或寫入權限時回傳 `FAILED`。
+- `getCompileCacheDir()` 回傳目前使用的版本目錄或 `undefined`。可在啟動子行程等時機呼叫 `flushCompileCache()`，提前寫入原本會在結束時儲存的配置資料。撤銷目錄存取權會捨棄尚未寫入的資料。
+- `runMain(main?)`、`register`（不支持异步离线程钩子）
+
+## 类与接口
+
+- **`Module`**：`id`、`filename`、`loaded`、`exports`、`children`、`paths`、`parent`、`isPreloading`、`require()`、`load()`、`_compile()`，以及静态 `_cache`、`_pathCache`、`_extensions`、`wrap()`、`wrapper`、`_resolveFilename()`、`_findPath()`、`_nodeModulePaths()`、`_load()`
+- **`SourceMap`**：v3 SourceMap 解析器（`payload`、`findEntry(lineOffset, columnOffset)`、`findOrigin(lineNumber, columnNumber)`）
+
+## 变量
+
+- `builtinModules: string[]`（直接查询目录，不触发模块初始化）
+- `globalPaths: string[]`
+- `constants: { compileCacheStatus: object }`

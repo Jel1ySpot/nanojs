@@ -1,10 +1,6 @@
-# `http`、`https`、`http2`
+# `node:http`
 
-HTTP/1.1、HTTPS（OpenSSL）与 HTTP/2（`nghttp2` + OpenSSL）客户端与服务端模块。本页所有模块均需 `node` + `async-io`。
-
-[HTTP/2 使用指南与示例](../../docs/http2/)
-
-## `node:http`
+需要 `node` 和 `async-io`。
 
 可透過 `node:http` 或 `http` 匯入。
 
@@ -12,7 +8,7 @@ HTTP/1.1、HTTPS（OpenSSL）与 HTTP/2（`nghttp2` + OpenSSL）客户端与服�
 
 在 Unix 上，明文 HTTP/1.1 服务可通过 `server.listen(path, callback)` 监听 Unix 域套接字，`server.address()` 返回路径字符串。客户端可调用 `http.get({ socketPath: path, path: "/" }, callback)`。Unix 套接字的本地和远端 IP 地址均为 `undefined`。
 
-### 函数
+## 函数
 
 - `createServer(options?, requestListener?): Server`
 - `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
@@ -24,7 +20,7 @@ HTTP/1.1、HTTPS（OpenSSL）与 HTTP/2（`nghttp2` + OpenSSL）客户端与服�
 - `setGlobalProxyFromEnv()` 抛出 `ERR_NANOJS_UNSUPPORTED`。
 - `setMaxIdleHTTPParsers(max: number)`
 
-### 类与接口
+## 类与接口
 
 - **`Server`** 提供 `listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`getConnections`、`ref`、`unref` 和 `setTimeout`。默认的 `requestTimeout`、`headersTimeout`、`keepAliveTimeout` 和 `keepAliveTimeoutBuffer` 分别为 300000、60000、5000 和 1000 毫秒。
 - **`OutgoingMessage`** 提供 `setHeader`、`setHeaders(Map | Headers)`、`appendHeader`、`getHeader`、`getHeaders`、`getHeaderNames`、`getRawHeaderNames`、`hasHeader`、`removeHeader`、`flushHeaders`、`addTrailers`、`cork`、`uncork` 和可写状态属性。
@@ -58,7 +54,7 @@ interface RequestOptions {
 }
 ```
 
-### 变量
+## 变量
 
 - `STATUS_CODES: Record<number, string>`
 - `METHODS: string[]`
@@ -70,106 +66,3 @@ interface RequestOptions {
 HTTP/1.1 分塊傳輸可在 `end()` 前逐塊讀取本文，並於讀取結束時取得尾端標頭。固定長度的本文也會透過同一個通訊端串流傳送。伺服器可使用 `flushHeaders()` 提早傳送標頭。傳送後修改標頭會擲出 `ERR_HTTP_HEADERS_SENT`。使用 `--max-http-header-size` 設定預設標頭上限。`--insecure-http-parser` 可接受舊式標頭值。
 
 明文 HTTP 支持通过 `connect` 事件接管 `CONNECT` 隧道。服务端的 `shouldUpgradeCallback(request)` 可决定升级请求是否进入 `upgrade` 事件。普通请求的标头数量超过正数 `server.maxHeadersCount` 时，明文服务端通过 `clientError` 报告 `HPE_HEADER_OVERFLOW`。未注册监听器时返回 431。
-
-## `node:https`
-
-可通过 `node:https` 或 `https` 导入。
-
-### 函数
-
-- `createServer(options?: HttpsServerOptions, requestListener?): Server`
-- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
-- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
-
-### 类与接口
-
-- **`Server`**（继承 `tls.Server`）
-- **`Agent`**（继承 `http.Agent`，按信任根与 SNI 隔离连接池）
-
-```ts
-interface HttpsServerOptions {
-  key?: string | Buffer | Array<string | Buffer>;
-  cert?: string | Buffer | Array<string | Buffer>;
-  pfx?: Buffer;
-  passphrase?: string;
-}
-
-interface HttpsRequestOptions extends RequestOptions {
-  socket?: net.Socket;
-  cert?: string | Buffer | Array<string | Buffer>;
-  key?: string | Buffer;
-  ca?: string | Buffer | Array<string | Buffer>;
-  servername?: string;
-}
-```
-
-### 变量
-
-- `globalAgent: Agent`
-
-`rejectUnauthorized: false` 允許連線至未受信任的 HTTPS 伺服器。可透過已連線的 TCP `socket` 在 CONNECT 通道中傳送 HTTPS，並以 `cert` 和 `key` 提供 PEM 用戶端憑證與金鑰。伺服器支援 OpenSSL `ciphers`、`minVersion` 和 `maxVersion`。HTTPS 透過 `node:tls` 通訊端處理用戶端憑證、工作階段重用與連線升級。
-
-## `node:http2`
-
-透過 `session.request(headers, { signal })` 傳入 AbortSignal 可用 `NGHTTP2_CANCEL` 取消串流。串流會發出錯誤碼為 `ABORT_ERR` 的 `AbortError`。
-
-可通过 `node:http2` 或 `http2` 导入。基于内置 `nghttp2` 与 OpenSSL 实现。
-
-```js
-import { createServer } from "node:http2";
-
-const server = createServer();
-server.on("stream", (stream, headers) => {
-  stream.respond({ ":status": 200, "content-type": "text/plain" });
-  stream.end("Ready on " + headers[":path"]);
-});
-server.listen(8082, "127.0.0.1");
-```
-
-### 函数
-
-- `createServer(options?, onRequestHandler?): Http2Server`（明文先验 h2c）
-- `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer`（TLS ALPN `h2`）
-- `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
-- `getDefaultSettings(): Http2Settings`
-- `getPackedSettings(settings?): Buffer`
-- `getUnpackedSettings(buf, options?): Http2Settings`
-- `performServerHandshake(socket, options?)` 在既有雙工串流上建立伺服器工作階段。用戶端可用 `createConnection` 提供傳輸串流。
-
-### 类与接口
-
-- **`Http2Session`**、**`ClientHttp2Session`**（`request(headers, options?)`）、**`ServerHttp2Session`**：`close`、`destroy`、`goaway`、`ref`、`unref`、`setTimeout`、`destroyed`、`closed`、`settings`、`ping`、`localSettings`、`remoteSettings`、`pendingSettingsAck`、`state`、`setLocalWindowSize`、`setNextStreamID`
-- **`Http2Stream`**、**`ClientHttp2Stream`**、**`ServerHttp2Stream`**（`respond(headers, options?)`）：`Duplex` 流，提供 `id`、`rstCode`、`closed`、`destroyed`、`close(code?)`、`destroy()`、`state`、`sentHeaders`、`sentTrailers`、`sendTrailers`、`setTimeout`
-- **`Http2Server`**、**`Http2SecureServer`**：`listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`setTimeout`、`ref`、`unref`、`getConnections`、`updateSettings`
-- **`ServerHttp2Stream`** 提供 `additionalHeaders`、`pushAllowed`、`pushStream`、`respondWithFile` 和 `respondWithFD`。
-- **`Http2ServerRequest`**、**`Http2ServerResponse`**：`request` 事件兼容包装对象
-
-```ts
-interface SecureServerOptions {
-  allowHTTP1?: boolean;
-  http1Options?: object;
-  key?: string | Buffer | Array<string | Buffer>;
-  cert?: string | Buffer | Array<string | Buffer>;
-}
-
-interface Http2Settings {
-  headerTableSize?: number;
-  enablePush?: boolean;
-  initialWindowSize?: number;
-  maxFrameSize?: number;
-  maxConcurrentStreams?: number;
-  maxHeaderListSize?: number;
-  maxHeaderSize?: number;
-  enableConnectProtocol?: boolean;
-  customSettings?: Record<number, number>;
-}
-```
-
-### 变量
-
-- `constants: Record<string, number | string>`（HTTP/2 状态码、错误码、伪头部与帧标志）
-- `sensitiveHeaders: symbol` 指定採用 HPACK 永不索引編碼的標頭名稱。
-
-標頭區塊上限為 64 KiB、256 組標頭。`rejectUnauthorized: false` 允許連線至未受信任的 HTTP/2 伺服器。
-
-通过 `maxHeaderListPairs` 限制接收的标头数量，通过 `maxSendHeaderBlockLength` 限制发送的标头块大小。接收的列表超过设置的上限时，流以 `NGHTTP2_ENHANCE_YOUR_CALM` 重置。

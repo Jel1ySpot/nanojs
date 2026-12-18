@@ -1,0 +1,33 @@
+# `node:async_hooks`
+
+Import via `node:async_hooks` or `async_hooks`. Lazily installs QuickJS `JS_SetPromiseHook`.
+
+Resources created with a `destroy` hook enabled notify it when collected. Pass `{ requireManualDestroy: true }` to manage cleanup with `emitDestroy()` alone. With `--no-async-context-frame`, `AsyncLocalStorage` uses hook-based propagation.
+
+Private Node `internal/*` modules are unavailable.
+
+## Functions
+
+- `createHook(callbacks: HookCallbacks): AsyncHook`
+- `executionAsyncId(): number`
+- `triggerAsyncId(): number`
+- `executionAsyncResource(): object`
+
+## Classes & Interfaces
+
+- **`AsyncLocalStorage<T>`**: `run(store, callback, ...args)`, `enterWith(store)`, `exit(callback, ...args)`, `getStore(): T | undefined`, `withScope(store)` (dispose to restore the previous value), `disable()`, static `snapshot()`, `bind(fn)`
+- **`AsyncResource`**: `new AsyncResource(type, options?)`, `runInAsyncScope(fn, thisArg?, ...args)`, `emitDestroy()`, `asyncId()`, `triggerAsyncId()`, `bind(fn, thisArg?)`, static `bind(fn, type?, thisArg?)`
+
+```ts
+interface HookCallbacks {
+  init?: (asyncId: number, type: string, triggerAsyncId: number, resource: object) => void;
+  before?: (asyncId: number) => void;
+  after?: (asyncId: number) => void;
+  destroy?: (asyncId: number) => void;
+  promiseResolve?: (asyncId: number) => void;
+}
+```
+
+## Variables
+
+- `asyncWrapProviders: Record<string, number>`

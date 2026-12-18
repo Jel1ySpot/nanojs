@@ -1,0 +1,12 @@
+# `node:tty`
+
+可通过 `node:tty` 或 `tty` 导入。需 `node` + `async-io`。
+
+## 函数
+
+- `isatty(fd: number): boolean`
+
+## 类与接口
+
+- **`ReadStream`**（继承 `Readable`）：`isTTY`、`isRaw`、`setRawMode(mode: boolean)`（Unix termios）、`ref()`、`unref()`
+- **`WriteStream`**（继承 `Writable`）：`isTTY`、`columns`、`rows`、`getWindowSize()`、`getColorDepth(env?)`、`hasColors(count?, env?)`、`cursorTo`、`moveCursor`、`clearLine`、`clearScreenDown`，触发 `resize` 事件

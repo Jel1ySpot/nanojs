@@ -1,0 +1,5 @@
+# `node:domain`
+
+通过 `node:domain` 或 `domain` 导入。使用 `create()`、`createDomain()` 或 `new Domain()` 创建同步作用域。通过 `enter()`、`exit()`、`run(fn, ...args)`、`bind(fn)` 和 `intercept(fn)` 管理作用域与回调。`domain.active` 和 `process.domain` 指向当前作用域。
+
+在作用域内创建的 `EventEmitter` 会将未处理的 `error` 转发给该作用域。`add(emitter)` 和 `remove(emitter)` 管理显式成员。CommonJS 入口中未捕获的同步异常会交给活动作用域或进程的 `uncaughtException` 处理器。跨异步任务传递上下文请使用 `AsyncLocalStorage`。

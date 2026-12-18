@@ -1,0 +1,50 @@
+# `node:util`
+
+支持 `node:util`、`util`、`node:util/types`、`util/types`（`util.types === require("node:util/types")`）。
+
+`sys` 與 `node:sys` 共用 `util` 的預設匯出，首次載入時會發出棄用警告 `DEP0025`。
+
+## 函数（`node:util`）
+
+- **格式化与检查**：`format(format, ...param)`、`formatWithOptions(options, format, ...param)`、`inspect(object, options?)`、`styleText(format, text)`、`stripVTControlCharacters(str)`、`diff(actual, expected)`、`toUSVString(str)`
+- **异步与包装**：`promisify(fn)`、`callbackify(fn)`、`deprecate(fn, msg, code?)`、`debuglog(section, callback?)`、`debug(section)`、`inherits(ctor, superCtor)`、`aborted(signal, resource)`、`markPromiseAsHandled(promise)`
+- **解析与错误**：`parseArgs(config?)`、`parseEnv(content)`、`getSystemErrorName(err)`、`getSystemErrorMap()`、`getSystemErrorMessage(err)`、`convertProcessSignalToExitCode(signal)`、`getCallSites(frameCount?, { sourceMap }?)`、`setTraceSigInt(enable)`
+- `parseArgs()` 省略 `args` 時會使用目前指令碼的引數。行內求值從 `process.argv[1]` 開始，檔案則從 `process.argv[2]` 開始。支援短選項群組、`multiple`、具型別的預設值、`tokens` 與布林旗標的 `allowNegative`。
+- **相等性与限流**：`isDeepStrictEqual(val1, val2)`、`isPartialDeepStrictEqual(actual, expected)`、`isArray(object)`、`transferableAbortController()`、`transferableAbortSignal(signal)`，以及（需 `async-io`）`debounce(fn, delay)`、`throttle(fn, delay)`
+
+`getCallSites()` 需要 `full` 构建。它最多读取 200 个同步脚本帧，取栈过程不会访问 `Error.prepareStackTrace` 或 `Error.stackTraceLimit`。其他构建会在校验参数后抛出 `ERR_METHOD_NOT_IMPLEMENTED`，仍保留测试和断言诊断所需的直接调用点。获取 eval 中的断言源码需要 `full`。
+
+## 函数（`node:util/types`）
+
+`isAnyArrayBuffer`、`isArgumentsObject`、`isArrayBuffer`、`isArrayBufferView`、`isAsyncFunction`、`isBigInt64Array`、`isBigIntObject`、`isBigUint64Array`、`isBooleanObject`、`isBoxedPrimitive`、`isCryptoKey`、`isDataView`、`isDate`、`isExternal`、`isFloat16Array`、`isFloat32Array`、`isFloat64Array`、`isGeneratorFunction`、`isGeneratorObject`、`isInt8Array`、`isInt16Array`、`isInt32Array`、`isKeyObject`、`isMap`、`isMapIterator`、`isModuleNamespaceObject`、`isNativeError`、`isNumberObject`、`isPromise`、`isProxy`、`isRegExp`、`isSet`、`isSetIterator`、`isSharedArrayBuffer`、`isStringObject`、`isSymbolObject`、`isTypedArray`、`isUint8Array`、`isUint8ClampedArray`、`isUint16Array`、`isUint32Array`、`isWeakMap`、`isWeakSet`。
+
+## 类与接口
+
+- **`TextEncoder`**、**`TextDecoder`**：与 Web 全局共享
+- **`MIMEType`**、**`MIMEParams`**：WHATWG MIME 解析器與參數表。`MIMEType.parse(input)` 遇到無效 MIME 語法時會傳回 `null`。
+
+```ts
+interface InspectOptions {
+  showHidden?: boolean;
+  depth?: number | null;
+  customInspect?: boolean;
+  maxArrayLength?: number | null;
+  maxStringLength?: number | null;
+  breakLength?: number;
+  compact?: boolean | number;
+  sorted?: boolean | ((a: string, b: string) => number);
+}
+
+interface ParseArgsConfig {
+  args?: string[];
+  options?: Record<string, { type: "string" | "boolean"; multiple?: boolean; short?: string; default?: unknown }>;
+  strict?: boolean;
+  allowPositionals?: boolean;
+  allowNegative?: boolean;
+  tokens?: boolean;
+}
+```
+
+## 变量
+
+- `types: typeof import("node:util/types")`

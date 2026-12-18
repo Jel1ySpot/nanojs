@@ -1,0 +1,24 @@
+# `node:querystring`
+
+可通过 `node:querystring` 或 `querystring` 导入。
+
+## 函数
+
+- `parse(str: string, sep?: string, eq?: string, options?: ParseOptions): Record<string, string | string[]>`（别名 `decode`）
+- `stringify(obj: Record<string, unknown>, sep?: string, eq?: string, options?: StringifyOptions): string`（别名 `encode`）
+- `escape(str: string): string`
+- `unescape(str: string): string`
+- `unescapeBuffer(str: string, decodeSpaces?: boolean): Buffer`
+
+## 接口
+
+```ts
+interface ParseOptions {
+  decodeURIComponent?: (str: string) => string;
+  maxKeys?: number;
+}
+
+interface StringifyOptions {
+  encodeURIComponent?: (str: string) => string;
+}
+```

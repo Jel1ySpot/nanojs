@@ -1,0 +1,21 @@
+# `node:readline`
+
+Import via `node:readline`, `readline`, `node:readline/promises`, or `readline/promises`. Requires `node`.
+
+## Functions
+
+- `createInterface(inputOrOptions, output?, completer?, terminal?): Interface`
+- `emitKeypressEvents(stream, iface?)`
+
+Async iterators on the same interface share a line queue. Input pauses when more than 1024 lines are queued and resumes when the queue empties.
+
+- `cursorTo(stream, x, y?, callback?)`, `moveCursor(stream, dx, dy, callback?)`, `clearLine(stream, dir, callback?)`, `clearScreenDown(stream, callback?)`
+
+## Classes & Interfaces
+
+- **`Interface`** (extends `EventEmitter`): `question`, `prompt`, `write`, `pause`, `resume`, `close`, `setPrompt`, `getPrompt`, `line`, `cursor`, `[Symbol.asyncIterator]()`
+- **`Readline`** (`node:readline/promises`): queued terminal actions (`cursorTo`, `moveCursor`, `clearLine`, `clearScreenDown`, `commit`, `rollback`, `autoCommit`)
+
+## Variables
+
+- `promises: typeof import("node:readline/promises")` (on `node:readline`)

@@ -1,0 +1,27 @@
+# `node:v8`
+
+`--expose-gc` 提供 `gc()` 與 `gc({ execution: "async" })`，可回收 QuickJS 循環參照。在啟用 `async-io` 的 Unix 上，`--heapsnapshot-signal=SIGUSR2` 每收到一次訊號就會寫入一份快照。`--diagnostic-dir=DIR` 指定自動命名檔案的目錄。快照路徑接受字串、Buffer 與檔案 URL。QuickJS 物件圖不含 V8 專屬內部資訊或數值節點，要求任一項會拋出 `ERR_NANOJS_UNSUPPORTED`。C++ 堆積統計接受 `brief` 或 `detailed`（預設），QuickJS 沒有受管理的 C++ 堆積。
+
+QuickJS 未限制配置器時，`getHeapStatistics().heap_size_limit` 會依實體記憶體、cgroup 與行程位址空間上限估算可用額度。原始配置器上限仍可從 `quickjs.mallocLimit` 讀取。
+
+可透過 `node:v8` 或 `v8` 匯入，底層使用 [`njs.heap`](../njs/#njsheap)。
+
+呼叫 `Serializer` 或 `Deserializer` 時若省略 `new`，會拋出錯誤碼為 `ERR_CONSTRUCT_CALL_REQUIRED` 的 `TypeError`。
+
+## 函数
+
+- **堆统计与快照**：`getHeapStatistics()`、`getHeapSpaceStatistics()`、`getHeapSnapshot(options?): Readable`、`writeHeapSnapshot(filename?, options?): string | Buffer`、`getHeapCodeStatistics()`、`getCppHeapStatistics(type?)`、`cachedDataVersionTag(): number`、`isStringOneByteRepresentation(content: string): boolean`
+- **序列化**：`serialize(value: unknown): Buffer`、`deserialize(buffer: ArrayBufferView): unknown`
+- `setFlagsFromString`、`startCpuProfile` 和 `new GCProfiler()` 抛出 `ERR_NANOJS_UNSUPPORTED`。启用 `NODE_V8_COVERAGE` 时，`takeCoverage` 和 `stopCoverage` 也会报错。
+- 設有堆積上限的 Worker 可用 `setHeapSnapshotNearHeapLimit(count)` 或 `execArgv: ["--heapsnapshot-near-heap-limit=1"]` 在用量增加時於事件迴圈檢查點寫入快照。單次配置可能在下一個檢查點前超過上限。未設定 Worker 堆積上限時，API 會拋出 `ERR_NANOJS_UNSUPPORTED`。
+
+## 类与接口
+
+- **`Serializer`**、**`DefaultSerializer`**：`writeHeader`、`writeValue`、`releaseBuffer`、`transferArrayBuffer`、`writeUint32`、`writeUint64`、`writeDouble`、`writeRawBytes`
+- **`Deserializer`**、**`DefaultDeserializer`**：`readHeader`、`readValue`、`transferArrayBuffer`、`readUint32`、`readUint64`、`readDouble`、`readRawBytes`
+- **`GCProfiler`**：`start()`、`stop()`
+
+## 变量
+
+- `promiseHooks: { createHook(callbacks): () => void; onInit; onBefore; onAfter; onSettled }`
+- `startupSnapshot: object`

@@ -1,0 +1,31 @@
+# `node:events`
+
+Import via `node:events` or `events`. Default export is callable (`EventEmitter`).
+
+For an unhandled `error` event, fatal diagnostics show both the error creation stack and the emission site. A catch block or `uncaughtException` listener receives the original error without the extra emission frames.
+
+## Functions
+
+- `once(emitterOrTarget, name, options?: { signal?: AbortSignal }): Promise<unknown[]>`
+- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>` (supports `signal`, `close`, `highWaterMark` and `lowWaterMark`)
+- `getEventListeners(emitterOrTarget, name): Function[]`
+- `listenerCount(emitterOrTarget, eventName): number`
+- `getMaxListeners(emitterOrTarget): number`
+- `setMaxListeners(n, ...eventTargets): void`
+- `addAbortListener(signal, listener): Disposable`
+- `init()`
+
+`emitter.listenerCount(name, listener?)` counts both direct and one-time registrations. Exceeding the limit emits `MaxListenersExceededWarning` once per listener list. `addAbortListener` survives `stopImmediatePropagation()` and returns a handle with `[Symbol.dispose]()`.
+
+## Classes & Interfaces
+
+- **`EventEmitter`**: `on`, `once`, `off`, `emit`, `addListener`, `prependListener`, `prependOnceListener`, `removeListener`, `removeAllListeners`, `listeners`, `rawListeners`, `listenerCount`, `eventNames`, `getMaxListeners`, `setMaxListeners`
+- **`EventEmitterAsyncResource`** (extends `EventEmitter`): integrates with `node:async_hooks` (`asyncId`, `triggerAsyncId`, `asyncResource`, `emitDestroy()`)
+
+## Variables
+
+- `defaultMaxListeners: number`
+- `errorMonitor: symbol`
+- `captureRejectionSymbol: symbol`
+- `captureRejections: boolean`
+- `usingDomains: boolean`

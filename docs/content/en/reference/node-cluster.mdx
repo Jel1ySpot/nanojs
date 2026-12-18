@@ -1,0 +1,22 @@
+# `node:cluster`
+
+Import `node:cluster` or `cluster` with `node` + `async-io`. On Windows and Unix, each call to `cluster.fork(env?)` starts another nanojs process. Save this example as `cluster.mjs` and run `nanojs cluster.mjs`. Each response contains the PID of the worker that handled the request.
+
+```js
+import cluster from "node:cluster";
+import { createServer } from "node:http";
+
+if (cluster.isPrimary) {
+  cluster.fork();
+  cluster.fork();
+} else {
+  createServer((req, res) => res.end(String(process.pid))).listen(8080, "127.0.0.1");
+}
+```
+
+- Check `isPrimary` (alias `isMaster`) or `isWorker`. The primary tracks workers by ID in `workers`. Each worker accesses its own `worker` object.
+- `setupPrimary(options?)` (alias `setupMaster`) merges `exec`, `args`, `cwd`, `silent`, `stdio` and other settings for subsequent forks. The defaults use the current entry script and arguments. The primary emits `setup`, `fork`, `online`, `listening`, `message`, `disconnect` and `exit`.
+- `Worker` extends `EventEmitter` and exposes `id`, `process`, `state`, `exitedAfterDisconnect`, `isConnected()`, `isDead()`, `send(message, socket?, options?, callback?)`, `disconnect()`, `kill(signal?)` and `destroy(signal?)`. Use `cluster.disconnect(callback?)` to close shared servers and wait for worker IPC channels to disconnect.
+- TCP servers share a port across workers, including corresponding calls to `listen(0)`. Set `schedulingPolicy` before the first setup or fork. `SCHED_RR` (default, `NODE_CLUSTER_SCHED_POLICY=rr`) distributes accepted TCP connections in the primary. Node 24 on Windows defaults to `SCHED_NONE`. Select it with `NODE_CLUSTER_SCHED_POLICY=none` to let the OS distribute connections. On Windows concurrent accepts on a shared listener can delay worker shutdown. On Unix, explicit asynchronous UDP binds share a socket under either policy. On Windows a shared UDP bind emits `ENOTSUP` on the primary's Worker. Use `exclusive: true` for a worker-local bind.
+- `net` and plain `http` servers can also share Unix socket paths. Round-robin scheduling retries other workers when a TCP or Unix server reaches `maxConnections`. Windows workers share named pipes by creating one listener instance per worker under either TCP policy.
+- `setupPrimary({ serialization: "advanced" })` and `worker.send()` follow the [child_process](../node-child-process/) message formats, size limit and socket transfer rules. Workers use empty `execArgv` and inherit the parent’s user and group credentials.

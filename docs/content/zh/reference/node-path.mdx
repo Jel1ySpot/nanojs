@@ -1,0 +1,45 @@
+# `node:path`
+
+支持 `node:path`、`path`、`node:path/posix`、`path/posix`、`node:path/win32`、`path/win32`。Windows 上 `path === path.win32`，Unix 上 `path === path.posix`。两种实现均可在任意平台显式导入。`node:url` 的文件路径转换默认采用主机规则，可通过 `options.windows` 指定。
+
+## 函数
+
+- `resolve(...paths: string[]): string`
+- `normalize(path: string): string`
+- `isAbsolute(path: string): boolean`
+- `join(...paths: string[]): string`
+- `relative(from: string, to: string): string`
+- `dirname(path: string): string`
+- `basename(path: string, suffix?: string): string`
+- `extname(path: string): string`
+- `parse(path: string): ParsedPath`
+- `format(pathObject: FormatInputPathObject): string`
+- `matchesGlob(path: string, pattern: string): boolean`（支持 `*`、`?`、`**`、花括号、字符/POSIX 类与 extglob）
+- `toNamespacedPath(path: string): string`
+
+## 接口
+
+```ts
+interface ParsedPath {
+  root: string;
+  dir: string;
+  base: string;
+  ext: string;
+  name: string;
+}
+
+interface FormatInputPathObject {
+  root?: string;
+  dir?: string;
+  base?: string;
+  ext?: string;
+  name?: string;
+}
+```
+
+## 变量
+
+- `sep: "/" | "\\"`
+- `delimiter: ":" | ";"`
+- `posix: PlatformPath`
+- `win32: PlatformPath`

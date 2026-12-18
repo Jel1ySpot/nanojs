@@ -1,0 +1,42 @@
+# `node:wasi`
+
+Requires `node` + `wasm`. Accepts `node:wasi` or `wasi`.
+
+```js
+import { WASI } from "node:wasi";
+import { readFileSync } from "node:fs";
+
+const wasi = new WASI({ version: "preview1", args: ["app"] });
+const { instance } = await WebAssembly.instantiate(
+  readFileSync("app.wasm"),
+  wasi.getImportObject()
+);
+process.exitCode = wasi.start(instance);
+```
+
+## Classes & Interfaces
+
+- **`WASI`**:
+  - `new WASI(options: WASIOptions)`
+  - `wasiImport`: raw WASI import table
+  - `getImportObject()`: returns `{ [namespace]: wasiImport }`
+  - `start(instance)`: runs command modules exporting `memory` and `_start`, returning exit code
+  - `initialize(instance)`: initializes reactor modules with optional `_initialize`
+  - `finalizeBindings(instance, options?)`: binds Wasm memory manually
+
+## Types
+
+```ts
+interface WASIOptions {
+  version: "preview1" | "unstable";
+  args?: string[];
+  env?: Record<string, string>;
+  preopens?: Record<string, string>;
+  stdin?: number;
+  stdout?: number;
+  stderr?: number;
+  returnOnExit?: boolean;
+}
+```
+
+Supports synchronous file I/O, clocks, and randomness. A second binding raises `ERR_WASI_ALREADY_STARTED`; calls before binding raise `ERR_WASI_NOT_STARTED`. Use `--turbo-fast-api-calls` for prebound WASI calls (default), or `--no-turbo-fast-api-calls` for lookup by syscall name.

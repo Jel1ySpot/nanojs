@@ -1,0 +1,25 @@
+# `node:perf_hooks`
+
+可通过 `node:perf_hooks` 或 `perf_hooks` 导入。
+
+## 函数
+
+- `createHistogram(options?): RecordableHistogram`
+- `createSlidingWindowHistogram(options): SlidingWindowHistogram`
+- `importHistogram(data: ArrayBufferView)`（兼容 Node CBOR 布局）
+- `monitorEventLoopDelay(options?: { resolution?: number }): IntervalHistogram`
+- `eventLoopUtilization(utilization1?, utilization2?): EventLoopUtilization`
+- `timerify(fn, { histogram }?)` 以奈秒記錄同步呼叫、建構子及 Promise 完成時間。
+
+全域 `performance` 與 Node 模組共用同一個物件。Worker 共用行程的時間起點，各執行緒分別計算事件迴圈統計。直方圖支援 `snapshot()`、`diff(previous)`、`resetCount` 和非同步 `qrde(options?)`。若兩次快照間曾重設直方圖，就無法計算差值。
+
+## 类与接口
+
+- **`Performance`**、**`PerformanceEntry`**、**`PerformanceMark`**、**`PerformanceMeasure`**、**`PerformanceResourceTiming`**、**`PerformanceObserver`**、**`PerformanceObserverEntryList`**
+
+透過 `PerformanceObserver` 觀察 `http2` 項目，可取得工作階段訊框數、串流計時及傳輸位元組數。
+
+## 变量
+
+- `performance: Performance`（`now()`、`timeOrigin`、`mark`、`measure`、`clearMarks`、`clearMeasures`、`getEntries`、`getEntriesByName`、`getEntriesByType`、`markResourceTiming`、`eventLoopUtilization`、`timerify`、`nodeTiming`）
+- `constants: Record<string, number>`

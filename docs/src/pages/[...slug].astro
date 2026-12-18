@@ -4,18 +4,28 @@ import { locales, pages, sections, sidebar, sectionPages, repo, slug, url, type 
 
 export function getStaticPaths() {
   const files = import.meta.glob('../../content/**/*.mdx');
-  return locales.flatMap(lang => pages.map(page => {
+  return locales.flatMap(lang => pages.flatMap(page => {
     const name = (page.path || 'index') + '.mdx';
     const file = `content/${lang}/${name}`;
     const load = files['../../'+file];
     if (!load) throw new Error('Missing documentation page: ' + file);
-    return {
-      params: { slug: slug(lang, page.path) || undefined },
+    // Keep the former multi-module URLs reachable from bookmarks and search results.
+    const paths = [page.path];
+    if (page.path === 'reference') {
+      paths.push(...['core', 'events-util', 'internals', 'runtime', 'streams'].map(p => 'reference/node-' + p));
+    }
+    return paths.map(path => ({
+      params: { slug: slug(lang, path) || undefined },
       props: { lang, page, file, load },
-    };
+    }));
   }));
 }
 const { lang, page, file, load } = Astro.props;
+const oldReference = Astro.params.slug !== slug(lang, page.path) && page.path === 'reference';
+const legacyLinks = oldReference || ['reference/node-net', 'reference/node-http', 'reference/wasm'].includes(page.path);
+const destinations = legacyLinks && Object.fromEntries(pages
+  .filter(p => p.path.startsWith('reference/node-'))
+  .map(p => [p.en.replace(':', ''), url(lang, p.path)]));
 const { path, section, group, parent } = page;
 const { Content, getHeadings } = await load();
 const headings = getHeadings();
@@ -34,7 +44,17 @@ const crumbs = section
   : [];
 ---
 <Layout lang={lang} page={page}>
-  {!section ? <Content lang={lang}/> :
+  {legacyLinks &&
+    <script is:inline define:vars={{ destinations, oldReference, overview: url(lang, 'reference') }}>
+      let heading = location.hash.slice(1).split('-')[0];
+      if (heading.startsWith('nodepath')) heading = 'nodepath';
+      if (heading.startsWith('nodestream')) heading = 'nodestream';
+      const target = Object.hasOwn(destinations, heading) ? destinations[heading] : null;
+      if (target && target !== location.pathname) location.replace(target);
+      else if (oldReference) location.replace(overview);
+    </script>}
+  {oldReference ? <p><a href={url(lang, 'reference')}>{page[lang]}</a></p> :
+  !section ? <Content lang={lang}/> :
   <div class="reader">
     <aside aria-label={sections[section as SectionId][lang]}>
       {groups.map(grp => <div class="nav-group">
@@ -68,5 +88,8 @@ const crumbs = section
 <script>
   const sidebar = document.querySelector('aside');
   const active = sidebar?.querySelector<HTMLElement>('[aria-current]');
-  if (sidebar && active) sidebar.scrollLeft = active.offsetLeft - sidebar.clientWidth / 2;
+  if (sidebar && active) {
+    sidebar.scrollLeft = active.offsetLeft - sidebar.clientWidth / 2;
+    sidebar.scrollTop = active.offsetTop - sidebar.clientHeight / 2;
+  }
 </script>

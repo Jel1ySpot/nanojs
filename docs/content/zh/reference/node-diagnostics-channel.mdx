@@ -1,0 +1,18 @@
+# `node:diagnostics_channel`
+
+可通过 `node:diagnostics_channel` 或 `diagnostics_channel` 导入。
+
+內建通道可追蹤 `module.require`、`module.import`、HTTP 請求和回應、HTTP/2 串流事件、TCP 通訊端與監聽、UDP 通訊端、Worker、Web Locks 和子行程建立與啟動。
+
+## 函数
+
+- `channel(name: string | symbol): Channel`
+- `hasSubscribers(name: string | symbol): boolean`
+- `subscribe(name: string | symbol, onMessage: (message: unknown, name: string | symbol) => void): void`
+- `unsubscribe(name: string | symbol, onMessage): boolean`
+- `tracingChannel(nameOrChannels): TracingChannel`
+
+## 类与接口
+
+- **`Channel`**：`name`、`hasSubscribers`、`publish(message)`、`subscribe(onMessage)`、`unsubscribe(onMessage)`、`bindStore(store, transform?)`、`unbindStore(store)`、`runStores(context, fn, thisArg?, ...args)`
+- **`TracingChannel`**：`start`、`end`、`asyncStart`、`asyncEnd`、`error`、`hasSubscribers`、`subscribe(subscribers)`、`unsubscribe(subscribers)`、`traceSync`、`tracePromise`、`traceCallback`

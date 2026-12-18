@@ -1,0 +1,22 @@
+# `node:assert`
+
+支持 `node:assert`、`assert`、`node:assert/strict`、`assert/strict`。默认导出可直接调用（等价于 `ok`）。
+
+## 函数
+
+- `ok(value, message?)`、`fail(message?)`、`ifError(value)`
+- `equal(actual, expected, message?)`、`notEqual(actual, expected, message?)`
+- `strictEqual(actual, expected, message?)`、`notStrictEqual(actual, expected, message?)`
+- `deepEqual(actual, expected, message?)`、`notDeepEqual(actual, expected, message?)`
+- `deepStrictEqual(actual, expected, message?)`、`notDeepStrictEqual(actual, expected, message?)`
+- `partialDeepStrictEqual(actual, expected, message?)`
+- `throws(fn, error?, message?)`、`doesNotThrow(fn, error?, message?)`
+- `rejects(asyncFn, error?, message?)`、`doesNotReject(asyncFn, error?, message?)`
+- `match(string, regexp, message?)`、`doesNotMatch(string, regexp, message?)`
+- `strict`：严格模式断言命名空间（也是 `node:assert/strict` 的默认导出）
+
+## 类与接口
+
+- **`AssertionError`**（继承 `Error`）：`actual`、`expected`、`operator`、`generatedMessage`、`code: "ERR_ASSERTION"`
+- **`Assert`**：`new Assert({ strict, diff, skipPrototype })`。預設使用嚴格比較別名。`diff` 可選擇 `simple` 或 `full`，`skipPrototype` 會在嚴格深層比較時遞迴略過原型檢查。取出方法單獨呼叫時使用預設比較與差異顯示設定。
+- **`CallTracker`**：`calls(fn?, exact?)`、`getCalls(fn)`、`report()`、`reset(fn?)`、`verify()`

@@ -45,6 +45,14 @@ export interface PageEntry {
   parent?: { path: string; en: string; zh: string };
 }
 
+function nodeModules(...names: string[]): NavItem[] {
+  return names.map(name => ({
+    path: 'reference/node-' + name.replaceAll('_', '-'),
+    en: 'node:' + name,
+    zh: 'node:' + name,
+  }));
+}
+
 export const sidebar: Record<SectionId, NavGroup[]> = {
   docs: [
     {
@@ -107,49 +115,38 @@ export const sidebar: Record<SectionId, NavGroup[]> = {
       items: [
         { path: 'reference/web', en: 'Web Globals', zh: 'Web 全局 API' },
         { path: 'reference/intl', en: 'Intl', zh: 'Intl 国际化' },
-        { path: 'reference/wasm', en: 'WebAssembly & WASI', zh: 'WebAssembly 与 WASI' },
+        { path: 'reference/wasm', en: 'WebAssembly', zh: 'WebAssembly' },
       ],
     },
     {
       en: 'Node.js Core',
       zh: 'Node.js 核心',
-      items: [
-        { path: 'reference/node-core', en: 'process, os, path, url, querystring', zh: 'process / os / path / url / querystring' },
-        { path: 'reference/node-events-util', en: 'events, domain, util, assert, console, constants', zh: 'events / domain / util / assert / console / constants' },
-      ],
+      items: nodeModules('assert', 'buffer', 'console', 'constants', 'domain', 'events', 'os', 'path', 'process', 'punycode', 'querystring', 'string_decoder', 'url', 'util'),
     },
     {
-      en: 'Files, Buffers & Streams',
-      zh: '文件、缓冲区与流',
-      items: [
-        { path: 'reference/node-fs', en: 'fs & fs/promises', zh: 'fs 与 fs/promises' },
-        { path: 'reference/node-streams', en: 'buffer, stream, string_decoder, zlib', zh: 'buffer / stream / string_decoder / zlib' },
-      ],
+      en: 'Files & Streams',
+      zh: '文件与流',
+      items: nodeModules('fs', 'stream', 'zlib'),
     },
     {
       en: 'Networking & HTTP',
       zh: '网络与 HTTP',
-      items: [
-        { path: 'reference/node-http', en: 'http, https, http2', zh: 'http / https / http2' },
-        { path: 'reference/node-net', en: 'net, tls, dgram, dns', zh: 'net / tls / dgram / dns' },
-      ],
+      items: nodeModules('dgram', 'dns', 'http', 'http2', 'https', 'net', 'tls'),
     },
     {
       en: 'Security & Storage',
       zh: '安全与存储',
-      items: [
-        { path: 'reference/node-crypto', en: 'crypto', zh: 'crypto' },
-        { path: 'reference/node-sqlite', en: 'node:sqlite', zh: 'node:sqlite' },
-      ],
+      items: nodeModules('crypto', 'sqlite'),
     },
     {
-      en: 'Concurrency & Diagnostics',
-      zh: '并发、诊断与测试',
-      items: [
-        { path: 'reference/node-runtime', en: 'timers, child_process, cluster, worker_threads, readline, tty', zh: 'timers / child_process / cluster / worker_threads / readline / tty' },
-        { path: 'reference/node-internals', en: 'module, vm, v8, async_hooks, perf_hooks, diagnostics_channel', zh: 'module / vm / v8 / async_hooks / perf_hooks / diagnostics_channel' },
-        { path: 'reference/node-test', en: 'node:test', zh: 'node:test' },
-      ],
+      en: 'Runtime & Concurrency',
+      zh: '运行时与并发',
+      items: nodeModules('child_process', 'cluster', 'module', 'readline', 'repl', 'sea', 'timers', 'tty', 'vm', 'wasi', 'worker_threads'),
+    },
+    {
+      en: 'Diagnostics & Testing',
+      zh: '诊断与测试',
+      items: nodeModules('async_hooks', 'diagnostics_channel', 'inspector', 'perf_hooks', 'test', 'v8'),
     },
   ],
   examples: [

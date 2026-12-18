@@ -1,0 +1,9 @@
+# `node:repl`
+
+Requires `node` and `async-io`. `start(options)` creates a `REPLServer` with an isolated QuickJS context by default.
+
+## Interactive sessions
+
+Set `input`, `output` and `prompt` to configure streams and the prompt. Use `setupHistory(path, callback)` to persist terminal history. Type `.help` to list commands, `.save` and `.load` to save and load a session, and `.exit` to quit.
+
+Terminal previews support primitive expressions and simple object literals. They skip user functions, getters, proxies and filesystem lookups. With a custom evaluator, set `preview: true` to enable previews.

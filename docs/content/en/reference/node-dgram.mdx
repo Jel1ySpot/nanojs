@@ -1,0 +1,41 @@
+# `node:dgram`
+
+Requires `node` and `async-io`.
+
+A custom `lookup` resolves bind, connect and send addresses. Without one, matching numeric addresses skip DNS. `sendBlockList` rejects blocked destinations with `ERR_IP_BLOCKED`; `receiveBlockList` drops matching packets. An abort signal closes the socket. `await socket[Symbol.asyncDispose]()` also works after close. `getSendQueueSize()` and `getSendQueueCount()` report pending bytes and datagrams.
+
+Import via `node:dgram` or `dgram`.
+
+`Socket(typeOrOptions, callback?)` also works without `new`. `socket.send()` accepts an array of strings, Buffers, typed arrays and DataViews as a single datagram, including an empty array for a zero-byte datagram. The callback receives the combined byte count. Offset and length apply to single payloads. Invalid elements raise `ERR_INVALID_ARG_TYPE`.
+
+## Functions
+
+- `createSocket(typeOrOptions: SocketType | SocketOptions, callback?): Socket`
+
+## Classes & Interfaces
+
+- **`Socket`** (extends `EventEmitter`): `bind`, `bindSync`, `connect`, `connectSync`, `disconnect`, `send`, `sendto`, `close`, `address`, `remoteAddress`, `setBroadcast`, `setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setMulticastInterface`, `addMembership`, `dropMembership`, `addSourceSpecificMembership` (Linux), `dropSourceSpecificMembership` (Linux), `getRecvBufferSize`, `setRecvBufferSize`, `getSendBufferSize`, `setSendBufferSize`, `ref`, `unref`
+
+```ts
+type SocketType = "udp4" | "udp6";
+
+interface SocketOptions {
+  type: SocketType;
+  reuseAddr?: boolean;
+  reusePort?: boolean;
+  ipv6Only?: boolean;
+  recvBufferSize?: number;
+  sendBufferSize?: number;
+  signal?: AbortSignal;
+  lookup?: typeof import('node:dns').lookup;
+  sendBlockList?: import('node:net').BlockList;
+  receiveBlockList?: import('node:net').BlockList;
+}
+
+interface RemoteInfo {
+  address: string;
+  family: "IPv4" | "IPv6";
+  port: number;
+  size: number;
+}
+```

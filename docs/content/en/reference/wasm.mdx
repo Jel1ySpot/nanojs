@@ -1,8 +1,8 @@
-# `WebAssembly` & `node:wasi`
+# `WebAssembly`
 
 The independent `wasm` feature installs `globalThis.WebAssembly` backed by wasmi (wasm32 and memory64). Combine `wasm` with `node` for `node:wasi`. Add `--features wasm-simd` to enable SIMD instructions inside Wasm modules.
 
-## `WebAssembly`
+[See the WASI interface](../node-wasi/)
 
 With `node` and `async-io`, set `shared: true` and specify `maximum`. Workers share the backing store and page count. After growth, read `memory.buffer` again for the larger view; existing views retain their length. The runtime caps each memory at 256 MiB.
 
@@ -10,7 +10,7 @@ Modules with one shared wasm32 memory support scalar loads and stores, bulk memo
 
 On 64-bit Linux, standalone unshared memory reserves 8 GiB of virtual address space for wasm32 or 16 GiB for memory64. When the process address-space limit is at most that size, nanojs allocates only the current pages and copies them on growth. Exhausting the guarded address space raises `RangeError`.
 
-### Functions
+## Functions
 
 | Function | Signature |
 | --- | --- |
@@ -21,7 +21,7 @@ On 64-bit Linux, standalone unshared memory reserves 8 GiB of virtual address sp
 | `WebAssembly.instantiateStreaming` | `(source: Response \| Promise<Response>, imports?: WebAssembly.Imports) => Promise<WebAssemblyInstantiatedSource>` |
 | `WebAssembly.promising` | `(fn: Function) => (...args: unknown[]) => Promise<unknown>` |
 
-### Classes & Interfaces
+## Classes & Interfaces
 
 - **`WebAssembly.Module`**: `new Module(bytes)`, static `Module.exports(module)`, `Module.imports(module)`, `Module.customSections(module, sectionName)`
 - **`WebAssembly.Instance`**: `new Instance(module, imports?)`, `exports`
@@ -31,7 +31,7 @@ On 64-bit Linux, standalone unshared memory reserves 8 GiB of virtual address sp
 - **`WebAssembly.Suspending`**: `new Suspending(fn)` for Promise-returning JS imports
 - **`WebAssembly.CompileError`**, **`WebAssembly.LinkError`**, **`WebAssembly.RuntimeError`**
 
-### Types
+## Types
 
 ```ts
 type AddressType = "i32" | "i64";
@@ -60,46 +60,3 @@ interface WebAssemblyInstantiatedSource {
   instance: WebAssembly.Instance;
 }
 ```
-
-## `node:wasi`
-
-Requires `node` + `wasm`. Accepts `node:wasi` or `wasi`.
-
-```js
-import { WASI } from "node:wasi";
-import { readFileSync } from "node:fs";
-
-const wasi = new WASI({ version: "preview1", args: ["app"] });
-const { instance } = await WebAssembly.instantiate(
-  readFileSync("app.wasm"),
-  wasi.getImportObject()
-);
-process.exitCode = wasi.start(instance);
-```
-
-### Classes & Interfaces
-
-- **`WASI`**:
-  - `new WASI(options: WASIOptions)`
-  - `wasiImport`: raw WASI import table
-  - `getImportObject()`: returns `{ [namespace]: wasiImport }`
-  - `start(instance)`: runs command modules exporting `memory` and `_start`, returning exit code
-  - `initialize(instance)`: initializes reactor modules with optional `_initialize`
-  - `finalizeBindings(instance, options?)`: binds Wasm memory manually
-
-### Types
-
-```ts
-interface WASIOptions {
-  version: "preview1" | "unstable";
-  args?: string[];
-  env?: Record<string, string>;
-  preopens?: Record<string, string>;
-  stdin?: number;
-  stdout?: number;
-  stderr?: number;
-  returnOnExit?: boolean;
-}
-```
-
-Supports synchronous file I/O, clocks, and randomness. A second binding raises `ERR_WASI_ALREADY_STARTED`; calls before binding raise `ERR_WASI_NOT_STARTED`. Use `--turbo-fast-api-calls` for prebound WASI calls (default), or `--no-turbo-fast-api-calls` for lookup by syscall name.

@@ -1,0 +1,27 @@
+# `node:dns`
+
+需要 `node` 和 `async-io`。
+
+支持 `node:dns`、`dns`、`node:dns/promises`、`dns/promises`。`lookup` / `lookupService` 调用操作系统解析器；`resolve*` 与 `Resolver` 通过 `hickory-proto` 直连 UDP（截断时自动回退 TCP）查询 DNS。
+
+## 函数
+
+- **系统解析**：`lookup(hostname, options?, callback)`、`lookupService(address, port, callback)`
+- **DNS 记录查询**：`resolve`、`resolve4`、`resolve6`、`resolveAny`、`resolveCaa`、`resolveCname`、`resolveMx`、`resolveNaptr`、`resolveNs`、`resolvePtr`、`resolveSoa`、`resolveSrv`、`resolveTlsa`、`resolveTxt`、`reverse`
+
+在 Unix 上，`reverse()` 會先查詢 `/etc/hosts`，再送出 PTR 查詢。`resolvePtr()` 則直接查詢 DNS。TLS 通訊端可作為另一層 TLS 連線的傳輸通道。
+- **配置**：`getServers()`、`setServers(servers: string[])`、`getDefaultResultOrder()`、`setDefaultResultOrder(order)`
+
+`node:dns/promises` 提供同名 Promise 版本函数。
+
+## 类与接口
+
+`setLocalAddress(ipv4, ipv6?)` 指定 UDP 和 TCP 的來源位址。`maxTimeout` 限制每次重試的等待時間（毫秒）。`cancel()` 以 `ECANCELLED` 中止待處理的請求。`resolve4` 與 `resolve6` 可傳入 `{ ttl: true }` 取得 `{ address, ttl }` 記錄。成功的操作會產生 `dns` 效能記錄。
+
+- **`Resolver`**：`new Resolver(options?: { timeout?: number; tries?: number; maxTimeout?: number })`、`setServers`、`getServers`、`cancel` 以及全部 `resolve*` 与 `reverse` 方法
+
+## 变量
+
+- `promises: typeof import("node:dns/promises")`（位于 `node:dns`）
+- 查询标志（`node:dns`）：`ADDRCONFIG`、`ALL`、`V4MAPPED`
+- 错误码字符串：`NODATA`、`FORMERR`、`SERVFAIL`、`NOTFOUND`、`NOTIMP`、`REFUSED`、`BADQUERY`、`BADNAME`、`BADFAMILY`、`BADRESP`、`CONNREFUSED`、`TIMEOUT`、`EOF`、`FILE`、`NOMEM`、`DESTRUCTION`、`BADSTR`、`BADFLAGS`、`NONAME`、`BADHINTS`、`NOTINITIALIZED`、`LOADIPHLPAPI`、`ADDRGETNETWORKPARAMS`、`CANCELLED`

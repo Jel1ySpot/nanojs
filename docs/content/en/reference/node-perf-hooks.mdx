@@ -1,0 +1,25 @@
+# `node:perf_hooks`
+
+Import via `node:perf_hooks` or `perf_hooks`.
+
+## Functions
+
+- `createHistogram(options?): RecordableHistogram`
+- `createSlidingWindowHistogram(options): SlidingWindowHistogram`
+- `importHistogram(data: ArrayBufferView)` (Node CBOR layout)
+- `monitorEventLoopDelay(options?: { resolution?: number }): IntervalHistogram`
+- `eventLoopUtilization(utilization1?, utilization2?): EventLoopUtilization`
+- `timerify(fn, { histogram }?)` records synchronous calls, constructors and settled promises in nanoseconds.
+
+The global `performance` shares the Node singleton. Workers share the process time origin; event loop counters are per thread. Histograms support `snapshot()`, `diff(previous)`, `resetCount` and asynchronous `qrde(options?)`. A reset between snapshots invalidates the difference.
+
+## Classes & Interfaces
+
+- **`Performance`**, **`PerformanceEntry`**, **`PerformanceMark`**, **`PerformanceMeasure`**, **`PerformanceResourceTiming`**, **`PerformanceObserver`**, **`PerformanceObserverEntryList`**
+
+Observe `http2` entries with `PerformanceObserver` to measure session frame counts, stream timing and transferred bytes.
+
+## Variables
+
+- `performance: Performance` (`now()`, `timeOrigin`, `mark`, `measure`, `clearMarks`, `clearMeasures`, `getEntries`, `getEntriesByName`, `getEntriesByType`, `markResourceTiming`, `eventLoopUtilization`, `timerify`, `nodeTiming`)
+- `constants: Record<string, number>`

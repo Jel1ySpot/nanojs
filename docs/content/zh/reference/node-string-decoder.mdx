@@ -1,0 +1,9 @@
+# `node:string_decoder`
+
+支持通过 `StringDecoder.call(receiver, "utf8")` 初始化已有对象。
+
+可通过 `node:string_decoder` 或 `string_decoder` 导入。
+
+## 类与接口
+
+- **`StringDecoder`**：`new StringDecoder(encoding?: BufferEncoding)`、`write(buffer): string`、`end(buffer?): string`、`text(buffer, offset): string`、`lastChar`（支持 `utf8`、`utf16le`、`latin1`、`base64`、`hex`）

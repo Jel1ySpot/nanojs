@@ -1,0 +1,68 @@
+# `node:http2`
+
+Requires `node` and `async-io`.
+
+[HTTP/2 guide and examples](../../docs/http2/)
+
+Pass an AbortSignal as `session.request(headers, { signal })` to cancel the stream with `NGHTTP2_CANCEL`. The stream emits an `AbortError` with code `ABORT_ERR`.
+
+Import via `node:http2` or `http2`. Powered by vendored `nghttp2` and OpenSSL.
+
+```js
+import { createServer } from "node:http2";
+
+const server = createServer();
+server.on("stream", (stream, headers) => {
+  stream.respond({ ":status": 200, "content-type": "text/plain" });
+  stream.end("Ready on " + headers[":path"]);
+});
+server.listen(8082, "127.0.0.1");
+```
+
+## Functions
+
+- `createServer(options?, onRequestHandler?): Http2Server` (cleartext prior-knowledge h2c)
+- `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer` (TLS ALPN `h2`)
+- `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
+- `getDefaultSettings(): Http2Settings`
+- `getPackedSettings(settings?): Buffer`
+- `getUnpackedSettings(buf, options?): Http2Settings`
+- `performServerHandshake(socket, options?)` creates a server session on an existing duplex stream. Use `createConnection` to supply the client transport.
+
+## Classes & Interfaces
+
+- **`Http2Session`**, **`ClientHttp2Session`** (`request(headers, options?)`), **`ServerHttp2Session`**: `close`, `destroy`, `goaway`, `ref`, `unref`, `setTimeout`, `destroyed`, `closed`, `settings`, `ping`, `localSettings`, `remoteSettings`, `pendingSettingsAck`, `state`, `setLocalWindowSize`, `setNextStreamID`
+- **`Http2Stream`**, **`ClientHttp2Stream`**, **`ServerHttp2Stream`** (`respond(headers, options?)`): `Duplex` streams with `id`, `rstCode`, `closed`, `destroyed`, `close(code?)`, `destroy()`, `state`, `sentHeaders`, `sentTrailers`, `sendTrailers`, `setTimeout`
+- **`Http2Server`**, **`Http2SecureServer`**: `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `setTimeout`, `ref`, `unref`, `getConnections`, `updateSettings`
+- **`ServerHttp2Stream`** provides `additionalHeaders`, `pushAllowed`, `pushStream`, `respondWithFile` and `respondWithFD`.
+- **`Http2ServerRequest`**, **`Http2ServerResponse`**: compatibility wrappers for the `request` event
+
+```ts
+interface SecureServerOptions {
+  allowHTTP1?: boolean;
+  http1Options?: object;
+  key?: string | Buffer | Array<string | Buffer>;
+  cert?: string | Buffer | Array<string | Buffer>;
+}
+
+interface Http2Settings {
+  headerTableSize?: number;
+  enablePush?: boolean;
+  initialWindowSize?: number;
+  maxFrameSize?: number;
+  maxConcurrentStreams?: number;
+  maxHeaderListSize?: number;
+  maxHeaderSize?: number;
+  enableConnectProtocol?: boolean;
+  customSettings?: Record<number, number>;
+}
+```
+
+## Variables
+
+- `constants: Record<string, number | string>` (HTTP/2 status codes, error codes, pseudo-headers, frame flags)
+- `sensitiveHeaders: symbol` marks header names for HPACK never-index encoding.
+
+Header blocks are capped at 64 KiB and 256 header pairs. `rejectUnauthorized: false` allows untrusted HTTP/2 servers.
+
+Use `maxHeaderListPairs` to limit incoming field counts and `maxSendHeaderBlockLength` to limit outgoing header block sizes. Incoming lists over the configured limit reset the stream with `NGHTTP2_ENHANCE_YOUR_CALM`.

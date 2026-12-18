@@ -1,0 +1,51 @@
+# `node:zlib`
+
+启用 `async-io` 后，异步回调 API 在阻塞工作线程池中执行压缩任务。支持 `Deflate()` 和通过 `.call()` 初始化继承实例。
+
+Deflate、Brotli 與 Zstandard 支援字典。使用 `info: true` 取得 `{ buffer, engine }`，或用 `rejectGarbageAfterEnd: true` 拒絕解壓縮後多餘的資料。串流支援 `flush(kind?, callback?)`、`close(callback?)` 和 `reset()`。重設未完成的 gzip 或 Zstandard 輸出會觸發 `ERR_ZLIB_INCOMPLETE_FRAME`。Deflate 的 `params(level, strategy, callback)` 會先清空寫入佇列再變更設定。
+
+使用 `--experimental-stream-iter` 後，`node:zlib/iter` 與 `zlib/iter` 提供 `compressGzip`、`compressDeflate`、`compressBrotli`、`compressZstd`、對應的 `decompress` 解壓縮函式，以及可搭配 `pullSync` 的 `Sync` 版本。
+
+可通过 `node:zlib` 或 `zlib` 导入。底层使用 `flate2`、`brotlic-sys` 與 `zstd`（默认解压上限 256 MiB，可通过 `maxOutputLength` 配置）。
+
+## 函数
+
+- **同步**：`deflateSync`、`deflateRawSync`、`gzipSync`、`inflateSync`、`inflateRawSync`、`gunzipSync`、`unzipSync`、`brotliCompressSync`、`brotliDecompressSync`、`zstdCompressSync`、`zstdDecompressSync`
+- **异步回调**：`deflate`、`deflateRaw`、`gzip`、`inflate`、`inflateRaw`、`gunzip`、`unzip`、`brotliCompress`、`brotliDecompress`、`zstdCompress`、`zstdDecompress`
+- **流工厂**：`createDeflate`、`createDeflateRaw`、`createGzip`、`createInflate`、`createInflateRaw`、`createGunzip`、`createUnzip`、`createBrotliCompress`、`createBrotliDecompress`、`createZstdCompress`、`createZstdDecompress`
+- **校验和**：`crc32(data: string | ArrayBufferView, value?: number): number`
+
+## 类与接口
+
+- `Deflate`、`DeflateRaw`、`Gzip`、`Inflate`、`InflateRaw`、`Gunzip`、`Unzip`
+- `BrotliCompress`、`BrotliDecompress`
+- `ZstdCompress`、`ZstdDecompress`
+
+```ts
+interface ZlibOptions {
+  flush?: number;
+  finishFlush?: number;
+  chunkSize?: number;
+  level?: number;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
+  maxOutputLength?: number;
+}
+
+interface BrotliOptions {
+  flush?: number;
+  finishFlush?: number;
+  chunkSize?: number;
+  params?: Record<number, number | boolean>;
+  dictionary?: ArrayBuffer | ArrayBufferView;
+  info?: boolean;
+  rejectGarbageAfterEnd?: boolean;
+  maxOutputLength?: number;
+}
+```
+
+## 变量
+
+- `constants: Record<string, number>`（flush 模式、压缩级别、Brotli/zstd 参数常量）
+- `codes: Record<string, number | string>`

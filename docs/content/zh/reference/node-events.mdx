@@ -1,0 +1,31 @@
+# `node:events`
+
+可通过 `node:events` 或 `events` 导入。默认导出本身是可调用的 `EventEmitter`。
+
+`error` 事件無人處理時，致命錯誤訊息會分別列出錯誤建立時的堆疊與事件發出位置。`catch` 區塊或 `uncaughtException` 監聽器收到原始錯誤，堆疊不會附加事件發出位置。
+
+## 函数
+
+- `once(emitterOrTarget, name, options?: { signal?: AbortSignal }): Promise<unknown[]>`
+- `on(emitter, name, options?): AsyncIterableIterator<unknown[]>` （支援 `signal`、`close`、`highWaterMark` 和 `lowWaterMark`）
+- `getEventListeners(emitterOrTarget, name): Function[]`
+- `listenerCount(emitterOrTarget, eventName): number`
+- `getMaxListeners(emitterOrTarget): number`
+- `setMaxListeners(n, ...eventTargets): void`
+- `addAbortListener(signal, listener): Disposable`
+- `init()`
+
+`emitter.listenerCount(name, listener?)` 會計算一般與單次監聽器。超出上限時，每份監聽器清單只會發出一次 `MaxListenersExceededWarning`。`addAbortListener` 在 `stopImmediatePropagation()` 後仍會執行，並回傳可用 `[Symbol.dispose]()` 取消的控制物件。
+
+## 类与接口
+
+- **`EventEmitter`**：`on`、`once`、`off`、`emit`、`addListener`、`prependListener`、`prependOnceListener`、`removeListener`、`removeAllListeners`、`listeners`、`rawListeners`、`listenerCount`、`eventNames`、`getMaxListeners`、`setMaxListeners`
+- **`EventEmitterAsyncResource`**（继承 `EventEmitter`）：集成 `node:async_hooks`（`asyncId`、`triggerAsyncId`、`asyncResource`、`emitDestroy()`）
+
+## 变量
+
+- `defaultMaxListeners: number`
+- `errorMonitor: symbol`
+- `captureRejectionSymbol: symbol`
+- `captureRejections: boolean`
+- `usingDomains: boolean`

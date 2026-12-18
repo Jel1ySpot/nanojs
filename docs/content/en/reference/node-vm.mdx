@@ -1,0 +1,32 @@
+# `node:vm`
+
+`--experimental-shadow-realm` exposes `ShadowRealm`. `evaluate()` shares realm globals across calls. `importValue()` loads file URLs and relative or absolute paths in a separate ES module graph. Values crossing the boundary must be primitives or functions. Only the main context uses custom loader hooks for virtual file URLs. Use this API with trusted code.
+
+Import via `node:vm` or `vm`. Creates real isolated QuickJS contexts on the shared runtime.
+
+## Functions
+
+- `createContext(contextObject?, options?): Context` keeps sandbox accessors, symbols and later writes live. Set `codeGeneration.strings` or `codeGeneration.wasm` to `false` to disable string evaluation or WebAssembly compilation in the realm.
+- `microtaskMode: "afterEvaluate"` drains realm jobs before script evaluation returns, within the execution timeout. Dynamic import callbacks receive the specifier, referrer, attributes and import phase. Enable them with `--experimental-vm-modules` or select `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` for the main loader.
+- `isContext(object: object): boolean`
+- `runInContext(code: string, contextifiedObject: Context, options?): unknown`
+- `runInNewContext(code: string, contextObject?, options?): unknown`
+- `runInThisContext(code: string, options?): unknown`
+- `compileFunction(code: string, params?, options?): Function`
+- `createScript(code: string, options?): Script`
+On Unix with async I/O, `breakOnSigint: true` interrupts a running script without invoking the process signal listeners. Detailed memory estimates count direct context and module allocations; the upper bound includes shared runtime allocations.
+
+- `measureMemory(options?): Promise<{ total: { jsMemoryEstimate: number; jsMemoryRange: [number, number] } }>`
+
+## Classes & Interfaces
+
+- **`Script`**: `new Script(code, options?)`, `runInContext`, `runInNewContext`, `runInThisContext` (supports `filename`, `lineOffset`, `columnOffset`, interrupt-based `timeout`)
+- **`SourceTextModule`**: `new SourceTextModule(code, options?)`, `dependencySpecifiers`, `identifier`, `context`, `status`, `namespace`, `link(linker)`, `evaluate(options?)`
+  - `moduleRequests`, `linkRequests(dependencies)`, `instantiate()`, `hasTopLevelAwait()`, `hasAsyncGraph()` and `initializeImportMeta(meta, module)` support explicit module graphs and metadata initialization.
+  - `--js-source-phase-imports` enables `import source` requests in VM module graphs. Linking a source request to a JavaScript module raises `ERR_SOURCE_PHASE_NOT_DEFINED`.
+  - `Script` and `SourceTextModule` expose `createCachedData()`. VM cached data is checked against freshly compiled QuickJS output. The runtime executes the supplied source, never caller-provided bytecode.
+- **`SyntheticModule`**: `new SyntheticModule(exportNames, evaluateCallback, options?)` creates a linked module. `setExport(name, value)` updates live bindings. Both module types extend `vm.Module`.
+
+## Variables
+
+- `constants: { DONT_CONTEXTIFY: symbol; USE_MAIN_CONTEXT_DEFAULT_LOADER: symbol }`

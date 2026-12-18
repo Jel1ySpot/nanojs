@@ -1,0 +1,61 @@
+# `node:tls`
+
+Requires `node` and `async-io`.
+
+Import via `node:tls` or `tls`. Backed by `OpenSSL` over `async-net`.
+
+## Functions
+
+- `connect(optionsOrPort, hostOrOptions?, optionsOrListener?, listener?): TLSSocket`
+- `createServer(options: TlsServerOptions, secureConnectionListener?): Server`
+- `createSecureContext(options?): SecureContext`
+- `getCiphers(): string[]`
+- `getCertificateCompressionAlgorithms()` lists TLS 1.3 certificate compression algorithms available in the linked OpenSSL. Pass an ordered `certificateCompression` array to the secure context. Builds without compression return an empty list and reject unavailable algorithms with `ERR_NANOJS_UNSUPPORTED`.
+- `getCACertificates(type?: "default" | "system" | "bundled" | "extra"): string[]`
+- `setDefaultCACertificates(certs: string[]): void`
+- `convertALPNProtocols(protocols, out)`
+- `checkServerIdentity(hostname: string, cert: PeerCertificate): Error | undefined`
+
+## Classes & Interfaces
+
+- **`TLSSocket`** (extends `net.Socket`): `encrypted`, `authorized`, `alpnProtocol`, `servername`, `getProtocol()`, `getCipher()`, `getPeerCertificate()`, `getPeerX509Certificate()`, `setTimeout`, `ref`, `unref`, `hasRef`
+- **`Server`** (extends `net.Server`): handles up to 64 concurrent handshakes; emits `secureConnection` and `tlsClientError`
+- **`SecureContext`**
+
+```ts
+interface TlsConnectionOptions {
+  host?: string;
+  port?: number;
+  servername?: string;
+  socket?: Duplex;
+  ca?: string | Buffer | Array<string | Buffer>;
+  cert?: string | Buffer;
+  key?: string | Buffer;
+  pfx?: Buffer;
+  passphrase?: string;
+  crl?: string | Buffer;
+  minVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
+  maxVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
+  ALPNProtocols?: string[] | Uint8Array[];
+  rejectUnauthorized?: boolean;
+  checkServerIdentity?: (host: string, cert: PeerCertificate) => Error | undefined;
+}
+```
+
+With `requestCert: true`, a TLS server requires a trusted client certificate. Set `rejectUnauthorized: false` on the server to allow missing or untrusted client certificates and inspect `socket.authorized` and `socket.authorizationError`. Use PEM credentials or a PKCS#12 `pfx`. `getCiphers()` lists OpenSSL suites. `tls.connect({ socket })` upgrades an existing duplex stream. `server.addContext()` selects certificates by SNI.
+
+TLS sockets support PSK callbacks, OCSP stapling (`requestOCSP`, `OCSPRequest` and `OCSPResponse`), and session tickets scoped to the server name. Cluster workers sharing a listener share its initial ticket keys. Use `--tls-keylog=FILE` only for local debugging: the file contains session secrets. `node:_tls_common` exposes the secure context constructors and `translatePeerCertificate()`.
+
+Clients verify certificate chains and hostnames by default. `checkServerIdentity` replaces the hostname check after chain validation. A directly trusted X.509 v1 leaf uses its exact DNS common name. `rejectUnauthorized: false` allows an untrusted peer; check `socket.authorized` and `socket.authorizationError`. `NODE_TLS_REJECT_UNAUTHORIZED=0` changes the default for Node TLS, HTTPS and HTTP/2 clients. An explicit `true` restores strict verification.
+
+The CLI accepts `--tls-min-v1.0`, `--tls-min-v1.1`, `--tls-min-v1.2`, `--tls-min-v1.3`, `--tls-max-v1.2`, `--tls-max-v1.3`, `--tls-cipher-list`, `--use-bundled-ca`, `--use-system-ca` and `--use-openssl-ca`.
+
+## Variables
+
+- `rootCertificates: string[]` (Mozilla roots from `webpki-roots`)
+- `DEFAULT_CIPHERS: string`
+- `DEFAULT_ECDH_CURVE: string`
+- `DEFAULT_MIN_VERSION: string`
+- `DEFAULT_MAX_VERSION: string`
+- `CLIENT_RENEG_LIMIT: number`
+- `CLIENT_RENEG_WINDOW: number`

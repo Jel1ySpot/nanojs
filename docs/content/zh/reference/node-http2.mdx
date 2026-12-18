@@ -1,0 +1,68 @@
+# `node:http2`
+
+需要 `node` 和 `async-io`。
+
+[HTTP/2 使用指南与示例](../../docs/http2/)
+
+透過 `session.request(headers, { signal })` 傳入 AbortSignal 可用 `NGHTTP2_CANCEL` 取消串流。串流會發出錯誤碼為 `ABORT_ERR` 的 `AbortError`。
+
+可通过 `node:http2` 或 `http2` 导入。基于内置 `nghttp2` 与 OpenSSL 实现。
+
+```js
+import { createServer } from "node:http2";
+
+const server = createServer();
+server.on("stream", (stream, headers) => {
+  stream.respond({ ":status": 200, "content-type": "text/plain" });
+  stream.end("Ready on " + headers[":path"]);
+});
+server.listen(8082, "127.0.0.1");
+```
+
+## 函数
+
+- `createServer(options?, onRequestHandler?): Http2Server`（明文先验 h2c）
+- `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer`（TLS ALPN `h2`）
+- `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
+- `getDefaultSettings(): Http2Settings`
+- `getPackedSettings(settings?): Buffer`
+- `getUnpackedSettings(buf, options?): Http2Settings`
+- `performServerHandshake(socket, options?)` 在既有雙工串流上建立伺服器工作階段。用戶端可用 `createConnection` 提供傳輸串流。
+
+## 类与接口
+
+- **`Http2Session`**、**`ClientHttp2Session`**（`request(headers, options?)`）、**`ServerHttp2Session`**：`close`、`destroy`、`goaway`、`ref`、`unref`、`setTimeout`、`destroyed`、`closed`、`settings`、`ping`、`localSettings`、`remoteSettings`、`pendingSettingsAck`、`state`、`setLocalWindowSize`、`setNextStreamID`
+- **`Http2Stream`**、**`ClientHttp2Stream`**、**`ServerHttp2Stream`**（`respond(headers, options?)`）：`Duplex` 流，提供 `id`、`rstCode`、`closed`、`destroyed`、`close(code?)`、`destroy()`、`state`、`sentHeaders`、`sentTrailers`、`sendTrailers`、`setTimeout`
+- **`Http2Server`**、**`Http2SecureServer`**：`listen`、`close`、`closeIdleConnections`、`closeAllConnections`、`setTimeout`、`ref`、`unref`、`getConnections`、`updateSettings`
+- **`ServerHttp2Stream`** 提供 `additionalHeaders`、`pushAllowed`、`pushStream`、`respondWithFile` 和 `respondWithFD`。
+- **`Http2ServerRequest`**、**`Http2ServerResponse`**：`request` 事件兼容包装对象
+
+```ts
+interface SecureServerOptions {
+  allowHTTP1?: boolean;
+  http1Options?: object;
+  key?: string | Buffer | Array<string | Buffer>;
+  cert?: string | Buffer | Array<string | Buffer>;
+}
+
+interface Http2Settings {
+  headerTableSize?: number;
+  enablePush?: boolean;
+  initialWindowSize?: number;
+  maxFrameSize?: number;
+  maxConcurrentStreams?: number;
+  maxHeaderListSize?: number;
+  maxHeaderSize?: number;
+  enableConnectProtocol?: boolean;
+  customSettings?: Record<number, number>;
+}
+```
+
+## 变量
+
+- `constants: Record<string, number | string>`（HTTP/2 状态码、错误码、伪头部与帧标志）
+- `sensitiveHeaders: symbol` 指定採用 HPACK 永不索引編碼的標頭名稱。
+
+標頭區塊上限為 64 KiB、256 組標頭。`rejectUnauthorized: false` 允許連線至未受信任的 HTTP/2 伺服器。
+
+通过 `maxHeaderListPairs` 限制接收的标头数量，通过 `maxSendHeaderBlockLength` 限制发送的标头块大小。接收的列表超过设置的上限时，流以 `NGHTTP2_ENHANCE_YOUR_CALM` 重置。

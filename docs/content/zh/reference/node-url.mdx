@@ -1,0 +1,22 @@
+# `node:url`
+
+可通过 `node:url` 或 `url` 导入。与 `winter-tc` 全局 `URL`、`URLSearchParams` 共享构造器引用。
+
+缺少 URL 必填参数会触发 `ERR_MISSING_ARGS`。非法 URL 会触发 `ERR_INVALID_URL`，携带 `input` 和调用者提供的 `base`。`fileURLToPath()` 触发 `ERR_INVALID_FILE_URL_PATH` 时，`error.input` 保存 URL 对象。URL 访问器的接收者非法时抛出 TypeError。URLSearchParams 的接收者非法时触发 `ERR_INVALID_THIS`，键值对格式错误时触发 `ERR_INVALID_TUPLE`。
+
+## 函数
+
+- `pathToFileURL(path: string, options?: { windows?: boolean }): URL`
+- `fileURLToPath(url: string | URL, options?: { windows?: boolean }): string`
+- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer` 會保留 POSIX 路徑中以百分比編碼的非 UTF-8 位元組。
+- `domainToASCII(domain: string): string`
+- `domainToUnicode(domain: string): string`
+- `urlToHttpOptions(url: URL): HttpOptions`
+- 传统接口：`parse(urlString, parseQueryString?, slashesDenoteHost?)`、`format(urlObject, options?)`、`resolve(from, to)`、`resolveObject(source, relative)`
+
+## 类与接口
+
+- **`URL`**：WHATWG URL 类（`href`、`origin`、`protocol`、`username`、`password`、`host`、`hostname`、`port`、`pathname`、`search`、`searchParams`、`hash`、`URL.parse()`、`URL.canParse()`、`URL.createObjectURL()`、`URL.revokeObjectURL()`）
+- **`URLSearchParams`**：查询参数集合
+- **`URLPattern`**：使用 `test` 與 `exec` 比對字串或元件字典。相對字串可指定基底網址，傳入 `{ ignoreCase: true }` 可忽略大小寫。
+- **`Url`**：传统 URL 解析类

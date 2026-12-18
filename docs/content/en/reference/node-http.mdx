@@ -1,10 +1,6 @@
-# `http`, `https`, `http2`
+# `node:http`
 
-HTTP/1.1, HTTPS (OpenSSL), and HTTP/2 (`nghttp2` + OpenSSL) client and server modules. All modules on this page require `node` + `async-io`.
-
-[HTTP/2 guide and examples](../../docs/http2/)
-
-## `node:http`
+Requires `node` and `async-io`.
 
 Import via `node:http` or `http`.
 
@@ -12,7 +8,7 @@ The legacy `_http_common` and `node:_http_common` aliases provide `HTTPParser`, 
 
 On Unix, a plain HTTP/1.1 server can listen on a Unix socket with `server.listen(path, callback)`. Its `server.address()` returns the path string. Connect with `http.get({ socketPath: path, path: "/" }, callback)`. The local and remote IP addresses are both `undefined` for Unix sockets.
 
-### Functions
+## Functions
 
 - `createServer(options?, requestListener?): Server`
 - `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
@@ -24,7 +20,7 @@ On Unix, a plain HTTP/1.1 server can listen on a Unix socket with `server.listen
 - `setGlobalProxyFromEnv()` throws `ERR_NANOJS_UNSUPPORTED`.
 - `setMaxIdleHTTPParsers(max: number)`
 
-### Classes & Interfaces
+## Classes & Interfaces
 
 - **`Server`** provides `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `getConnections`, `ref`, `unref` and `setTimeout`. The defaults for `requestTimeout`, `headersTimeout`, `keepAliveTimeout` and `keepAliveTimeoutBuffer` are 300000, 60000, 5000 and 1000 milliseconds respectively.
 - **`OutgoingMessage`** provides `setHeader`, `setHeaders(Map | Headers)`, `appendHeader`, `getHeader`, `getHeaders`, `getHeaderNames`, `getRawHeaderNames`, `hasHeader`, `removeHeader`, `flushHeaders`, `addTrailers`, `cork`, `uncork` and writable state properties.
@@ -58,7 +54,7 @@ interface RequestOptions {
 }
 ```
 
-### Variables
+## Variables
 
 - `STATUS_CODES: Record<number, string>`
 - `METHODS: string[]`
@@ -70,106 +66,3 @@ Supports URL Basic auth, repeated headers, chunked responses, keep-alive pooling
 HTTP/1.1 chunked transfers deliver body chunks before `end()` and expose trailers at EOF. Fixed-length bodies stream through the same socket. Servers can send headers early with `flushHeaders()`. Changing headers after sending them throws `ERR_HTTP_HEADERS_SENT`. Use `--max-http-header-size` to change the default header limit. `--insecure-http-parser` allows legacy header values.
 
 Plain HTTP hands off `CONNECT` tunnels through the `connect` event. The server option `shouldUpgradeCallback(request)` selects which upgrade requests go to the `upgrade` event. Exceeding a positive `server.maxHeadersCount` on a plain HTTP server reports `HPE_HEADER_OVERFLOW` through `clientError` and defaults to a 431 response when no listener is registered.
-
-## `node:https`
-
-Import via `node:https` or `https`.
-
-### Functions
-
-- `createServer(options?: HttpsServerOptions, requestListener?): Server`
-- `request(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
-- `get(urlOrOptions, optionsOrCallback?, callback?): ClientRequest`
-
-### Classes & Interfaces
-
-- **`Server`** (extends `tls.Server`)
-- **`Agent`** (extends `http.Agent`, keyed by trust roots and SNI)
-
-```ts
-interface HttpsServerOptions {
-  key?: string | Buffer | Array<string | Buffer>;
-  cert?: string | Buffer | Array<string | Buffer>;
-  pfx?: Buffer;
-  passphrase?: string;
-}
-
-interface HttpsRequestOptions extends RequestOptions {
-  socket?: net.Socket;
-  cert?: string | Buffer | Array<string | Buffer>;
-  key?: string | Buffer;
-  ca?: string | Buffer | Array<string | Buffer>;
-  servername?: string;
-}
-```
-
-### Variables
-
-- `globalAgent: Agent`
-
-`rejectUnauthorized: false` allows untrusted HTTPS servers. A connected TCP `socket` can carry HTTPS through a CONNECT tunnel. Use `cert` and `key` for PEM client credentials. Servers accept OpenSSL `ciphers`, `minVersion`, and `maxVersion`. HTTPS uses `node:tls` sockets for client certificates, session reuse, and upgrades.
-
-## `node:http2`
-
-Pass an AbortSignal as `session.request(headers, { signal })` to cancel the stream with `NGHTTP2_CANCEL`. The stream emits an `AbortError` with code `ABORT_ERR`.
-
-Import via `node:http2` or `http2`. Powered by vendored `nghttp2` and OpenSSL.
-
-```js
-import { createServer } from "node:http2";
-
-const server = createServer();
-server.on("stream", (stream, headers) => {
-  stream.respond({ ":status": 200, "content-type": "text/plain" });
-  stream.end("Ready on " + headers[":path"]);
-});
-server.listen(8082, "127.0.0.1");
-```
-
-### Functions
-
-- `createServer(options?, onRequestHandler?): Http2Server` (cleartext prior-knowledge h2c)
-- `createSecureServer(options: SecureServerOptions, onRequestHandler?): Http2SecureServer` (TLS ALPN `h2`)
-- `connect(authority: string | URL, options?, listener?): ClientHttp2Session`
-- `getDefaultSettings(): Http2Settings`
-- `getPackedSettings(settings?): Buffer`
-- `getUnpackedSettings(buf, options?): Http2Settings`
-- `performServerHandshake(socket, options?)` creates a server session on an existing duplex stream. Use `createConnection` to supply the client transport.
-
-### Classes & Interfaces
-
-- **`Http2Session`**, **`ClientHttp2Session`** (`request(headers, options?)`), **`ServerHttp2Session`**: `close`, `destroy`, `goaway`, `ref`, `unref`, `setTimeout`, `destroyed`, `closed`, `settings`, `ping`, `localSettings`, `remoteSettings`, `pendingSettingsAck`, `state`, `setLocalWindowSize`, `setNextStreamID`
-- **`Http2Stream`**, **`ClientHttp2Stream`**, **`ServerHttp2Stream`** (`respond(headers, options?)`): `Duplex` streams with `id`, `rstCode`, `closed`, `destroyed`, `close(code?)`, `destroy()`, `state`, `sentHeaders`, `sentTrailers`, `sendTrailers`, `setTimeout`
-- **`Http2Server`**, **`Http2SecureServer`**: `listen`, `close`, `closeIdleConnections`, `closeAllConnections`, `setTimeout`, `ref`, `unref`, `getConnections`, `updateSettings`
-- **`ServerHttp2Stream`** provides `additionalHeaders`, `pushAllowed`, `pushStream`, `respondWithFile` and `respondWithFD`.
-- **`Http2ServerRequest`**, **`Http2ServerResponse`**: compatibility wrappers for the `request` event
-
-```ts
-interface SecureServerOptions {
-  allowHTTP1?: boolean;
-  http1Options?: object;
-  key?: string | Buffer | Array<string | Buffer>;
-  cert?: string | Buffer | Array<string | Buffer>;
-}
-
-interface Http2Settings {
-  headerTableSize?: number;
-  enablePush?: boolean;
-  initialWindowSize?: number;
-  maxFrameSize?: number;
-  maxConcurrentStreams?: number;
-  maxHeaderListSize?: number;
-  maxHeaderSize?: number;
-  enableConnectProtocol?: boolean;
-  customSettings?: Record<number, number>;
-}
-```
-
-### Variables
-
-- `constants: Record<string, number | string>` (HTTP/2 status codes, error codes, pseudo-headers, frame flags)
-- `sensitiveHeaders: symbol` marks header names for HPACK never-index encoding.
-
-Header blocks are capped at 64 KiB and 256 header pairs. `rejectUnauthorized: false` allows untrusted HTTP/2 servers.
-
-Use `maxHeaderListPairs` to limit incoming field counts and `maxSendHeaderBlockLength` to limit outgoing header block sizes. Incoming lists over the configured limit reset the stream with `NGHTTP2_ENHANCE_YOUR_CALM`.

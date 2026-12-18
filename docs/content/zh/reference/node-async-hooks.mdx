@@ -1,0 +1,33 @@
+# `node:async_hooks`
+
+可透過 `node:async_hooks` 或 `async_hooks` 匯入。需要時才安裝 QuickJS `JS_SetPromiseHook`。
+
+建立資源時若已啟用 `destroy` 掛鉤，資源回收時會發出通知。傳入 `{ requireManualDestroy: true }` 可改由 `emitDestroy()` 手動通知。`--no-async-context-frame` 让 `AsyncLocalStorage` 通过挂钩传递状态。
+
+Node 私有的 `internal/*` 模块不对外开放。
+
+## 函数
+
+- `createHook(callbacks: HookCallbacks): AsyncHook`
+- `executionAsyncId(): number`
+- `triggerAsyncId(): number`
+- `executionAsyncResource(): object`
+
+## 类与接口
+
+- **`AsyncLocalStorage<T>`**：`run(store, callback, ...args)`、`enterWith(store)`、`exit(callback, ...args)`、`getStore(): T | undefined`、`withScope(store)`（釋放時還原原值）、`disable()`，以及静态 `snapshot()`、`bind(fn)`
+- **`AsyncResource`**：`new AsyncResource(type, options?)`、`runInAsyncScope(fn, thisArg?, ...args)`、`emitDestroy()`、`asyncId()`、`triggerAsyncId()`、`bind(fn, thisArg?)`，以及静态 `bind(fn, type?, thisArg?)`
+
+```ts
+interface HookCallbacks {
+  init?: (asyncId: number, type: string, triggerAsyncId: number, resource: object) => void;
+  before?: (asyncId: number) => void;
+  after?: (asyncId: number) => void;
+  destroy?: (asyncId: number) => void;
+  promiseResolve?: (asyncId: number) => void;
+}
+```
+
+## 变量
+
+- `asyncWrapProviders: Record<string, number>`

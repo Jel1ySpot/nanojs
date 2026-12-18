@@ -1,0 +1,27 @@
+# `node:dns`
+
+Requires `node` and `async-io`.
+
+Import via `node:dns`, `dns`, `node:dns/promises`, or `dns/promises`. `lookup` / `lookupService` use the OS resolver; `resolve*` and `Resolver` query DNS directly via `hickory-proto` over UDP with TCP fallback.
+
+## Functions
+
+- **OS resolver**: `lookup(hostname, options?, callback)`, `lookupService(address, port, callback)`
+- **DNS queries**: `resolve`, `resolve4`, `resolve6`, `resolveAny`, `resolveCaa`, `resolveCname`, `resolveMx`, `resolveNaptr`, `resolveNs`, `resolvePtr`, `resolveSoa`, `resolveSrv`, `resolveTlsa`, `resolveTxt`, `reverse`
+
+On Unix, `reverse()` checks `/etc/hosts` before issuing a PTR query. `resolvePtr()` queries DNS directly. A TLS socket can serve as the transport for another TLS connection.
+- **Configuration**: `getServers()`, `setServers(servers: string[])`, `getDefaultResultOrder()`, `setDefaultResultOrder(order)`
+
+`node:dns/promises` exposes the same functions returning Promises instead of taking callbacks.
+
+## Classes & Interfaces
+
+`setLocalAddress(ipv4, ipv6?)` selects source addresses for UDP and TCP. `maxTimeout` caps retry backoff in milliseconds. `cancel()` stops pending requests with `ECANCELLED`. `resolve4` and `resolve6` accept `{ ttl: true }` to return `{ address, ttl }` records. Successful operations emit `dns` performance entries.
+
+- **`Resolver`**: `new Resolver(options?: { timeout?: number; tries?: number; maxTimeout?: number })`, `setServers`, `getServers`, `cancel`, plus all `resolve*` and `reverse` methods
+
+## Variables
+
+- `promises: typeof import("node:dns/promises")` (on `node:dns`)
+- Lookup flags (`node:dns`): `ADDRCONFIG`, `ALL`, `V4MAPPED`
+- Error code strings: `NODATA`, `FORMERR`, `SERVFAIL`, `NOTFOUND`, `NOTIMP`, `REFUSED`, `BADQUERY`, `BADNAME`, `BADFAMILY`, `BADRESP`, `CONNREFUSED`, `TIMEOUT`, `EOF`, `FILE`, `NOMEM`, `DESTRUCTION`, `BADSTR`, `BADFLAGS`, `NONAME`, `BADHINTS`, `NOTINITIALIZED`, `LOADIPHLPAPI`, `ADDRGETNETWORKPARAMS`, `CANCELLED`

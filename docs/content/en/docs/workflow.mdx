@@ -67,8 +67,8 @@ shared = { workspace = "shared", version = "^1" }
 ```
 
 Key resolution behavior:
-- On first resolution, `njx` picks the highest eligible version that satisfies each npm range, including transitive dependencies from `package.json`. Git and JSR ranges use Minimum Version Selection (MVS).
-- For all three sources, an omitted version, `*`, or an empty range selects the latest eligible stable release. Compatible dependencies within a major version can share a single release.
+- `nano.toml` and `package.json` use the same npm semver rules for direct and transitive dependencies. On first resolution, `njx` picks the highest eligible npm, Git or JSR release that satisfies the range. For example, `^1.0.0` selects `1.2.0` when the eligible releases are `1.0.0`, `1.2.0` and `2.0.0`.
+- An omitted version, `*`, or an empty range selects the latest eligible stable release. Subsequent syncs reuse matching pins from `nano.lock`. Compatible dependencies within a major version can share a single release.
 - Package lifecycle scripts are skipped during installation.
 - `[security].cooldown` (for example `"72h"`) skips newly published releases unless explicitly pinned or overridden with `--no-cooldown`.
 

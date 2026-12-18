@@ -104,8 +104,8 @@ cooldown = "72h"
 主要解析规则：
 
 - `njx add --dev --alias router npm:hono` 可向 `[dev-dependencies]` 写入开发期别名。
-- 首次解析时，`njx` 为每个 npm 依赖选择满足版本范围且符合条件的最高版本，包括 `package.json` 中声明的传递依赖。Git 和 JSR 的版本范围沿用最小版本选择（MVS）。
-- 三种来源在省略版本号、使用 `*` 或指定空范围时，都会选择符合条件的最新稳定版。同一主版本内的兼容依赖可以共用一个版本。
+- `nano.toml` 和 `package.json` 中的直接依赖和传递依赖都使用 npm 的 semver 规则。首次解析时，`njx` 为 npm、Git 和 JSR 依赖选择满足版本范围且符合条件的最高版本。例如，可用版本为 `1.0.0`、`1.2.0` 和 `2.0.0` 时，`^1.0.0` 会选中 `1.2.0`。
+- 省略版本号、使用 `*` 或指定空范围时，`njx` 会选择符合条件的最新稳定版。后续同步会复用 `nano.lock` 中匹配的锁定版本。同一主版本内的兼容依赖可以共用一个版本。
 - 锁文件记录解析出的版本、摘要、依赖路由和各包所需的 `runtime_features`。遇到循环引用时，`njx` 会复用祖先包的实例。
 - npm 支持标准 semver 版本范围、条件导出、通配符模式、JSON 模块和传统深度导入。`njx` 会解析项目根目录的 `devDependencies`，并按操作系统和 CPU 架构筛选纯 JavaScript 的 `optionalDependencies`。
 - 对于 `peerDependencies` 中的每一项，`njx` 从父包的依赖开始，逐层向上查找最近的提供者。`host` 和 `npm:host` 都能提供名为 `host` 的 peer。插件与父包共享同一个宿主模块实例。同一个插件绑定不同宿主时，各自使用独立的实例。

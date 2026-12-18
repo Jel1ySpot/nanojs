@@ -204,9 +204,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `readline` | 15 | 0 | 7 | 0 | 0 | 100.0% |
 | `repl` | 81 | 3 | 18 | 2 | 0 | 96.4% |
 | `sqlite` | 15 | 0 | 5 | 0 | 0 | 100.0% |
-| `stream` | 206 | 0 | 7 | 0 | 0 | 100.0% |
-| `stream/iter` | 46 | 0 | 1 | 0 | 0 | 100.0% |
-| `stream/web` | 34 | 0 | 16 | 0 | 0 | 100.0% |
+| `stream` | 286 | 0 | 24 | 0 | 0 | 100.0% |
 | `string_decoder` | 3 | 0 | 0 | 0 | 0 | 100.0% |
 | `test` | 66 | 8 | 12 | 0 | 0 | 89.2% |
 | `timers` | 40 | 0 | 21 | 0 | 0 | 100.0% |
@@ -225,7 +223,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 This snapshot predates the switch to [per-test verification](docs/content/en/docs/development.mdx#nodejs-test-suite).
 Its historical exclusions were V8-specific (276), legacy API (146), and private API (441).
 Skipped files reported a skip from the upstream harness. The WASI suite and
-Wasm filenames have dedicated groups. Other groups follow filename prefixes.
+Wasm filenames have dedicated groups. Classes and subpaths count toward their parent module.
 
 [Method and local commands](https://jel1yspot.github.io/nanojs/docs/development/#nodejs-test-suite) ·
 [Per-file results in Actions](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)

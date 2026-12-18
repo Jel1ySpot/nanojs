@@ -135,6 +135,8 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 
 Filtered runs print JSON and exit nonzero on failure without overwriting `target/node-suite/results.json`.
 
+Reports group classes and subpaths under their parent module. For example, `FileHandle` contributes to `fs`, and both `stream/web` and `stream/iter` contribute to `stream`. The runner also accepts either stream subpath as a narrower filter.
+
 In the same disposable Linux environment, use Cargo to check the full suite against its release binary. This command preserves the report files and fails if any test fails or none pass.
 
 ```sh

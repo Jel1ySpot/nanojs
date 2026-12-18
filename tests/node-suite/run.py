@@ -54,7 +54,7 @@ PREFIX.update({
 })
 
 
-def group(path):
+def feature(path):
     if path.parent.name == "wasi":
         return "wasi"
     if "wasm" in path.stem.split("-"):
@@ -66,6 +66,11 @@ def group(path):
             return PREFIX[key]
         parts.pop()
     return "other"
+
+
+def group(path):
+    # Keep subpath filters available while reporting each file under its parent.
+    return feature(path).partition("/")[0]
 
 
 def classify(status, log, *, windows=False):
@@ -359,7 +364,7 @@ def main():
             if not files:
                 raise RuntimeError(f"empty suite: {suite}")
             if args.filter:
-                files = [p for p in files if args.filter == group(p)
+                files = [p for p in files if args.filter in (group(p), feature(p))
                          or args.filter in p.name and args.filter.startswith("test-")]
             # Reuse one checkout across all sequential suites on Windows.
             with (nullcontext() if WINDOWS and jobs == 1 else ThreadPoolExecutor(jobs)) as pool:

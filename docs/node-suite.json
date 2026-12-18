@@ -283,27 +283,9 @@
     },
     {
       "name": "stream",
-      "passed": 206,
+      "passed": 286,
       "failed": 0,
-      "ignored": 7,
-      "skipped": 0,
-      "overlay": 0,
-      "rate": "100.0%"
-    },
-    {
-      "name": "stream/iter",
-      "passed": 46,
-      "failed": 0,
-      "ignored": 1,
-      "skipped": 0,
-      "overlay": 0,
-      "rate": "100.0%"
-    },
-    {
-      "name": "stream/web",
-      "passed": 34,
-      "failed": 0,
-      "ignored": 16,
+      "ignored": 24,
       "skipped": 0,
       "overlay": 0,
       "rate": "100.0%"

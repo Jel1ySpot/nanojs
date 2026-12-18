@@ -141,6 +141,8 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 
 过滤运行会直接输出 JSON 并在失败时返回非零退出码，不会覆盖 `target/node-suite/results.json`。
 
+报告按主模块汇总类和子入口。例如，`FileHandle` 计入 `fs`，`stream/web` 和 `stream/iter` 均计入 `stream`。仍可单独传入这两个流子入口作为过滤条件。
+
 在同样的可清理 Linux 环境中，也可以通过 Cargo 对其构建的 Release 二进制运行全量测试。此命令保留已有报告文件。如果有用例失败或没有用例通过，命令会返回非零退出码。
 
 ```sh

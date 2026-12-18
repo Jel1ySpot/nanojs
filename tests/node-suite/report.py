@@ -75,7 +75,7 @@ def render(summary, *, windows=False):
         "",
         "Every file runs. A file with any unmatched failure counts as failed.",
         "Skipped files reported a skip from the upstream harness. The WASI suite and",
-        "Wasm filenames have dedicated groups. Other groups follow filename prefixes.",
+        "Wasm filenames have dedicated groups. Classes and subpaths count toward their parent module.",
         "",
         links,
         "",

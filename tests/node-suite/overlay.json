@@ -29,6 +29,186 @@
     }
   },
   {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 39,
+      "name": "host port flag should be parsed correctly"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the inspector port. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:464:10"
+      ],
+      "sha256": "83cbb206327da0cd8b460851c448db3af646862cfec281d05b40de7f42d0b309"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 76,
+      "name": "should parse a namespace-scoped option correctly"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check test isolation. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:804:12"
+      ],
+      "sha256": "4e22ae24f4e77c9a30650d0156c40e033b08bc48f25da84137375c65bdc50554"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 81,
+      "name": "should throw an error if a namespace-scoped option has already been set in node options"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the duplicate node option. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:861:12"
+      ],
+      "sha256": "f0bb8dc5adcd6537fd4fbc69531c41346c9ab7f8473b4e359694f73ed8972be6"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 82,
+      "name": "should throw an error if a node option has already been set in a namespace-scoped option"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the duplicate namespace option. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:873:12"
+      ],
+      "sha256": "a98b5880ca61ce251af71c89566b60edcd299a9a269e843d0ee5dd64fd006a4e"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 83,
+      "name": "should prioritise CLI namespace-scoped options over config file options"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the CLI isolation override. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:887:12"
+      ],
+      "sha256": "d036cf481145adac1de24037058cbd3a459b2cd87a94814e3364e28a3de5bf85"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 84,
+      "name": "should append namespace-scoped config file options with CLI options in case of array"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the merged coverage exclusions. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:902:12"
+      ],
+      "sha256": "fe06e9c5bb8af145e8aede8ed3b37f2ee146fac21ac0ba69ec604ea323150ea9"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 85,
+      "name": "should allow setting kDisallowedInEnvvar in the config file if part of a namespace"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the test concurrency setting. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:924:12"
+      ],
+      "sha256": "e6ce525be26924e1fbbc27689d2d6bc0b495e462df07cd8ac2fa59906856322f"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 86,
+      "name": "should override namespace-scoped config file options with CLI options"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the CLI concurrency override. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:940:12"
+      ],
+      "sha256": "c6d40a60012c3ebae712f42fe9a9aaaf60e0a30a8e677cd82401aa39901928a3"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 88,
+      "name": "should automatically enable --permission flag when permission namespace is present"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check implicit permission activation. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:962:12"
+      ],
+      "sha256": "5d52ccd45ba0c6142b443f8b48a76438364b3d416b7d0a120ef8158015ca0f35"
+    }
+  },
+  {
+    "file": "parallel/test-config-file.js",
+    "test": {
+      "number": 89,
+      "name": "should respect explicit test: false in test namespace"
+    },
+    "platform": "windows",
+    "category": "upstream-assumption",
+    "rationale": "The child requests Node's private internal/options module to check the explicit test setting. nanojs rejects --expose-internals before evaluating that probe.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "<binary>: bad option: --expose-internals",
+        "test-config-file.js:974:12"
+      ],
+      "sha256": "e16464ee1bbf313ca586fb66d487ef70170ea69725e503d2b70f5038bbba35a5"
+    }
+  },
+  {
     "file": "parallel/test-error-reporting.js",
     "platform": "windows",
     "category": "upstream-assumption",

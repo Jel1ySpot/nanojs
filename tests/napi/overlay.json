@@ -1,0 +1,182 @@
+[
+  {
+    "file": "js-native-api/6_object_wrap/test.js",
+    "platform": "windows",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports the missing setter without V8's class and property names.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: no setter for property",
+        "Cannot set property",
+        "test.js:37:8"
+      ],
+      "sha256": "55baa2d87fbbae308625aab3c817bcf32ae87d3d4a3d6a4440b711b6b93cf19f"
+    }
+  },
+  {
+    "file": "js-native-api/test_constructor/test.js",
+    "platform": "windows",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports a read-only property without the V8 constructor label.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: 'readonlyValue' is read-only",
+        "Cannot assign to read only property",
+        "test.js:19:8"
+      ],
+      "sha256": "11853feb9dae5f8fb7300a8fc13ac7c92b527423970f240630268c8ea586fc60"
+    }
+  },
+  {
+    "file": "js-native-api/test_object/test.js",
+    "platform": "windows",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports the sealed receiver is non-extensible without naming the added key.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: object is not extensible",
+        "Cannot add property w",
+        "test.js:361:10"
+      ],
+      "sha256": "17c770bc8c37b48df4379e351025aae9a50bc2b2d7016f5653a0de3ae8276a6c"
+    }
+  },
+  {
+    "file": "js-native-api/test_properties/test.js",
+    "platform": "windows",
+    "category": "engine-wording",
+    "rationale": "QuickJS uses its read-only property diagnostic for a non-writable descriptor.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: 'readonlyValue' is read-only",
+        "Cannot assign to read only property",
+        "test.js:19:8"
+      ],
+      "sha256": "f91686a8ccc7b7e9c89304ceedac6ec4a918407a0a8d5332edb8962aa3f28242"
+    }
+  },
+  {
+    "file": "js-native-api/6_object_wrap/test.js",
+    "platform": "linux",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports the missing setter without V8's class and property names.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: no setter for property",
+        "Cannot set property",
+        "test.js:37:8"
+      ],
+      "sha256": "56d5ab792f85464583b3b6a2b3fb09a153ac297c7c8a16526842e5436d58f3cf"
+    }
+  },
+  {
+    "file": "js-native-api/6_object_wrap/test.js",
+    "platform": "macos",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports the missing setter without V8's class and property names.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: no setter for property",
+        "Cannot set property",
+        "test.js:37:8"
+      ],
+      "sha256": "56d5ab792f85464583b3b6a2b3fb09a153ac297c7c8a16526842e5436d58f3cf"
+    }
+  },
+  {
+    "file": "js-native-api/test_constructor/test.js",
+    "platform": "linux",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports a read-only property without the V8 constructor label.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: 'readonlyValue' is read-only",
+        "Cannot assign to read only property",
+        "test.js:19:8"
+      ],
+      "sha256": "9d047e7cdd8ffb9bd684a3a5f5375ccf9ef22a82ad08b61b1c3820274972695f"
+    }
+  },
+  {
+    "file": "js-native-api/test_constructor/test.js",
+    "platform": "macos",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports a read-only property without the V8 constructor label.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: 'readonlyValue' is read-only",
+        "Cannot assign to read only property",
+        "test.js:19:8"
+      ],
+      "sha256": "9d047e7cdd8ffb9bd684a3a5f5375ccf9ef22a82ad08b61b1c3820274972695f"
+    }
+  },
+  {
+    "file": "js-native-api/test_object/test.js",
+    "platform": "linux",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports the sealed receiver is non-extensible without naming the added key.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: object is not extensible",
+        "Cannot add property w",
+        "test.js:361:10"
+      ],
+      "sha256": "0bd97a6e32689fecf0fe0d6b09d084b3f7f6c06955279b653c15eb43c352d9ed"
+    }
+  },
+  {
+    "file": "js-native-api/test_object/test.js",
+    "platform": "macos",
+    "category": "engine-wording",
+    "rationale": "QuickJS reports the sealed receiver is non-extensible without naming the added key.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: object is not extensible",
+        "Cannot add property w",
+        "test.js:361:10"
+      ],
+      "sha256": "0bd97a6e32689fecf0fe0d6b09d084b3f7f6c06955279b653c15eb43c352d9ed"
+    }
+  },
+  {
+    "file": "js-native-api/test_properties/test.js",
+    "platform": "linux",
+    "category": "engine-wording",
+    "rationale": "QuickJS uses its read-only property diagnostic for a non-writable descriptor.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: 'readonlyValue' is read-only",
+        "Cannot assign to read only property",
+        "test.js:19:8"
+      ],
+      "sha256": "a5a3a856f7f87f5587a8a80860c0816e7fe1760b9b2afa8956feaf960d368899"
+    }
+  },
+  {
+    "file": "js-native-api/test_properties/test.js",
+    "platform": "macos",
+    "category": "engine-wording",
+    "rationale": "QuickJS uses its read-only property diagnostic for a non-writable descriptor.",
+    "verify": {
+      "exit": 1,
+      "contains": [
+        "TypeError: 'readonlyValue' is read-only",
+        "Cannot assign to read only property",
+        "test.js:19:8"
+      ],
+      "sha256": "a5a3a856f7f87f5587a8a80860c0816e7fe1760b9b2afa8956feaf960d368899"
+    }
+  }
+]

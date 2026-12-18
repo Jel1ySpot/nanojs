@@ -78,6 +78,19 @@ NANOJS_BYTECODE=0 cargo test
 NANOJS_BYTECODE=1 cargo test
 ```
 
+## Node-API addon tests
+
+Build the debug executable with `cargo build --locked --features full`. Set `NODE_INCLUDE_DIR` to the `include/node` directory from the [Node.js 24.24.0 headers](https://nodejs.org/dist/v24.24.0/node-v24.24.0-headers.tar.gz) for `uv.h`. The tests use a C compiler and a C++20 compiler (clang-cl on Windows), Python 3.12 or newer, and the repository's pinned test archive.
+
+```sh
+python3 tests/napi/run.py
+python3 tests/njx_resources.py target/napi-tests/versioned.node
+```
+
+The second command also needs esbuild. The runner compiles every target in each selected directory and runs every JavaScript file in a separate process. It reports 32 JS Native API and 24 Node-API directories. The four excluded directories are `test_uv_loop`, `test_uv_threadpool_size`, `test_sea_addon` and `test_module_version_mismatch`. Pass directory names such as `node-api/test_async_cleanup_hook` for a focused run. V8-specific GC tuning is omitted and recorded in the file flags.
+
+Full results are in `target/napi-tests/results.json`. The rate is passed directories divided by passed plus failed directories. Skips and verified output differences are separate. Each overlay requires a specific file, platform, exit status, diagnostic fragments and normalized output digest. An uncovered failure makes the runner exit unsuccessfully, including Node's zero-copy Latin-1 assertion when QuickJS copies the input.
+
 ## Node.js test suite
 
 On Windows and Linux, Cargo runs a selection of upstream Node.js v24.24.0 regression tests with the default features. Use a `tar` build with xz support. Each test runs the Cargo-built nanojs binary in a fresh temporary directory with a 30-second timeout.

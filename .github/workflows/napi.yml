@@ -1,0 +1,45 @@
+name: Node-API compatibility
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  addons:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      NODE_INCLUDE_DIR: ${{ github.workspace }}/target/napi/node-v24.24.0/include/node
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install OpenSSL for MSVC
+        if: runner.os == 'Windows'
+        run: |
+          vcpkg install openssl:x64-windows-static-md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "OPENSSL_DIR=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md" >> $env:GITHUB_ENV
+          "OPENSSL_STATIC=1" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+      - name: Fetch pinned ABI test headers
+        shell: bash
+        run: |
+          mkdir -p target/napi
+          curl -fsSL https://nodejs.org/dist/v24.24.0/node-v24.24.0-headers.tar.gz -o target/napi/headers.tar.gz
+          python -c "import hashlib,pathlib,sys; sys.exit(hashlib.sha256(pathlib.Path('target/napi/headers.tar.gz').read_bytes()).hexdigest() != '5e9405ddbc35b4272cea7c6a45065eb446d88793dc0a4ff8756a91af82c472a5')"
+          tar -xzf target/napi/headers.tar.gz -C target/napi node-v24.24.0/include/node
+      - run: cargo build --locked --features full
+      - run: python tests/napi/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: napi-${{ matrix.os }}
+          path: target/napi-tests/results.json
+          if-no-files-found: error

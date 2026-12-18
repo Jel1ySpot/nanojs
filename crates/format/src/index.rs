@@ -1,4 +1,16 @@
 //! NJL is a JSON routing index, also used inside the application container.
+/// Shared by the installer and indexes without a location hint.
+pub fn cache_dir() -> PathBuf {
+    std::env::var_os("NJX_CACHE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("NJX_ROOT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".njx"))
+                .join("cache")
+        })
+}
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},

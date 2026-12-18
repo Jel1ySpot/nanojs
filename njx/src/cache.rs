@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -24,12 +24,7 @@ pub fn protect(path: &Path) -> Result<()> {
 }
 
 pub fn cache_dir() -> Result<PathBuf> {
-    let cache = std::path::absolute(
-        env::var_os("NJX_CACHE_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| env::home_dir().unwrap_or_default().join(".cache/njx")),
-    )?;
-    Ok(cache)
+    Ok(std::path::absolute(nanojs_format::index::cache_dir())?)
 }
 
 pub fn store(

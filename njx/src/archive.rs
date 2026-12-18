@@ -87,12 +87,6 @@ impl Compiler {
                 (4, bytes.clone())
             } else if name.ends_with(".json") {
                 (2, bytes.clone())
-            } else if npm && name.ends_with(".node") {
-                // Keep the route resolvable without embedding or executing native code.
-                (
-                    3,
-                    format!("nanojs does not support native addons: {id}/{name}").into_bytes(),
-                )
             } else if js(name) {
                 if npm && name.ends_with(".ts") && files.contains_key(&name.replace(".ts", ".js")) {
                     continue;
@@ -137,6 +131,8 @@ impl Compiler {
                     }
                     Err(err) => return Err(err).with_context(|| format!("compiling {id}/{name}")),
                 }
+            } else if npm {
+                (archive::DISK_FILE, Vec::new())
             } else {
                 continue;
             };

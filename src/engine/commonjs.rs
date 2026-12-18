@@ -110,15 +110,18 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     if ctx.userdata::<packages::Packages>().is_some() {
         hooks.set(
             "packageResolve",
-            Function::new(ctx.clone(), |ctx: Ctx, base: String, name: String| {
-                if !matches!(
-                    crate::builtins::resolve(&ctx, &name),
-                    crate::builtins::Resolution::NotBuiltin
-                ) {
-                    return Ok(None);
-                }
-                packages::resolve(&ctx, &base, &name, true)
-            })?,
+            Function::new(
+                ctx.clone(),
+                |ctx: Ctx, base: String, name: String, esm: rquickjs::function::Opt<bool>| {
+                    if !matches!(
+                        crate::builtins::resolve(&ctx, &name),
+                        crate::builtins::Resolution::NotBuiltin
+                    ) {
+                        return Ok(None);
+                    }
+                    packages::resolve(&ctx, &base, &name, !esm.0.unwrap_or_default())
+                },
+            )?,
         )?;
         hooks.set(
             "packageRead",

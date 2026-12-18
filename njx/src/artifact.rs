@@ -56,7 +56,7 @@ pub fn compile(
         deps,
         compiler.fp,
         toolchain::ESBUILD,
-        7, // Rebuild archives with normalized CommonJS re-export keys.
+        9, // Resolve native addons from the package instance.
     ))?);
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);

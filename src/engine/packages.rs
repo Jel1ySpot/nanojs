@@ -120,6 +120,12 @@ impl Package {
             data,
         })
     }
+    fn filename(&self, key: &str) -> String {
+        // Archive keys use slash separators even on Windows.
+        normalize_lexical(&self.root.join(key))
+            .to_string_lossy()
+            .into_owned()
+    }
     fn relative<'a>(&self, path: &'a Path) -> Option<std::borrow::Cow<'a, str>> {
         nanojs_format::archive_path(path.strip_prefix(&self.root).ok()?)
     }
@@ -135,11 +141,7 @@ impl Packages {
             .extract_root
             .or_else(|| std::env::var_os("NJX_SRC_CACHE").map(PathBuf::from))
             .or(j.src_cache_hint)
-            .unwrap_or_else(|| {
-                std::env::home_dir()
-                    .unwrap_or_default()
-                    .join(".cache/njx/src")
-            });
+            .unwrap_or_else(|| nanojs_format::index::cache_dir().join("src"));
         let src = std::path::absolute(src).map_err(|e| e.to_string())?;
         let root = j.root_deps.into_iter().collect();
         let mut packages = HashMap::new();
@@ -280,7 +282,7 @@ impl Packages {
                     format!("{rel}{suffix}")
                 };
                 if p.files.get(&name).is_some_and(|f| f.kind != 4) {
-                    return Ok(Some(p.root.join(name).to_string_lossy().into()));
+                    return Ok(Some(p.filename(&name)));
                 }
             }
             return if Path::new(s).is_absolute() {
@@ -294,7 +296,7 @@ impl Packages {
                 let file = p.exports[cjs as usize]
                     .get(s)
                     .ok_or("ERR_PACKAGE_IMPORT_NOT_DEFINED")?;
-                return Ok(Some(p.root.join(file).to_string_lossy().into()));
+                return Ok(Some(p.filename(file)));
             }
         }
         let deps = owner.map_or(&self.root, |p| &p.deps);
@@ -329,7 +331,7 @@ impl Packages {
         let file = p.exports[cjs as usize]
             .get(&sub)
             .ok_or("ERR_PACKAGE_PATH_NOT_EXPORTED")?;
-        Ok(Some(p.root.join(file).to_string_lossy().into()))
+        Ok(Some(p.filename(file)))
     }
 }
 pub(super) fn resolve(ctx: &Ctx, base: &str, s: &str, cjs: bool) -> Result<Option<String>> {
@@ -429,11 +431,7 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
     }
     let meta = module.meta()?;
     #[cfg(feature = "node")]
-    meta.set(
-        "url",
-        crate::node_url::from_file_path(Path::new(name))
-            .map_err(|e| Exception::throw_message(ctx, e.message()))?,
-    )?;
+    super::loader::install_file_meta(ctx, &module, name)?;
     let root = pkgs.owner(Path::new(name)).unwrap().root.clone();
     meta.set(
         "asset",
@@ -467,6 +465,9 @@ pub(super) fn cjs_read<'js>(ctx: Ctx<'js>, name: String) -> Result<Option<Value<
             )?
             .into_value(),
         ));
+    }
+    if kind == archive::DISK_FILE {
+        return Ok(None);
     }
     if kind == 3 {
         return load_error(&ctx, &name, b);

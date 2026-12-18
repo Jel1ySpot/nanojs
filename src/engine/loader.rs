@@ -371,22 +371,30 @@ pub(super) fn declare_file_module<'js>(
 ) -> Result<Module<'js, rquickjs::module::Declared>> {
     let module = Module::declare(ctx.clone(), name.to_string(), source)?;
     #[cfg(feature = "node")]
-    {
-        let url = crate::node_url::from_file_path(Path::new(name))
-            .map_err(|error| Error::new_loading_message(name, error.message().to_string()))?;
-        let meta = module.meta()?;
-        meta.set("main", false)?;
-        meta.set("url", url)?;
-        meta.set("filename", name)?;
-        if let Some(factory) = crate::native::hook(ctx, "metaResolver")? {
-            let resolve: rquickjs::Function = factory.call((name,))?;
-            meta.set("resolve", resolve)?;
-        }
-        if let Some(parent) = Path::new(name).parent() {
-            meta.set("dirname", parent.to_string_lossy().as_ref())?;
-        }
-    }
+    install_file_meta(ctx, &module, name)?;
     Ok(module)
+}
+
+#[cfg(feature = "node")]
+pub(super) fn install_file_meta<'js>(
+    ctx: &Ctx<'js>,
+    module: &Module<'js>,
+    name: &str,
+) -> Result<()> {
+    let url = crate::node_url::from_file_path(Path::new(name))
+        .map_err(|error| Error::new_loading_message(name, error.message().to_string()))?;
+    let meta = module.meta()?;
+    meta.set("main", false)?;
+    meta.set("url", url)?;
+    meta.set("filename", name)?;
+    if let Some(factory) = crate::native::hook(ctx, "metaResolver")? {
+        let resolve: rquickjs::Function = factory.call((name,))?;
+        meta.set("resolve", resolve)?;
+    }
+    if let Some(parent) = Path::new(name).parent() {
+        meta.set("dirname", parent.to_string_lossy().as_ref())?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "node")]

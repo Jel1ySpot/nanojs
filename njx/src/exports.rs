@@ -35,13 +35,19 @@ pub fn exports(
     if !m.nano && matches!(e, Target::Missing) {
         for (k, &i) in ids {
             out.insert(format!("./{k}"), i);
-            if let Some((stem, _)) = k.rsplit_once('.') {
+            if let Some((stem, "js" | "json" | "node" | "mjs" | "cjs")) = k.rsplit_once('.') {
                 out.entry(format!("./{stem}")).or_insert(i);
             }
         }
         // Legacy directory imports search index files after exact and
         // extensionless matches. Preserve the existing file precedence.
-        for suffix in ["/index.js", "/index.json", "/index.cjs", "/index.mjs"] {
+        for suffix in [
+            "/index.js",
+            "/index.json",
+            "/index.node",
+            "/index.cjs",
+            "/index.mjs",
+        ] {
             for (k, &i) in ids {
                 if let Some(dir) = k.strip_suffix(suffix) {
                     out.entry(format!("./{dir}")).or_insert(i);

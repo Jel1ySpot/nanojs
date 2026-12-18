@@ -5,6 +5,9 @@ use std::{
     collections::{BTreeMap, HashMap},
     ops::Range,
 };
+/// Only the path is stored. Bytes live in the source or extraction directory.
+pub const DISK_FILE: u8 = 5;
+
 type Map = HashMap<String, String>;
 type Checked<T> = Result<T, String>;
 #[derive(Debug)]
@@ -82,7 +85,8 @@ pub fn parse(engine: &[u8; 8], b: &[u8], hash: &str) -> Checked<Archive> {
         let off = size(b, i + 8)?;
         let limit = off.checked_add(size(b, i + 16)?).ok_or("NJC overflow")?;
         if !valid(&name)
-            || kind > 4
+            || kind > DISK_FILE
+            || (kind == DISK_FILE && limit != off)
             || off % 8 != 0
             || off < last
             || limit > b.len()

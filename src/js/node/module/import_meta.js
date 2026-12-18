@@ -1,5 +1,5 @@
 import runtime from "njs:native/runtime";
-import { path } from "../../core.js";
+import { path, cjsHooks } from "../../core.js";
 import { isBuiltin } from "../../registry.js";
 import { codedError } from "../errors.js";
 import url from "../url.js";
@@ -19,6 +19,8 @@ runtime.setHook("metaResolver", (filename) => {
         if (isBuiltin(text)) return text.startsWith("node:") ? text : "node:" + text;
         if (/^(?:\.{1,2}(?:\/|$)|\/|[a-z][a-z0-9+.-]*:)/i.test(text))
             return new url.URL(text, (parent ??= url.pathToFileURL(filename).href)).href;
+        const archived = cjsHooks.packageResolve?.(filename, text, true);
+        if (archived) return url.pathToFileURL(archived).href;
         return url.pathToFileURL(resolveRequest(text, path.dirname(filename), undefined, true))
             .href;
     };

@@ -147,7 +147,7 @@ helpers = { workspace = "utils", version = "^1" }
 
 `njx sync` 会读取清单、复用已锁定版本、校验下载内容、通过 `nanojs compile --stdio` 批量编译包归档，最后原子写入 `deps/locked/index.njl`。`--frozen` 要求与 `nano.lock` 完全一致（包括根清单哈希与运行时版本）。安装过程默认跳过包生命周期脚本。
 
-- **缓存布局**：`$NJX_CACHE_DIR` 默认为 `~/.cache/njx`。解压后的源码按目录摘要（`h1:`）索引，编译后的 NJC v2 归档按引擎指纹与包内路由索引。Windows 项目中的 `deps/locked/*.njc` 是独立的可写副本。Unix 在文件系统支持时使用硬链接。
+- **缓存布局**：`$NJX_CACHE_DIR` 默认为 `~/.njx/cache`（设置 `NJX_ROOT` 后为 `$NJX_ROOT/cache`）。启用 `node` 时，`__dirname`、`import.meta.dirname`、`require.resolve()` 和 `import.meta.resolve()` 指向 `src/` 下相应包实例中的 npm 资源。解压后的源码按目录摘要（`h1:`）索引，编译后的 NJC v2 归档按引擎指纹与包内路由索引。Windows 项目中的 `deps/locked/*.njc` 是独立的可写副本。Unix 在文件系统支持时使用硬链接。
 - **索引探测**：`nanojs` 会沿入口文件的父目录向上查找 `deps/locked/index.njl`，也可以通过 `--deps-dir <path>` 显式指定。
 - **镜像（`NJX_PROXY`）**：支持逗号分隔的静态镜像 URL，可在末尾附加 `direct` 回退直连。镜像路径约定为：Git 版本列表、发布元数据与 `.njp` 归档位于 `git/<host>/<repo>.git/@v/`，npm 元数据与压缩包位于 `npm/<name>` 和 `npm/<name>/-/`，JSR 元数据与源码文件位于 `jsr/@scope/name/`。
 - **Git 发布与提交快照**：直连模式支持分页拉取 GitHub Releases 与 Gitea 兼容 API，同时兼容 `v1.2.3` 与 `1.2.3` 标签。发布元数据用于过滤 `[runtime]` 兼容性与 `retract` 撤回通知（普通同步时刷新，冻结模式下读取本地缓存）。如需引用未发版提交，可使用伪版本（如 `{ git = "example.org/team/pkg.git", version = "0.0.0-20261214223000-abcdef123456" }`）：`njx` 会通过 HTTPS 裸克隆仓库，核验 12 位十六进制提交前缀与 UTC 提交时间，并锁定完整提交哈希与源码摘要。

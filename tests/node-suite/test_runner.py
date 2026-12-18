@@ -4,13 +4,13 @@ import json
 import os
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from unittest.mock import patch
 
 from report import render, summarize, windows_report
-from run import load_overlays, verify_overlay, address_space_limit, checkout, classify, exclusion, group, main
+from run import load_overlays, verify_overlay, address_space_limit, checkout, classify, group, main
 
 
 class SuiteTests(unittest.TestCase):
@@ -156,6 +156,21 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(run.run(path)["status"], "passed")
             self.assertEqual(unpack.call_count, 2)
 
+    def test_every_source_runs(self):
+        import run
+        with TemporaryDirectory() as work:
+            path = Path(work) / "test/parallel/test-mixed.js"
+            path.parent.mkdir(parents=True)
+            source = ("// Flags: --expose-gc\nrequire('domain'); process.binding('fs');\n"
+                      "require('node:test')('public', () => {});\n")
+            path.write_text(source, encoding="utf8")
+            with (patch("run.WINDOWS", False),
+                  patch("run.checkout", return_value=nullcontext((work, path))),
+                  patch("run.execute", return_value=0) as execute):
+                self.assertEqual(run.run(path)["status"], "passed")
+                self.assertEqual(execute.call_args.args[0], [run.BINARY, "--expose-gc", path])
+                self.assertEqual(path.read_text(), source)
+
     @unittest.skipUnless(os.name == "nt", "Windows read-only scratch cleanup")
     def test_readonly_scratch(self):
         import windows
@@ -166,52 +181,81 @@ class SuiteTests(unittest.TestCase):
                 db.chmod(0o444)
             self.assertFalse(Path(cwd).exists())
 
-    def test_exclusions(self):
-        for source, reason in [
-            ("require('internal/test/binding')", "private API"),
-            ("import x from 'node:internal/fs/utils'", "private API"),
-            ("process.binding('fs')", "private API"),
-            ("// Flags: --max-old-space-size=64", "V8-specific"),
-            ("// Flags: --expose_gc", "V8-specific"),
-            ("// Flags: --expose_externalize_string", "V8-specific"),
-            ("// Flags: --harmony-shadow-realm", "V8-specific"),
-            ("// Flags: --turbo-fast-api-calls", "V8-specific"),
-            ("// Flags: --enable-sharedarraybuffer-per-context", "V8-specific"),
-            ("// Flags: --debug-arraybuffer-allocations", None),
-            ("// Flags: --experimental-transform-types", None),
-            ("process._userDefined()", None),
-            ("assert.match(error.message, /DEP0123/)", None),
-            ("assert.match(output, /DeprecationWarning/)", None),
-            ("require('node:worker_threads'); worker.startHeapProfile()", "V8-specific"),
-            ("require('worker_threads'); worker.startCpuProfile()", "V8-specific"),
-            ("require('worker_threads'); worker.cpuUsage()", None),
-            ("require('node:v8').getHeapSpaceStatistics()", "V8-specific"),
-            ("app.startCpuProfile()", None),
-            ("// Flags: --inspect=0", "V8-specific"),
-            ("require('../common/snapshot')", "V8-specific"),
-            ("require('../common/heap')", "V8-specific"),
-            ("require('./heap')", None),
-            ("require('./snapshot')", None),
-            ("require('node:v8').writeHeapSnapshot()", "V8-specific"),
-            ("import('node:inspector/promises')", "V8-specific"),
-            ("require('trace_events')", "V8-specific"),
-            ("require('../addons/sample/build/Release/binding')", "legacy API"),
-            ("common.expectWarning('DeprecationWarning', 'x')", "legacy API"),
-            ("require('node:_stream_readable')", "legacy API"),
-            ("require('domain')", "legacy API"),
-            ("assert.fail(1, 2)", "legacy API"),
-            ("assert.fail('one, two')", None),
-            ("assert.fail('bad') // SlowBuffer", None),
-            ("/* require('sys') */ require('fs').constants", None),
-            ("require('node:v8').serialize({})", None),
-            ("// Flags: --experimental-stream-iter", None),
-            ("// Flags: --permission --allow-inspector", None),
-            ("// process.binding('fs')\nrequire('fs')", None),
-            ("require('node:v8')", None),
-            ("assert.throws(fn, { message: /bad/ })", None),
-            ("process.emitWarning('bad')", None),
-        ]:
-            self.assertEqual(exclusion(source), reason, source)
+    def test_windows_tap_paths(self):
+        import run
+        cwd = r"C:\Temp\suite"
+        binary = r"D:\build\nanojs.exe"
+        for depth in (1, 2, 4):
+            log = (cwd.upper() + " " + binary.lower()).replace("\\", "\\" * depth)
+            with patch("run.WINDOWS", True):
+                self.assertEqual(run.normalize_output(log, cwd, binary), "<cwd> <binary>")
+        with patch("run.WINDOWS", False):
+            self.assertEqual(run.normalize_output("/TMP/test", "/tmp"), "/TMP/test")
+
+    def test_targeted_overlays(self):
+        import run
+        first = ('not ok 1 - same title\n  ---\n  message: "private flag"\n'
+                 '  stack: |-\n    at test.js:1\n  ...\n')
+        second = first.replace("1 -", "2 -").replace("private flag", "public regression")
+        passed = "ok 2 - same title\n  ---\n  duration_ms: 0.021\n  ...\n"
+        footer = ("not ok 3 - group\n1..3\n# tests 2\n# suites 1\n# pass 1\n# fail 1\n"
+                  "# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1.200\n")
+        output = "TAP version 13\n" + first + passed + footer
+        mixed = output.replace(passed, second).replace("# pass 1\n# fail 1", "# pass 0\n# fail 2")
+        rule = dict(file="parallel/test-mixed.js", platform="all", category="upstream-assumption",
+                    rationale="Child requires private flag", test=dict(number=1, name="same title"),
+                    verify=dict(exit=1, contains=["private flag"], sha256=hashlib.sha256(first.encode()).hexdigest()))
+        rules = load_overlays([rule])
+        self.assertEqual(run.match_overlays([rule], 1, output), ([rule], True))
+        self.assertEqual(run.match_overlays([rule], 1, mixed), ([rule], False))
+        for log in (output[:-10], output + "uncaught\n", output.replace("private flag", "other"),
+                    output.replace("same title", "different"), output.replace("1..3", "1..2"),
+                    output.replace("# cancelled 0", "# cancelled 1"), output.replace("2 -", "1 -"),
+                    output.replace("  ...\n", "  errors: 2\n  ...\n"), output.replace("# fail 1", "# fail 2"),
+                    output.replace(passed, "not ok 2 - public\n")):
+            self.assertEqual(run.match_overlays([rule], 1, log), ([], False))
+        for code in (0, None, 2, -9, 0xC0000005):
+            self.assertEqual(run.match_overlays([rule], code, output), ([], False))
+        for test in (None, {}, dict(name="x", number=True), dict(name="", number=1),
+                     dict(name="x\n", number=1)):
+            with self.assertRaises(ValueError):
+                load_overlays([dict(rule, test=test)])
+        standalone = {k: v for k, v in rule.items() if k != "test"}
+        standalone["verify"] = dict(rule["verify"], sha256=hashlib.sha256(output.encode()).hexdigest())
+        self.assertEqual(run.match_overlays([standalone], 1, output), ([], False))
+        with self.assertRaises(ValueError):
+            load_overlays([rule, standalone])
+        with self.assertRaises(ValueError):
+            load_overlays([rule, dict(rule, platform="windows")])
+        other = dict(rule, test=dict(number=2, name="same title"),
+                     verify=dict(exit=1, contains=["public regression"],
+                                 sha256=hashlib.sha256(second.encode()).hexdigest()))
+        both = load_overlays([rule, other])
+        self.assertEqual(run.match_overlays(both["linux", rule["file"]], 1, mixed), ([rule, other], True))
+
+        def execute(command, cwd, env, log, memory):
+            log.write(mixed.encode())
+            return 1
+
+        with TemporaryDirectory() as cwd, patch("run.OVERLAYS", rules), patch("run.execute", execute):
+            entry = Path(cwd) / rule["file"]
+            row = run.run_in_checkout(nullcontext((cwd, entry)), run.BINARY,
+                                      dict(file=rule["file"], module="fs"), "")
+            self.assertEqual(row["status"], "failed")
+            self.assertEqual(row["overlays"], [rule])
+        rows = [row] + [dict(file=str(i), module="fs", status="passed") for i in range(4909)]
+        with patch("report.OVERLAYS", rules):
+            summary = summarize(rows)
+            self.assertEqual(summary["overlays"], [rule])
+            self.assertEqual(summary["results"][0]["failed"], 1)
+            self.assertIn("1. same title", render(summary))
+            row["truncated"] = True
+            with self.assertRaises(ValueError):
+                summarize(rows)
+            del row["truncated"]
+            row["status"] = "overlay"
+            with self.assertRaises(ValueError):
+                summarize(rows)
 
     def test_overlay(self):
         output = "actual: nanojs\nexpected: node"
@@ -242,7 +286,7 @@ class SuiteTests(unittest.TestCase):
         for extra in ("TypeError", "not ok 1", "panic"):
             self.assertFalse(verify_overlay(rule, 1, output + "\n" + extra))
         rows = [dict(file=str(i), module="fs", status="passed") for i in range(4910)]
-        rows[0].update(rule, status="overlay", exit=1, output=output)
+        rows[0].update(file=rule["file"], overlays=[rule], status="overlay", exit=1, output=output)
         with patch("report.OVERLAYS", rules):
             summary = summarize(rows)
             self.assertEqual(summary["results"][0]["passed"], 4909)
@@ -260,6 +304,7 @@ class SuiteTests(unittest.TestCase):
             (0, "", "passed"),
             (0, "1..0 # Skipped: missing crypto", "skipped"),
             (0, "not ok 1 - failed", "failed"),
+            (0, "# cancelled 1", "failed"),
             (1, "not ok 1 - public\nnot ok 2 - Cannot find module 'internal/errors'", "failed"),
             (1, "Cannot find module 'internal/errors'\n# fail 2", "failed"),
             (1, "Cannot find module 'internal/test/binding'", "failed"),
@@ -285,12 +330,15 @@ class SuiteTests(unittest.TestCase):
         rows[0].update(status="passed")
         rows[1].update(status="failed")
         rows[2].update(status="ignored", reason="private API")
+        with self.assertRaises(ValueError):
+            summarize(rows)
+        rows[2].update(status="skipped")
         rows[3].update(module="tls")
         summary = summarize(rows)
         self.assertEqual(summary["results"][0]["rate"], "50.0%")
         self.assertEqual(summary["results"][2]["rate"], "—")
         report = render(summary)
-        self.assertIn("| **Total** | 1 | 1 | 1 | 4907 | 0 | 50.0% |", report)
+        self.assertIn("| **Total** | 1 | 1 | 4908 | 0 | 50.0% |", report)
         with TemporaryDirectory() as work, redirect_stdout(io.StringIO()):
             directory = Path(work)
             (directory / "results.json").write_text(json.dumps(rows))
@@ -300,7 +348,7 @@ class SuiteTests(unittest.TestCase):
             self.assertNotIn("Linux x64", markdown)
             self.assertEqual(json.loads((directory / "failures.json").read_text()), [rows[1]])
             self.assertEqual(json.loads((directory / "summary.json").read_text()), summary)
-        self.assertIn("| `tls` | 0 | 0 | 0 | 1 | 0 | — |", report)
+        self.assertIn("| `tls` | 0 | 0 | 1 | 0 | — |", report)
         with self.assertRaises(ValueError):
             summarize(rows[:-1])
         with self.assertRaises(ValueError):

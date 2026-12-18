@@ -2,7 +2,7 @@
 import json
 from collections import Counter, defaultdict
 
-from run import ROOT, OUT, EXCLUSIONS, OVERLAYS, verify_overlay
+from run import ROOT, OUT, OVERLAYS, match_overlays
 
 START = "<!-- node-suite:start -->"
 END = "<!-- node-suite:end -->"
@@ -11,26 +11,22 @@ END = "<!-- node-suite:end -->"
 def summarize(rows, *, platform="windows"):
     overlays = []
     counts = defaultdict(Counter)
-    reasons = Counter()
     total = Counter()
     seen = set()
     for row in rows:
         name, status = row["file"], row["status"]
-        if name in seen or status not in ("passed", "failed", "ignored", "skipped", "overlay"):
+        if name in seen or status not in ("passed", "failed", "skipped", "overlay"):
             raise ValueError(row)
         seen.add(name)
         counts[row["module"]][status] += 1
         total[status] += 1
-        if status == "ignored":
-            if row["reason"] not in EXCLUSIONS:
-                raise ValueError(row)
-            reasons[row["reason"]] += 1
-        if status == "overlay":
-            rule = OVERLAYS.get((platform, name))
-            if (not rule or any(row.get(k) != v for k, v in rule.items())
-                    or not verify_overlay(rule, row["exit"], row["output"])):
+        if status == "overlay" or "overlays" in row:
+            matches, covered = match_overlays(
+                OVERLAYS.get((platform, name)), row.get("exit"), row.get("output", ""))
+            if (not matches or matches != row.get("overlays") or row.get("truncated")
+                    or status != ("overlay" if covered else "failed")):
                 raise ValueError(f"Unverified overlay: {name}")
-            overlays.append(rule)
+            overlays.extend(matches)
     if len(seen) != 4910 or not total["passed"]:
         raise ValueError(f"Unexpected v24.24.0 run: {total}")
 
@@ -43,7 +39,6 @@ def summarize(rows, *, platform="windows"):
             "name": name,
             "passed": c["passed"],
             "failed": c["failed"],
-            "ignored": c["ignored"],
             "skipped": c["skipped"],
             "overlay": c["overlay"],
             "rate": rate,
@@ -53,7 +48,6 @@ def summarize(rows, *, platform="windows"):
         "files": len(seen),
         "overlays": overlays,
         "results": [result("Total", total), *(result(name, c) for name, c in sorted(counts.items()))],
-        "reasons": ", ".join(f"{reason} ({n})" for reason, n in sorted(reasons.items())),
     }
 
 
@@ -61,7 +55,7 @@ def render(summary, *, windows=False):
     def line(row):
         name = "**Total**" if row["name"] == "Total" else f'`{row["name"]}`'
         return (f'| {name} | {row["passed"]} | {row["failed"]} | '
-                f'{row["ignored"]} | {row["skipped"]} | {row["overlay"]} | {row["rate"]} |')
+                f'{row["skipped"]} | {row["overlay"]} | {row["rate"]} |')
 
     platform = "Windows x64" if windows else "Linux x64"
     links = ("[Per-file results](results.json) · [Failures](failures.json)" if windows else
@@ -75,11 +69,11 @@ def render(summary, *, windows=False):
         "in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is",
         "passed ÷ (passed + failed). A dash means no files contributed to the rate.",
         "",
-        "| Module | Passed | Failed | Ignored | Skipped | Overlay | Pass rate |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Module | Passed | Failed | Skipped | Overlay | Pass rate |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
         *map(line, summary["results"]),
         "",
-        f'Ignored files by first matching reason — {summary["reasons"]}.',
+        "Every file runs. A file with any unmatched failure counts as failed.",
         "Skipped files reported a skip from the upstream harness. The WASI suite and",
         "Wasm filenames have dedicated groups. Other groups follow filename prefixes.",
         "",
@@ -87,13 +81,19 @@ def render(summary, *, windows=False):
         "",
         "### Verified divergences",
         "",
-        "Each match requires the recorded exit status, diagnostic excerpts and full normalized output digest.",
+        "Each match verifies the exit status, diagnostic excerpts and digest of the normalized",
+        "TAP failure or standalone script output. Matches in failed files are included below.",
         "",
-        "| File | Platform | Category | Rationale |",
-        "| --- | --- | --- | --- |",
-        *(f'| `{r["file"]}` | {r["platform"]} | {r["category"]} | {r["rationale"]} |'
+        "| File | Test | Platform | Category | Rationale |",
+        "| --- | --- | --- | --- | --- |",
+        *(f'| `{r["file"]}` | {test_label(r)} | {r["platform"]} | {r["category"]} | {r["rationale"]} |'
           for r in summary["overlays"]),
     ])
+
+
+def test_label(rule):
+    test = rule.get("test")
+    return f'{test["number"]}. {test["name"]}'.replace("|", "\\|") if test else "Standalone script"
 
 
 def windows_report(directory):

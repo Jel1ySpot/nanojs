@@ -68,48 +68,13 @@ def group(path):
     return "other"
 
 
-IMPORT = r'''\b(?:require\s*\(\s*|from\s*|import\s*\(?\s*)['"](?:node:)?'''
-V8_FLAGS = (
-    r"expose-gc|expose-externalize-string|(?:max|min|initial)-(?:old-space|semi-space|heap)-size|gc-interval|"
-    r"stress-compaction|trace-gc|heapsnapshot-near-heap-limit|stack-size|predictable-gc-schedule|"
-    r"turbo-fast-api-calls|(?:build-|no-node-)snapshot|snapshot-blob|prof|(?:cpu|heap)-prof|"
-    r"jitless|(?:harmony|v8)-\w+(?:-\w+)*|verify-heap|allow-natives-syntax|disable-wasm-trap-handler|"
-    r"enable-sharedarraybuffer-per-context|inspect(?:-brk|-wait|-port)?|trace-events-enabled|trace-event-(?:categories|file-pattern)"
-).replace("-", "[-_]")
-EXCLUSIONS = {
-    "private API": re.compile(
-        r"--expose[-_]internals\b|\binternalBinding\s*\(|\bprocess\.(?:binding|moduleLoadList|_getActiveHandles|_getActiveRequests|_linkedBinding|_rawDebug|_tickCallback|_fatalException)\b|"
-        + IMPORT + r"internal/"),
-    "V8-specific": re.compile(
-        rf'''--(?:{V8_FLAGS})(?![\w-])|{IMPORT}(?:inspector(?:/promises)?|trace_events)['"]|'''
-        rf'''{IMPORT}\.\./common/(?:snapshot|heap)(?:\.js)?['"]|'''
-        rf'''(?:\bv8|{IMPORT}v8['"]\s*\))\.(?:startupSnapshot|writeHeapSnapshot|getHeapSnapshot|'''
-        r"startCpuProfile|stopCpuProfile|getHeapSpaceStatistics|setFlagsFromString|GCProfiler)\b|"
-        rf'''{IMPORT}worker_threads['"][\s\S]*?\.(?:startCpuProfile|startHeapProfile)\s*\('''),
-    "legacy API": re.compile(
-        r"""['"](?:DeprecationWarning|DEP\d{4})['"]|--(?:pending|throw|trace|no)-deprecation\b|"""
-        r"""\bnode-gyp (?:build|rebuild|configure)|['"]binding\.gyp['"]|"""
-        rf'''{IMPORT}(?:\.\./)+addons/|'''
-        rf'''{IMPORT}(?:_stream_\w+|_http_\w+|sys|domain|constants)['"]|'''
-        r"\bSlowBuffer\b|\bassert\.CallTracker\b|\bServerResponse\.prototype\.writeHeader\b|"
-        r'''\bassert\.fail\(\s*(?:'[^'\n]*'|"[^"\n]*"|[\w.]+)\s*,'''),
-}
-
-
-def exclusion(source):
-    code = re.sub(r'''(?m)('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|//(?!\s*Flags:).*|/\*[\s\S]*?\*/''',
-                  lambda match: match[1] or " ", source)
-    return next((reason for reason, pattern in EXCLUSIONS.items()
-                 if pattern.search(code)), None)
-
-
 def classify(status, log, *, windows=False):
     if windows and status is not None and (status < 0 or status >= 0x80000000):
         return "failed", f"Windows exit 0x{status & 0xffffffff:08X}"
     if status is None or status < 0:
         return "failed", "timeout" if status is None else f"signal {-status}"
     # A private dependency in one subtest cannot excuse a mixed suite failure.
-    if re.search(r"(?m)^not ok \d+ |^# fail [1-9]", log):
+    if re.search(r"(?m)^not ok \d+ |^# (?:fail|cancelled) [1-9]", log):
         return "failed", "TAP failure"
     skip = re.search(r"(?im)^1\.\.0\s+#\s*skip.*", log)
     if status == 0:
@@ -135,12 +100,20 @@ def valid_digests(value):
 
 def load_overlays(records):
     index = {}
+    fields = {"file", "platform", "category", "rationale", "verify"}
     if not isinstance(records, list):
         raise ValueError("overlay.json must contain a list")
     for rule in records:
-        if not isinstance(rule, dict) or set(rule) != {"file", "platform", "category", "rationale", "verify"}:
+        if not isinstance(rule, dict) or set(rule) not in (fields, fields | {"test"}):
             raise ValueError(f"Invalid overlay fields: {rule}")
         name, platform, check = rule["file"], rule["platform"], rule["verify"]
+        test = rule.get("test")
+        if "test" in rule and (
+                not isinstance(test, dict) or set(test) != {"number", "name"}
+                or type(test["number"]) is not int or test["number"] < 1
+                or not isinstance(test["name"], str) or not test["name"].strip()
+                or test["name"].splitlines() != [test["name"]]):
+            raise ValueError(f"Invalid TAP test: {name}")
         if (not isinstance(name, str) or not re.fullmatch(
                 r"(parallel|sequential|wasi|wasm-allocation)/test-[\w.-]+\.[cm]?js", name)
                 or platform not in ("all", "windows", "linux")
@@ -153,29 +126,101 @@ def load_overlays(records):
                 or not valid_digests(check["sha256"])):
             raise ValueError(f"Invalid overlay: {name}")
         for target in (("windows", "linux") if platform == "all" else (platform,)):
-            if (target, name) in index:
+            rules = index.setdefault((target, name), [])
+            if any(not test or "test" not in other or other["test"]["number"] == test["number"]
+                   for other in rules):
                 raise ValueError(f"Overlapping overlay: {name}")
-            index[target, name] = rule
+            rules.append(rule)
     return index
 
 
 OVERLAYS = load_overlays(json.loads((HERE / "overlay.json").read_text(encoding="utf-8")))
 
 
-def normalize_output(output, cwd):
-    for path in (str(cwd).replace("\\", "\\\\"), str(cwd), Path(cwd).as_posix()):
-        output = output.replace(path, "<cwd>")
+def normalize_output(output, cwd, binary=None):
+    for value, token in ((binary, "<binary>"), (cwd, "<cwd>")):
+        if value:
+            escaped = str(value).replace("\\", "\\\\")
+            paths = (escaped.replace("\\", "\\\\"), escaped, str(value), Path(value).as_posix())
+            # Windows stack frames can use the filesystem's original path casing.
+            for path in dict.fromkeys(paths):
+                output = re.sub(re.escape(path), token, output, flags=re.I if WINDOWS else 0)
     # Embedded line offsets change when unrelated functions are edited.
     # Keep the upstream source location and every function and module name.
     return re.sub(r"((?:node|njs):internal/[\w./-]+\.js):\d+:\d+", r"\1", output)
 
 
-def verify_overlay(rule, status, output):
+def matches_output(rule, status, output):
     check = rule["verify"]
     return (status == check["exit"]
-            and classify(status, output) == ("failed", f"exit {status}")
             and all(s in output for s in check["contains"])
             and hashlib.sha256(output.encode()).hexdigest() in output_digests(check["sha256"]))
+
+
+def verify_overlay(rule, status, output):
+    return ("test" not in rule and "TAP version " not in output
+            and classify(status, output) == ("failed", f"exit {status}")
+            and matches_output(rule, status, output))
+
+
+def tap_failures(output):
+    """Read only the complete, flat TAP emitted by nanojs's node:test reporter."""
+    footer = re.search(
+        r"(?m)^1\.\.(\d+)\n# tests (\d+)\n# suites (\d+)\n# pass (\d+)\n"
+        r"# fail (\d+)\n# cancelled 0\n# skipped (\d+)\n# todo (\d+)\n"
+        r"# duration_ms \d+\.\d+\n\Z", output)
+    if not footer or not output.startswith("TAP version 13\n"):
+        return {}
+    plan, tests, suites, passed, failed, skipped, todo = map(int, footer.groups())
+    if not failed or plan != tests + suites or tests != passed + failed + skipped + todo:
+        return {}
+    body = output[len("TAP version 13\n"):footer.start()]
+    points = list(re.finditer(r"(?m)^(not ok|ok) (\d+) - (.+)\n", body))
+    if len(points) != plan or not points or points[0].start():
+        return {}
+    failures = {}
+    rollups = skips = todos = 0
+    for i, point in enumerate(points):
+        if point[2] != str(i + 1):
+            return {}
+        end = points[i + 1].start() if i + 1 < plan else len(body)
+        detail = body[point.end():end]
+        if point[1] == "ok":
+            if point[3].endswith(" # SKIP") and not detail:
+                skips += 1
+            elif point[3].endswith(" # TODO") and not detail:
+                todos += 1
+            elif not re.fullmatch(r"  ---\n  duration_ms: \d+\.\d+\n  \.\.\.\n", detail):
+                return {}
+        elif not detail:
+            # Failed suites follow their children and have no diagnostic block.
+            if not failures:
+                return {}
+            rollups += 1
+        elif re.fullmatch(r'  ---\n  message: .+\n(?:  code: .+\n)?  stack: \|-\n'
+                          r'(?:    .*\n)+  \.\.\.\n', detail):
+            failures[i + 1, point[3]] = body[point.start():end]
+        else:
+            return {}
+    if rollups > suites or len(failures) != failed or (skips, todos) != (skipped, todo):
+        return {}
+    return failures
+
+
+def match_overlays(rules, status, output):
+    """Return verified rules and whether they account for every failure."""
+    if status != 1 or not rules:
+        return [], False
+    if "test" not in rules[0]:
+        return (rules, True) if verify_overlay(rules[0], status, output) else ([], False)
+    failures = tap_failures(output)
+    matches = []
+    for rule in rules:
+        test = rule["test"]
+        block = failures.get((test["number"], test["name"]))
+        if block and matches_output(rule, status, block):
+            matches.append(rule)
+    return matches, bool(matches) and len(matches) == len(failures)
 
 
 _local = threading.local()
@@ -232,9 +277,6 @@ def execute(command, cwd, env, log, memory):
 def run(path, binary=BINARY):
     source = path.read_text(encoding="utf-8")
     result = {"file": f"{path.parent.name}/{path.name}", "module": group(path)}
-    reason = exclusion(source)
-    if reason:
-        return dict(result, status="ignored", reason=reason)
     if WINDOWS:
         import windows
         directory = windows.checkout(path, [ROOT / "vendor/node" / name for name in ARCHIVES])
@@ -260,21 +302,25 @@ def run_in_checkout(directory, binary, result, source):
         enabled = [flag for flag in flags if flag != "--experimental-quic"]
         status = execute([binary, *enabled, path], cwd, env, log, address_space_limit(source))
         log.seek(0)
-        limit = 65536 if WINDOWS else 16384
+        limit = 65536
         raw = log.read(limit + 1)
         output = raw[:limit].decode(errors="replace").replace("\r\n", "\n")
     state, reason = classify(status, output, windows=WINDOWS)
     if state == "passed" and enabled != flags:
         state, reason = "failed", "unsupported flag: --experimental-quic"
     if state == "failed":
-        rule = OVERLAYS.get(("windows" if WINDOWS else "linux", result["file"]))
+        rules = OVERLAYS.get(("windows" if WINDOWS else "linux", result["file"]))
         result["exit"] = status
         result["output"] = output
-        if rule and len(raw) <= limit and enabled == flags:
-            normalized = normalize_output(output, cwd)
-            if verify_overlay(rule, status, normalized):
-                state, reason = "overlay", rule["rationale"]
-                result.update(rule, output=normalized)
+        if len(raw) > limit:
+            result["truncated"] = True
+        elif rules and enabled == flags:
+            normalized = normalize_output(output, cwd, binary if "test" in rules[0] else None)
+            matches, covered = match_overlays(rules, status, normalized)
+            if matches:
+                result.update(overlays=matches, output=normalized)
+            if covered:
+                state, reason = "overlay", "verified divergence"
     return dict(result, status=state, reason=reason)
 
 
@@ -337,8 +383,11 @@ def main():
         failures = [row for row in results if row["status"] == "failed"]
         print(json.dumps(failures, indent=2))
         passed = sum(row["status"] == "passed" for row in results)
+        skipped = sum(row["status"] == "skipped" for row in results)
         matched = sum(row["status"] == "overlay" for row in results)
-        print(f"{len(results)} files, {passed} passed, {len(failures)} failed, {matched} overlay")
+        cases = sum(len(row.get("overlays", [])) for row in results)
+        print(f"{len(results)} files, {passed} passed, {len(failures)} failed, {skipped} skipped, "
+              f"{matched} overlay files ({cases} verified matches across all files)")
         raise SystemExit(int(bool(failures) or not passed))
     if args.filter:
         print(json.dumps(results, indent=2))

@@ -76,7 +76,13 @@ pub fn unpack(reader: impl Read, dest: &Path, npm: bool) -> Result<()> {
             continue;
         }
         fs::create_dir_all(target.parent().unwrap())?;
-        std::io::copy(&mut e, &mut fs::File::create_new(target)?)?;
+        let mut file = fs::File::create_new(&target)?;
+        std::io::copy(&mut e, &mut file)?;
+        #[cfg(unix)]
+        if e.header().mode()? & 0o111 != 0 || nanojs_format::app::native_library(&target) {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o755))?;
+        }
     }
     Ok(())
 }
@@ -84,6 +90,38 @@ pub fn unpack(reader: impl Read, dest: &Path, npm: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(unix)]
+    fn executable_modes_survive_install() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut archive = tar::Builder::new(Vec::new());
+        for (name, mode) in [
+            ("bin/tool", 0o4755),
+            ("lib.node", 0o644),
+            ("lib.so", 0o644),
+            ("lib.dylib", 0o644),
+            ("text", 0o644),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(1);
+            header.set_mode(mode);
+            archive
+                .append_data(&mut header, format!("package/{name}"), &b"a"[..])
+                .unwrap();
+        }
+        let cache = tempfile::tempdir().unwrap();
+        let root = cache.path().join("src");
+        fs::create_dir(&root).unwrap();
+        let dir = tempfile::tempdir_in(&root).unwrap();
+        unpack(&archive.into_inner().unwrap()[..], dir.path(), true).unwrap();
+        let dest = crate::cache::install_download(cache.path(), dir).unwrap();
+        for name in ["bin/tool", "lib.node", "lib.so", "lib.dylib", "text"] {
+            assert_eq!(
+                dest.join(name).metadata().unwrap().permissions().mode() & 0o7777,
+                if name == "text" { 0o444 } else { 0o555 }
+            );
+        }
+    }
     #[test]
     fn npm_archive_aliases_must_agree() {
         for content in [b"a", b"b"] {

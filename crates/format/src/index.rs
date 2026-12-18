@@ -42,6 +42,9 @@ pub struct Index {
     pub extract_root: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directory: Vec<(String, usize)>,
+    /// Paths relative to the application extraction root. Older indexes omit this.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub executable_assets: std::collections::BTreeSet<String>,
 }
 impl Index {
     pub fn new(engine: &[u8; 8]) -> Self {
@@ -53,11 +56,19 @@ impl Index {
             src_cache_hint: None,
             extract_root: None,
             directory: vec![],
+            executable_assets: Default::default(),
         }
     }
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != 1 || !digest(&self.engine_fingerprint, 16) {
             return Err("incompatible index.njl".into());
+        }
+        if self
+            .executable_assets
+            .iter()
+            .any(|key| !crate::archive::valid(key))
+        {
+            return Err("invalid executable asset path".into());
         }
         let mut instances = HashSet::new();
         for (name, meta) in &self.packages {

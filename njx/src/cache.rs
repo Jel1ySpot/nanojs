@@ -15,12 +15,39 @@ pub fn try_link(source: &Path, dest: &Path) -> bool {
 }
 
 // Windows' read-only attribute also prevents unlinking files during rollback.
+pub fn executable(path: &Path) -> Result<bool> {
+    if nanojs_format::app::native_library(path) {
+        return Ok(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        return Ok(path.metadata()?.permissions().mode() & 0o111 != 0);
+    }
+    #[cfg(not(unix))]
+    Ok(false)
+}
+
+#[cfg(not(windows))]
+pub fn protect_copy(path: &Path, original: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if executable(original)? { 0o555 } else { 0o444 };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let mut perms = path.metadata()?.permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(path, perms)?;
+    }
+    Ok(())
+}
+
 #[cfg(not(windows))]
 pub fn protect(path: &Path) -> Result<()> {
-    let mut perms = path.metadata()?.permissions();
-    perms.set_readonly(true);
-    fs::set_permissions(path, perms)?;
-    Ok(())
+    protect_copy(path, path)
 }
 
 pub fn cache_dir() -> Result<PathBuf> {
@@ -54,7 +81,7 @@ pub fn store(
             fs::create_dir_all(p.parent().unwrap())?;
             fs::write(&p, b)?;
             #[cfg(not(windows))]
-            protect(&p)?;
+            protect_copy(&p, &path.join(name))?;
         }
         fs::rename(temp.path(), &dest)?;
     }

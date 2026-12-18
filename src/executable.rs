@@ -44,7 +44,7 @@ pub fn application(path: &Path) -> io::Result<Option<App>> {
         blobs.insert(name, view);
     }
     if !app.assets.is_empty() {
-        index.extract_root = Some(extract(app.hash, app.assets)?);
+        index.extract_root = Some(extract(app.hash, app.assets, &index.executable_assets)?);
     }
     Ok(Some(App {
         index: index.encode().map_err(io::Error::other)?,
@@ -53,7 +53,11 @@ pub fn application(path: &Path) -> io::Result<Option<App>> {
 }
 
 #[cfg(any(feature = "node", feature = "winter-tc"))]
-fn extract(hash: &[u8], data: &[u8]) -> io::Result<std::path::PathBuf> {
+fn extract(
+    hash: &[u8],
+    data: &[u8],
+    _executable: &std::collections::BTreeSet<String>,
+) -> io::Result<std::path::PathBuf> {
     use std::{env, fs};
     let id: String = hash[..8].iter().map(|x| format!("{x:02x}")).collect();
     let parent = env::var_os("NANOJS_EXTRACT_DIR")
@@ -103,7 +107,13 @@ fn extract(hash: &[u8], data: &[u8]) -> io::Result<std::path::PathBuf> {
         while let Some((name, data)) = app::next_asset(&mut s).map_err(io::Error::other)? {
             let p = tmp.join(name);
             fs::create_dir_all(p.parent().unwrap())?;
-            File::create_new(p)?.write_all(data)?;
+            let mut file = File::create_new(&p)?;
+            file.write_all(data)?;
+            #[cfg(unix)]
+            if _executable.contains(name) || app::native_library(&p) {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(0o555))?;
+            }
         }
         File::create_new(tmp.join(".ready"))?;
         match fs::rename(&tmp, &root) {
@@ -118,7 +128,11 @@ fn extract(hash: &[u8], data: &[u8]) -> io::Result<std::path::PathBuf> {
     result
 }
 #[cfg(not(any(feature = "node", feature = "winter-tc")))]
-fn extract(_: &[u8], _: &[u8]) -> io::Result<std::path::PathBuf> {
+fn extract(
+    _: &[u8],
+    _: &[u8],
+    _: &std::collections::BTreeSet<String>,
+) -> io::Result<std::path::PathBuf> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "asset extraction requires node or winter-tc",

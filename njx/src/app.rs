@@ -87,7 +87,10 @@ pub fn build(
     let root_hash = hex(&digest(&root));
     let mut disk = BTreeMap::new();
     for (k, v) in assets {
-        disk.insert(format!("{}/{k}", &root_hash[..16]), v);
+        disk.insert(
+            format!("{}/{k}", &root_hash[..16]),
+            (v, crate::cache::executable(&cwd.join(&k))?),
+        );
     }
     let mut index = g.index.clone();
     index.src_cache_hint = None;
@@ -139,18 +142,23 @@ pub fn build(
                     && !files::js(&k)
                     && !k.ends_with(".map")
                     && !k.ends_with(".d.ts")
-                    && !k.ends_with(".json")
                     && !k.starts_with("README")
                     && !k.starts_with("LICENSE")
                     && !k.starts_with("test")
             {
-                disk.insert(format!("{}/{k}", &hash[..16]), v);
+                disk.insert(
+                    format!("{}/{k}", &hash[..16]),
+                    (v, crate::cache::executable(&dir.join(&k))?),
+                );
             }
         }
         blobs.push((name.clone(), fs::read(g.dir.join(name))?));
     }
     let mut assets = vec![];
-    for (k, b) in disk {
+    for (k, (b, executable)) in disk {
+        if executable {
+            index.executable_assets.insert(k.clone());
+        }
         app::append_asset(&mut assets, &k, &b).map_err(anyhow::Error::msg)?;
     }
     if assets.len() > 10 * 1024 * 1024 {

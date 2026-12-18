@@ -112,7 +112,7 @@ impl<'a> Sources<'a> {
             }
             if let Some(pkg) = self.fetched.get(&key) {
                 return Ok(
-                    (!optional || supports_optional(&pkg.dir, &pkg.manifest)).then(|| pkg.clone())
+                    (!optional || supports_optional(&pkg.dir, &pkg.manifest)?).then(|| pkg.clone())
                 );
             }
             match registry::fetch(g, &source, &range, tag, constraints) {
@@ -124,7 +124,7 @@ impl<'a> Sources<'a> {
                 Err(e) => return Err(e),
             }
         };
-        if optional && !supports_optional(&path, &load(&path)?) {
+        if optional && !supports_optional(&path, &load(&path)?)? {
             return Ok(None);
         }
 
@@ -162,6 +162,30 @@ impl<'a> Sources<'a> {
     }
 }
 
-fn supports_optional(path: &Path, m: &Manifest) -> bool {
-    !m.gypfile && !path.join("binding.gyp").exists() && spec::platform_matches(&m.os, &m.cpu)
+fn supports_optional(path: &Path, m: &Manifest) -> Result<bool> {
+    if !spec::platform_matches(&m.os, &m.cpu) {
+        return Ok(false);
+    }
+    if !m.gypfile && !path.join("binding.gyp").exists() {
+        return Ok(true);
+    }
+    // Use the installer's file selection and symlink checks.
+    Ok(files(path)?.keys().any(|k| k.ends_with(".node")))
+}
+
+#[cfg(test)]
+#[test]
+fn optional_prebuilt_addon() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let p = dir.path();
+    let mut manifest = Manifest::default();
+    std::fs::write(p.join("binding.gyp"), "{}")?;
+    assert!(!supports_optional(p, &manifest)?);
+    manifest.gypfile = true;
+    std::fs::create_dir(p.join("prebuilds"))?;
+    std::fs::write(p.join("prebuilds/addon.node"), "binary")?;
+    assert!(supports_optional(p, &manifest)?);
+    manifest.os = vec!["unknown-platform".into()];
+    assert!(!supports_optional(p, &manifest)?);
+    Ok(())
 }

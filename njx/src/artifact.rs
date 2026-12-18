@@ -40,7 +40,7 @@ pub fn compile(
                 if !crate::cache::try_link(&dest.join(name), &to) {
                     fs::write(&to, bytes)?;
                     #[cfg(not(windows))]
-                    crate::cache::protect(&to)?;
+                    crate::cache::protect_copy(&to, &dest.join(name))?;
                 }
             }
             fs::rename(temp.path(), &directory)?;

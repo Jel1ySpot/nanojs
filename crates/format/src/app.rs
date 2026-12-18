@@ -2,6 +2,15 @@
 use crate::{align, index::Index, put};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ops::Range};
+pub fn native_library(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension().and_then(|s| s.to_str()),
+        Some("node" | "so" | "dylib")
+    ) || path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.contains(".so."))
+}
 pub const TRAILER: usize = 24;
 const MAGIC: &[u8; 8] = b"NJSAP2\0\0";
 const INVALID: &str = "invalid NJSAP2 container";

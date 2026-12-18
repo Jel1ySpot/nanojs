@@ -78,6 +78,8 @@ NANOJS_BYTECODE=0 cargo test
 NANOJS_BYTECODE=1 cargo test
 ```
 
+<span id="napi-tests" />
+
 ## Node-API addon tests
 
 Build the debug executable with `cargo build --locked --features full`. Set `NODE_INCLUDE_DIR` to the `include/node` directory from the [Node.js 24.24.0 headers](https://nodejs.org/dist/v24.24.0/node-v24.24.0-headers.tar.gz) for `uv.h`. The tests use a C compiler and a C++20 compiler (clang-cl on Windows), Python 3.12 or newer, and the repository's pinned test archive.

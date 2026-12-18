@@ -1,14 +1,17 @@
 ---
 import { results } from '../node-suite.json';
+import { results as napiResults } from '../napi-suite.json';
 
 interface Props {
   name: string;
+  suite?: 'node' | 'napi';
   lang: 'en' | 'zh';
 }
 
 const { name, lang } = Astro.props;
 const zh = lang === 'zh';
-const result = results.find(row => row.name === name);
+const rows = Astro.props.suite === 'napi' ? napiResults : results;
+const result = rows.find(row => row.name === name);
 
 const outcomes = result ? [
   { count: result.passed, label: zh ? '通过' : 'passed', color: '#21865e' },

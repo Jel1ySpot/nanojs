@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "name": "Total",
+      "passed": 51,
+      "failed": 1,
+      "skipped": 0,
+      "overlay": 4,
+      "rate": "98.1%"
+    },
+    {
+      "name": "js-native-api",
+      "passed": 27,
+      "failed": 1,
+      "skipped": 0,
+      "overlay": 4,
+      "rate": "96.4%"
+    },
+    {
+      "name": "node-api",
+      "passed": 24,
+      "failed": 0,
+      "skipped": 0,
+      "overlay": 0,
+      "rate": "100.0%"
+    }
+  ]
+}

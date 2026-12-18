@@ -17,6 +17,28 @@ nanojs 基于 QuickJS 实现常用的 Node.js API。选择模块名可查看它�
 
 [测试方法](../development/#nodejs-test-suite) · [逐文件结果](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
 
+## Node-API（N-API）原生扩展
+
+Linux x64 和 Windows x64 的 `full` 调试构建在 Node.js v24.24.0 的两套原生扩展测试中结果一致。macOS 尚未验证。以下色条按测试目录统计，与上方按文件统计的总览分开计算。
+
+<NodeSuite suite="napi" name="Total" lang={props.lang} />
+
+两个平台各运行 56 个目录中的 98 个文件。93 个文件通过，4 个命中已核验的错误文案差异，1 个失败。未出现崩溃、超时或 QuickJS 退出断言。
+
+### `test/js-native-api`
+
+<NodeSuite suite="napi" name="js-native-api" lang={props.lang} />
+
+覆盖全部 32 个目录。`test_string` 要求零拷贝创建 Latin-1 外部字符串。QuickJS 会复制输入并返回 `copied = true`，因此该项计为失败。
+
+### `test/node-api`
+
+<NodeSuite suite="napi" name="node-api" lang={props.lang} />
+
+纳入的 24 个目录全部通过，覆盖异步工作、线程安全函数和环境清理等行为。另有 4 个目录排除在统计范围外。
+
+[加载方式和支持范围](../../reference/node-process/) · [复现命令与排除项](../development/#napi-tests) · [三平台测试工作流](https://github.com/Jel1ySpot/nanojs/actions/workflows/napi.yml)
+
 ## 内置模块
 
 ### [`node:assert`](../../reference/node-assert/)

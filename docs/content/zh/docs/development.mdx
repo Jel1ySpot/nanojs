@@ -82,7 +82,7 @@ NANOJS_BYTECODE=0 cargo test
 NANOJS_BYTECODE=1 cargo test
 ```
 
-<span id="nodejs-test-suite" />
+<span id="napi-tests" />
 
 ## Node-API 原生扩展测试
 
@@ -96,6 +96,8 @@ python3 tests/njx_resources.py target/napi-tests/versioned.node
 第二条命令还需要 esbuild。测试器编译每个选中目录下的所有目标，逐个在独立进程中运行全部 JavaScript 文件，统计 32 个 JS Native API 目录和 24 个 Node-API 目录。排除项为 `test_uv_loop`、`test_uv_threadpool_size`、`test_sea_addon` 和 `test_module_version_mismatch`。传入 `node-api/test_async_cleanup_hook` 等目录名可单独测试。V8 专用 GC 调优参数只记录在文件的参数列表中。
 
 完整结果位于 `target/napi-tests/results.json`。通过率为通过目录数除以通过与失败目录数之和。上游跳过和已核验的输出差异单列。每个 overlay 同时校验文件、平台、退出码、诊断片段及规范化输出摘要。未匹配的失败会使测试器返回非零退出码，包括 QuickJS 复制输入时触发的 Latin-1 零拷贝断言。
+
+<span id="nodejs-test-suite" />
 
 ## Node.js 官方测试集
 

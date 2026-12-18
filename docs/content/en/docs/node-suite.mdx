@@ -17,6 +17,28 @@ Bars show the share of files in each outcome. The pass rate is `passed ÷ (passe
 
 [Test methodology](../development/#nodejs-test-suite) · [Per-file results](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
 
+## Node-API (N-API) addons
+
+Debug builds with the `full` feature produced identical results on Linux x64 and Windows x64 for both Node.js v24.24.0 addon suites. macOS results are pending. The bars below count test directories separately from the file totals above.
+
+<NodeSuite suite="napi" name="Total" lang={props.lang} />
+
+Each platform ran 98 files across 56 directories. Of those files, 93 passed, four matched verified differences in error wording and one failed. Neither run reported crashes, timeouts or QuickJS teardown assertions.
+
+### `test/js-native-api`
+
+<NodeSuite suite="napi" name="js-native-api" lang={props.lang} />
+
+All 32 directories ran. The failure in `test_string` counts against the pass rate because the test requires zero-copy external Latin-1 strings. QuickJS copies the input and reports `copied = true`.
+
+### `test/node-api`
+
+<NodeSuite suite="napi" name="node-api" lang={props.lang} />
+
+All 24 included directories passed, covering async work, thread-safe functions and environment cleanup. Four other directories are excluded from the counts.
+
+[Loading and ABI support](../../reference/node-process/) · [Commands and exclusions](../development/#napi-tests) · [Cross-platform workflow](https://github.com/Jel1ySpot/nanojs/actions/workflows/napi.yml)
+
 ## Built-in modules
 
 ### [`node:assert`](../../reference/node-assert/)

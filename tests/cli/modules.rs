@@ -683,3 +683,50 @@ assert.equal(createRequire(import.meta.url)('./auto.js').test,4);
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn sync_esm_hooks_and_formats() {
+    let dir = TempDir::new("sync-esm-hooks");
+    dir.write("base.mjs", "export default 1;");
+    let entry=dir.write("entry.mjs",r#"
+import {registerHooks} from 'node:module';
+import assert from 'node:assert/strict';
+import {URL} from 'node:url';
+const hook=registerHooks({
+ resolve(id,ctx,next){return id==='v'?{shortCircuit:true,url:new URL('./virtual.cjs',ctx.parentURL).href}:next(id)},
+ load(url,ctx,next){
+ if(url.endsWith('/virtual.cjs'))return {shortCircuit:true,format:'commonjs',source:'exports.n=42'};
+ return {...next(url),source:'export default 2;'};
+ }});
+assert.equal((await import('v')).n,42);
+assert.equal((await import('./base.mjs')).default,2);
+hook.deregister();
+assert.equal((await import('./base.mjs?new')).default,1);
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn dynamic_offthread_registration() {
+    let dir = TempDir::new("async-register");
+    dir.write("hooks.mjs",r#"
+import {URL} from 'node:url';import {isInternalThread} from 'node:worker_threads';
+let n;
+export function initialize(data){if (!isInternalThread)throw Error('wrong thread');n=data.n;}
+export function resolve(id,ctx,next){return id==='demo'?{shortCircuit:true,url:new URL('./v.cjs',ctx.parentURL).href}:next(id)}
+export function load(url,ctx,next){return url.endsWith('/v.cjs')?{format:'commonjs',source:'exports.answer='+n,shortCircuit:true}:next(url)}
+"#);
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import {register} from 'node:module';
+register('./hooks.mjs',import.meta.url,{data:{n:42}});
+if((await import('demo')).answer!==42)throw Error('bad module');
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

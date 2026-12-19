@@ -37,6 +37,7 @@ fn entries() -> BTreeSet<&'static str> {
         files.extend([
             "node/bootstrap.js",
             "node/internal/binding.js",
+            "node/module/loader.js",
             "node/stack_trace.js",
             "node/freeze.js",
             "node/fs/utf8_stream.js",
@@ -47,7 +48,6 @@ fn entries() -> BTreeSet<&'static str> {
         ]);
         if cfg!(feature = "async-io") {
             files.insert("node/bootstrap_io.js");
-            files.insert("node/module/loader.js");
             if cfg!(feature = "winter-tc") {
                 files.insert("node/http/event_source.js");
             }

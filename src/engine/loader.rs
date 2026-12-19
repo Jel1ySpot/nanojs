@@ -26,6 +26,20 @@ pub(crate) fn script_label<'a>(name: &'a str, kind: &str) -> std::borrow::Cow<'a
     }
 }
 
+#[cfg(feature = "node")]
+fn loader_hook(ctx: &Ctx, kind: &'static str, name: &str, base: &str) -> Result<Option<String>> {
+    if let Some(hook) = crate::native::hook(ctx, "esmHooks")? {
+        let result: Option<String> = hook.call((kind, name, base))?;
+        if result.is_some() {
+            return Ok(result);
+        }
+    }
+    #[cfg(feature = "async-io")]
+    return super::loader_thread::call(ctx, kind, name, base);
+    #[cfg(not(feature = "async-io"))]
+    Ok(None)
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NanoResolver;
 
@@ -40,8 +54,8 @@ impl Resolver for NanoResolver {
         if let Some(id) = super::internal::resolve(base, name)? {
             return Ok(id);
         }
-        #[cfg(all(feature = "node", feature = "async-io"))]
-        if let Some(url) = super::loader_thread::call(ctx, "resolve", name, base)? {
+        #[cfg(feature = "node")]
+        if let Some(url) = loader_hook(ctx, "resolve", name, base)? {
             if url.starts_with("file:") {
                 // A loader can supply source for a virtual file URL that
                 // cannot be represented by a path on the current platform.
@@ -313,11 +327,14 @@ impl Loader for NanoLoader {
         } else {
             None
         };
-        #[cfg(all(feature = "node", feature = "async-io"))]
+        #[cfg(feature = "node")]
         if name.starts_with("file:") && local.is_none() {
             // Only the resolve hook can return an unmapped file URL.
             // Never interpret it as a local filename on fallback.
-            let source = super::loader_thread::call(ctx, "load", name, "")?
+            let encoded =
+                loader_hook(ctx, "load", name, "")?.ok_or_else(|| Error::new_loading(name))?;
+            let source = encoded
+                .strip_prefix("module\n")
                 .ok_or_else(|| Error::new_loading(name))?;
             let module = Module::declare(ctx.clone(), name, source)?;
             let meta = module.meta()?;
@@ -345,31 +362,43 @@ impl Loader for NanoLoader {
             report.call::<_, ()>((name,))?;
         }
         let path = Path::new(name);
-        #[cfg(all(feature = "node", feature = "async-io"))]
-        if ctx
-            .userdata::<super::Startup>()
-            .is_some_and(|s| !s.loaders.is_empty())
-        {
+        #[cfg(feature = "node")]
+        let transformed = if crate::native::hook(ctx, "esmHooks")?.is_some() || {
+            #[cfg(feature = "async-io")]
+            {
+                crate::native::shared(ctx)?.loader.get().is_some()
+            }
+            #[cfg(not(feature = "async-io"))]
+            {
+                false
+            }
+        } {
             let url = crate::node_url::from_file_path(path)
                 .map_err(|e| Error::new_loading_message(name, e.message()))?;
-            if let Some(source) = super::loader_thread::call(
-                ctx,
-                "load",
-                if local.is_some() { id } else { &url },
-                "",
-            )? {
-                return declare_source(ctx, id, source);
+            loader_hook(ctx, "load", if local.is_some() { id } else { &url }, "")?
+        } else {
+            None
+        };
+        #[cfg(not(feature = "node"))]
+        let transformed: Option<String> = None;
+        let disk;
+        let (ext, text) = if let Some((format, source)) =
+            transformed.as_deref().and_then(|s| s.split_once('\n'))
+        {
+            match format {
+                #[cfg(feature = "node")]
+                "module" => return declare_source(ctx, id, source.to_owned()),
+                "commonjs" => (Some("cjs"), source),
+                "json" => (Some("json"), source),
+                _ => return Err(Error::new_loading(id)),
             }
-        }
-        let bytes = std::fs::read(path).map_err(|error| {
-            Error::new_loading_message(name, format!("{}: {error}", path.display()))
-        })?;
-        let text = String::from_utf8(bytes).map_err(|error| {
-            Error::new_loading_message(name, format!("module source is not UTF-8: {error}"))
-        })?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-
-        let ext = path.extension().and_then(|e| e.to_str());
+        } else {
+            disk = std::fs::read_to_string(path).map_err(|e| {
+                Error::new_loading_message(name, format!("{}: {e}", path.display()))
+            })?;
+            (path.extension().and_then(|e| e.to_str()), disk.as_str())
+        };
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         if ext == Some("json") {
             let kind = attributes
                 .as_ref()
@@ -408,6 +437,9 @@ impl Loader for NanoLoader {
                     cjs_facade(name, names.iter().map(String::as_str)),
                 )?;
                 install_cjs_loader(ctx, &module)?;
+                if transformed.is_some() {
+                    module.meta()?.set("cjsSource", text)?;
+                }
                 return Ok(module);
             }
         }
@@ -427,7 +459,7 @@ pub(super) fn install_cjs_loader<'js>(ctx: &Ctx<'js>, module: &Module<'js>) -> R
 
 pub(super) fn cjs_facade<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> String {
     let mut source = format!(
-        "const value=import.meta.load({});export default value;\n",
+        "const value=import.meta.load({},import.meta.cjsSource);export default value;\n",
         js_string(name)
     );
     for (i, key) in names.into_iter().enumerate() {

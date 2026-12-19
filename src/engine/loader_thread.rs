@@ -131,14 +131,15 @@ fn serve(
                 loader::js_string(&name)
             ));
         }
-        code.push_str("export default hooks;");
+        code.push_str("export default hooks; export const importHook = name => import(name);");
         let (module, promise) =
             Module::declare(ctx.clone(), entry.to_string_lossy().as_ref(), code)
                 .and_then(|m| m.eval())
                 .map_err(|e| caught(&ctx, e))?;
         event_loop::drive(&ctx, shared, &promise, true)?;
         let hooks: rquickjs::Array = module.get("default").map_err(|e| caught(&ctx, e))?;
-        let init: Promise = init.call((hooks,)).map_err(|e| caught(&ctx, e))?;
+        let import: Function = module.get("importHook").map_err(|e| caught(&ctx, e))?;
+        let init: Promise = init.call((hooks, import)).map_err(|e| caught(&ctx, e))?;
         event_loop::drive(&ctx, shared, &init, true)?;
         let handler: Function = init
             .result()
@@ -179,4 +180,27 @@ fn dispatch<'js>(
         .result()
         .ok_or_else(|| EngineError::new("loader hook still pending"))?
         .map_err(|err| caught(ctx, err))
+}
+
+/// The loader owns all hook functions, including those installed after startup.
+pub(super) fn register(ctx: Ctx<'_>, url: String, data: String) -> rquickjs::Result<()> {
+    let shared = crate::native::shared(&ctx)?;
+    let options = ctx.userdata::<Startup>().ok_or(rquickjs::Error::Unknown)?;
+    if options.internal_loader {
+        return Err(Exception::throw_type(&ctx, "Recursive loader registration"));
+    }
+    if shared.loader.get().is_none() {
+        let thread = LoaderThread::start(&options, shared.argv[0].clone())
+            .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
+        shared
+            .loader
+            .set(thread)
+            .map_err(|_| Exception::throw_message(&ctx, "Loader already active"))?;
+    }
+    shared
+        .loader
+        .get()
+        .unwrap()
+        .call(&ctx, "register", &url, &data)?;
+    Ok(())
 }

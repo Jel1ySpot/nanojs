@@ -402,6 +402,7 @@ function registerHooks(hooks) {
     validateHook(resolve, "hooks.resolve");
     validateHook(load, "hooks.load");
 
+    if (resolve || load) runtime.load("node/module/loader.js").installSync(resolveHooks, loadHooks);
     const instance = new ModuleHooks(resolve, load);
     if (typeof resolve === "function") resolveHooks.push(instance);
     if (typeof load === "function") loadHooks.push(instance);
@@ -525,12 +526,29 @@ cjsHooks.load = function cjsLoadHook(filename) {
     };
 };
 
-function register(_specifier, _parentURL, _options) {
-    throw moduleError(
-        "ERR_NANOJS_UNSUPPORTED",
-        "module.register() needs the asynchronous off-thread loader, which nanojs does not provide; " +
-            "module.registerHooks() is available for CommonJS require()"
-    );
+function register(specifier, parentURL, options) {
+    if (!cjsHooks.registerLoader)
+        throw moduleError("ERR_NANOJS_UNSUPPORTED", "module.register() requires async-io");
+    if (parentURL && typeof parentURL === "object" && !(parentURL instanceof urlModule.URL)) {
+        options = parentURL;
+        parentURL = options.parentURL;
+    }
+    if (options?.transferList?.length)
+        throw moduleError("ERR_NANOJS_UNSUPPORTED", "Loader transfer lists are unavailable");
+    const parent = parentURL ?? pathToFileHref(path.join(currentDirectory(), "[loader]"));
+    const href = runtime.load("node/module/loader.js").resolveURL(specifier, parent);
+    const payload = JSON.stringify({ data: options?.data }, (_, value) => {
+        if (
+            ["symbol", "function", "bigint"].includes(typeof value) ||
+            (value &&
+                typeof value === "object" &&
+                !Array.isArray(value) &&
+                ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
+        )
+            throw moduleError("ERR_NANOJS_UNSUPPORTED", "Loader data requires JSON values");
+        return value;
+    });
+    cjsHooks.registerLoader(href, payload);
 }
 
 function runMain(main) {

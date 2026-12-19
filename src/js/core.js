@@ -870,7 +870,7 @@ export function cjsRequireModule(filename) {
     return exports;
 }
 
-function cjsLoadResolved(filename, parentFilename) {
+function cjsLoadResolved(filename, parentFilename, supplied) {
     cjsHooks.reportDependency?.(filename);
     if (cjsCache[filename]) {
         const cached = cjsCache[filename];
@@ -879,7 +879,8 @@ function cjsLoadResolved(filename, parentFilename) {
     }
     let ext = path.extname(filename);
     const kind = cjsHooks.packageKind?.(filename);
-    const hooked = typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined;
+    const hooked =
+        supplied ?? (typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined);
     if (hooked && typeof hooked.format === "string") ext = "." + hooked.format;
     else if (
         kind === 0 ||
@@ -947,8 +948,12 @@ function cjsExecuteEntry(source, filename) {
     return cjsEvaluate(module, source, null, true);
 }
 
-function cjsLoadEntry(filename) {
-    return cjsLoadResolved(filename, null);
+function cjsLoadEntry(filename, source) {
+    return cjsLoadResolved(
+        filename,
+        null,
+        source === undefined ? undefined : { format: "commonjs", source }
+    );
 }
 
 export { cjsMakeRequire, cjsCache, cjsResolve, cjsResolveDefault, cjsEvaluate };

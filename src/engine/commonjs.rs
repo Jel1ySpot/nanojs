@@ -217,6 +217,11 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
             Function::new(ctx.clone(), packages::cjs_read)?,
         )?;
     }
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    hooks.set(
+        "registerLoader",
+        Function::new(ctx.clone(), super::loader_thread::register)?,
+    )?;
     hooks.set(
         "requireEsm",
         Function::new(ctx.clone(), super::internal::require_esm)?,

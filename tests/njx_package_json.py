@@ -265,6 +265,15 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
     write("workspace/index.mjs", "import n from 'provider/run'; console.log(n)")
     run("njx", "sync", cwd=root/"workspace")
     assert run("nanojs", "index.mjs", cwd=root/"workspace") == "42"
+    # A bare parent selector and a workspace reference require no version
+    # metadata on the selector and must never send "workspace:*" to semver.
+    write("workspace/package.json", {
+        "workspaces": ["members/*"],
+        "dependencies": {"provider": "workspace:*", "peer": "workspace:*"},
+        "overrides": {"provider": {"peer": "$peer"}},
+    })
+    run("njx", "sync", cwd=root/"workspace")
+    assert run("nanojs", "index.mjs", cwd=root/"workspace") == "42"
     # A workspace locator selects a member. Only its range participates in peer checks.
     for target in ["workspace:*", "workspace:^", "workspace:~", "workspace:peer@^2"]:
         write("workspace/package.json", {

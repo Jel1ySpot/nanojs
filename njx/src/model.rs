@@ -139,3 +139,16 @@ pub struct Manifest {
     pub cpu: Vec<String>,
     pub gypfile: bool,
 }
+
+/// Use the same effective constraint for installation and task ordering.
+pub fn override_for(rules: &serde_json::Value, parent: &Manifest, key: &str) -> Option<Dependency> {
+    let scoped = parent
+        .name
+        .as_ref()
+        .and_then(|name| rules.get(name))
+        .and_then(|rule| rule.get(key));
+    let rule = scoped.or_else(|| rules.get(key))?;
+    rule.as_str()
+        .or_else(|| rule.get(".")?.as_str())
+        .map(|range| Dependency::Range(range.into()))
+}

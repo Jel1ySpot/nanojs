@@ -94,6 +94,7 @@ impl Workspace {
             .iter()
             .map(|(name, (path, _))| (path, name))
             .collect();
+        let overrides = load(&self.root)?.overrides;
         let mut pending = BTreeMap::new();
         for (name, (_, m)) in &self.members {
             let mut edges = std::collections::BTreeSet::new();
@@ -104,7 +105,8 @@ impl Workspace {
                 .chain(&m.npm_dev)
                 .chain(&m.optional)
             {
-                if let Some(path) = self.resolve(key, spec)? {
+                let replacement = crate::model::override_for(&overrides, m, key);
+                if let Some(path) = self.resolve(key, replacement.as_ref().unwrap_or(spec))? {
                     edges.insert(names[&path]);
                 }
             }

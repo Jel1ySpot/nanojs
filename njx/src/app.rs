@@ -16,6 +16,35 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
+fn local_targets(m: &crate::model::Manifest, request: &str) -> Result<BTreeSet<String>> {
+    use nanojs_package_json::{resolve_exports, resolve_imports, Error, Target};
+    let mut targets = BTreeSet::new();
+    for mode in ["require", "import"] {
+        let conditions = ["node", "node-addons", "module-sync", mode];
+        let resolved = if request.starts_with('#') {
+            resolve_imports(&m.imports, request, &conditions)
+        } else if let (Some(name), Some(exports)) = (&m.name, &m.exports) {
+            let Some(rest) = request
+                .strip_prefix(name)
+                .filter(|s| s.is_empty() || s.starts_with('/'))
+            else {
+                continue;
+            };
+            resolve_exports(exports, &format!(".{rest}"), &conditions).map(Target::Local)
+        } else {
+            continue;
+        };
+        match resolved {
+            Ok(Target::Local(path)) => {
+                targets.insert(path);
+            }
+            Ok(Target::External(_)) | Err(Error::Undefined | Error::NotExported) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(targets)
+}
+
 pub fn build(
     g: &Graph,
     cwd: &Path,
@@ -30,21 +59,46 @@ pub fn build(
     let temp = tempfile::tempdir()?;
     let meta = temp.path().join("meta.json");
     let outfile = temp.path().join("bundle.mjs");
-    output(
-        Command::new(tool("esbuild")?)
-            .current_dir(&cwd)
-            .arg(path)
-            .args([
-                "--bundle",
-                "--packages=external",
-                "--format=esm",
-                "--target=es2022",
-                "--platform=node",
-            ])
-            .arg(format!("--outfile={}", outfile.display()))
-            .arg(format!("--metafile={}", meta.display())),
-    )?;
-    let graph = Metafile::read(&meta)?;
+    let esbuild = tool("esbuild")?;
+    let scan = |entry: &Path| -> Result<Metafile> {
+        output(
+            Command::new(&esbuild)
+                .current_dir(&cwd)
+                .arg(entry)
+                .args([
+                    "--bundle",
+                    "--packages=external",
+                    "--format=esm",
+                    "--target=es2022",
+                    "--platform=node",
+                ])
+                .arg(format!("--outfile={}", outfile.display()))
+                .arg(format!("--metafile={}", meta.display())),
+        )?;
+        Metafile::read(&meta)
+    };
+    let mut graph = scan(path)?;
+    // esbuild leaves package names external. Follow local package edges too,
+    // including the relative imports of each newly discovered entry.
+    if !bundle && !g.root.nano {
+        let mut pending = vec![];
+        let mut visited = BTreeSet::new();
+        loop {
+            for input in graph.inputs.values() {
+                for import in &input.imports {
+                    if visited.insert(import.path.clone()) {
+                        pending.extend(local_targets(&g.root, &import.path)?);
+                    }
+                }
+            }
+            let Some(file) = pending.pop() else { break };
+            if !graph.inputs.contains_key(&file) && cwd.join(&file).is_file() {
+                let path = cwd.join(&file).canonicalize()?;
+                anyhow::ensure!(path.starts_with(&cwd), "package entry outside project");
+                graph.inputs.extend(scan(&path)?.inputs);
+            }
+        }
+    }
     let mut root = files::Files::new();
     let entry = if bundle {
         root.insert(

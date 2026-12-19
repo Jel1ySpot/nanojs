@@ -193,18 +193,12 @@ impl Resolver {
                 {
                     continue;
                 }
-                let replacement;
-                let spec = if !root || dir != sources.workspace.root {
-                    let rule = &self.overrides[key];
-                    if let Some(range) = rule.as_str().or_else(|| rule.get(".")?.as_str()) {
-                        replacement = Dependency::Range(range.into());
-                        &replacement
-                    } else {
-                        spec
-                    }
+                let replacement = if !root || dir != sources.workspace.root {
+                    crate::model::override_for(&self.overrides, m, key)
                 } else {
-                    spec
+                    None
                 };
+                let spec = replacement.as_ref().unwrap_or(spec);
                 if let Some(pkg) = sources
                     .select(dir, key, spec, optional, &[])
                     .with_context(|| format!("{}: dependency {key}", dir.display()))?

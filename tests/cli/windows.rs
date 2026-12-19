@@ -2175,3 +2175,43 @@ assert.throws(()=>process.kill(-process.pid,0),{code:'ESRCH'});
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn worker_snapshot_drive_directory_and_conditions() {
+    let dir = TempDir::new("worker-snapshot");
+    dir.write("package.json",r##"{"imports":{"#x":{"host":"./host.cjs","custom":"./custom.cjs","default":"./plain.cjs"}}}"##);
+    for name in ["host", "custom", "plain"] {
+        dir.write(&format!("{name}.cjs"), &format!("module.exports='{name}'"));
+    }
+    let file = dir.write(
+        "entry.cjs",
+        r#"
+const {Worker,isMainThread,parentPort,workerData}=require('worker_threads');
+const {once}=require('events');
+const assert=require('assert/strict');
+async function child(env,label){
+ const w=new Worker(__filename,{env,workerData:label});
+ const [result]=await once(w,'message');assert.equal(result,label);
+}
+(async()=>{
+ if(isMainThread){
+    await child({'=Z:':'Z:\\project',NODE_OPTIONS:'--conditions=custom'},'custom');
+ }else{
+    if(workerData==='custom'){
+        assert.equal(require('path').resolve('z:sub').toLowerCase(),'z:\\project\\sub');
+        await child({},'plain');
+        await child({NODE_OPTIONS:'--conditions=host'},'host');
+    }
+    parentPort.postMessage(require('#x'));
+ }
+})().catch(e=>{console.error(e);process.exitCode=1});
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env("NODE_OPTIONS", "--conditions=host")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}

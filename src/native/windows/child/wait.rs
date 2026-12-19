@@ -7,9 +7,10 @@ use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::*;
 
 pub struct Child {
+    // Unregister the job before releasing the process handle that pins its PID.
+    pub(super) _group: Option<super::Group>,
     pub process: OwnedHandle,
     pub(super) pid: u32,
-    pub(super) _group: Option<super::Group>,
     pub stdin: Option<PipeWriter>,
     pub stdout: Option<PipeReader>,
     pub stderr: Option<PipeReader>,

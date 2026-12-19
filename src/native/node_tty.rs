@@ -270,7 +270,7 @@ pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
 #[rquickjs::function]
 pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
     let number = require_fd(&ctx, fd)?;
-    if !is_tty(fd) {
+    if !super::windows::console::input(number) {
         return Err(throw_tt(
             &ctx,
             TtyError::new(
@@ -343,7 +343,7 @@ pub fn write_sync<'js>(ctx: Ctx<'js>, fd: f64, data: TypedArray<'js, u8>) -> Res
     let fd = require_fd(&ctx, fd)?;
     let bytes = super::copy_typed_bytes(&data);
     #[cfg(windows)]
-    if is_tty(fd as f64) {
+    if fd != 0 && is_tty(fd as f64) {
         use super::windows::console::ConsoleMode;
         let tty = super::state::<RefCell<TtyState>>(&ctx);
         let mut state = tty.borrow_mut();
@@ -713,24 +713,56 @@ async fn read_fd(
     );
     // A private reader thread cannot be recycled for another operation while
     // cancellation targets its handle. Dropping the future also cancels it.
-    struct Reader(std::thread::JoinHandle<()>);
+    use std::sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    };
+    use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
+    const STARTING: u8 = 0;
+    const READING: u8 = 1;
+    const STOPPED: u8 = 2;
+    struct Reader(std::thread::JoinHandle<()>, Arc<AtomicU8>);
     impl Drop for Reader {
         fn drop(&mut self) {
-            // SAFETY: the join handle owns the thread handle throughout the call.
-            unsafe { CancelSynchronousIo(self.0.as_raw_handle()) };
+            // Cancellation before submission is sticky. During submission
+            // ERROR_NOT_FOUND can mean ReadFile hasn't entered the kernel
+            // yet. Retry only that race until the kernel accepts cancellation
+            // or the reader publishes completion. Never target a pool thread.
+            if self
+                .1
+                .compare_exchange(STARTING, STOPPED, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return;
+            }
+            while self.1.load(Ordering::Acquire) == READING {
+                // SAFETY: self owns the thread handle throughout the call.
+                if unsafe { CancelSynchronousIo(self.0.as_raw_handle()) } != 0
+                    || io::Error::last_os_error().raw_os_error() != Some(ERROR_NOT_FOUND as i32)
+                {
+                    break;
+                }
+                std::thread::yield_now();
+            }
         }
     }
+    let state = Arc::new(AtomicU8::new(STARTING));
+    let worker = state.clone();
     let (tx, rx) = async_channel::bounded(1);
     let reader = Reader(
         std::thread::Builder::new()
             .name("nanojs-tty".into())
             .spawn(move || {
                 let mut buffer = vec![0; limit];
-                if tx.is_closed() {
+                if worker
+                    .compare_exchange(STARTING, READING, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+                {
                     return;
                 }
-                let result = file
-                    .read(&mut buffer)
+                let read = file.read(&mut buffer);
+                worker.store(STOPPED, Ordering::Release);
+                let result = read
                     .map(|count| {
                         buffer.truncate(count);
                         (count != 0).then_some(buffer)
@@ -739,6 +771,7 @@ async fn read_fd(
                 let _ = tx.try_send(result);
             })
             .map_err(|e| TtyError::from_io("read", e))?,
+        state,
     );
     let result =
         match futures_util::future::select(Box::pin(rx.recv()), Box::pin(cancel.cancelled())).await

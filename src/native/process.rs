@@ -497,6 +497,7 @@ pub fn memory_usage<'js>(ctx: Ctx<'js>) -> Result<Object<'js>> {
     Ok(object)
 }
 
+#[cfg(not(windows))]
 fn clock_ticks_per_second() -> u64 {
     #[cfg(target_os = "linux")]
     {
@@ -1084,7 +1085,7 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
         } else {
             pid
         };
-        #[cfg(feature = "async-io")]
+        #[cfg(all(feature = "async-io", feature = "node"))]
         if pid < 0.0 {
             return super::windows::child::signal_group((-pid) as u32, number)
                 .map(|_| true)
@@ -1095,7 +1096,7 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
                     )
                 });
         }
-        #[cfg(not(feature = "async-io"))]
+        #[cfg(not(all(feature = "async-io", feature = "node")))]
         if pid < 0.0 {
             return Err(throw(
                 &ctx,

@@ -6,15 +6,25 @@ use rquickjs::{Ctx, Exception, Function, Object, Result, Value};
 use std::{
     cell::RefCell,
     collections::HashMap,
-    sync::{mpsc, LazyLock, Mutex},
+    sync::{mpsc, LazyLock, Mutex, OnceLock},
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::HWND,
-    System::{Console::*, Threading::GetCurrentThreadId},
+    Foundation::{HWND, WAIT_OBJECT_0},
+    System::{
+        Console::*,
+        Threading::{CreateEventW, SetEvent, INFINITE},
+    },
     UI::{Accessibility::*, WindowsAndMessaging::*},
 };
 
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+// Registration is intentionally process-wide. With no listener, control
+// returns FALSE and Windows continues dispatching to the next handler.
+// Unsubscribing from inside a close callback must never enter the console lock.
+static CONTROL: OnceLock<bool> = OnceLock::new();
+static RESIZE: Mutex<Option<Resize>> = Mutex::new(None);
 const SIGNALS: [(&str, i32); 4] = [
     ("SIGINT", 2),
     ("SIGBREAK", 21),
@@ -46,6 +56,7 @@ fn notify(number: i32) -> bool {
     }
     // Windows terminates the process when the close handler returns. Give
     // synchronous cleanup a chance within the console shutdown deadline.
+    drop(done);
     if sent && number == 1 {
         let _ = wait.recv_timeout(Duration::from_secs(4));
     }
@@ -77,15 +88,27 @@ unsafe extern "system" fn layout(
 }
 
 // Listen for layout changes without consuming key records from stdin.
-struct Resize(u32);
+struct Resize {
+    stop: OwnedHandle,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
 impl Resize {
     fn start() -> std::io::Result<Self> {
         let (ready, rx) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        // SAFETY: unnamed, non-inheritable event owned until the hook thread exits.
+        let stop = unsafe {
+            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+            if event.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            OwnedHandle::from_raw_handle(event)
+        };
+        let signal = stop.try_clone()?;
+        let thread = std::thread::Builder::new()
             .name("nanojs-resize".into())
             .spawn(move || {
                 // SAFETY: the callback is static and unhooked on its owning
-                // thread. PeekMessage creates the queue before publishing its id.
+                // thread. The stop event belongs to this hook, independent of thread IDs.
                 unsafe {
                     let mut msg = MSG::default();
                     PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
@@ -102,21 +125,35 @@ impl Resize {
                         let _ = ready.send(Err(std::io::Error::last_os_error()));
                         return;
                     }
-                    if ready.send(Ok(Self(GetCurrentThreadId()))).is_ok() {
-                        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-                            DispatchMessageW(&msg);
+                    if ready.send(Ok(())).is_ok() {
+                        let handle = signal.as_raw_handle();
+                        while MsgWaitForMultipleObjects(1, &handle, 0, INFINITE, QS_ALLINPUT)
+                            == WAIT_OBJECT_0 + 1
+                        {
+                            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0
+                            {
+                                DispatchMessageW(&msg);
+                            }
                         }
                     }
                     UnhookWinEvent(hook);
                 }
             })?;
-        rx.recv().map_err(std::io::Error::other)?
+        let guard = Self {
+            stop,
+            thread: Some(thread),
+        };
+        rx.recv().map_err(std::io::Error::other)??;
+        Ok(guard)
     }
 }
 impl Drop for Resize {
     fn drop(&mut self) {
-        // SAFETY: no pointer data is posted to the window thread.
-        unsafe { PostThreadMessageW(self.0, WM_QUIT, 0, 0) };
+        // SAFETY: the event is owned by this guard and duplicated for the hook.
+        unsafe { SetEvent(self.stop.as_raw_handle()) };
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 #[derive(Default)]
@@ -124,13 +161,13 @@ struct State {
     watched: HashMap<i32, bool>,
     inbox: Option<(Sender<Notification>, Receiver<Notification>)>,
     task: Option<u64>,
-    resize: Option<Resize>,
 }
 impl State {
     fn remove(&mut self, number: i32) {
         if self.watched.remove(&number).is_none() {
             return;
         }
+        let mut resize = (number == 28).then(|| RESIZE.lock().unwrap_or_else(|e| e.into_inner()));
         let mut all = LISTENERS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(list) = all.get_mut(&number) {
             let tx = &self.inbox.as_ref().unwrap().0;
@@ -139,11 +176,13 @@ impl State {
                 all.remove(&number);
             }
         }
-        if number == 28 {
-            self.resize.take();
-        } else if !all.keys().any(|n| *n != 28) {
-            // SAFETY: matching the process-wide static callback installed below.
-            unsafe { SetConsoleCtrlHandler(Some(control), 0) };
+        let last = !all.contains_key(&number);
+        drop(all);
+        // The hook may be inside notify, so join only outside LISTENERS.
+        if last {
+            if let Some(slot) = resize.as_mut() {
+                slot.take();
+            }
         }
     }
 }
@@ -171,23 +210,23 @@ fn watch(ctx: Ctx, name: String, refed: bool) -> Result<bool> {
     let registry = super::state::<RefCell<State>>(&ctx);
     let mut state = registry.borrow_mut();
     if !state.watched.contains_key(&n) {
-        if n == 28 {
-            state.resize =
-                Some(Resize::start().map_err(|_| {
+        let mut resize = (n == 28).then(|| RESIZE.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Some(slot) = resize.as_mut() {
+            if slot.is_none() {
+                **slot = Some(Resize::start().map_err(|_| {
                     Exception::throw_internal(&ctx, "cannot monitor console layout")
                 })?);
-        }
-        let mut all = LISTENERS.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: process-wide registration uses a static callback, under the subscriptions lock.
-        if n != 28
-            && !all.keys().any(|v| *v != 28)
-            && unsafe { SetConsoleCtrlHandler(Some(control), 1) } == 0
-        {
+            }
+        } else if !*CONTROL.get_or_init(|| {
+            // SAFETY: static callback. No listener lock is held during registration.
+            unsafe { SetConsoleCtrlHandler(Some(control), 1) != 0 }
+        }) {
             return Err(Exception::throw_internal(
                 &ctx,
                 "cannot install console handler",
             ));
         }
+        let mut all = LISTENERS.lock().unwrap_or_else(|e| e.into_inner());
         let tx = &state
             .inbox
             .get_or_insert_with(|| async_channel::bounded(1024))
@@ -247,4 +286,31 @@ fn pump(ctx: &Ctx) -> Result<()> {
     })?;
     state.task = Some(id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn abandoned_close_notification_releases_handler() {
+        let (tx, rx) = async_channel::bounded(1);
+        LISTENERS
+            .lock()
+            .unwrap()
+            .entry(1)
+            .or_default()
+            .push(tx.clone());
+        let (end, wait) = mpsc::channel();
+        let worker = std::thread::spawn(move || end.send(notify(1)).unwrap());
+        let event = rx.recv_blocking().unwrap();
+        LISTENERS
+            .lock()
+            .unwrap()
+            .get_mut(&1)
+            .unwrap()
+            .retain(|t| !t.same_channel(&tx));
+        drop(event);
+        assert!(wait.recv_timeout(Duration::from_secs(2)).unwrap());
+        worker.join().unwrap();
+    }
 }

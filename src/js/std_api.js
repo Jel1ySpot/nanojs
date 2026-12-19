@@ -271,6 +271,8 @@ function makeEnv() {
 }
 
 njs.process.env = makeEnv();
+// path.win32 is initialized before std_api. Share the live, realm-specific environment.
+runtime.processEnv = njs.process.env;
 
 const nativeNextTick = nativeProcess.nextTick;
 njs.process.nextTick = function nextTick(callback, ...args) {

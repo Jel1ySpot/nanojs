@@ -1,3 +1,4 @@
+import runtime from "njs:native/runtime";
 import njs from "njs:native/std";
 import { invalidArgType } from "../errors.js";
 import { validateString } from "../validators.js";
@@ -152,7 +153,7 @@ function resolve(...args) {
         } else if (resolvedDevice.length === 0) {
             path = currentDirectory();
         } else {
-            path = njs.process.env?.["=" + resolvedDevice.toUpperCase()] || currentDirectory();
+            path = runtime.processEnv?.["=" + resolvedDevice.toUpperCase()] || currentDirectory();
             if (
                 path.slice(0, 2).toLowerCase() !== resolvedDevice.toLowerCase() ||
                 !isPathSeparator(path.charCodeAt(2))

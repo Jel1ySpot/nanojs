@@ -642,12 +642,15 @@ fn create_worker<'js>(
     if flags.is_some() {
         startup.conditions.clear();
     }
-    // Inherited settings already live in the cloned startup configuration.
-    if let Some(options) = process_env
-        .get("NODE_OPTIONS")
-        .filter(|v| std::env::var("NODE_OPTIONS").as_ref().ok() != Some(*v))
-    {
+    // The child snapshot is authoritative, including a removed NODE_OPTIONS
+    // or a nested worker restoring the host value.
+    let inherited = self::process_env(&ctx)
+        .map(|env| env.get("NODE_OPTIONS").cloned())
+        .unwrap_or_else(|| std::env::var("NODE_OPTIONS").ok());
+    let options = process_env.get("NODE_OPTIONS");
+    if options != inherited.as_ref() {
         startup.env_conditions.clear();
+        let options = options.map(String::as_str).unwrap_or("");
         let invalid = |message: String| throw_code(&ctx, "ERR_WORKER_INVALID_EXEC_ARGV", message);
         let mut options = crate::engine::node_options::split(options)
             .map_err(invalid)?

@@ -464,7 +464,8 @@ pub(in crate::native) fn take_pipe(
 
 use std::sync::{LazyLock, Mutex};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+    QueryInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
 };
 
 static GROUPS: LazyLock<Mutex<std::collections::HashMap<u32, OwnedHandle>>> =
@@ -506,6 +507,23 @@ pub(in crate::native) fn signal_group(pid: u32, signal: i32) -> Result<(), &'sta
     let groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
     let job = groups.get(&pid).ok_or("ESRCH")?;
     // SAFETY: the lock protects the job handle for the entire operation.
+    let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+    // SAFETY: the job stays registered while the matching accounting record is filled.
+    if unsafe {
+        QueryInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectBasicAccountingInformation,
+            std::ptr::from_mut(&mut info).cast(),
+            size_of_val(&info) as u32,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err("EPERM");
+    }
+    if info.ActiveProcesses == 0 {
+        return Err("ESRCH");
+    }
     if signal != 0 && unsafe { TerminateJobObject(job.as_raw_handle(), 1) } == 0 {
         return Err("EPERM");
     }

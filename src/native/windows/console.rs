@@ -2,9 +2,9 @@
 use std::io;
 use std::os::windows::io::{AsRawHandle, OwnedHandle, RawHandle};
 use windows_sys::Win32::System::Console::{
-    GetConsoleMode, GetConsoleScreenBufferInfo, SetConsoleMode, CONSOLE_SCREEN_BUFFER_INFO,
-    ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT,
-    ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+    GetConsoleMode, GetConsoleScreenBufferInfo, GetNumberOfConsoleInputEvents, SetConsoleMode,
+    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
+    ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
 };
 
 pub(in crate::native) fn window_size(fd: i32) -> io::Result<(u16, u16)> {
@@ -46,11 +46,28 @@ pub(in crate::native) fn terminal(fd: i32) -> bool {
     descriptor(fd).and_then(|h| mode(h.as_raw_handle())).is_ok()
 }
 
-pub(in crate::native) struct ConsoleMode(OwnedHandle, u32);
+fn direction(handle: RawHandle, input: bool) -> bool {
+    // GetConsoleMode accepts both kinds of handles; the mode bits overlap.
+    // SAFETY: both calls query a borrowed handle with writable output storage.
+    unsafe {
+        if input {
+            GetNumberOfConsoleInputEvents(handle, &mut 0) != 0
+        } else {
+            GetConsoleScreenBufferInfo(handle, &mut CONSOLE_SCREEN_BUFFER_INFO::default()) != 0
+        }
+    }
+}
+pub(in crate::native) fn input(fd: i32) -> bool {
+    !matches!(fd, 1 | 2) && descriptor(fd).is_ok_and(|h| direction(h.as_raw_handle(), true))
+}
+pub(in crate::native) struct ConsoleMode(OwnedHandle, Option<u32>);
 impl ConsoleMode {
     pub(in crate::native) fn enable(fd: i32, raw: bool) -> io::Result<Self> {
         let handle = descriptor(fd)?;
         let h = handle.as_raw_handle();
+        if !direction(h, raw) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let previous = mode(h)?;
         let base = if raw {
             previous & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)
@@ -62,6 +79,11 @@ impl ConsoleMode {
         } else {
             ENABLE_VIRTUAL_TERMINAL_PROCESSING
         };
+        // stdout and stderr may share a screen buffer. Only the guard
+        // that actually changes the mode is responsible for restoring it.
+        if base | vt == previous {
+            return Ok(Self(handle, None));
+        }
         // SAFETY: both mode changes target the same owned console handle.
         // Older console hosts reject VT flags but can still provide raw input.
         if unsafe { SetConsoleMode(h, base | vt) } == 0
@@ -69,12 +91,14 @@ impl ConsoleMode {
         {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self(handle, previous))
+        Ok(Self(handle, Some(previous)))
     }
 }
 impl Drop for ConsoleMode {
     fn drop(&mut self) {
         // SAFETY: self retains the duplicate until after restoration.
-        unsafe { SetConsoleMode(self.0.as_raw_handle(), self.1) };
+        if let Some(original) = self.1 {
+            unsafe { SetConsoleMode(self.0.as_raw_handle(), original) };
+        }
     }
 }

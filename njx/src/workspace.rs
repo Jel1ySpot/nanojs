@@ -135,7 +135,7 @@ impl Workspace {
         let (name, range) = match spec {
             Dependency::Range(s) if s.starts_with("workspace:") => {
                 let spec = &s["workspace:".len()..];
-                match spec.rsplit_once('@').filter(|(name, _)| !name.is_empty()) {
+                match crate::spec::workspace_target(spec)? {
                     Some((name, range)) => (name, Some(range)),
                     None => (key, Some(spec)),
                 }

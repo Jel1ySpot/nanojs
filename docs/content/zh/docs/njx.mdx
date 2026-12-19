@@ -115,7 +115,7 @@ cooldown = "72h"
 - 对于 `peerDependencies` 中的每一项，`njx` 从父包的依赖开始，逐层向上查找最近的提供者。`host` 和 `npm:host` 都能提供名为 `host` 的 peer。插件与父包共享同一个宿主模块实例。同一个插件绑定不同宿主时，各自使用独立的实例。
 - 缺少必需的 peer 时，`njx` 会选择满足同层各包要求的版本。在 `peerDependenciesMeta` 中标记为 `"optional": true` 的 peer 仅在已提供时参与解析。版本范围冲突会导致同步失败。未声明版本的本地包会跳过版本检查。使用 `--frozen` 前，先运行 `njx sync` 更新旧锁文件。
 - 声明 `name` 和 `exports` 的包可通过公开入口自引用。npm 归档在加载时按声明顺序求值 `exports` 以及精确或通配的 `#` 导入。导入目标可以是本地文件、已声明的依赖或 `path`、`node:path` 等内置模块。运行 `nanojs -C development app.mjs` 启用自定义条件。
-- npm 包中的 `.js` 和无后缀脚本优先采用最近清单指定的模块类型。`njx` 会编译 `main`、`bin` 或 `exports` 和 `imports` 中的本地目标（含通配符映射）指定的无后缀文件，以及带有 Node 或 nanojs 解释器声明的脚本。npm 包中的 `.js` 文件含有非法 UTF-8 时，在加载该文件时报语法错误。未指定时，静态 ESM 语法或顶层 `await` 选择 ESM，其余使用 CommonJS。
+- npm 包中的 `.js` 和无后缀脚本优先采用最近清单指定的模块类型。`njx` 会编译 `main`、`bin` 或 `exports` 和 `imports` 中的本地目标（含通配符映射）指定的无后缀文件，以及带有 Node 或 nanojs 解释器声明的脚本。npm 包中的 JavaScript、TypeScript 和 JSX 文件在加载时报告非法 UTF-8 或源码编译错误。缺少 esbuild 可执行文件仍会导致安装失败。文件名恰好为 `.json` 的文件按无后缀文件处理。未指定时，静态 ESM 语法或顶层 `await` 选择 ESM，其余使用 CommonJS。
 - 通过 ESM 导入 CommonJS 归档时，可以访问默认导出和静态分析识别出的命名导出，包括通过 `module.exports = require("./file")` 转导出的名称。运行 `njx sync` 可重新生成包含这些元数据的归档。
 - 当 npm 包引用未声明的依赖时，nanojs 会检查该包的各个直接依赖是否指向唯一的匹配目标。若匹配到不同目标，解析会报 `MODULE_NOT_FOUND`。按包名加载未声明 `exports` 的包时，`import` 和 `require` 都会尝试为 `main` 补全扩展名或查找目录索引。ESM 子路径必须指定完整文件名。末尾的斜杠表示请求目录。
 - npm 归档将 `.node` 文件解析到磁盘上的包实例。请使用适配当前系统和架构的可信 Node-API 二进制文件。旧归档可通过 `njx sync` 刷新。单文件构建会将 `package.json` 等 npm JSON 文件一起解压到磁盘。Unix 下缓存和解压后的可执行文件、`.node`、`.so` 和 `.dylib` 文件使用 `0555` 权限。

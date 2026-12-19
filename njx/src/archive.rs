@@ -134,20 +134,13 @@ impl Compiler {
             let p = dir.join(name);
             let (kind, data) = if embed.iter().any(|pat| pat.matches(name)) {
                 (4, bytes.clone())
-            } else if name.ends_with(".json") {
+            } else if p.extension().is_some_and(|ext| ext == "json") {
                 (2, nanojs_package_json::strip_bom(bytes).to_vec())
             } else if js(name) || (npm && extensionless_script(m, name, bytes)) {
                 if npm && name.ends_with(".ts") && files.contains_key(&name.replace(".ts", ".js")) {
                     continue;
                 }
-                let transformed;
                 let needs_transform = js(name) && (!name.ends_with("js") || name.ends_with(".jsx"));
-                let src = if needs_transform {
-                    transformed = transform(&p, false)?;
-                    &transformed
-                } else {
-                    bytes
-                };
                 let ty = if !npm || needs_transform {
                     Some(nanojs_package_json::PackageType::Module)
                 } else if matches!(p.extension().and_then(|x| x.to_str()), Some("js") | None) {
@@ -155,13 +148,20 @@ impl Compiler {
                 } else {
                     None
                 };
-                let compiled = std::str::from_utf8(src)
-                    .map_err(anyhow::Error::from)
-                    .and_then(|source| {
-                        let cjs = nanojs::engine::determine_js_format(&p, source, ty)
-                            == nanojs::Format::Cjs;
-                        self.compile(src, cjs).map(|bytes| (u8::from(cjs), bytes))
-                    });
+                let compiled = (|| -> Result<_> {
+                    std::str::from_utf8(bytes)?;
+                    let transformed;
+                    let src = if needs_transform {
+                        transformed = transform(&p, false)?;
+                        &transformed
+                    } else {
+                        bytes
+                    };
+                    let source = std::str::from_utf8(src)?;
+                    let cjs =
+                        nanojs::engine::determine_js_format(&p, source, ty) == nanojs::Format::Cjs;
+                    self.compile(src, cjs).map(|bytes| (u8::from(cjs), bytes))
+                })();
                 match compiled {
                     Ok(result) => result,
                     // npm tarballs may contain intentionally invalid sources. Preserve

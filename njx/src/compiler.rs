@@ -15,7 +15,15 @@ pub fn transform(path: &Path, bundle: bool) -> Result<Vec<u8>> {
     if bundle {
         cmd.args(["--bundle", "--packages=external"]);
     }
-    output(&mut cmd)
+    // An esbuild rejection belongs to the transformed module. A failure
+    // to launch the tool is an installation error and must fail sync.
+    output(&mut cmd).map_err(|err| {
+        if !bundle && !err.is::<std::io::Error>() {
+            CompileError(err.to_string()).into()
+        } else {
+            err
+        }
+    })
 }
 
 #[derive(Debug)]

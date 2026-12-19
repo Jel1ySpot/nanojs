@@ -187,14 +187,19 @@ pub fn add(dev: bool, alias: Option<&str>, sources: &[String]) -> Result<()> {
             spec::split(arg)
         };
         let key = alias.unwrap_or(name);
-        let value = if alias.is_some() {
-            if let Some(range) = version.strip_prefix("workspace:") {
-                if range.contains('@') {
-                    version.into()
-                } else {
-                    format!("workspace:{name}@{range}")
-                }
-            } else if name.contains(':') {
+        let value = if let Some(range) = version.strip_prefix("workspace:") {
+            ensure!(
+                !name.is_empty() && !range.is_empty(),
+                "expected a workspace package and range"
+            );
+            spec::valid_npm(name)?;
+            match spec::workspace_target(range)? {
+                Some((member, range)) => format!("workspace:{member}@{range}"),
+                None if alias.is_some() => format!("workspace:{name}@{range}"),
+                None => version.into(),
+            }
+        } else if alias.is_some() {
+            if name.contains(':') {
                 arg.clone()
             } else {
                 format!("npm:{arg}")

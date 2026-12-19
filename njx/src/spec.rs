@@ -11,6 +11,22 @@ pub fn split(s: &str) -> (&str, &str) {
     }
 }
 
+/// A leading @ begins a scope. Only a subsequent @ separates its range.
+pub fn workspace_target(spec: &str) -> Result<Option<(&str, &str)>> {
+    let pair = match spec.rsplit_once('@') {
+        Some(("", _)) if spec.starts_with('@') && spec.contains('/') => (spec, "*"),
+        Some((name, range)) if !name.is_empty() && !range.is_empty() => (name, range),
+        Some(_) => anyhow::bail!("invalid workspace target {spec}"),
+        None => return Ok(None),
+    };
+    valid_npm(pair.0)?;
+    ensure!(
+        !pair.0.trim_start_matches('@').contains('@'),
+        "invalid workspace target {spec}"
+    );
+    Ok(Some(pair))
+}
+
 pub fn parse(k: &str, v: &Dependency) -> Result<(String, String)> {
     if !k.contains(':') {
         valid_npm(k)?

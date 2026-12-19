@@ -167,6 +167,17 @@ require('assert/strict').equal(require.resolve('dual',{paths:[root]}),
     run("njx", "add", "leaf@^2")
     assert json.loads((root/"package.json").read_text())["dependencies"]["leaf"] == "^2"
     run("njx", "remove", "leaf")
+    write("packages/scoped/package.json", {"name":"@demo/member", "version":"1.0.0"})
+    run("njx", "add", "--alias", "scoped", "@demo/member@workspace:^")
+    run("njx", "add", "--alias", "target", "foo@workspace:@demo/member")
+    run("njx", "add", "-D", "--alias", "scoped", "@demo/member@workspace:~")
+    edited = json.loads((root/"package.json").read_text())
+    assert "scoped" not in edited["dependencies"]
+    assert edited["devDependencies"]["scoped"] == "workspace:@demo/member@~"
+    assert edited["dependencies"]["target"] == "workspace:@demo/member@*"
+    run("njx", "sync")
+    run("njx", "add", "--alias", "invalid", "@workspace:^", status=1)
+    assert json.loads((root/"package.json").read_text()) == edited
     # Bare package entry points retain legacy main lookup for both loaders.
     write("package.json", {"workspaces": ["legacy/*"], "dependencies": {
         name: "workspace:*" for name in ("extension", "directory", "dot", "plain")
@@ -187,7 +198,11 @@ module.exports=path.basename('/a/ok');
 """)
         write(f"legacy/{name}/ordinary.js", "module.exports='file'")
     (root / "legacy/dot/not-text.js").write_bytes(b"\xff\xff")
-    for file in ["README", "LICENSE", ".eslintrc"]:
+    write("legacy/dot/bom.json", '\ufeff{"n":42}')
+    for ext in ("ts", "tsx", "mts", "jsx"):
+        write("legacy/dot/broken." + ext, "const = ;")
+        (root / ("legacy/dot/invalid." + ext)).write_bytes(b"\xff\xff")
+    for file in ["README", "LICENSE", ".eslintrc", ".json"]:
         write("legacy/dot/" + file, "ordinary text")
     write("legacy/dot/esm.mjs", "export default 'esm'")
     write("legacy/dot/check.mjs", "import path from '#builtin'; export default path.basename('/a/ok')")
@@ -203,6 +218,15 @@ for (const name of ['extension','directory','dot','plain']) {
 assert.equal((await import('dot/check.mjs')).default,'ok');
 for(const id of ['dot/ordinary.js/','dot/esm','dot/sub.js'])
     assert.throws(()=>require(id),{code:'MODULE_NOT_FOUND'});
+assert.equal(require('dot/bom.json').n,42);
+assert.equal((await import('dot/bom.json',{with:{type:'json'}})).default.n,42);
+for(const ext of ['ts','tsx','mts','jsx']){
+    for(const base of ['broken','invalid']){
+        const id='dot/'+base+'.'+ext;
+        assert.throws(()=>require(id),SyntaxError);
+        await assert.rejects(import(id),SyntaxError);
+    }
+}
 assert.throws(()=>require('dot/not-text.js'),SyntaxError);
 await assert.rejects(import('dot/not-text.js'),SyntaxError);
 await assert.rejects(import('dot/ordinary.js/'),{code:'ERR_MODULE_NOT_FOUND'});

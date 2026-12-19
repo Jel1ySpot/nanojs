@@ -1,6 +1,6 @@
 import njs from "njs:native/std";
-import { invalidArgType } from "./errors.js";
-import { validateString } from "./validators.js";
+import { invalidArgType } from "../errors.js";
+import { validateString } from "../validators.js";
 import { posixPath as posix, matchesGlobPath, installWin32Path } from "../core.js";
 
 const CHAR_UPPERCASE_A = 65;

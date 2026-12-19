@@ -642,24 +642,23 @@ function cjsResolveDefault(specifier, fromDirectory) {
         specifier === "." ||
         specifier === ".." ||
         specifier.startsWith("./") ||
-        specifier.startsWith("../");
-    if (!relative && !isAbsolute(specifier)) {
+        specifier.startsWith("../") ||
+        (path.sep === "\\" && (specifier.startsWith(".\\") || specifier.startsWith("..\\")));
+    if (!relative && !path.isAbsolute(specifier)) {
         throw cjsError(
             "Cannot find module '" + specifier + "' from '" + fromDirectory + "'",
             "MODULE_NOT_FOUND"
         );
     }
-    const base = isAbsolute(specifier)
-        ? normalizeParts(specifier)
-        : normalizeParts(fromDirectory + "/" + specifier);
+    const base = relative ? path.join(fromDirectory, specifier) : path.normalize(specifier);
     const candidates = [
         base,
         base + ".js",
         base + ".cjs",
         base + ".json",
-        joinPath(base, "index.js"),
-        joinPath(base, "index.cjs"),
-        joinPath(base, "index.json"),
+        path.join(base, "index.js"),
+        path.join(base, "index.cjs"),
+        path.join(base, "index.json"),
     ];
     let denied;
     for (const candidate of candidates) {

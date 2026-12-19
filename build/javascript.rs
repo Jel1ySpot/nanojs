@@ -20,6 +20,9 @@ fn entries() -> BTreeSet<&'static str> {
     }
     if cfg!(feature = "std-api") {
         files.insert("std_api.js");
+        if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+            files.insert("node/path_win32.js");
+        }
     }
     if cfg!(feature = "winter-tc") {
         files.insert("wintertc.js");

@@ -670,8 +670,8 @@ fn configure_stack(runtime: &Runtime) {
 fn bootstrap(ctx: &Ctx) -> rquickjs::Result<()> {
     use internal::import;
     import(ctx, "core.js")?;
-    // std_api can install permission hooks before the Node bootstrap.
-    #[cfg(all(windows, feature = "node"))]
+    // Both the standalone CommonJS resolver and Node use native path syntax.
+    #[cfg(all(target_os = "windows", feature = "std-api"))]
     import(ctx, "node/path_win32.js")?;
     #[cfg(feature = "wasm")]
     import(ctx, "wasm.js")?

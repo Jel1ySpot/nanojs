@@ -300,6 +300,27 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
     run("njx", "sync", cwd=root/"workspace")
     assert run("nanojs", "index.mjs", cwd=root/"workspace") == "42"
 
+    # A leaf selector sees the request before selecting the installed package.
+    write("qualified/package.json", {
+        "workspaces": ["members/*"],
+        "dependencies": {"consumer": "workspace:*", "foo": "^2"},
+        "overrides": {"foo@^1": "^2", "foo@^3": "^4"},
+    })
+    write("qualified/members/foo/package.json", {"name": "foo", "version": "2.1.0"})
+    write("qualified/members/foo/index.js", "module.exports=21")
+    write("qualified/members/consumer/package.json", {
+        "name": "consumer", "dependencies": {"foo": "~1.2", "plugin": "workspace:*"},
+        "scripts": {"check": "echo consumer"},
+    })
+    write("qualified/members/consumer/index.js", "module.exports=require('foo')+require('plugin')")
+    write("qualified/members/plugin/package.json", {"name": "plugin", "peerDependencies": {"foo": "^1"}})
+    write("qualified/members/plugin/index.js", "module.exports=require('foo')")
+    write("qualified/index.cjs", "console.log(require('consumer'))")
+    run("njx", "sync", cwd=root/"qualified")
+    run("njx", "sync", "--frozen", cwd=root/"qualified")
+    assert run("nanojs", "index.cjs", cwd=root/"qualified") == "42"
+    assert run("njx", "task", "--workspaces", "check", cwd=root/"qualified") == "consumer"
+
     # Re-entering a package through a different override scope needs its own routes.
     write("cycle/package.json", {
         "workspaces": ["members/*"], "dependencies": {"a": "workspace:*"},

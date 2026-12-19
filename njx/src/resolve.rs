@@ -56,7 +56,7 @@ fn peers(
         {
             continue;
         }
-        let replacement = overrides.range(name);
+        let replacement = overrides.range(name, Some(spec))?;
         let spec = replacement.unwrap_or(spec);
         let (workspace, range) = if let Some(target) = spec.strip_prefix("workspace:") {
             spec::valid_npm(name)?;
@@ -229,7 +229,7 @@ impl Resolver {
         let mut used = BTreeSet::new();
         for (key, spec, optional) in m.effective_dependencies(root) {
             let replacement = if !root || dir != sources.workspace.root {
-                overrides.range(key).map(|s| Dependency::Range(s.into()))
+                overrides.dependency(key, spec)?
             } else {
                 None
             };

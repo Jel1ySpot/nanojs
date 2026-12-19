@@ -111,7 +111,7 @@ impl Workspace {
             let mut edges = std::collections::BTreeSet::new();
             let scoped = overrides.under(m)?;
             for (key, spec, _) in m.effective_dependencies(true) {
-                let replacement = scoped.range(key).map(|s| Dependency::Range(s.into()));
+                let replacement = scoped.dependency(key, spec)?;
                 if let Some(path) = self.resolve(key, replacement.as_ref().unwrap_or(spec))? {
                     edges.insert(names[&path]);
                 }

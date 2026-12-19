@@ -648,7 +648,7 @@ foo={{gh="Owner/Repo",version="^1"}}"#
             .unwrap()
             .under(&m)
             .unwrap();
-        assert_eq!(scoped.range("child"), Some("^2"));
+        assert_eq!(scoped.range("child", Some("1")).unwrap(), Some("^2"));
     }
 
     #[test]
@@ -664,16 +664,62 @@ foo={{gh="Owner/Repo",version="^1"}}"#
                 .unwrap()
                 .under(&child)
                 .unwrap()
-                .range("nested"),
+                .range("nested", Some("^1"))
+                .unwrap(),
             Some("^2")
         );
-        assert_eq!(rules.under(&child).unwrap().range("nested"), Some("^3"));
+        assert_eq!(
+            rules
+                .under(&child)
+                .unwrap()
+                .range("nested", Some("^1"))
+                .unwrap(),
+            Some("^3")
+        );
         let bad = npm(br#"{"overrides":{"nested":"$missing"}}"#).unwrap();
         assert!(Overrides::new(&bad)
             .err()
             .unwrap()
             .to_string()
             .contains("$missing"));
+    }
+
+    #[test]
+    fn qualified_leaf_overrides_use_original_ranges_and_nearest_scope() {
+        use crate::model::Overrides;
+        let root = npm(br#"{"dependencies":{"pin":"^2"},"overrides":{
+            "foo":"^4","foo@^1":"$pin","@org/lib@~1.2":{".":"^3"},
+            "parent":{"foo@^1":"^5","foo":"^6"}
+        }}"#)
+        .unwrap();
+        let rules = Overrides::new(&root).unwrap();
+        for request in [
+            "1.2.3",
+            "^1",
+            "~1.3",
+            "^1 || ^2",
+            "workspace:foo@^1",
+            "npm:foo@^1",
+        ] {
+            assert_eq!(
+                rules.range("foo", Some(request)).unwrap(),
+                Some("^2"),
+                "{request}"
+            );
+        }
+        for request in ["^2", "0.9.1", "file:../foo", "latest"] {
+            assert_eq!(
+                rules.range("foo", Some(request)).unwrap(),
+                Some("^4"),
+                "{request}"
+            );
+        }
+        assert_eq!(rules.range("@org/lib", Some("1.2.3")).unwrap(), Some("^3"));
+        assert_eq!(rules.range("@org/lib", Some("1.3.0")).unwrap(), None);
+        let parent = npm(br#"{"name":"parent"}"#).unwrap();
+        let child = rules.under(&parent).unwrap();
+        assert_eq!(child.range("foo", Some("^1")).unwrap(), Some("^5"));
+        assert_eq!(child.range("foo", Some("^2")).unwrap(), Some("^6"));
     }
 
     #[test]

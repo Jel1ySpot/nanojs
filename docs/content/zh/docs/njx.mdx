@@ -37,7 +37,11 @@ njx check src/main.ts
 
 ## 命令与任务
 
-每个目录优先使用 `nano.toml` 处理依赖、工作区发现、清单编辑和任务。仅有 `package.json` 时可运行 `njx add pkg@^1`、`njx add -D tool@^2` 或 `njx remove pkg`，保留 JSON 键顺序并自动同步。两种清单中，`njx add` 会把已有依赖移入普通依赖组，带 `-D` 时移入开发依赖组，同时清除可选依赖组中的同名项。`njx remove` 也会清除 `optionalDependencies` 中的同名项。根清单的 `overrides` 作用于传递依赖，包括依赖包请求的 peer。根项目自身声明的直接依赖和 peer 保留原有版本范围。每条依赖路径分别保留嵌套规则，包括循环依赖。规则可按包名或带版本范围的父包嵌套，例如 `{"parent@^1":{"child":{"peer":"$peer"}}}`。`$peer` 引用根清单为 `peer` 声明的版本范围。引用 `workspace:` 依赖时保留本地成员，并按范围检查其版本，peer 依赖也遵循此规则。引用不存在时解析失败。
+每个目录优先使用 `nano.toml` 处理依赖、工作区发现、清单编辑和任务。仅有 `package.json` 时可运行 `njx add pkg@^1`、`njx add -D tool@^2` 或 `njx remove pkg`，保留 JSON 键顺序并自动同步。两种清单中，`njx add` 会把已有依赖移入普通依赖组，带 `-D` 时移入开发依赖组，同时清除可选依赖组中的同名项。`njx remove` 也会清除 `optionalDependencies` 中的同名项。
+
+根清单的 `overrides` 作用于传递依赖，包括依赖包请求的 peer。根项目自身声明的直接依赖和 peer 保留原有版本范围。每条依赖路径分别保留嵌套规则，包括循环依赖。规则可按包名或带版本范围的父包嵌套，例如 `{"parent@^1":{"child":{"peer":"$peer"}}}`。`$peer` 引用根清单为 `peer` 声明的版本范围。引用 `workspace:` 依赖时保留本地成员，并按范围检查其版本，peer 依赖也遵循此规则。引用不存在时解析失败。
+
+叶级规则 `{"foo@^1":"^2"}` 会将原始版本范围与 `^1` 有交集的依赖或 peer 请求改为 `^2`。例如，`~1.2` 会命中，`^3` 会保留。在最近的作用域内，按声明顺序选择第一条匹配的带版本规则，再回退到普通包名。父包选择器按父包实际安装的版本匹配。
 
 使用 `package.json` 时，`njx task check` 依次运行已定义的 `precheck`、`check` 和 `postcheck`，只向主脚本传递附加参数。每一步都会将 njx 工具目录放到 `PATH` 前面，并设置 `INIT_CWD`、`npm_lifecycle_event`、`npm_lifecycle_script`、`npm_package_json`、`npm_package_name` 和 `npm_package_version`。任一步失败即停止。
 

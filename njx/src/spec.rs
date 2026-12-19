@@ -41,6 +41,25 @@ pub fn workspace_range<'a>(key: &'a str, spec: &'a str) -> Result<(&'a str, &'a 
     ))
 }
 
+/// Only semver constraints participate in version-qualified leaf overrides.
+/// An unversioned tag, path or Git locator can still match a plain key.
+pub fn requested_range(key: &str, spec: &str) -> Result<Option<node_semver::Range>> {
+    let range = if let Some(value) = spec.strip_prefix("workspace:") {
+        workspace_range(key, value)?.1
+    } else if spec.starts_with("npm:") || spec.starts_with("jsr:") {
+        split(spec).1
+    } else if spec.contains(':') {
+        return Ok(None);
+    } else {
+        spec
+    };
+    let range = range.trim();
+    if range.is_empty() || matches!(range, "^" | "~" | "*") {
+        return Ok(Some(node_semver::Range::any()));
+    }
+    Ok(node_semver::Range::parse(range).ok())
+}
+
 /// The Git identity shared by locks, releases and provenance.
 pub fn repository(s: &str) -> Result<String> {
     let github = s.strip_prefix("gh:").or_else(|| s.strip_prefix("github:"));

@@ -338,10 +338,50 @@ impl Overrides {
         }
         Ok(scoped)
     }
-    pub fn range(&self, key: &str) -> Option<&str> {
-        self.0.iter().rev().find_map(|rules| {
-            let rule = rules.get(key)?;
+    /// A selector on a leaf applies to the original edge, before choosing a
+    /// version. Parent selectors instead see the installed version in under().
+    pub fn range(&self, key: &str, requested: Option<&str>) -> anyhow::Result<Option<&str>> {
+        use anyhow::Context;
+        fn replacement(rule: &Value) -> Option<&str> {
             rule.as_str().or_else(|| rule.get(".")?.as_str())
-        })
+        }
+        for rules in self.0.iter().rev() {
+            let Some(map) = rules.as_object() else {
+                continue;
+            };
+            if let Some(requested) = requested {
+                for (selector, rule) in map {
+                    let Some(filter) = selector.strip_prefix(key).and_then(|s| s.strip_prefix('@'))
+                    else {
+                        continue;
+                    };
+                    let Some(value) = replacement(rule) else {
+                        continue;
+                    };
+                    let filter = node_semver::Range::parse(filter)
+                        .with_context(|| format!("invalid override selector {selector}"))?;
+                    if crate::spec::requested_range(key, requested)?
+                        .is_some_and(|r| filter.allows_any(&r))
+                    {
+                        return Ok(Some(value));
+                    }
+                }
+            }
+            if let Some(value) = map.get(key).and_then(replacement) {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn dependency(&self, key: &str, spec: &Dependency) -> anyhow::Result<Option<Dependency>> {
+        let requested = match spec {
+            Dependency::Range(s) | Dependency::Source { source: s, .. } => Some(s.as_str()),
+            Dependency::Workspace { version, .. } => Some(version.as_deref().unwrap_or("*")),
+            _ => None,
+        };
+        Ok(self
+            .range(key, requested)?
+            .map(|range| Dependency::Range(range.into())))
     }
 }

@@ -907,5 +907,17 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, fs_object: &Object<'js>) -> Result<()
 pub(crate) fn duplicate(fd: u32) -> io::Result<File> {
     lookup(fd, "dup")
         .and_then(|handle| handle.with_file("dup", |file| file.try_clone()))
-        .map_err(|error| io::Error::other(error.message))
+        .map_err(|error| {
+            // Keep invalid registered descriptors distinguishable from I/O
+            // failures when crossing the std::io boundary.
+            if error.code == "EBADF" {
+                #[cfg(windows)]
+                return io::Error::from_raw_os_error(
+                    windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32,
+                );
+                #[cfg(unix)]
+                return io::Error::from_raw_os_error(libc::EBADF);
+            }
+            io::Error::other(error.message)
+        })
 }

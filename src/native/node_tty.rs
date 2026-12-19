@@ -189,8 +189,12 @@ pub fn get_window_size<'js>(ctx: Ctx<'js>, fd: f64) -> Result<Object<'js>> {
 #[rquickjs::function]
 pub fn get_window_size<'js>(ctx: Ctx<'js>, fd: f64) -> Result<Object<'js>> {
     let fd = require_fd(&ctx, fd)?;
-    let (columns, rows) = super::windows::console::window_size(fd)
-        .map_err(|e| throw_tt(&ctx, TtyError::new("ENOTTY", e.to_string(), "ioctl")))?;
+    let (columns, rows) = super::windows::console::window_size(fd).map_err(|_| {
+        throw_tt(
+            &ctx,
+            TtyError::new("ENOTTY", "inappropriate ioctl for device", "ioctl"),
+        )
+    })?;
     let object = Object::new(ctx.clone())?;
     object.set("columns", columns)?;
     object.set("rows", rows)?;

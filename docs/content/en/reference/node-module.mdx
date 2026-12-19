@@ -36,3 +36,5 @@ Import via `node:module` or `module`.
 File imports use the query and fragment as part of their cache key. `import.meta.url` preserves both, while `filename` and `dirname` refer to the local file. `import.meta.resolve(specifier, parentURL)` accepts an optional base URL. Package `imports` can map to external packages and built-ins. Repeat `--conditions=name` or `-C name` to add package conditions.
 
 A synchronous require cycle that re-enters an evaluating ES module raises a QuickJS `ReferenceError` without Node’s `ERR_REQUIRE_CYCLE_MODULE` code.
+
+For local `.js` files, the nearest package type takes precedence over syntax detection. The CommonJS export scanner follows literal reexports, including `__exportStar`, bracket assignments, `Object.defineProperty` and literal fields in `Object.assign`.

@@ -36,3 +36,5 @@
 文件导入的缓存键和 `import.meta.url` 保留查询串与片段，`filename` 和 `dirname` 使用本地路径。`import.meta.resolve(specifier, parentURL)` 可指定基准 URL。包的 `imports` 可映射到外部包和内建模块。可重复使用 `--conditions=name` 或 `-C name` 添加包解析条件。
 
 同步 require 循环进入正在求值的 ES 模块时，QuickJS 会抛出 `ReferenceError`，不带 Node 的 `ERR_REQUIRE_CYCLE_MODULE` 错误码。
+
+本地 `.js` 文件优先使用最近的包类型，再按语法识别。CommonJS 静态扫描会跟踪字面量再导出，并识别 `__exportStar`、方括号赋值、`Object.defineProperty` 和 `Object.assign` 中的字面量字段。

@@ -242,13 +242,14 @@ impl Engine {
         let analysis = crate::cjs_exports::scan(&source);
         #[cfg(feature = "node")]
         {
-            self.check_package_type = !analysis.module_syntax && !analysis.common;
+            self.check_package_type = true;
         }
-        self.options.format = if analysis.common {
-            Format::Cjs
-        } else {
-            Format::Esm
-        };
+        self.options.format =
+            if analysis.common || (cfg!(feature = "node") && !analysis.module_syntax) {
+                Format::Cjs
+            } else {
+                Format::Esm
+            };
         self.source = Some(source);
         Ok(self)
     }
@@ -431,12 +432,17 @@ impl Engine {
             if let Some(is_module) =
                 crate::native::hook(ctx, "entryIsModule").map_err(|e| caught(ctx, e))?
             {
-                if !is_module
-                    .call::<_, bool>((shared.entry_display.as_str(),))
+                self.options.format = if is_module
+                    .call::<_, bool>((
+                        shared.entry_display.as_str(),
+                        matches!(self.options.format, Format::Esm),
+                    ))
                     .map_err(|e| caught(ctx, e))?
                 {
-                    self.options.format = Format::Cjs;
-                }
+                    Format::Esm
+                } else {
+                    Format::Cjs
+                };
             }
         }
         #[cfg(feature = "node")]

@@ -101,6 +101,50 @@ pub(super) fn exports(source: &str) -> (bool, std::collections::BTreeSet<&str>) 
     (result.common, result.names)
 }
 
+// Traverse static reexports without executing CommonJS during ESM linking.
+// Resolve every edge from its own package scope and visit cycles only once.
+pub(super) fn export_names(
+    ctx: &Ctx,
+    filename: &str,
+    analysis: crate::cjs_exports::Analysis<'_>,
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut names: std::collections::BTreeSet<_> =
+        analysis.names.into_iter().map(str::to_owned).collect();
+    if analysis.reexports.is_empty() {
+        return Ok(names);
+    }
+    #[cfg(feature = "node")]
+    if let Some(resolve) = crate::native::hook(ctx, "cjsReexport")? {
+        let mut visited = std::collections::HashSet::from([filename.to_owned()]);
+        let mut pending: Vec<_> = analysis
+            .reexports
+            .into_iter()
+            .map(|id| (filename.to_owned(), id.to_owned()))
+            .collect();
+        while let Some((base, id)) = pending.pop() {
+            let Some(path) = resolve.call::<_, Option<String>>((base, id))? else {
+                continue;
+            };
+            if !visited.insert(path.clone()) {
+                continue;
+            }
+            if let Some(check) = crate::native::hook(ctx, "moduleRead")? {
+                check.call::<_, ()>((path.as_str(),))?;
+            }
+            let source = std::fs::read_to_string(&path)
+                .map_err(|e| Error::new_loading_message(&path, e.to_string()))?;
+            let next = crate::cjs_exports::scan(&source);
+            names.extend(next.names.into_iter().map(str::to_owned));
+            pending.extend(
+                next.reexports
+                    .into_iter()
+                    .map(|s| (path.clone(), s.to_owned())),
+            );
+        }
+    }
+    Ok(names)
+}
+
 /// Loader hooks are private to the embedded CommonJS implementation.
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     use super::packages;
@@ -131,6 +175,13 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     hooks.set(
         "requireEsm",
         Function::new(ctx.clone(), super::internal::require_esm)?,
+    )?;
+    #[cfg(feature = "node")]
+    hooks.set(
+        "moduleSyntax",
+        Function::new(ctx.clone(), |source: String| {
+            crate::cjs_exports::scan(&source).module_syntax
+        })?,
     )?;
     hooks.set("compile", Function::new(ctx.clone(), compile)?)?;
     Ok(hooks)

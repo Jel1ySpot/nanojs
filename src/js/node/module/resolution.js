@@ -25,8 +25,10 @@ function scope(directory, accessibleOnly = false) {
         directory = parent;
     }
 }
-export function isModule(filename) {
-    return scope(path.dirname(filename), true)?.type === "module";
+export function isModule(filename, syntax = false) {
+    const type = scope(path.dirname(filename), true)?.type;
+    if (type === "module" || type === "commonjs") return type === "module";
+    return syntax;
 }
 const preserveSymlinks =
     runtime.preserveSymlinks || processObject.env.NODE_PRESERVE_SYMLINKS === "1";

@@ -389,15 +389,23 @@ impl Loader for NanoLoader {
                 .set("data", ctx.json_parse(text.as_bytes())?)?;
             return Ok(module);
         }
-        if ext == Some("cjs")
-            || (cfg!(feature = "node")
-                && ext == Some("js")
-                && (text.contains("exports") || text.contains("require")))
-        {
-            let (common, names) = super::commonjs::exports(text);
-            if ext == Some("cjs") || common {
-                let source = cjs_facade(name, names);
-                let module = declare_file_module(ctx, id, source)?;
+        if ext == Some("cjs") || (cfg!(feature = "node") && ext == Some("js")) {
+            let analysis = crate::cjs_exports::scan(text);
+            #[cfg(feature = "node")]
+            let common = ext == Some("cjs")
+                || match crate::native::hook(ctx, "entryIsModule")? {
+                    Some(check) => !check.call::<_, bool>((name, analysis.module_syntax))?,
+                    None => analysis.common,
+                };
+            #[cfg(not(feature = "node"))]
+            let common = true;
+            if common {
+                let names = super::commonjs::export_names(ctx, name, analysis)?;
+                let module = declare_file_module(
+                    ctx,
+                    id,
+                    cjs_facade(name, names.iter().map(String::as_str)),
+                )?;
                 install_cjs_loader(ctx, &module)?;
                 return Ok(module);
             }

@@ -855,6 +855,21 @@ function cjsModuleRecord(filename, parentFilename, exports, loaded) {
     };
 }
 
+export function cjsRequireModule(filename) {
+    if (cjsHooks.requireModule === false)
+        throw cjsError(
+            "require() of ES Module " +
+                filename +
+                " not supported. Instead change the require to a dynamic import() which is available in all CommonJS modules.",
+            "ERR_REQUIRE_ESM"
+        );
+    const namespace = cjsHooks.requireEsm(filename);
+    const exports = Object.hasOwn(namespace, "module.exports")
+        ? namespace["module.exports"]
+        : namespace;
+    return exports;
+}
+
 function cjsLoadResolved(filename, parentFilename) {
     cjsHooks.reportDependency?.(filename);
     if (cjsCache[filename]) {
@@ -905,17 +920,7 @@ function cjsLoadResolved(filename, parentFilename) {
         return exports;
     }
     if (ext === ".mjs") {
-        if (cjsHooks.requireModule === false)
-            throw cjsError(
-                "require() of ES Module " +
-                    filename +
-                    " not supported. Instead change the require to a dynamic import() which is available in all CommonJS modules.",
-                "ERR_REQUIRE_ESM"
-            );
-        const namespace = cjsHooks.requireEsm(filename);
-        const exports = Object.hasOwn(namespace, "module.exports")
-            ? namespace["module.exports"]
-            : namespace;
+        const exports = cjsRequireModule(filename);
         cjsCache[filename] = cjsModuleRecord(filename, parentFilename, exports, true);
         return exports;
     }

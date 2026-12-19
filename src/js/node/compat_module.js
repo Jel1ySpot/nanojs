@@ -27,7 +27,7 @@ import {
     findSourceMap,
 } from "./module/source_map_cache.js";
 import urlModule from "./url.js";
-import { path, cjsHooks, cjsCache, cjsResolve, cjsEvaluate } from "../core.js";
+import { path, cjsHooks, cjsCache, cjsResolve, cjsEvaluate, cjsRequireModule } from "../core.js";
 import { getBuiltin, loadedBuiltin, resolveBuiltin, syncBuiltinESMExports } from "../registry.js";
 
 // Adds the Node `Module` surface, synchronous CommonJS loader hooks, source
@@ -1105,6 +1105,18 @@ cjsHooks.loadExtension = (module, filename) => module.load(filename);
 cjsHooks.requireModule = !runtime.noRequireModule;
 cjsHooks.isModule = isModule;
 runtime.setHook("entryIsModule", isModule);
+runtime.setHook("cjsReexport", (base, id) => {
+    if (Module.isBuiltin(id)) return;
+    let target;
+    try {
+        target = resolveRequest(id, path.dirname(base));
+    } catch (error) {
+        // Optional imports in dead branches need not exist at link time.
+        if (error.code === "MODULE_NOT_FOUND") return;
+        throw error;
+    }
+    if (path.isAbsolute(target) && /\.(c?js)$/.test(target)) return target;
+});
 const circularExports = new Proxy(
     {},
     {
@@ -1150,7 +1162,12 @@ runtime.setHook("runMain", (filename) => {
     return true;
 });
 Module._extensions[".js"] = function compileJavaScript(module, filename) {
-    module._compile(readTextFile(filename), filename);
+    const source = readTextFile(filename);
+    if (filename.endsWith(".js") && cjsHooks.moduleSyntax(source) && isModule(filename, true)) {
+        delete cjsCache[filename];
+        module.exports = cjsRequireModule(filename);
+        cjsCache[filename] = module;
+    } else module._compile(source, filename);
 };
 Module._extensions[".json"] = function compileJson(module, filename) {
     const source = readTextFile(filename);

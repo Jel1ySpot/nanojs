@@ -653,3 +653,33 @@ assert.equal(import.meta.resolve(import.meta.filename),import.meta.url);
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn package_formats_and_recursive_exports() {
+    let dir = TempDir::new("package-exports");
+    dir.write("base.cjs",r#"exports["a"]=1;Object.defineProperty(module.exports,"b",{value:2});Object.assign(exports,{c:3});"#);
+    dir.write("middle.cjs","function __exportStar(m,o){Object.defineProperties(o,Object.getOwnPropertyDescriptors(m))} __exportStar(require('./base.cjs'),exports);");
+    dir.write("edge.cjs", "module.exports=require('./middle.cjs');");
+    dir.write("esm/package.json", r#"{"type":"module"}"#);
+    dir.write("esm/side.js", "globalThis.esmTop=this;");
+    dir.write("cjs/package.json", r#"{"type":"commonjs"}"#);
+    dir.write("cjs/side.js", "globalThis.cjsTop=this;");
+    dir.write("auto.js", "export const test=4");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {a,b,c} from './edge.cjs';
+import './esm/side.js';
+import obj from './cjs/side.js';
+import {createRequire} from 'node:module';
+assert.deepEqual([a,b,c],[1,2,3]);
+assert.equal(globalThis.esmTop,undefined);
+assert.equal(globalThis.cjsTop,obj);
+assert.equal(createRequire(import.meta.url)('./auto.js').test,4);
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

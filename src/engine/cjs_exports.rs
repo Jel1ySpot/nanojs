@@ -125,7 +125,16 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
             _ => {}
         }
         match rest {
-            ["Object", ".", "defineProperty", "(", "exports", ",", literal, ..] => {
+            ["__exportStar", "(", "require", "(", literal, ")", ",", "exports", ")", ..] => {
+                if let Some(path) = quoted(literal) {
+                    common = true;
+                    reexports.push(path);
+                }
+            }
+            ["exports", "[", literal, "]", "=", ..]
+            | ["module", ".", "exports", "[", literal, "]", "=", ..]
+            | ["Object", ".", "defineProperty", "(", "module", ".", "exports", ",", literal, ..]
+            | ["Object", ".", "defineProperty", "(", "exports", ",", literal, ..] => {
                 if let Some(name) = quoted(literal) {
                     common = true;
                     add(name);
@@ -139,7 +148,9 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
                 common = true;
                 add(key);
             }
-            ["module", ".", "exports", "=", tail @ ..] => {
+            ["Object", ".", "assign", "(", "exports", ",", tail @ ..]
+            | ["Object", ".", "assign", "(", "module", ".", "exports", ",", tail @ ..]
+            | ["module", ".", "exports", "=", tail @ ..] => {
                 common = true;
                 if let ["require", "(", literal, ")", ..] = tail {
                     if let Some(path) = quoted(literal) {
@@ -153,7 +164,7 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
                             && (j == 0 || fields[j - 1] == ",")
                             && matches!(fields.get(j + 1), Some(&(":" | "," | "}" | "(")))
                         {
-                            add(field);
+                            add(quoted(field).unwrap_or(field));
                         }
                         match *field {
                             "{" | "(" | "[" => depth += 1,

@@ -7,7 +7,7 @@ use crate::version;
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeMap;
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Workspace {
@@ -136,10 +136,8 @@ impl Workspace {
         let (name, range) = match spec {
             Dependency::Range(s) if s.starts_with("workspace:") => {
                 let spec = &s["workspace:".len()..];
-                match crate::spec::workspace_target(spec)? {
-                    Some((name, range)) => (name, Some(range)),
-                    None => (key, Some(spec)),
-                }
+                let (member, range) = crate::spec::workspace_range(key, spec)?;
+                (member, Some(range))
             }
             Dependency::Workspace { workspace, version } => {
                 let name = match workspace {
@@ -154,6 +152,9 @@ impl Workspace {
             }
             _ => return Ok(None),
         };
+        Ok(Some(self.member_path(name, range)?.to_owned()))
+    }
+    pub fn member_path(&self, name: &str, range: Option<&str>) -> Result<&Path> {
         let (dir, m) = self
             .members
             .get(name)
@@ -173,6 +174,6 @@ impl Workspace {
                 "workspace member {name}@{version} violates {range}"
             );
         }
-        Ok(Some(dir.clone()))
+        Ok(dir)
     }
 }

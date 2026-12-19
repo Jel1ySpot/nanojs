@@ -265,6 +265,41 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
     write("workspace/index.mjs", "import n from 'provider/run'; console.log(n)")
     run("njx", "sync", cwd=root/"workspace")
     assert run("nanojs", "index.mjs", cwd=root/"workspace") == "42"
+    # A workspace locator selects a member. Only its range participates in peer checks.
+    for target in ["workspace:*", "workspace:^", "workspace:~", "workspace:peer@^2"]:
+        write("workspace/package.json", {
+            "workspaces": ["members/*"],
+            "dependencies": {"provider": "workspace:*", "peer": target},
+            "peerDependencies": {"peer": "^2"},
+            "overrides": {"peer": "^1", "provider@^1": {"peer": "$peer"}},
+        })
+        run("njx", "sync", cwd=root/"workspace")
+        assert run("nanojs", "index.mjs", cwd=root/"workspace") == "42"
+    write("workspace/package.json", {
+        "workspaces": ["members/*"],
+        "dependencies": {"provider": "workspace:*", "local": "workspace:peer@~2"},
+        "overrides": {"provider@^1": {"peer": "$local"}},
+    })
+    run("njx", "sync", cwd=root/"workspace")
+    assert run("nanojs", "index.mjs", cwd=root/"workspace") == "42"
+
+    # Re-entering a package through a different override scope needs its own routes.
+    write("cycle/package.json", {
+        "workspaces": ["members/*"], "dependencies": {"a": "workspace:*"},
+        "overrides": {"b": {"a": {"leaf": "workspace:two@*"}}},
+    })
+    for name in ["one", "two"]:
+        write(f"cycle/members/{name}/package.json", {"name": name})
+        write(f"cycle/members/{name}/index.js", f"module.exports='{name}'")
+    write("cycle/members/a/package.json", {
+        "name": "a", "dependencies": {"b": "workspace:*", "leaf": "workspace:one@*"},
+    })
+    write("cycle/members/b/package.json", {"name": "b", "dependencies": {"a": "workspace:*"}})
+    write("cycle/members/a/index.js", "exports.id=require('leaf'); exports.next=()=>require('b').next()")
+    write("cycle/members/b/index.js", "exports.next=()=>require('a')")
+    write("cycle/index.cjs", "const a=require('a'); console.log(a.id,a.next().id,a.next().next().id)")
+    run("njx", "sync", cwd=root/"cycle")
+    assert run("nanojs", "index.cjs", cwd=root/"cycle") == "one two two"
     write("nano.toml", 'schema=1\n[tasks]\ncheck="echo nano"\n')
     write("package.json", "{")
     assert run("njx", "task", "check") == "nano"

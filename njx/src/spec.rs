@@ -27,6 +27,20 @@ pub fn workspace_target(spec: &str) -> Result<Option<(&str, &str)>> {
     Ok(Some(pair))
 }
 
+/// Separate the workspace member locator from the semver constraint. The
+/// shorthand operators select the local member regardless of its version.
+pub fn workspace_range<'a>(key: &'a str, spec: &'a str) -> Result<(&'a str, &'a str)> {
+    let (member, range) = workspace_target(spec)?.unwrap_or((key, spec));
+    Ok((
+        member,
+        if matches!(range, "^" | "~") {
+            "*"
+        } else {
+            range
+        },
+    ))
+}
+
 /// The Git identity shared by locks, releases and provenance.
 pub fn repository(s: &str) -> Result<String> {
     let github = s.strip_prefix("gh:").or_else(|| s.strip_prefix("github:"));

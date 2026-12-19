@@ -28,7 +28,7 @@ struct Node {
 #[derive(Default)]
 struct Resolver {
     nodes: Vec<Node>,
-    active: Edges,
+    active: BTreeMap<String, Vec<(Overrides, usize)>>,
     // Reuse subtrees when all inherited names they consulted still resolve
     // identically, including optional peers that were absent.
     memo: BTreeMap<PathBuf, Vec<(Overrides, ScopeInputs, Edges)>>,
@@ -38,6 +38,8 @@ struct Peer {
     owner: String,
     range: String,
     optional: bool,
+    workspace: Option<String>,
+    overridden: bool,
 }
 
 fn peers(
@@ -54,11 +56,20 @@ fn peers(
         {
             continue;
         }
-        let spec = overrides.range(name).unwrap_or(spec);
-        let (_, range) = spec::parse(name, &Dependency::Range(spec.into()))?;
+        let replacement = overrides.range(name);
+        let spec = replacement.unwrap_or(spec);
+        let (workspace, range) = if let Some(target) = spec.strip_prefix("workspace:") {
+            spec::valid_npm(name)?;
+            let (member, range) = spec::workspace_range(name, target)?;
+            (Some(member.to_owned()), range.to_owned())
+        } else {
+            (None, spec::parse(name, &Dependency::Range(spec.into()))?.1)
+        };
         ensure!(!name.contains(':'), "invalid peer dependency {name}");
         groups.entry(name.clone()).or_default().push(Peer {
             owner: owner.to_owned(),
+            overridden: replacement.is_some(),
+            workspace,
             range,
             optional: m.peer_meta.get(name).is_some_and(|v| v.optional),
         });
@@ -111,7 +122,14 @@ impl Resolver {
             );
             let mut groups = BTreeMap::new();
             if let Some(m) = root {
-                peers(m, overrides, "", &mut groups)?;
+                // Root peers, like root dependencies, are direct requirements.
+                let empty = Overrides::default();
+                let own = if dir == sources.workspace.root {
+                    &empty
+                } else {
+                    overrides
+                };
+                peers(m, own, "", &mut groups)?;
             }
             for (name, p) in local.iter() {
                 peers(
@@ -132,8 +150,12 @@ impl Resolver {
                     }
                 }
                 let constraints: Vec<_> = requests.iter().map(|r| r.range.clone()).collect();
+                let member = requests.iter().find_map(|r| r.workspace.as_ref());
                 let spec = if let Some(p) = current {
-                    if !p.meta.source.starts_with("npm:") || p.meta.version.is_none() {
+                    if member.is_some()
+                        || !p.meta.source.starts_with("npm:")
+                        || p.meta.version.is_none()
+                    {
                         continue;
                     }
                     let range = p.meta.range.as_deref().context("missing npm range")?;
@@ -150,6 +172,11 @@ impl Resolver {
                         continue;
                     }
                     Dependency::Range(format!("{}@{range}", p.meta.source))
+                } else if let Some(member) = member {
+                    Dependency::Workspace {
+                        workspace: crate::model::Member::Named(member.clone()),
+                        version: None,
+                    }
                 } else {
                     Dependency::Range(
                         requests
@@ -160,8 +187,18 @@ impl Resolver {
                             .clone(),
                     )
                 };
+                // An explicit workspace override comes from the project even if
+                // the package requesting the peer was loaded from the registry.
+                let origin = if requests
+                    .iter()
+                    .any(|r| r.overridden && r.workspace.is_some())
+                {
+                    sources.workspace.root.as_path()
+                } else {
+                    dir
+                };
                 let pkg = sources
-                    .select(dir, &key, &spec, false, &constraints)
+                    .select(origin, &key, &spec, false, &constraints)
                     .with_context(|| {
                         format!(
                             "cannot resolve peer {name} matching {}",
@@ -196,9 +233,15 @@ impl Resolver {
             } else {
                 None
             };
+            let origin = if matches!(&replacement,Some(Dependency::Range(s)) if s.starts_with("workspace:"))
+            {
+                sources.workspace.root.as_path()
+            } else {
+                dir
+            };
             let spec = replacement.as_ref().unwrap_or(spec);
             if let Some(pkg) = sources
-                .select(dir, key, spec, optional, &[])
+                .select(origin, key, spec, optional, &[])
                 .with_context(|| format!("{}: dependency {key}", dir.display()))?
             {
                 ensure!(
@@ -219,15 +262,22 @@ impl Resolver {
         )?;
         let mut visible = inherited.clone();
         let mut siblings = Edges::new();
+        let mut pending = Vec::new();
         for (key, pkg) in &local {
-            let id = if let Some(&ancestor) = self.active.get(&pkg.id) {
+            let child_rules = overrides.under(&pkg.manifest)?;
+            let ancestor = self
+                .active
+                .get(&pkg.id)
+                .and_then(|stack| stack.iter().rev().find(|(rules, _)| rules == &child_rules));
+            let id = if let Some((_, ancestor)) = ancestor {
                 ensure!(
                     pkg.id.starts_with("npm:") || !pkg.manifest.nano,
                     "cyclic package graph at {}",
                     pkg.id
                 );
-                ancestor
+                *ancestor
             } else {
+                pending.push((key, pkg, child_rules));
                 let id = self.nodes.len();
                 self.nodes.push(Node {
                     package: pkg.clone(),
@@ -255,13 +305,21 @@ impl Resolver {
             };
             for r in requests {
                 let p = &self.nodes[provider].package;
-                ensure!(
-                    p.satisfies(&r.range)?,
-                    "peer dependency {name}@{} required by {} conflicts with {}",
-                    r.range,
-                    if r.owner.is_empty() { "root" } else { &r.owner },
-                    p.version().unwrap_or("unversioned")
-                );
+                if let Some(member) = &r.workspace {
+                    let path = sources.workspace.member_path(member, Some(&r.range))?;
+                    ensure!(
+                        dunce::simplified(&p.dir) == path,
+                        "peer dependency {name} must resolve to workspace member {member}"
+                    );
+                } else {
+                    ensure!(
+                        p.satisfies(&r.range)?,
+                        "peer dependency {name}@{} required by {} conflicts with {}",
+                        r.range,
+                        if r.owner.is_empty() { "root" } else { &r.owner },
+                        p.version().unwrap_or("unversioned")
+                    );
+                }
                 self.nodes[provider].peers.insert(r.range);
                 if r.owner.is_empty() {
                     result.insert(name.clone(), provider);
@@ -272,12 +330,8 @@ impl Resolver {
             }
         }
 
-        for (key, p) in &local {
-            if self.active.contains_key(&p.id) {
-                continue;
-            }
+        for (key, p, child_rules) in pending {
             let id = siblings[key];
-            let child_rules = overrides.under(&p.manifest)?;
             let cached = self.memo.get(&p.dir).and_then(|entries| {
                 entries.iter().find(|(rules, inputs, _)| {
                     *rules == child_rules
@@ -289,10 +343,13 @@ impl Resolver {
             let (_, inputs, deps) = if let Some(entry) = cached {
                 entry.clone()
             } else {
-                self.active.insert(p.id.clone(), id);
+                self.active
+                    .entry(p.id.clone())
+                    .or_default()
+                    .push((child_rules.clone(), id));
                 let (deps, read) =
                     self.scope(sources, &p.manifest, &p.dir, false, &child_rules, &visible)?;
-                self.active.remove(&p.id);
+                self.active.get_mut(&p.id).unwrap().pop();
                 let inputs = read
                     .into_iter()
                     .map(|k| {

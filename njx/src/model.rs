@@ -278,7 +278,14 @@ impl Overrides {
                             "override {s} must reference a root dependency with a version range"
                         )
                     };
-                    *s = range.clone();
+                    // Preserve the referenced member even when the edge has
+                    // another name (for example a peer provided by an alias).
+                    *s = match range.strip_prefix("workspace:") {
+                        Some(spec) if crate::spec::workspace_target(spec)?.is_none() => {
+                            format!("workspace:{name}@{spec}")
+                        }
+                        _ => range.clone(),
+                    };
                 }
                 _ => {}
             }
@@ -291,6 +298,13 @@ impl Overrides {
         expand(&mut rules, root)?;
         Ok(Self(vec![rules.into()]))
     }
+    // Revisiting a parent in a cycle must not grow the scope indefinitely.
+    // Keep the closest occurrence of each rule at the highest priority.
+    fn push(&mut self, rule: &Value) {
+        self.0.retain(|existing| existing.as_ref() != rule);
+        self.0.push(rule.clone().into());
+    }
+
     pub fn under(&self, parent: &Manifest) -> anyhow::Result<Self> {
         let mut scoped = self.clone();
         let Some(name) = parent.package.name.as_ref().or(parent.name.as_ref()) else {
@@ -303,7 +317,7 @@ impl Overrides {
             .or(parent.version.as_deref());
         for rules in &self.0 {
             if let Some(rule) = rules.get(name).filter(|v| v.is_object()) {
-                scoped.0.push(rule.clone().into());
+                scoped.push(rule);
             }
             for (key, rule) in rules.as_object().into_iter().flatten() {
                 if key == name || !rule.is_object() {
@@ -318,7 +332,7 @@ impl Overrides {
                     range,
                     &semver::Version::parse(v.trim_start_matches('v'))?,
                 )? {
-                    scoped.0.push(rule.clone().into());
+                    scoped.push(rule);
                 }
             }
         }

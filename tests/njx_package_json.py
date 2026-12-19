@@ -139,11 +139,12 @@ new Worker(require.resolve('./worker.cjs'), {execArgv: []}).on('message', v=>con
     run("njx", "remove", "leaf")
     # Bare package entry points retain legacy main lookup for both loaders.
     write("package.json", {"workspaces": ["legacy/*"], "dependencies": {
-        name: "workspace:*" for name in ("extension", "directory", "dot")
+        name: "workspace:*" for name in ("extension", "directory", "dot", "plain")
     }})
     for name, main, entry in [("extension", "lib", "lib.js"),
                               ("directory", "./lib/", "lib/index.js"),
-                              ("dot", ".", "index.js")]:
+                              ("dot", ".", "index.js"),
+                              ("plain", "entry", "entry")]:
         write(f"legacy/{name}/package.json", {"name": name, "main": main,
               "imports": {"#builtin": "path", "#dir": "./ordinary.js/"}})
         write(f"legacy/{name}/{entry}", """
@@ -154,6 +155,9 @@ assert.throws(()=>require('#dir'),{code:'MODULE_NOT_FOUND'});
 module.exports=path.basename('/a/ok');
 """)
         write(f"legacy/{name}/ordinary.js", "module.exports='file'")
+    (root / "legacy/dot/not-text.js").write_bytes(b"\xff\xff")
+    for file in ["README", "LICENSE", ".eslintrc"]:
+        write("legacy/dot/" + file, "ordinary text")
     write("legacy/dot/esm.mjs", "export default 'esm'")
     write("legacy/dot/check.mjs", "import path from '#builtin'; export default path.basename('/a/ok')")
     write("legacy/dot/sub.js", "module.exports=require('./ordinary.js/')")
@@ -161,13 +165,15 @@ module.exports=path.basename('/a/ok');
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
-for (const name of ['extension','directory','dot']) {
+for (const name of ['extension','directory','dot','plain']) {
     assert.equal((await import(name)).default,'ok');
     assert.equal(require(name),'ok');
 }
 assert.equal((await import('dot/check.mjs')).default,'ok');
 for(const id of ['dot/ordinary.js/','dot/esm','dot/sub.js'])
     assert.throws(()=>require(id),{code:'MODULE_NOT_FOUND'});
+assert.throws(()=>require('dot/not-text.js'),SyntaxError);
+await assert.rejects(import('dot/not-text.js'),SyntaxError);
 await assert.rejects(import('dot/ordinary.js/'),{code:'ERR_MODULE_NOT_FOUND'});
 await assert.rejects(import('extension/lib'),{code:'ERR_MODULE_NOT_FOUND'});
 await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'});

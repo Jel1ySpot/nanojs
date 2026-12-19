@@ -64,7 +64,7 @@ pub fn js(name: &str) -> bool {
         && !name.ends_with(".d.mts")
         && !name.ends_with(".d.cts")
         && matches!(
-            name.rsplit('.').next(),
+            Path::new(name).extension().and_then(|ext| ext.to_str()),
             Some("js" | "jsx" | "cjs" | "mjs" | "ts" | "mts" | "tsx")
         )
 }

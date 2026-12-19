@@ -1,5 +1,5 @@
 //! Assemble NJC v2 modules, file tables, dependency routes and signature blocks.
-use crate::model::Manifest;
+use crate::model::{Bin, Manifest};
 use crate::{
     compiler::{transform, CompileError, Compiler},
     exports::exports,
@@ -69,6 +69,43 @@ fn named_exports(files: &Files, entry: &str) -> String {
     names.into_iter().collect::<Vec<_>>().join(",")
 }
 
+// Extensionless npm assets are common. Only compile declared entry points and
+// scripts with a JavaScript interpreter instead of guessing from UTF-8 alone.
+fn extensionless_script(m: &Manifest, name: &str, bytes: &[u8]) -> bool {
+    if Path::new(name).extension().is_some() {
+        return false;
+    }
+    fn points_to(value: &serde_json::Value, name: &str) -> bool {
+        use serde_json::Value;
+        match value {
+            Value::String(s) => s.strip_prefix("./") == Some(name),
+            Value::Array(items) => items.iter().any(|v| points_to(v, name)),
+            Value::Object(map) => map.values().any(|v| points_to(v, name)),
+            _ => false,
+        }
+    }
+    let matches = |path: &String| path.trim_start_matches("./") == name;
+    if m.main.as_ref().is_some_and(matches)
+        || m.exports.as_ref().is_some_and(|v| points_to(v, name))
+        || points_to(&m.imports, name)
+        || match &m.bin {
+            Some(Bin::Path(path)) => matches(path),
+            Some(Bin::Commands(cmds)) => cmds.values().any(matches),
+            None => false,
+        }
+    {
+        return true;
+    }
+    let Some(script) = bytes.strip_prefix(b"#!") else {
+        return false;
+    };
+    let line = script.split(|&c| c == b'\n').next().unwrap_or_default();
+    std::str::from_utf8(line).is_ok_and(|s| {
+        s.split_ascii_whitespace()
+            .any(|word| matches!(word.rsplit('/').next(), Some("node" | "nodejs" | "nanojs")))
+    })
+}
+
 impl Compiler {
     pub fn assemble(
         &self,
@@ -89,13 +126,8 @@ impl Compiler {
             let (kind, data) = if embed.iter().any(|pat| pat.matches(name)) {
                 (4, bytes.clone())
             } else if name.ends_with(".json") {
-                (2, bytes.clone())
-            } else if js(name)
-                || (npm
-                    && Path::new(name).extension().is_none()
-                    && std::str::from_utf8(bytes).is_ok()
-                    && !bytes.contains(&0))
-            {
+                (2, nanojs_package_json::strip_bom(bytes).to_vec())
+            } else if js(name) || (npm && extensionless_script(m, name, bytes)) {
                 if npm && name.ends_with(".ts") && files.contains_key(&name.replace(".ts", ".js")) {
                     continue;
                 }
@@ -114,14 +146,20 @@ impl Compiler {
                 } else {
                     None
                 };
-                let cjs = nanojs::engine::determine_js_format(&p, std::str::from_utf8(src)?, ty)
-                    == nanojs::Format::Cjs;
-                let compiled = self.compile(src, cjs).map(|bytes| (u8::from(cjs), bytes));
+                let compiled = std::str::from_utf8(src)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|source| {
+                        let cjs = nanojs::engine::determine_js_format(&p, source, ty)
+                            == nanojs::Format::Cjs;
+                        self.compile(src, cjs).map(|bytes| (u8::from(cjs), bytes))
+                    });
                 match compiled {
                     Ok(result) => result,
                     // npm tarballs may contain intentionally invalid sources. Preserve
                     // parser errors for the exact file, including dynamic requires.
-                    Err(err) if npm && err.is::<CompileError>() => {
+                    Err(err)
+                        if npm && (err.is::<CompileError>() || err.is::<std::str::Utf8Error>()) =>
+                    {
                         (3, format!("{id}/{name}: {err}").into_bytes())
                     }
                     Err(err) => return Err(err).with_context(|| format!("compiling {id}/{name}")),
@@ -187,6 +225,27 @@ fn package_type(files: &Files, name: &str) -> Result<Option<nanojs_package_json:
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+#[test]
+fn extensionless_entries_and_assets() {
+    let m: Manifest = serde_json::from_value(serde_json::json!({
+        "main":"./entry",
+        "exports":{".":{"import":"./module","require":"./entry"},"./*":"./*"},
+        "imports":{"#alias":"./helper"},
+        "bin":{"tool":"bin/tool"}
+    }))
+    .unwrap();
+    for name in ["entry", "module", "helper", "bin/tool"] {
+        assert!(extensionless_script(&m, name, b""));
+    }
+    assert!(extensionless_script(&m, "cli", b"#!/usr/bin/env node\n"));
+    assert!(!extensionless_script(&m, "setup", b"#!/bin/sh\n"));
+    for name in ["README", "LICENSE", ".eslintrc", ".js", "js", "data/notes"] {
+        assert!(!js(name));
+        assert!(!extensionless_script(&m, name, b"ordinary text"));
+    }
 }
 
 #[cfg(test)]

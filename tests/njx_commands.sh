@@ -58,6 +58,16 @@ njx build app.mjs --bundle -o packed
 test "$(./packed)" = 42
 if grep -aq remove-me-by-tree-shaking packed; then exit 1; fi
 grep -q 'runtime_features' nano.lock
+# Keep an ESM export so the bundled CommonJS module needs a local require.
+echo 'module.exports = require("path").basename("dir/demo")' >dep.cjs
+cat >interop.ts <<'TS'
+import name from "./dep.cjs";
+export const value: string = name;
+console.log(value, typeof globalThis.require);
+TS
+njx build interop.ts --bundle -o interop
+test "$(./interop)" = "demo undefined"
+test "$(njx run interop.ts)" = "demo undefined"
 echo 'import stack from "lib/err";console.log(stack)' >err.mjs
 nanojs err.mjs >stack
 grep -q 'path:.*err.cjs' stack

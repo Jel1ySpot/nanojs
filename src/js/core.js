@@ -678,7 +678,8 @@ function cjsResolveDefault(specifier, fromDirectory) {
 }
 
 function cjsResolve(specifier, fromDirectory, parentFilename, options) {
-    const archived = cjsHooks.packageResolve?.(parentFilename ?? "", specifier);
+    const archived =
+        options?.paths === undefined && cjsHooks.packageResolve?.(parentFilename ?? "", specifier);
     if (archived) return archived;
     if (typeof cjsHooks.resolve === "function") {
         const hooked = cjsHooks.resolve(specifier, fromDirectory, parentFilename, options);
@@ -690,7 +691,15 @@ function cjsResolve(specifier, fromDirectory, parentFilename, options) {
 export { cjsHooks };
 
 function cjsBuiltin(specifier) {
-    return cjsHooks.tryBuiltin?.(specifier) ?? null;
+    const value = cjsHooks.tryBuiltin?.(specifier);
+    if (value == null && specifier.startsWith("node:")) {
+        throw cjsError(
+            "Unsupported Node built-in module '" + specifier + "'",
+            "ERR_UNSUPPORTED_BUILTIN",
+            specifier
+        );
+    }
+    return value ?? null;
 }
 
 function cjsRead(filename) {
@@ -734,19 +743,12 @@ function cjsMakeRequire(filename, dirname) {
         if (!specifier.startsWith("node:") && cjsCache[specifier])
             return cjsCache[specifier].exports;
         const builtin = cjsBuiltin(specifier);
-        if (builtin) return builtin;
-        if (specifier.startsWith("node:")) {
-            throw cjsError(
-                "Unsupported Node built-in module '" + specifier + "'",
-                "ERR_UNSUPPORTED_BUILTIN",
-                specifier
-            );
-        }
+        if (builtin != null) return builtin;
         const resolved = cjsResolve(specifier, dirname, filename);
         const mock = cjsHooks.moduleMocks?.get(resolved);
         if (mock) return mock.require();
         const resolvedBuiltin = cjsBuiltin(resolved);
-        if (resolvedBuiltin) return resolvedBuiltin;
+        if (resolvedBuiltin != null) return resolvedBuiltin;
         return cjsLoadResolved(resolved, filename);
     }
     const require = function require(specifier) {

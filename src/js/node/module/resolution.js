@@ -116,8 +116,21 @@ function resolveLookupPaths(request, parent) {
 
 const packageFields = ["name", "main", "type", "exports", "imports"];
 const packageCache = new Map();
+const packageResolvers = new WeakMap();
+function packageTarget(info, key, conditions, privateImport) {
+    const cached = info && packageResolvers.get(info);
+    const field = privateImport ? "imports" : "exports";
+    if (cached && cached[field] === info[field])
+        return cached.resolve(key, conditions, privateImport);
+    // A custom Module._readPackage can supply or replace either map.
+    const resolve = cjsHooks.parsePackage(JSON.stringify({ [field]: info?.[field] }));
+    if (!resolve) throw moduleError("ERR_INVALID_PACKAGE_CONFIG", "Invalid package config", Error);
+    return resolve(key, conditions, privateImport);
+}
 function readPackage(directory) {
     validateString(directory, "paths[0]");
+    const nanoPath = path.resolve(directory, "nano.toml");
+    if (Module._stat(nanoPath) === 0) return { exists: true, type: "module", pjsonPath: nanoPath };
     const pjsonPath = path.resolve(directory, "package.json");
     if (packageCache.has(pjsonPath)) {
         const cached = packageCache.get(pjsonPath);
@@ -143,7 +156,8 @@ function readPackage(directory) {
             );
     }
     if (text !== undefined) {
-        if (!cjsHooks.validatePackage(text)) {
+        const resolve = cjsHooks.parsePackage(text);
+        if (!resolve) {
             packageCache.set(pjsonPath, null);
             throw moduleError(
                 "ERR_INVALID_PACKAGE_CONFIG",
@@ -156,6 +170,7 @@ function readPackage(directory) {
             const key = packageFields[i];
             if (Object.hasOwn(data, key)) result[key] = data[key];
         }
+        packageResolvers.set(result, { resolve, imports: result.imports, exports: result.exports });
         if (result.type === undefined) result.type = "none";
         result.exists = true;
     } else {
@@ -245,7 +260,7 @@ function packageExports(request, root, conditions, mappedBase) {
                   Object.keys(Module._extensions)
               )
             : undefined;
-    const target = cjsHooks.packageTarget(JSON.stringify(info.exports), subpath, conditions, false);
+    const target = packageTarget(info, subpath, conditions, false);
     return exactTarget(base, target, conditions);
 }
 
@@ -255,12 +270,7 @@ export function scopeTarget(request, directory, esm) {
     const conditions = esm ? importConditions : HOOK_CONDITIONS_REQUIRE;
     const info = scope(directory, !request.startsWith("#"));
     if (request.startsWith("#")) {
-        const target = cjsHooks.packageTarget(
-            JSON.stringify(info?.imports ?? {}),
-            request,
-            conditions,
-            true
-        );
+        const target = packageTarget(info, request, conditions, true);
         if (target.startsWith("./"))
             return exactTarget(path.dirname(info.pjsonPath), target, conditions);
         if (isBuiltin(target)) return target.startsWith("node:") ? target : "node:" + target;

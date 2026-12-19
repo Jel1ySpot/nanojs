@@ -152,22 +152,18 @@ pub(super) fn export_names(
 #[cfg(feature = "node")]
 fn package_target(
     ctx: Ctx,
-    json: String,
+    map: &serde_json::Value,
     key: String,
     conditions: Vec<String>,
     private: bool,
 ) -> Result<String> {
-    use nanojs_package_json::{resolve_exports, resolve_imports, Error, Target};
+    use nanojs_package_json::{resolve_exports, resolve_imports, Target};
     let conditions: Vec<_> = conditions.iter().map(String::as_str).collect();
-    let result = serde_json::from_str(&json)
-        .map_err(|_| Error::Config)
-        .and_then(|map| {
-            if private {
-                resolve_imports(&map, &key, &conditions)
-            } else {
-                resolve_exports(&map, &key, &conditions).map(Target::Local)
-            }
-        });
+    let result = if private {
+        resolve_imports(map, &key, &conditions)
+    } else {
+        resolve_exports(map, &key, &conditions).map(Target::Local)
+    };
     match result {
         Ok(Target::Local(path)) => Ok(format!("./{path}")),
         Ok(Target::External(s)) => Ok(s),
@@ -179,6 +175,30 @@ fn package_target(
     }
 }
 
+// Retain the ordered maps on the native function. The JS package cache owns
+// its lifetime, including when Module._readPackage is replaced by an embedder.
+#[cfg(feature = "node")]
+fn parse_package<'js>(ctx: Ctx<'js>, source: String) -> Result<Option<Function<'js>>> {
+    let Ok(package) = nanojs_package_json::PackageJson::parse(source.as_bytes()) else {
+        return Ok(None);
+    };
+    let exports = package.exports.unwrap_or_default();
+    let imports = package.imports.unwrap_or_default();
+    Function::new(
+        ctx,
+        move |ctx: Ctx<'js>, key: String, conditions: Vec<String>, private: bool| {
+            package_target(
+                ctx,
+                if private { &imports } else { &exports },
+                key,
+                conditions,
+                private,
+            )
+        },
+    )
+    .map(Some)
+}
+
 /// Loader hooks are private to the embedded CommonJS implementation.
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     use super::packages;
@@ -187,13 +207,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     crate::native::compile_cache::install(&hooks)?;
     #[cfg(feature = "node")]
     {
-        hooks.set("packageTarget", Function::new(ctx.clone(), package_target)?)?;
-        hooks.set(
-            "validatePackage",
-            Function::new(ctx.clone(), |source: String| {
-                nanojs_package_json::PackageJson::parse(source.as_bytes()).is_ok()
-            })?,
-        )?;
+        hooks.set("parsePackage", Function::new(ctx.clone(), parse_package)?)?;
     }
     if ctx.userdata::<packages::Packages>().is_some() {
         hooks.set("packageKind", Function::new(ctx.clone(), packages::kind)?)?;

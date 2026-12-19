@@ -79,6 +79,17 @@ pub enum Cli {
     Build(Build),
     /// Package a release and its metadata.
     Pack,
+    /// Stage GitHub release assets locally.
+    Release {
+        #[arg(long, default_value = "target/njx-release")]
+        out_dir: PathBuf,
+        /// Build only this runner's binary archive for a release matrix.
+        #[arg(long, conflicts_with = "archives")]
+        binary_only: bool,
+        /// Collect binary archives built on other runners.
+        #[arg(long)]
+        archives: Option<PathBuf>,
+    },
     /// Manage cached tools and runtimes.
     #[command(subcommand)]
     Toolchain(Toolchain),

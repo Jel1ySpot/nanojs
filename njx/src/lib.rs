@@ -8,6 +8,7 @@ mod cache;
 mod cli;
 mod commands;
 mod compiler;
+mod distribution;
 mod exports;
 mod files;
 mod graph;

@@ -112,6 +112,11 @@ pub fn execute(command: Cli) -> Result<()> {
             run(cmd.args(args))
         }
         Cli::Pack => pack::pack(Path::new(".")).map(|_| ()),
+        Cli::Release {
+            out_dir,
+            binary_only,
+            archives,
+        } => crate::distribution::release(&out_dir, binary_only, archives.as_deref()),
         Cli::Toolchain(Toolchain::List) => toolchain::list(),
         Cli::Toolchain(Toolchain::Install { tools }) => toolchain::install(&tools),
         Cli::Verify {

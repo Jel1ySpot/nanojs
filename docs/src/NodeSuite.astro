@@ -18,7 +18,6 @@ const outcomes = result ? [
   { count: result.failed, label: zh ? '失败' : 'failed', color: '#cd493d' },
   { count: result.skipped, label: zh ? '跳过' : 'skipped', color: '#6981a2' },
   { count: result.overlay, label: zh ? '已核验差异' : 'verified divergences', color: '#8864b3' },
-  { count: 'ignored' in result ? Number(result.ignored) : 0, label: zh ? '历史排除' : 'historical exclusions', color: '#c58c29' },
 ].filter(item => item.count > 0) : [];
 let rate = zh ? '未单独统计' : 'No separate results';
 if (result) {

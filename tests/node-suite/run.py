@@ -22,6 +22,7 @@ OUT = ROOT / "target/node-suite"
 WINDOWS = os.name == "nt"
 BINARY = ROOT / ("target/release/nanojs.exe" if WINDOWS else "target/release/nanojs")
 RESULT_DIR = OUT / "windows" if WINDOWS else OUT
+FULL_FEATURES = {"async-io", "std-api", "winter-tc", "node", "wasm", "debug", "icu4x"}
 ARCHIVES = {
     "test.tar.xz": (HERE / "test.tar.xz.sha256").read_text(encoding="ascii").strip(),
     "support.tar.xz": "da6c26bbde3577f782646713bd0b2e6f858203ed13bee18be31bc5cb20f25bb2",
@@ -150,6 +151,19 @@ def normalize_output(output, cwd, binary=None):
             # Windows stack frames can use the filesystem's original path casing.
             for path in dict.fromkeys(paths):
                 output = re.sub(re.escape(path), token, output, flags=re.I if WINDOWS else 0)
+    # Only replace PID fields in structured diagnostics. Keep distinct children
+    # distinct, including when a child also emits a warning.
+    children = {}
+
+    def child_id(match):
+        index = children.setdefault(match[0], len(children) + 1)
+        return f"<pid{index}>"
+
+    output = re.sub(
+        r"(?m)(?<=^\[process )[1-9]\d*(?=\]: (?:--- std(?:out|err) ---$|status = ))"
+        r"|(?<=^  pid: )[1-9]\d*(?=,\n  output: \[\n)"
+        r"|(?<=\(node:)[1-9]\d*(?=\) (?:\[\w+\] )?\w*Warning: )",
+        child_id, output)
     # Embedded line offsets change when unrelated functions are edited.
     # Keep the upstream source location and every function and module name.
     return re.sub(r"((?:node|njs):internal/[\w./-]+\.js):\d+:\d+", r"\1", output)
@@ -168,25 +182,30 @@ def verify_overlay(rule, status, output):
             and matches_output(rule, status, output))
 
 
-def tap_failures(output):
+TAP_HEADER = "TAP version 13\n"
+TAP_FOOTER = re.compile(
+    r"(?m)^1\.\.(\d+)\n# tests (\d+)\n# suites (\d+)\n# pass (\d+)\n"
+    r"# fail (\d+)\n# cancelled (\d+)\n# skipped (\d+)\n# todo (\d+)\n"
+    r"# duration_ms \d+\.\d+\n")
+TAP_POINT = re.compile(r"(?m)^(not ok|ok) (\d+) - (.*)\n")
+
+
+def tap_failures(output, *, for_cases=False):
     """Read only the complete, flat TAP emitted by nanojs's node:test reporter."""
-    footer = re.search(
-        r"(?m)^1\.\.(\d+)\n# tests (\d+)\n# suites (\d+)\n# pass (\d+)\n"
-        r"# fail (\d+)\n# cancelled 0\n# skipped (\d+)\n# todo (\d+)\n"
-        r"# duration_ms \d+\.\d+\n\Z", output)
-    if not footer or not output.startswith("TAP version 13\n"):
+    footer = TAP_FOOTER.search(output)
+    if not footer or footer.end() != len(output) or not output.startswith(TAP_HEADER):
         return {}
-    plan, tests, suites, passed, failed, skipped, todo = map(int, footer.groups())
-    if not failed or plan != tests + suites or tests != passed + failed + skipped + todo:
+    plan, tests, suites, passed, failed, cancelled, skipped, todo = map(int, footer.groups())
+    if cancelled or not failed or plan != tests + suites or tests != passed + failed + skipped + todo:
         return {}
-    body = output[len("TAP version 13\n"):footer.start()]
-    points = list(re.finditer(r"(?m)^(not ok|ok) (\d+) - (.+)\n", body))
+    body = output[len(TAP_HEADER):footer.start()]
+    points = list(TAP_POINT.finditer(body))
     if len(points) != plan or not points or points[0].start():
         return {}
     failures = {}
     rollups = skips = todos = 0
     for i, point in enumerate(points):
-        if point[2] != str(i + 1):
+        if point[2] != str(i + 1) or (not point[3] and not for_cases):
             return {}
         end = points[i + 1].start() if i + 1 < plan else len(body)
         detail = body[point.end():end]
@@ -203,7 +222,10 @@ def tap_failures(output):
                 return {}
             rollups += 1
         elif re.fullmatch(r'  ---\n  message: .+\n(?:  code: .+\n)?  stack: \|-\n'
-                          r'(?:    .*\n)+  \.\.\.\n', detail):
+                          r'(?:    .*\n)+(?:  errors: (?:[2-9]|[1-9]\d+)\n)?  \.\.\.\n', detail):
+            # The reporter prints only the first error. Never match these blocks.
+            if "\n  errors: " in detail and not for_cases:
+                return {}
             failures[i + 1, point[3]] = body[point.start():end]
         else:
             return {}
@@ -310,17 +332,30 @@ def run_in_checkout(directory, binary, result, source):
         limit = 65536
         raw = log.read(limit + 1)
         output = raw[:limit].decode(errors="replace").replace("\r\n", "\n")
+        if not WINDOWS and len(raw) > limit and TAP_HEADER.encode() in raw:
+            # Extra evidence for the independent case audit only. File scoring
+            # and overlay verification always see the original 64 KiB window.
+            case_limit = 1024 * 1024
+            extended = raw + log.read(case_limit + 1 - len(raw))
+            if len(extended) <= case_limit:
+                text = extended.decode(errors="replace").replace("\r\n", "\n")
+                result["case_output"] = normalize_output(text, cwd, binary)
     state, reason = classify(status, output, windows=WINDOWS)
     if state == "passed" and enabled != flags:
         state, reason = "failed", "unsupported flag: --experimental-quic"
-    if state == "failed":
-        rules = OVERLAYS.get(("windows" if WINDOWS else "linux", result["file"]))
+    if state == "failed" or not WINDOWS:
         result["exit"] = status
-        result["output"] = output
+    if not WINDOWS and status == 9:
+        result["flags"] = flags
+    if state == "failed" or (not WINDOWS and TAP_HEADER in output):
+        rules = OVERLAYS.get(("windows" if WINDOWS else "linux", result["file"]))
+        normalized = normalize_output(output, cwd, binary)
+        result["output"] = output if WINDOWS else normalized
         if len(raw) > limit:
             result["truncated"] = True
-        elif rules and enabled == flags:
-            normalized = normalize_output(output, cwd, binary if "test" in rules[0] else None)
+        if enabled != flags:
+            result["omitted_flags"] = [flag for flag in flags if flag not in enabled]
+        if state == "failed" and rules and len(raw) <= limit and enabled == flags:
             matches, covered = match_overlays(rules, status, normalized)
             if matches:
                 result.update(overlays=matches, output=normalized)
@@ -337,12 +372,17 @@ def main():
     parser.add_argument("--results-dir", type=Path,
                         help="output directory for a full run, including Windows checkpoints")
     args = parser.parse_args()
-    runner = partial(run, binary=(args.check or BINARY).resolve(strict=True))
+    binary = (args.check or BINARY).resolve(strict=True)
+    runner = partial(run, binary=binary)
     output = args.results_dir if args.check else args.results_dir or RESULT_DIR
     if args.filter:
         output = None
     if output:
         output.mkdir(parents=True, exist_ok=True)
+    if output and not args.check:
+        build = json.loads(subprocess.check_output([binary, "--compiler-info"]))
+        if not FULL_FEATURES.issubset(build["features"]):
+            parser.error("build the report binary with cargo build --release --locked --features full")
     with tempfile.TemporaryDirectory() as work:
         for name, digest in ARCHIVES.items():
             bundle = ROOT / "vendor/node" / name
@@ -383,7 +423,11 @@ def main():
         if unknown and ARCHIVES:
             raise ValueError(f"Overlays outside the vendored suite: {sorted(unknown)}")
     if output:
-        (output / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        raw = (json.dumps(results, indent=2) + "\n").encode()
+        (output / "results.json").write_bytes(raw)
+    if output and not args.check:
+        build["results_sha256"] = hashlib.sha256(raw).hexdigest()
+        (output / "build.json").write_text(json.dumps(build, indent=2) + "\n", encoding="utf-8")
     if args.check:
         failures = [row for row in results if row["status"] == "failed"]
         print(json.dumps(failures, indent=2))

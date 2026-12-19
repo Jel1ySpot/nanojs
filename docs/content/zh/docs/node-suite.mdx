@@ -7,13 +7,11 @@ nanojs 基于 QuickJS 实现常用的 Node.js API。选择模块名可查看它�
 
 ## 测试概览
 
-下面的数据来自 Linux x64 默认 Release 构建，覆盖 [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) 的 {summary.files.toLocaleString('zh-CN')} 个测试文件。
+下面的数据来自启用 `full` 功能的 Linux x64 Release 构建，覆盖 [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) 的 {summary.files.toLocaleString('zh-CN')} 个测试文件。
 
 <NodeSuite name="Total" lang={props.lang} />
 
 色条按文件数展示各项结果。通过率按 `通过 ÷ (通过 + 失败)` 计算。即使通过率为 100%，也可能有未覆盖的 API 或平台差异。
-
-{'reasons' in summary && <p>这份快照仍包含旧规则排除的文件。当前运行器已改为逐项核验失败的子测试。</p>}
 
 [测试方法](../development/#nodejs-test-suite) · [逐文件结果](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
 

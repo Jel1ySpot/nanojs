@@ -35,10 +35,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake libclang-dev libssl-dev libicu-dev perl pkg-config util-linux
       - run: bash tests/intl_features.sh
-      - run: cargo build --release --locked
-      - run: cargo test --release --locked --test node_compat
+      - run: cargo build --release --locked --features full
+      - run: cargo test --release --locked --features full --test node_compat
       - run: python3 -m unittest discover -s tests/node-suite
       - run: python3 tests/node-suite/run.py
+      - run: python3 tests/node-suite/cases.py
       - run: |
           python3 tests/node-suite/report.py
           cat target/node-suite/summary.md >> "$GITHUB_STEP_SUMMARY"

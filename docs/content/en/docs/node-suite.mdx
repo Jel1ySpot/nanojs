@@ -7,13 +7,11 @@ nanojs implements common Node.js APIs on QuickJS. Select a module name to see it
 
 ## Test overview
 
-These results cover {summary.files.toLocaleString('en-US')} test files from [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) on Linux x64 with the default release build.
+These results cover {summary.files.toLocaleString('en-US')} test files from [Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test) on Linux x64 with a release build using the `full` feature.
 
 <NodeSuite name="Total" lang={props.lang} />
 
 Bars show the share of files in each outcome. The pass rate is `passed ÷ (passed + failed)`. A 100% pass rate can still leave gaps in API coverage or differences on other platforms.
-
-{'reasons' in summary && <p>This snapshot still includes files excluded by the old rules. The current runner verifies individual subtest failures.</p>}
 
 [Test methodology](../development/#nodejs-test-suite) · [Per-file results](https://github.com/Jel1ySpot/nanojs/actions/workflows/node-suite.yml)
 

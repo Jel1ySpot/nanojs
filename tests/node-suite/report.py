@@ -1,8 +1,9 @@
 """Summarize a complete run and render the platform's reports."""
+import hashlib
 import json
 from collections import Counter, defaultdict
 
-from run import ROOT, OUT, OVERLAYS, match_overlays
+from run import ROOT, OUT, OVERLAYS, FULL_FEATURES, match_overlays
 
 START = "<!-- node-suite:start -->"
 END = "<!-- node-suite:end -->"
@@ -64,7 +65,7 @@ def render(summary, *, windows=False):
     return "\n".join([
         "## Node.js test results",
         "",
-        f'{platform} · nanojs release with default features · {summary["files"]:,} files from',
+        f'{platform} · nanojs release with `--features full` · {summary["files"]:,} files from',
         "[Node.js v24.24.0](https://github.com/nodejs/node/tree/v24.24.0/test)",
         "in `parallel`, `sequential`, `wasi`, and `wasm-allocation`. Each file counts once. The pass rate is",
         "passed ÷ (passed + failed). A dash means no files contributed to the rate.",
@@ -96,6 +97,13 @@ def test_label(rule):
     return f'{test["number"]}. {test["name"]}'.replace("|", "\\|") if test else "Standalone script"
 
 
+def verify_build(directory):
+    build = json.loads((directory / "build.json").read_text(encoding="utf-8"))
+    digest = hashlib.sha256((directory / "results.json").read_bytes()).hexdigest()
+    if not FULL_FEATURES.issubset(build["features"]) or build["results_sha256"] != digest:
+        raise ValueError("Expected matching results from a full build")
+
+
 def windows_report(directory):
     rows = json.loads((directory / "results.json").read_text(encoding="utf-8"))
     summary = summarize(rows)
@@ -109,7 +117,8 @@ def windows_report(directory):
 
 
 def publish_linux():
-    summary = summarize(json.loads((OUT / "results.json").read_text()), platform="linux")
+    verify_build(OUT)
+    summary = summarize(json.loads((OUT / "results.json").read_text(encoding="utf-8")), platform="linux")
     report = render(summary)
     readme = ROOT / "README.md"
     before, rest = readme.read_text().split(START)
@@ -122,6 +131,7 @@ def publish_linux():
 if __name__ == "__main__":
     from run import WINDOWS
     if WINDOWS:
+        verify_build(OUT / "windows")
         windows_report(OUT / "windows")
     else:
         publish_linux()

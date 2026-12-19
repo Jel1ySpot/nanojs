@@ -24,9 +24,9 @@ jobs:
         env:
           NANOJS_BYTECODE: 0
         run: |
-          cargo test --locked --test node_compat
+          cargo test --locked --features full --test node_compat
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --test cli -- windows:: builtins::native_builtin_facades_and_lazy_loading node_fixture_http node_fixture_dgram
+          cargo test --locked --features full --test cli -- windows:: builtins::native_builtin_facades_and_lazy_loading node_fixture_http node_fixture_dgram
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked -p njx
       - name: Test bytecode and package tools

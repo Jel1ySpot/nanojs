@@ -101,15 +101,15 @@ python3 tests/njx_resources.py target/napi-tests/versioned.node
 
 ## Node.js 官方测试集
 
-在 Windows 和 Linux 上，Cargo 使用默认功能运行精选的 Node.js v24.24.0 上游回归测试。请使用支持 xz 的 `tar`。每个用例在独立的临时目录中启动 Cargo 构建的 nanojs，超时时间为 30 秒。
+在 Windows 和 Linux 上，Cargo 使用 `full` 功能运行精选的 Node.js v24.24.0 上游回归测试。请使用支持 xz 的 `tar`。每个用例在独立的临时目录中启动 Cargo 构建的 nanojs，超时时间为 30 秒。
 
 ```sh
-cargo test --locked --test node_compat
-cargo test --locked --test node_compat test_path
-cargo test --locked --test node_compat -- --list
+cargo test --locked --features full --test node_compat
+cargo test --locked --features full --test node_compat test_path
+cargo test --locked --features full --test node_compat -- --list
 ```
 
-`tests/node_compat.rs` 中的用例清单覆盖路径、文件 URL、模块加载、文件读写、环境变量、子进程、系统常量和流，包括 Windows 盘符与设备路径和 Linux 目录创建错误。执行器会校验归档的 SHA-256，并解压上游原版用例、辅助脚本和测试数据。每个忽略的用例都注明了原因。执行 `cargo test --locked --test node_compat test_fs_mkdir -- --ignored --exact` 可复现一个已知的 Windows 差异。
+`tests/node_compat.rs` 中的用例清单覆盖路径、文件 URL、模块加载、文件读写、环境变量、子进程、系统常量和流，包括 Windows 盘符与设备路径和 Linux 目录创建错误。执行器会校验归档的 SHA-256，并解压上游原版用例、辅助脚本和测试数据。每个忽略的用例都注明了原因。可执行 `cargo test --locked --features full --test node_compat test_fs_mkdir -- --exact` 单独运行一个文件系统用例。
 
 ### Windows 全量测试
 
@@ -117,7 +117,7 @@ cargo test --locked --test node_compat -- --list
 
 ```powershell
 python -m pip install pywin32
-cargo build --release --locked -p nanojs
+cargo build --release --locked --features full -p nanojs
 python tests/node-suite/run.py
 python tests/node-suite/report.py
 ```
@@ -127,7 +127,7 @@ python tests/node-suite/report.py
 在 `target/node-suite/windows/progress.jsonl` 中查看逐文件进度，全部完成后的结果存入同目录的 `results.json`。报告命令在该目录生成 `summary.md`、`summary.json` 和 `failures.json`，与已发布的 Linux 结果分开保存。可用 `python tests/node-suite/run.py test-path-win32` 筛选用例。如需直接检查 Cargo 构建的二进制、在测试失败时返回非零退出码并保留已有报告，执行以下命令。
 
 ```powershell
-cargo test --release --locked --test node_compat windows_full_suite -- --ignored --exact --nocapture
+cargo test --release --locked --features full --test node_compat windows_full_suite -- --ignored --exact --nocapture
 ```
 
 ### Linux 全量测试
@@ -139,7 +139,7 @@ cargo test --release --locked --test node_compat windows_full_suite -- --ignored
 请在可清理的 Linux x64 环境（含 Python 3.12+、`util-linux` 与 Release 二进制）下运行，测试会启动子进程、监听端口并读写临时文件：
 
 ```sh
-nix develop path:./nix --command cargo build --release --locked
+nix develop path:./nix --command cargo build --release --locked --features full
 python3 -m unittest discover -s tests/node-suite
 python3 tests/node-suite/run.py
 python3 tests/node-suite/report.py
@@ -161,7 +161,7 @@ python3 tests/node-suite/run.py test-path-posix-exists.js
 在同样的可清理 Linux 环境中，也可以通过 Cargo 对其构建的 Release 二进制运行全量测试。此命令保留已有报告文件。如果有用例失败或没有用例通过，命令会返回非零退出码。
 
 ```sh
-cargo test --release --locked --test node_compat linux_full_suite -- --ignored --exact --nocapture
+cargo test --release --locked --features full --test node_compat linux_full_suite -- --ignored --exact --nocapture
 ```
 
 ### Linux 执行器机制
@@ -170,15 +170,19 @@ cargo test --release --locked --test node_compat linux_full_suite -- --ignored -
 - 每個測試檔案都在獨立的 nanojs 行程中執行。`parallel` 目錄最多同時執行 8 個檔案，其餘目錄逐一執行。每個行程限時 30 秒，位址空間上限預設為 1 GiB（上游 `// RLIMIT_AS:` 可用位元組指定上限），檔案大小上限為 2 GiB，以支援稀疏檔案的邊界測試。逾時、因訊號終止或不支援必要的 CLI 參數均計為失敗。
 - 使用執行環境的全域 `structuredClone` 直接執行各測試檔案。保留上游的全域變數外洩檢查。測試以各自工作目錄的 `test/` 為暫存路徑根目錄。執行器透過 `NODE_SKIP_FLAG_CHECK=1` 統一處理參數。執行器套用測試宣告的環境變數與 CLI 參數，保留 `--experimental-quic` 關閉狀態，讓上游在未啟用 QUIC 時自行跳過。需要此參數的測試不計為通過。
 - 两个平台都会运行每个选中的文件，包括涉及私有 API、V8 专属功能和旧版 API 的测试。通过率的分母只含通过和失败的文件。上游跳过和已核验差异分别计数。
-- `tests/node-suite/overlay.json` 的每条规则指定单个文件、平台、类别和技术理由。对于 TAP 输出，使用 `test.number` 和 `test.name` 精确指定用例序号和标题。命中须同时满足退出码 1、所有诊断片段和该失败块的 SHA-256，摘要包含标题行和末尾换行。执行器会归一化临时目录、内部栈帧位置以及 TAP 诊断中的可执行文件路径。独立脚本使用完整的归一化输出。
+- Linux CI 会单独执行逐项审查。Linux 全量测试完成后，可运行 `python3 tests/node-suite/cases.py` 逐项审查，结果写入 `target/node-suite/case-results.json`。这项可选审查不改变正式报告的文件数、通过率和 Cargo 检查结果。文件报告使用输出的前 64 KiB。逐项审查可使用最长 1 MiB 的完整 TAP 日志，每个测试计一次，套件汇总行不重复计数。其他脚本各计一项。计划无法解析、日志不完整、取消、信号终止和超时均保留文件结果。
+- `tests/node-suite/ignore.json` 逐项列出依赖 Node 私有 API、V8 专属功能或旧版 API 的 Linux 用例。TAP 规则核验退出码 1、文件、序号、标题和归一化失败块的 SHA-256。TAP 前的输出另行核验摘要。含多个错误的子项保留失败。独立脚本需匹配退出码 1 和完整输出摘要。启动参数被拒绝时，须匹配退出码 9，且输出仅含指定参数的一条诊断，参数来自文件声明或子进程转发。每项只计入一种结果，排除项与已核验差异、上游跳过及 TODO 分列。
+- `tests/node-suite/overlay.json` 的每条规则指定单个文件、平台、类别和技术理由。对于 TAP 输出，使用 `test.number` 和 `test.name` 精确指定用例序号和标题。命中须同时满足退出码 1、所有诊断片段和该失败块的 SHA-256，摘要包含标题行和末尾换行。独立脚本使用完整的归一化输出。
+- 两种格式都会归一化临时目录、可执行文件路径和内部栈帧位置。子进程日志头、启动结果和警告前缀中的进程号按出现顺序分配固定标记，不同进程保留不同标记。退出状态、信号、断言值和上游源码位置均参与摘要计算。
 - 报告列出每个命中的用例。只有全部失败均通过核验，文件才计入 overlay。同文件内其他失败、TAP 输出不完整、用例取消、崩溃、超时和失败日志截断均计为失败。修改摘要前请核对完整输出。Windows 会在 `overlay-report.json` 中列出候选文件的实际结果。
+- 报告运行器通过 `--compiler-info` 检查 `full` 预设的全部功能。请将 `build.json` 与 `results.json` 保存在同一目录中，以便发布时核验构建信息和结果摘要。
 - 執行環境、引擎或測試集變動時會自動觸發 CI（Ubuntu 26.04）。可透過 apt 安裝原生相依套件，重現建置流程：
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
-cargo build --release --locked
+cargo build --release --locked --features full
 ```
 
 推送到 `main` 分支后，若报告有更新会自动提交，并在 `docs/node-suite.json` 变化时触发文档站点部署。
@@ -223,8 +227,8 @@ $env:OPENSSL_STATIC = "1"
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo build --locked
 .\target\debug\nanojs.exe -p "process.platform"
-cargo test --locked --test cli windows::
-cargo test --locked --test node_compat
+cargo test --locked --features full --test cli windows::
+cargo test --locked --features full --test node_compat
 .\tests\windows.ps1
 ```
 

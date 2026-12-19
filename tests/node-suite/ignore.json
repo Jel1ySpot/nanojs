@@ -1,0 +1,1134 @@
+{
+  "linux": [
+    {
+      "category": "V8-specific",
+      "flag": "--allow-natives-syntax",
+      "rationale": "The launch enables V8 intrinsic syntax.",
+      "files": [
+        "parallel/test-blocklist-fast-api.js",
+        "parallel/test-perf-hooks-monitor-event-loop-delay-fast-calls.js",
+        "parallel/test-process-hrtime-bigint.js",
+        "parallel/test-process-hrtime.js",
+        "parallel/test-timers-fast-calls.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--allow_natives_syntax",
+      "rationale": "The launch enables V8 intrinsic syntax.",
+      "files": [
+        "parallel/test-http-same-map.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--disable-wasm-trap-handler",
+      "rationale": "The workload disables V8's WebAssembly trap handler.",
+      "files": [
+        "wasm-allocation/test-wasm-allocation-disable-trap-handler.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--enable-sharedarraybuffer-per-context",
+      "rationale": "This probe uses V8 per-context SharedArrayBuffer exposure.",
+      "files": [
+        "parallel/test-internal-util-construct-sab.js",
+        "parallel/test-worker-no-sab.js"
+      ]
+    },
+    {
+      "category": "private API",
+      "flag": "--expose-internals",
+      "rationale": "The upstream launch requests private Node builtins before any test code runs.",
+      "files": [
+        "parallel/test-abortcontroller-internal.js",
+        "parallel/test-accessor-properties.js",
+        "parallel/test-assert-myers-diff.js",
+        "parallel/test-async-hooks-enabledhooksexits.js",
+        "parallel/test-async-hooks-http-agent-destroy.js",
+        "parallel/test-async-hooks-http-agent.js",
+        "parallel/test-async-wrap-destroyid.js",
+        "parallel/test-binding-constants.js",
+        "parallel/test-blob.js",
+        "parallel/test-buffer-alloc-unsafe-is-initialized-with-zero-fill-flag.js",
+        "parallel/test-buffer-alloc-unsafe-is-uninitialized.js",
+        "parallel/test-buffer-backing-arraybuffer.js",
+        "parallel/test-buffer-fill.js",
+        "parallel/test-buffer-isutf8-isascii-fast.js",
+        "parallel/test-buffer-swap-fast.js",
+        "parallel/test-buffer-write-fast.js",
+        "parallel/test-child-process-advanced-serialization-host-objects.js",
+        "parallel/test-child-process-bad-stdio.js",
+        "parallel/test-child-process-exec-kill-throws.js",
+        "parallel/test-child-process-http-socket-leak.js",
+        "parallel/test-child-process-spawnsync-kill-signal.js",
+        "parallel/test-child-process-spawnsync-shell.js",
+        "parallel/test-child-process-validate-stdio.js",
+        "parallel/test-child-process-windows-hide.js",
+        "parallel/test-cli-node-print-help.js",
+        "parallel/test-cluster-accept-fail.js",
+        "parallel/test-cluster-dgram-bind-fd.js",
+        "parallel/test-code-cache.js",
+        "parallel/test-compression-decompression-stream.js",
+        "parallel/test-config-json-schema.js",
+        "parallel/test-console-formatTime.js",
+        "parallel/test-constants.js",
+        "parallel/test-crypto-argon2-job.js",
+        "parallel/test-crypto-fips.js",
+        "parallel/test-crypto-hash-stream-error.js",
+        "parallel/test-crypto-key-objects-to-crypto-key.js",
+        "parallel/test-crypto-key-reuse-concurrent.js",
+        "parallel/test-crypto-mac-vectors.js",
+        "parallel/test-crypto-mac.js",
+        "parallel/test-crypto-prepare-asymmetric-cryptokey.js",
+        "parallel/test-crypto-prepare-asymmetric-key.js",
+        "parallel/test-crypto-provider-cache.js",
+        "parallel/test-crypto-provider-hash-options.js",
+        "parallel/test-crypto-provider-hashes.js",
+        "parallel/test-crypto-sec-level.js",
+        "parallel/test-crypto-x509-brand-check.js",
+        "parallel/test-crypto-x509-clone-transfer.js",
+        "parallel/test-crypto-x509.js",
+        "parallel/test-data-url.js",
+        "parallel/test-debug-v8-fast-api.js",
+        "parallel/test-debugger-no-inspect-brk.js",
+        "parallel/test-debugger-probe-startup-disconnect.js",
+        "parallel/test-debugger-probe-startup-pause.js",
+        "parallel/test-debugger-run-restart-init.js",
+        "parallel/test-debugger-wait-for-debugger.js",
+        "parallel/test-dgram-bind-fd-error.js",
+        "parallel/test-dgram-bind-fd.js",
+        "parallel/test-dgram-close-during-bind.js",
+        "parallel/test-dgram-close.js",
+        "parallel/test-dgram-cluster-bind-error.js",
+        "parallel/test-dgram-create-socket-handle-fd.js",
+        "parallel/test-dgram-create-socket-handle.js",
+        "parallel/test-dgram-recv-error.js",
+        "parallel/test-dgram-send-error.js",
+        "parallel/test-dgram-socket-buffer-size.js",
+        "parallel/test-dns-default-order-ipv4.js",
+        "parallel/test-dns-default-order-ipv6.js",
+        "parallel/test-dns-default-order-verbatim.js",
+        "parallel/test-dns-lookup-promises-options-deprecated.js",
+        "parallel/test-dns-lookup-promises.js",
+        "parallel/test-dns-lookup.js",
+        "parallel/test-dns-lookupService.js",
+        "parallel/test-dns-memory-error.js",
+        "parallel/test-dns-resolve-promises.js",
+        "parallel/test-dns-set-default-order.js",
+        "parallel/test-env-newprotomethod-remove-unnecessary-prototypes.js",
+        "parallel/test-error-aggregateTwoErrors.js",
+        "parallel/test-error-format-list.js",
+        "parallel/test-error-value-type-detection.mjs",
+        "parallel/test-errors-aborterror.js",
+        "parallel/test-errors-hide-stack-frames.js",
+        "parallel/test-errors-systemerror-frozen-intrinsics.js",
+        "parallel/test-errors-systemerror-stackTraceLimit-custom-setter.js",
+        "parallel/test-errors-systemerror-stackTraceLimit-deleted-and-Error-sealed.js",
+        "parallel/test-errors-systemerror-stackTraceLimit-deleted.js",
+        "parallel/test-errors-systemerror-stackTraceLimit-has-only-a-getter.js",
+        "parallel/test-errors-systemerror-stackTraceLimit-not-writable.js",
+        "parallel/test-errors-systemerror.js",
+        "parallel/test-events-customevent.js",
+        "parallel/test-events-on-async-iterator.js",
+        "parallel/test-events-static-geteventlisteners.js",
+        "parallel/test-eventtarget-brandcheck.js",
+        "parallel/test-eventtarget-memoryleakwarning.js",
+        "parallel/test-eventtarget.js",
+        "parallel/test-fixed-queue.js",
+        "parallel/test-freelist.js",
+        "parallel/test-fs-access.js",
+        "parallel/test-fs-copyfile.js",
+        "parallel/test-fs-error-messages.js",
+        "parallel/test-fs-existssync-memleak-longpath.js",
+        "parallel/test-fs-filehandle.js",
+        "parallel/test-fs-open-flags.js",
+        "parallel/test-fs-promises-file-handle-aggregate-errors.js",
+        "parallel/test-fs-promises-file-handle-close-errors.js",
+        "parallel/test-fs-promises-file-handle-op-errors.js",
+        "parallel/test-fs-promises-readfile-buffer-option.js",
+        "parallel/test-fs-promises-readfile.js",
+        "parallel/test-fs-readdir-types.js",
+        "parallel/test-fs-readfile-buffer-option.js",
+        "parallel/test-fs-realpath-stale-stat-values.js",
+        "parallel/test-fs-rm.js",
+        "parallel/test-fs-rmdir-recursive.js",
+        "parallel/test-fs-sync-fd-leak.js",
+        "parallel/test-fs-util-validateoffsetlength.js",
+        "parallel/test-fs-utils-get-dirents.js",
+        "parallel/test-fs-watch-abort-signal.js",
+        "parallel/test-fs-watch-enoent.js",
+        "parallel/test-fs-watch-recursive-aix-preserve-watch-error.js",
+        "parallel/test-fs-watch-recursive-delete-race.js",
+        "parallel/test-fs-watch-recursive-retry-directory-disappears-before-read.js",
+        "parallel/test-fs-watch-recursive-retry-directory-disappears-before-watch.js",
+        "parallel/test-fs-watch-recursive-root-disappears-before-read.js",
+        "parallel/test-fs-watch-recursive-root-disappears-before-watch-no-throw.js",
+        "parallel/test-fs-watch-recursive-root-disappears-before-watch.js",
+        "parallel/test-fs-watch-recursive-watch-before-read.js",
+        "parallel/test-fs-watchfile-bigint.js",
+        "parallel/test-global-customevent.js",
+        "parallel/test-global-webcrypto-classes.js",
+        "parallel/test-handle-wrap-hasref.js",
+        "parallel/test-heap-embedder-graph.js",
+        "parallel/test-http-agent-domain-reused-gc.js",
+        "parallel/test-http-client-highwatermark.js",
+        "parallel/test-http-client-immediate-error.js",
+        "parallel/test-http-client-timeout-on-connect.js",
+        "parallel/test-http-correct-hostname.js",
+        "parallel/test-http-localaddress.js",
+        "parallel/test-http-max-http-headers.js",
+        "parallel/test-http-outgoing-renderHeaders.js",
+        "parallel/test-http-parser-lazy-loaded.js",
+        "parallel/test-http-parser-timeout-reset.js",
+        "parallel/test-http-server-options-highwatermark.js",
+        "parallel/test-http2-allow-http1-upgrade-ws.js",
+        "parallel/test-http2-binding.js",
+        "parallel/test-http2-client-destroy.js",
+        "parallel/test-http2-client-http1-server.js",
+        "parallel/test-http2-client-onconnect-errors.js",
+        "parallel/test-http2-client-socket-destroy.js",
+        "parallel/test-http2-compat-socket.js",
+        "parallel/test-http2-connect-options.js",
+        "parallel/test-http2-connect-tls-with-delay.js",
+        "parallel/test-http2-create-client-secure-session.js",
+        "parallel/test-http2-info-headers-errors.js",
+        "parallel/test-http2-invalid-last-stream-id.js",
+        "parallel/test-http2-misbehaving-multiplex.js",
+        "parallel/test-http2-misc-util.js",
+        "parallel/test-http2-options-max-headers-exceeds-nghttp2.js",
+        "parallel/test-http2-premature-close.js",
+        "parallel/test-http2-respond-errors.js",
+        "parallel/test-http2-respond-nghttperrors.js",
+        "parallel/test-http2-respond-with-fd-errors.js",
+        "parallel/test-http2-server-http1-client.js",
+        "parallel/test-http2-server-push-stream-errors.js",
+        "parallel/test-http2-server-sessionerror.js",
+        "parallel/test-http2-server-socket-destroy.js",
+        "parallel/test-http2-socket-proxy.js",
+        "parallel/test-http2-util-assert-valid-pseudoheader.js",
+        "parallel/test-http2-util-asserts.js",
+        "parallel/test-http2-util-headers-list.js",
+        "parallel/test-http2-util-nghttp2error.js",
+        "parallel/test-http2-util-update-options-buffer.js",
+        "parallel/test-https-localaddress.js",
+        "parallel/test-icu-data-dir.js",
+        "parallel/test-icu-stringwidth.js",
+        "parallel/test-inspector-async-call-stack.js",
+        "parallel/test-inspector-async-hook-setup-at-signal.js",
+        "parallel/test-inspector-has-inspector-false.js",
+        "parallel/test-internal-assert.js",
+        "parallel/test-internal-async-context-frame-disable.js",
+        "parallel/test-internal-async-context-frame-enabled.js",
+        "parallel/test-internal-error-original-names.js",
+        "parallel/test-internal-errors.js",
+        "parallel/test-internal-fs-syncwritestream.js",
+        "parallel/test-internal-fs.js",
+        "parallel/test-internal-module-require.js",
+        "parallel/test-internal-module-wrap.js",
+        "parallel/test-internal-net-isLoopback.js",
+        "parallel/test-internal-only-binding.js",
+        "parallel/test-internal-socket-list-receive.js",
+        "parallel/test-internal-socket-list-send.js",
+        "parallel/test-internal-util-assertCrypto.js",
+        "parallel/test-internal-util-decorate-error-stack.js",
+        "parallel/test-internal-util-getCIDR.js",
+        "parallel/test-internal-util-helpers.js",
+        "parallel/test-internal-util-isinsidenodemodules.js",
+        "parallel/test-internal-util-normalizeencoding.js",
+        "parallel/test-internal-util-objects.js",
+        "parallel/test-internal-util-weakreference.js",
+        "parallel/test-internal-validators-validateoneof.js",
+        "parallel/test-internal-validators-validateport.js",
+        "parallel/test-internal-webidl-buffer-source.js",
+        "parallel/test-internal-webidl-converttoint.js",
+        "parallel/test-internal-webidl-dictionary.js",
+        "parallel/test-internal-webidl.js",
+        "parallel/test-js-stream-call-properties.js",
+        "parallel/test-messaging-marktransfermode.js",
+        "parallel/test-mime-api.js",
+        "parallel/test-module-nearest-parent-package-json-cache.js",
+        "parallel/test-navigator.js",
+        "parallel/test-net-connect-options-fd.js",
+        "parallel/test-net-end-close.js",
+        "parallel/test-net-listen-handle-in-cluster-2.js",
+        "parallel/test-net-normalize-args.js",
+        "parallel/test-net-persistent-nodelay.js",
+        "parallel/test-net-persistent-ref-unref.js",
+        "parallel/test-net-server-listen-handle.js",
+        "parallel/test-net-server-transfer-worker-blocklist.js",
+        "parallel/test-nodeeventtarget.js",
+        "parallel/test-options-binding.js",
+        "parallel/test-os-checked-function.js",
+        "parallel/test-os-fast.js",
+        "parallel/test-parse-test-envs.js",
+        "parallel/test-pending-deprecation.js",
+        "parallel/test-perf-hooks-histogram-analysis.js",
+        "parallel/test-perf-hooks-histogram-fast-calls.js",
+        "parallel/test-perf-hooks-histogram-stats.js",
+        "parallel/test-perf-hooks-sliding-window-histogram-fast-calls.js",
+        "parallel/test-performance-nodetiming-uvmetricsinfo-buffer.js",
+        "parallel/test-performanceobserver-observer-counts.js",
+        "parallel/test-performanceobserver.js",
+        "parallel/test-permission-fs-internal-module-stat.js",
+        "parallel/test-permission-fs-write-trace-events.js",
+        "parallel/test-primordials-apply.js",
+        "parallel/test-primordials-promise.js",
+        "parallel/test-primordials-regexp.js",
+        "parallel/test-priority-queue.js",
+        "parallel/test-process-binding.js",
+        "parallel/test-readline-csi.js",
+        "parallel/test-readline-interface.js",
+        "parallel/test-readline-position.js",
+        "parallel/test-readline-promises-csi.mjs",
+        "parallel/test-readline-promises-interface.js",
+        "parallel/test-readline-promises-tab-complete.js",
+        "parallel/test-readline-tab-complete.js",
+        "parallel/test-repl-autocomplete.js",
+        "parallel/test-repl-envvars.js",
+        "parallel/test-repl-history-navigation.js",
+        "parallel/test-repl-history-perm.js",
+        "parallel/test-repl-load-multiline-from-history.js",
+        "parallel/test-repl-multiline-navigation-while-adding.js",
+        "parallel/test-repl-multiline-navigation.js",
+        "parallel/test-repl-permission-model.js",
+        "parallel/test-repl-persistent-history.js",
+        "parallel/test-repl-preprocess-top-level-await.js",
+        "parallel/test-repl-reverse-search.js",
+        "parallel/test-repl-top-level-await.js",
+        "parallel/test-repl-use-global.js",
+        "parallel/test-runner-complex-dependencies.mjs",
+        "parallel/test-runner-mock-timers.js",
+        "parallel/test-runner-no-async-hooks.js",
+        "parallel/test-runner-seeded-generator.js",
+        "parallel/test-runner-snapshot-tests.js",
+        "parallel/test-runner-string-to-regexp.js",
+        "parallel/test-runner-tag-filter-parser.mjs",
+        "parallel/test-runner-v8-deserializer.mjs",
+        "parallel/test-safe-get-env.js",
+        "parallel/test-signal-safety.js",
+        "parallel/test-socketaddress.js",
+        "parallel/test-stream-add-abort-signal.js",
+        "parallel/test-stream-base-prototype-accessors-enumerability.js",
+        "parallel/test-stream-finished.js",
+        "parallel/test-stream-wrap-drain.js",
+        "parallel/test-stream-wrap-encoding.js",
+        "parallel/test-stream-wrap.js",
+        "parallel/test-tcp-wrap-connect.js",
+        "parallel/test-tcp-wrap-listen.js",
+        "parallel/test-tcp-wrap.js",
+        "parallel/test-testpy-env-var-via-comment.js",
+        "parallel/test-tick-processor-version-check.js",
+        "parallel/test-timers-async-store-leak.js",
+        "parallel/test-timers-immediate-promisified.js",
+        "parallel/test-timers-immediate-queue.js",
+        "parallel/test-timers-interval-promisified.js",
+        "parallel/test-timers-linked-list.js",
+        "parallel/test-timers-nested.js",
+        "parallel/test-timers-next-tick.js",
+        "parallel/test-timers-now.js",
+        "parallel/test-timers-ordering.js",
+        "parallel/test-timers-refresh.js",
+        "parallel/test-timers-timeout-promisified.js",
+        "parallel/test-tls-canonical-ip.js",
+        "parallel/test-tls-client-mindhsize.js",
+        "parallel/test-tls-clientcertengine-unsupported.js",
+        "parallel/test-tls-close-notify.js",
+        "parallel/test-tls-connect-keepalive-nodelay.js",
+        "parallel/test-tls-dhe.js",
+        "parallel/test-tls-enable-trace-cli.js",
+        "parallel/test-tls-enable-trace.js",
+        "parallel/test-tls-keyengine-unsupported.js",
+        "parallel/test-tls-reinitialize-listeners.js",
+        "parallel/test-tls-spki-blocklist.js",
+        "parallel/test-tls-wrap-no-abort.js",
+        "parallel/test-tls-wrap-timeout.js",
+        "parallel/test-trace-events-api.js",
+        "parallel/test-trace-events-dynamic-enable.js",
+        "parallel/test-trace-events-get-category-enabled-buffer.js",
+        "parallel/test-tty-backwards-api.js",
+        "parallel/test-ttywrap-invalid-fd.js",
+        "parallel/test-unicode-node-options.js",
+        "parallel/test-url-is-url-internal.js",
+        "parallel/test-util-debounce.js",
+        "parallel/test-util-deprecate.js",
+        "parallel/test-util-emit-experimental-warning.js",
+        "parallel/test-util-inspect-proxy.js",
+        "parallel/test-util-inspect.js",
+        "parallel/test-util-internal.js",
+        "parallel/test-util-promisify.js",
+        "parallel/test-util-sigint-watchdog.js",
+        "parallel/test-util-sleep.js",
+        "parallel/test-util-throttle-timing.js",
+        "parallel/test-util-throttle.js",
+        "parallel/test-util-types.js",
+        "parallel/test-util.js",
+        "parallel/test-uv-binding-constant.js",
+        "parallel/test-uv-errmap.js",
+        "parallel/test-uv-errno.js",
+        "parallel/test-uv-unmapped-exception.js",
+        "parallel/test-v8-serdes.js",
+        "parallel/test-validators.js",
+        "parallel/test-watch-file-shared-dependency.mjs",
+        "parallel/test-watch-mode-files_watcher-clear.mjs",
+        "parallel/test-watch-mode-files_watcher.mjs",
+        "parallel/test-web-locks-no-livelock.js",
+        "parallel/test-webapi-sharedarraybuffer-rejection.js",
+        "parallel/test-webcrypto-crypto-job-mode.js",
+        "parallel/test-webcrypto-derivebits.js",
+        "parallel/test-webcrypto-encap-decap-ml-kem.js",
+        "parallel/test-webcrypto-fips-exceptions.mjs",
+        "parallel/test-webcrypto-fips-refresh.js",
+        "parallel/test-webcrypto-get-public-key.mjs",
+        "parallel/test-webcrypto-keygen.js",
+        "parallel/test-webcrypto-promise-prototype-pollution.mjs",
+        "parallel/test-webcrypto-prototype-pollution.mjs",
+        "parallel/test-webcrypto-supports-fips.js",
+        "parallel/test-webcrypto-util.js",
+        "parallel/test-webcrypto-webidl-brand.js",
+        "parallel/test-webcrypto-webidl.js",
+        "parallel/test-webstream-readablestream-pipeto.js",
+        "parallel/test-webstreams-adapters-sync-write-error.js",
+        "parallel/test-webstreams-pipeto-write-request.js",
+        "parallel/test-whatwg-encoding-custom-internals.js",
+        "parallel/test-whatwg-encoding-custom-interop.js",
+        "parallel/test-whatwg-encoding-custom-textdecoder.js",
+        "parallel/test-whatwg-readablebytestream.js",
+        "parallel/test-whatwg-readablestream.js",
+        "parallel/test-whatwg-transformstream.js",
+        "parallel/test-whatwg-url-canparse.js",
+        "parallel/test-whatwg-url-custom-properties.js",
+        "parallel/test-whatwg-webstreams-adapters-streambase.js",
+        "parallel/test-whatwg-webstreams-adapters-to-readablestream.js",
+        "parallel/test-whatwg-webstreams-adapters-to-readablewritablepair.js",
+        "parallel/test-whatwg-webstreams-adapters-to-streamduplex.js",
+        "parallel/test-whatwg-webstreams-adapters-to-streamreadable.js",
+        "parallel/test-whatwg-webstreams-adapters-to-streamwritable.js",
+        "parallel/test-whatwg-webstreams-adapters-to-writablestream.js",
+        "parallel/test-whatwg-webstreams-coverage.js",
+        "parallel/test-whatwg-webstreams-transfer.js",
+        "parallel/test-whatwg-writablestream.js",
+        "parallel/test-worker-cli-options.js",
+        "parallel/test-worker-cwd-race-condition.js",
+        "parallel/test-worker-environmentdata.js",
+        "parallel/test-worker-message-not-serializable.js",
+        "parallel/test-worker-message-port-jstransferable-nested-untransferable.js",
+        "parallel/test-worker-message-port-transfer-native.js",
+        "parallel/test-wrap-js-stream-destroy.js",
+        "parallel/test-wrap-js-stream-duplex.js",
+        "parallel/test-wrap-js-stream-exceptions.js",
+        "parallel/test-wrap-js-stream-read-stop.js",
+        "sequential/test-async-wrap-getasyncid.js",
+        "sequential/test-crypto-timing-safe-equal-fast.js",
+        "sequential/test-dgram-implicit-bind-failure.js",
+        "sequential/test-error-serdes.js",
+        "sequential/test-get-heapsnapshot-options.js",
+        "sequential/test-inspector-port-cluster.js",
+        "sequential/test-performance-eventloopdelay.js",
+        "sequential/test-timers-block-eventloop.js",
+        "sequential/test-timers-set-interval-excludes-callback-duration.js",
+        "sequential/test-worker-heapsnapshot-options.js",
+        "sequential/test-write-heapsnapshot-options.js",
+        "sequential/test-zlib-crc32-fast-api.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--expose_externalize_string",
+      "rationale": "The probe requests V8's external string intrinsic.",
+      "files": [
+        "parallel/test-fs-write.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--gc-interval",
+      "rationale": "The script schedules garbage collection by V8 allocation count.",
+      "files": [
+        "parallel/test-domain-error-types.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--harmony-import-attributes",
+      "rationale": "The test explicitly enables a V8 Harmony feature.",
+      "files": [
+        "parallel/test-vm-module-link.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--inspect",
+      "rationale": "The launch requires a remote V8 inspector endpoint.",
+      "files": [
+        "parallel/test-inspector-already-activated-cli.js",
+        "parallel/test-inspector-emit-protocol-event-errors.js",
+        "parallel/test-inspector-emit-protocol-event.js",
+        "parallel/test-inspector-network-arbitrary-data.js",
+        "parallel/test-inspector-network-content-type.js",
+        "parallel/test-inspector-network-data-received.js",
+        "parallel/test-inspector-network-data-sent.js",
+        "parallel/test-inspector-network-fetch.js",
+        "parallel/test-inspector-network-http.js",
+        "parallel/test-inspector-network-http2.js",
+        "parallel/test-inspector-network-websocket.js",
+        "parallel/test-inspector-port-zero-cluster.js",
+        "parallel/test-warn-sigprof.js",
+        "sequential/test-inspector-network-resource.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--jitless",
+      "rationale": "The upstream invocation selects V8's jitless mode.",
+      "files": [
+        "parallel/test-freeze-intrinsics.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--max-old-space-size",
+      "rationale": "The workload relies on a configured V8 old-generation heap.",
+      "files": [
+        "parallel/test-diagnostics-channel-memory-leak.js",
+        "parallel/test-shadow-realm-gc-module.js",
+        "parallel/test-shadow-realm-gc.js",
+        "parallel/test-source-map-cjs-require-cache.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--minor-ms",
+      "rationale": "This workload selects the V8 minor mark-sweep collector.",
+      "files": [
+        "parallel/test-performance-gc-minor-ms.js",
+        "parallel/test-v8-collect-gc-profile-minor-ms.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--no-concurrent-array-buffer-sweeping",
+      "rationale": "This probe disables concurrent sweeping by the V8 collector.",
+      "files": [
+        "parallel/test-blob-stream-gc.js",
+        "parallel/test-zlib-unused-weak.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--no-node-snapshot",
+      "rationale": "This launch disables Node's V8 startup snapshot.",
+      "files": [
+        "parallel/test-no-node-snapshot.js",
+        "parallel/test-worker-nearheaplimit-deadlock.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--noconcurrent_recompilation",
+      "rationale": "This launch changes V8 concurrent code recompilation.",
+      "files": [
+        "parallel/test-crypto-dh-leak.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--predictable-gc-schedule",
+      "rationale": "The workload relies on V8's predictable collection schedule.",
+      "files": [
+        "parallel/test-memory-usage.js"
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "flag": "--v8-pool-size",
+      "rationale": "The upstream invocation configures the V8 thread pool.",
+      "files": [
+        "parallel/test-v8-flag-pool-size-0.js"
+      ]
+    },
+    {
+      "category": "private API",
+      "file": "parallel/test-cli-options-as-flags.js",
+      "rationale": "Each child requests --expose-internals to inspect the private options binding and exits with status 9.",
+      "tests": [
+        {
+          "number": 1,
+          "name": "should extract flags from command line arguments",
+          "sha256": "fcee7ad448405333f7767d108c424e8e31ef9d2ddcaecab0944ad59bf5709b0b"
+        },
+        {
+          "number": 2,
+          "name": "should extract flags from NODE_OPTIONS environment variable",
+          "sha256": "f13deb16bc8a47a2b1cf9c4dfed0e37672bbf81cdd7ee3edc300045cf2b69608"
+        },
+        {
+          "number": 3,
+          "name": "should extract flags from config file",
+          "sha256": "595c42c818af26852320e1e199b805ecce4830faca1f4a7ba095b408d1df18f4"
+        },
+        {
+          "number": 4,
+          "name": "should extract flags from config file and command line",
+          "sha256": "2241151fc3fe41ef0ed2b71faa00e6404b78d3826fc3d670eac8601f0d6747ae"
+        },
+        {
+          "number": 5,
+          "name": "should extract flags from .env file",
+          "sha256": "6b5d14f879bdd1d91d45adfa6e65875ca3d464737d59a7b21033a0fb1701b251"
+        }
+      ]
+    },
+    {
+      "category": "private API",
+      "file": "parallel/test-runner-flag-propagation.js",
+      "rationale": "The CLI and config probes both start the runner fixture with --expose-internals before the option under test. The child exits with status 9.",
+      "tests": [
+        {
+          "number": 1,
+          "name": "should not propagate --config-file to child tests",
+          "sha256": "1cdca49565687c96848196d5c9722094374756a37e4592eab3f94c555bcf1f1b"
+        },
+        {
+          "number": 2,
+          "name": "should not propagate --experimental-config-file to child tests",
+          "sha256": "7ec39cd8af9049063a8312f256dc2ed3477111f38db958b7ed80c44ee582b609"
+        },
+        {
+          "number": 3,
+          "name": "should not propagate --experimental-default-config-file to child tests",
+          "sha256": "094b9b21a62f8c1387891a2f89a65e3f586ae4132b078276c11d43ca4fa25b2d"
+        },
+        {
+          "number": 4,
+          "name": "should propagate --env-file to child tests as expected",
+          "sha256": "4c74063e45338d3130c863489d43b12d4c997928e07d7f95d1f6a14c9f4387b8"
+        },
+        {
+          "number": 5,
+          "name": "should propagate --env-file-if-exists to child tests as expected",
+          "sha256": "88d57a83bf2e16e5e9e67c32a08d4f71af9cae0dda8ca37d5ea8a6bfb8f94bb0"
+        },
+        {
+          "number": 6,
+          "name": "should propagate --test-concurrency to child tests as expected",
+          "sha256": "43cf8c721ce6a6f983e6c875d682c3fefd6c109eefb052b3f4f1112b630a645c"
+        },
+        {
+          "number": 7,
+          "name": "should propagate --test-timeout to child tests as expected",
+          "sha256": "9ea9a0da9b3d475af6a2f1652716f3b262c16447240f13c1c7d38cb983cb5786"
+        },
+        {
+          "number": 8,
+          "name": "should propagate --test-coverage-branches to child tests as expected",
+          "sha256": "d042a9211047d440cb70e88a3774edd831978ec8a46c9b483ccda394fece5eaa"
+        },
+        {
+          "number": 9,
+          "name": "should propagate --test-coverage-functions to child tests as expected",
+          "sha256": "b58603e2cfec0778ff41f34b3d179ee42b8f23442dfb8ee247c261df319c17d5"
+        },
+        {
+          "number": 10,
+          "name": "should propagate --test-coverage-lines to child tests as expected",
+          "sha256": "979aded61efc6265e2a8ea646fe9bc208af4dd0ea166934dc3c0a8edeb75fa20"
+        },
+        {
+          "number": 11,
+          "name": "should propagate --experimental-test-coverage to child tests as expected",
+          "sha256": "12af216249a9ec3411dd1cb139c6fe646f3a9f5eca33f470b2a6dc54e02f0fab"
+        },
+        {
+          "number": 12,
+          "name": "should propagate --test-coverage-exclude to child tests as expected",
+          "sha256": "a27959b94e425bc5a88c1092c5ad59d351d79b9772a368211e07c7e961a7154c"
+        },
+        {
+          "number": 13,
+          "name": "should propagate --test-coverage-include to child tests as expected",
+          "sha256": "a2b3cf03379e95a4e04fc3b2987c71ff2c23a239f7433131d7abd3bd6ea4187a"
+        },
+        {
+          "number": 14,
+          "name": "should propagate --test-update-snapshots to child tests as expected",
+          "sha256": "d1afdf9ac2bcf7723b6304dac5a729942927986308f4da69cd52096cf1b298fe"
+        },
+        {
+          "number": 15,
+          "name": "should propagate --import to child tests as expected",
+          "sha256": "c24bb1e30d0e7999dfe516458b766fabecca720df9a6bd34c41e1d9a145aa415"
+        },
+        {
+          "number": 16,
+          "name": "should propagate --require to child tests as expected",
+          "sha256": "94e9a2b06ed32d4114ab4fa0aa0357634a903eb9a81038aebbd116add80b4e18"
+        },
+        {
+          "number": 18,
+          "name": "should propagate --test-concurrency from config file (test) to child tests",
+          "sha256": "4cbf930889bed096315137398094f892c49dadde798715d4f266efb734700ac3"
+        },
+        {
+          "number": 19,
+          "name": "should propagate --test-timeout from config file (test) to child tests",
+          "sha256": "d097fdd1d8c5c8ac2a7914611a9c649227241499ef482012ca4a8cdbd1b92d81"
+        },
+        {
+          "number": 20,
+          "name": "should propagate --test-coverage-branches from config file (test) to child tests",
+          "sha256": "524ebeac7062bccedc4229f75d9404e05403788fcf7f67f0833c7abe01f75928"
+        },
+        {
+          "number": 21,
+          "name": "should propagate --test-coverage-functions from config file (test) to child tests",
+          "sha256": "dee30cd6b49a05555b868050f862a36e610207615e289cbe6befacd8c99e3284"
+        },
+        {
+          "number": 22,
+          "name": "should propagate --test-coverage-lines from config file (test) to child tests",
+          "sha256": "9d7ba74c3803dfa9d3ed3af714012ec15e7ef1609595ba589c9224d7ee5c104f"
+        },
+        {
+          "number": 23,
+          "name": "should propagate --experimental-test-coverage from config file (test) to child tests",
+          "sha256": "ccf6776137abdf999b6d2ccb10bb7c5160e90c2c8104acd46b18e33f2c84ed5e"
+        },
+        {
+          "number": 24,
+          "name": "should propagate --test-coverage-exclude from config file (test) to child tests",
+          "sha256": "69c1fbc5a9c852c93fde2cd0c94acbf0897e8b3f264c3e078ffde613a0abafd0"
+        },
+        {
+          "number": 25,
+          "name": "should propagate --test-coverage-include from config file (test) to child tests",
+          "sha256": "1a728a9f4cc167c872f06782d808dc4d05c15499fe5bb9550694579fea57023a"
+        },
+        {
+          "number": 26,
+          "name": "should propagate --test-update-snapshots from config file (test) to child tests",
+          "sha256": "eab44c30716d9782e0a742c0ffed4b95ea7b79763cf93764b30e1856daa38284"
+        },
+        {
+          "number": 27,
+          "name": "should propagate --test-concurrency from config file (test) to child tests",
+          "sha256": "e9a40b04f08f63839cd1edee60adfa161bdef0a4f5a3541dfe8563d23e7ad2a5"
+        },
+        {
+          "number": 28,
+          "name": "should propagate --test-timeout from config file (test) to child tests",
+          "sha256": "599d62049a2cc231ad51baf8b140572b30305041dae9670d6cfdd4b0ccb5fff9"
+        },
+        {
+          "number": 29,
+          "name": "should propagate --test-coverage-branches from config file (test) to child tests",
+          "sha256": "b86c4ffabe7ab8e7bb446f1b157b07b380f05ead7a2894dcb1601f2261ea83c3"
+        },
+        {
+          "number": 30,
+          "name": "should propagate --test-coverage-functions from config file (test) to child tests",
+          "sha256": "d0a6295b0ccc575fa9e36a3e5cb7269af8e61364fa1ea82cc8f3e09e479ee708"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-runner-flag-propagation.js",
+      "rationale": "The V8-only propagation probe starts with --allow-natives-syntax and observes child exit 9.",
+      "tests": [
+        {
+          "number": 32,
+          "name": "should propagate V8 only flags to child tests",
+          "sha256": "dca1fd563a4e85b72a155389b27dd113cd3d099bb2161e7aede191188439632f"
+        }
+      ]
+    },
+    {
+      "category": "private API",
+      "file": "parallel/test-fs-glob.mjs",
+      "rationale": "This child directly imports internal/fs/glob. The process log records rejection of --expose-internals and the child status is 9.",
+      "prefixSha256": "ea5c47560cda25aa56ac28bbcd60106ac86a15c3777b872fd5cb7ef9d0722f52",
+      "tests": [
+        {
+          "number": 466,
+          "name": "does not skip siblings after a seen child path",
+          "sha256": "8dd9160c8120d76b9cafc3fc81608e0261a32e39c717e1677b6581c2c5f3e19f"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-module-print-timing.mjs",
+      "rationale": "The two trace probes require --trace-event-categories=node.module_timer. The separate NODE_DEBUG probe stays accountable.",
+      "prefixSha256": "0a54bf09d0d72b30e151b13c7d46e07559ce998310370be6b962af8424830fb2",
+      "tests": [
+        {
+          "number": 2,
+          "name": "should write tracing information for cjs",
+          "sha256": "a0509f39b7202478bf688b947a11c5179cc0fa8b0258f93ddef7a1f004ea069e"
+        },
+        {
+          "number": 3,
+          "name": "should write tracing & print logs for cjs",
+          "sha256": "df172a99c691c35df292541197decff20fe832a7e47c222a9919b5588debad88"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-runner-coverage-default-exclusion.mjs",
+      "rationale": "These children reject --experimental-test-coverage before collecting V8 block coverage. The other two launches first reject a TypeScript option.",
+      "prefixSha256": "8aaabcbf1c7abb24b84468cbf5038e42eecabfb2ea51f5fb662778c1f6d0ed80",
+      "tests": [
+        {
+          "number": 1,
+          "name": "should override default exclusion setting --test-coverage-exclude",
+          "sha256": "d9b8f38875772cc8e411dd1985131626f1a8aef81aacd4e9b15b2e418088032b"
+        },
+        {
+          "number": 3,
+          "name": "should exclude ts test files",
+          "sha256": "ab58e91c453754b3d78cd561c2d34968aa5bb142e2deca5e46bbcea6875896db"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-runner-coverage-isolation-none-api.mjs",
+      "rationale": "The idempotence probe reports rejection of --experimental-test-coverage. The other cases fail in util.getCallSites.",
+      "prefixSha256": "9dae6373c40b344e72d19e339861abc3d81c2f6c25d221baff498e00ce400734",
+      "tests": [
+        {
+          "number": 3,
+          "name": "is idempotent when --experimental-test-coverage is also passed",
+          "sha256": "9fc126ce6003488581065ad7292e47ae8479ed64f3ed939ab51b8f4c372a397d"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-runner-coverage.js",
+      "rationale": "The child requires V8 block coverage and exits with status 9 or reports the rejected coverage flag. Cases with multiple errors remain failures.",
+      "tests": [
+        {
+          "number": 3,
+          "name": "coverage is reported and dumped to NODE_V8_COVERAGE if present",
+          "sha256": "2407736677ce2cbb7d3232a248d29f8b6ecd55592a76c4f979857014249ae34a"
+        },
+        {
+          "number": 4,
+          "name": "coverage is reported without NODE_V8_COVERAGE present",
+          "sha256": "a460c5f8b547c984f8ba79041419ce7630328a0f4a9a5ceee842baff0fc6971a"
+        },
+        {
+          "number": 6,
+          "name": "coverage is reported and dumped to NODE_V8_COVERAGE if present",
+          "sha256": "244ab70819802162fa3ba6b49cbce5fbfe84f43613c4c074b0928376f62cf16d"
+        },
+        {
+          "number": 7,
+          "name": "coverage is reported without NODE_V8_COVERAGE present",
+          "sha256": "5a62541268fefb07cf72ffb5250e8e4edbe4a4d1cefd7bac7ba70ce250ff3934"
+        },
+        {
+          "number": 9,
+          "name": "single process coverage is the same with --test",
+          "sha256": "a8d8fd91d5c7390ea0d70f65204a87fb029c5de5f35877164123eabb2d9aa605"
+        },
+        {
+          "number": 10,
+          "name": "coverage is combined for multiple processes",
+          "sha256": "dd4e038ebf3c1eabe525c17516095749c66fda03b470eff6e425d08f029a1f40"
+        },
+        {
+          "number": 12,
+          "name": "coverage reports on lines, functions, and branches",
+          "sha256": "379d3e75f0478d513e4bff5afa93bac782241a4256f06bd7a763a6027b836f5c"
+        },
+        {
+          "number": 13,
+          "name": "coverage with ESM hook - source irrelevant",
+          "sha256": "c33fc49051af670288443a1af395e2c9ac88f587de115144c1d136934b7114a7"
+        },
+        {
+          "number": 14,
+          "name": "coverage with ESM hook - source transpiled",
+          "sha256": "1fd460725ec65343978930ca0a3fab5a013a1efc0bd187de8658b198874ebc5c"
+        },
+        {
+          "number": 15,
+          "name": "coverage with excluded files",
+          "sha256": "988ed1f7e2ef6dbb3aeb3f1a6016653d6071c7f8436f6355eeb62d3b01931ef0"
+        },
+        {
+          "number": 16,
+          "name": "coverage with included files",
+          "sha256": "51f8dfec3c1d2f599ab011e90863605e87433a314af7cca1f7102ba5e9ca0753"
+        },
+        {
+          "number": 17,
+          "name": "coverage with included and excluded files",
+          "sha256": "8b00805182256b6c3d0f00b0132cba1a1a8549bd4c4c22b8a26fd84a28ee9476"
+        },
+        {
+          "number": 18,
+          "name": "coverage does not include untested files by default",
+          "sha256": "3e328ddcd234ef7a8c1c707ea80d9c14bb18021d9b7465728f10ab7d896d0e7f"
+        },
+        {
+          "number": 19,
+          "name": "coverage includes untested files",
+          "sha256": "0d92f9df8c68a03f7f92431bac26e660430fc00df948423a8fa32653f29fe472"
+        },
+        {
+          "number": 20,
+          "name": "untested files honor coverage include and exclude globs",
+          "sha256": "ab22b2e18a1a6b6079d0f4f88eff31b805a45bcca4c63926861fdbe65a9f73f9"
+        },
+        {
+          "number": 21,
+          "name": "correctly prints the coverage report of files contained in parent directories",
+          "sha256": "6b668dd45bc11c8cf097be31e8a79926e629a7bcd4ab94eed95f1f5c4e29fefa"
+        },
+        {
+          "number": 22,
+          "name": "coverage with directory and file named \"file\"",
+          "sha256": "dced6ef8251a799254a4121a933ad7cb7ca6c65e4f4d6f1efb437796db060158"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-runner-coverage-thresholds.js",
+      "rationale": "Each threshold probe invokes --experimental-test-coverage to measure V8 line, branch or function coverage. Child diagnostics confirm that the coverage flag is rejected.",
+      "prefixSha256": "84cc927dc4fd25893234a81efba2212baba43ad5bd6d2885bab033cef0e75877",
+      "tests": [
+        {
+          "number": 1,
+          "name": "test passing --test-coverage-lines",
+          "sha256": "316667ce777b0b1771c9545e4a589b0ca0581bc3504d403f53c708d52bc1cc7f"
+        },
+        {
+          "number": 2,
+          "name": "test passing --test-coverage-lines with custom reporter",
+          "sha256": "4542b933c44f5f6966121d5ef3326454f69a325b48a64b014bbfdf5fb25ca97a"
+        },
+        {
+          "number": 3,
+          "name": "test failing --test-coverage-lines with red color",
+          "sha256": "151f46bb8868ae3194cd9b58f8346ba0a523378c4f5c7867bda5aa77bb03ae32"
+        },
+        {
+          "number": 4,
+          "name": "test failing --test-coverage-lines",
+          "sha256": "6867294be6f74eb05db3187fe13e56425e5de6b433a0f48340a6209e0890aa43"
+        },
+        {
+          "number": 5,
+          "name": "test failing --test-coverage-lines with custom reporter",
+          "sha256": "37db088f9d123751cfe4a054cad8bbefa0443c533c54724829823819e71918c4"
+        },
+        {
+          "number": 6,
+          "name": "test out-of-range --test-coverage-lines (too high)",
+          "sha256": "cd984ed26995697c8f5602a831f054a783b354311fc83b41eb3cd8495a448c45"
+        },
+        {
+          "number": 7,
+          "name": "test out-of-range --test-coverage-lines (too low)",
+          "sha256": "9252f8dd31408e107d3ed515f030a063c4680893519cffb9d779b9b0e1b6bcab"
+        },
+        {
+          "number": 8,
+          "name": "test failing --test-coverage-lines with dot reporter",
+          "sha256": "9ca77e26ec29b87dbac637ba9cd0d24031819ba707541167624602c7b671270c"
+        },
+        {
+          "number": 9,
+          "name": "test passing --test-coverage-functions",
+          "sha256": "b541a7af8e4c025d50fd91e59a4c33270f0a3f6c549c53baa7fe4cb470ac9535"
+        },
+        {
+          "number": 10,
+          "name": "test passing --test-coverage-functions with custom reporter",
+          "sha256": "38db721f4630930ec48494db11689c7f87c850c40e2263a4048edaf52f93f3db"
+        },
+        {
+          "number": 11,
+          "name": "test failing --test-coverage-functions with red color",
+          "sha256": "0c0cbd629731046e24ff847e1a4ff5cf1bdb1beac87a0549e8a3dc6ea82484a1"
+        },
+        {
+          "number": 12,
+          "name": "test failing --test-coverage-functions",
+          "sha256": "234e2f18cc178d63168ccd828f118a098186f5ecf0df722f3ee0b7e9989c8e64"
+        },
+        {
+          "number": 13,
+          "name": "test failing --test-coverage-functions with custom reporter",
+          "sha256": "09dea7e19acaea18e04e7810eca3743fc2cf5fa4577a489ba057a628f2c766f8"
+        },
+        {
+          "number": 14,
+          "name": "test out-of-range --test-coverage-functions (too high)",
+          "sha256": "908ac39850df8f6a643567a61e399592e9c21057d29005ba442189a368789474"
+        },
+        {
+          "number": 15,
+          "name": "test out-of-range --test-coverage-functions (too low)",
+          "sha256": "0a01f446c8566680159723ca356e76723cb93c5948b6794cf89f4dc524c5dace"
+        },
+        {
+          "number": 16,
+          "name": "test failing --test-coverage-functions with dot reporter",
+          "sha256": "7066f5c6411337d10c06135e5e7757dc869d28392ede431317b2e7f227846683"
+        },
+        {
+          "number": 17,
+          "name": "test passing --test-coverage-branches",
+          "sha256": "e1796e95bd1d6c008094246054933185cacbce3c11d04b44f45b1b96e737856c"
+        },
+        {
+          "number": 18,
+          "name": "test passing --test-coverage-branches with custom reporter",
+          "sha256": "842db60c4a515d5df127faf6a3cf472bcaff70f0e6bcc5a376bbc588d71544ce"
+        },
+        {
+          "number": 19,
+          "name": "test failing --test-coverage-branches with red color",
+          "sha256": "10c55b9df469195eda9d77c39da48bee492955a791d7fc13af90320a5d0c8a44"
+        },
+        {
+          "number": 20,
+          "name": "test failing --test-coverage-branches",
+          "sha256": "45d417934bba44436a9293231e40311515cd9685c8afb70b03ca1d201dbbc8b3"
+        },
+        {
+          "number": 21,
+          "name": "test failing --test-coverage-branches with custom reporter",
+          "sha256": "3a44735c963338d03e8006fc2a841a27f7fb691f7f72db3a8eff548a237bd7ae"
+        },
+        {
+          "number": 22,
+          "name": "test out-of-range --test-coverage-branches (too high)",
+          "sha256": "ffa6f3357648d16d3648f58fe5dbe5750efc20203c5fe4074482019c286e10fc"
+        },
+        {
+          "number": 23,
+          "name": "test out-of-range --test-coverage-branches (too low)",
+          "sha256": "1df2459d75533665234bd856d73e8fadcffc91408b1bbfc5cbc35a2d80a3a7cf"
+        },
+        {
+          "number": 24,
+          "name": "test failing --test-coverage-branches with dot reporter",
+          "sha256": "c77f77533cdcfa797e8520f8d48fb292eee8dd085bd140b714f5e47f461af245"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-inspector-debug-async-hook.js",
+      "rationale": "The async hook harness waits for a V8 inspector WebSocket. The child explicitly rejects --inspect-brk.",
+      "prefixSha256": "e33ea7aaca0161013a54ab5287b7be03b52f3c24a27af3096fb16076486cc07e",
+      "tests": [
+        {
+          "number": 1,
+          "name": "inspector async hooks should not crash in debug build",
+          "sha256": "e285ade9eaabc8c4f75301473c5f6f54dfff46373772a8635012c6e22a909e90"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "sequential/test-watch-mode-inspect.mjs",
+      "rationale": "The watch probe requires a V8 inspector endpoint. The child explicitly rejects --inspect.",
+      "prefixSha256": "60d63c1057bf2605fe6099e48d3d80a348a6d124e752840d3596135f46ae4170",
+      "tests": [
+        {
+          "number": 1,
+          "name": "should start debugger on inner process",
+          "sha256": "2a5c614b74163b3f549c56763c38c5edc9671f87b9485b09ecdc70a77ddbc061"
+        }
+      ]
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-source-map-enable.js",
+      "rationale": "The fixture reads the source map cache in NODE_V8_COVERAGE output. The child reports that inspector coverage is unavailable.",
+      "sha256": "9e908f94a12b12f6ed50de94fbd31f0f4f991205c3e14b71a2c4336ad2c3e95b"
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-debugger-probe-activation.js",
+      "rationale": "The Node debugger CLI probe must start a V8 debug session before checking activation.",
+      "sha256": "1d9bb37a269e368a03450bbcbea0859c08893c71416a651642ca5ae53c62f9ed"
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-debugger-unavailable-port.js",
+      "rationale": "This checks how the Node debugger CLI reports a blocked inspector port.",
+      "sha256": "b17e655a95825e4728fe56cb7f76b2a07a59c1ea7edcb6aa2603655c3465f8a7"
+    },
+    {
+      "category": "V8-specific",
+      "file": "sequential/test-debugger-custom-port.js",
+      "rationale": "The expected debugger banner contains a custom V8 inspector listening port.",
+      "sha256": "2024d34a9ff9906053a32986bbacf8026528cbf07b0f581b5a6d198322407887"
+    },
+    {
+      "category": "V8-specific",
+      "file": "sequential/test-debugger-launch.mjs",
+      "rationale": "This launch expects the Node debugger CLI to listen on the default inspector port.",
+      "sha256": "d611701aa6bca44d6638c4e7760f177208df2a6d7b2550f451036f1cd439454f"
+    },
+    {
+      "category": "V8-specific",
+      "file": "sequential/test-debugger-invalid-args.js",
+      "rationale": "The probe checks the connection failure produced by the Node debugger CLI.",
+      "sha256": "d602aadc27ed8af6442cdff3239948d2070c04edb52a9eefd0b57d31c041d814"
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-inspector-open-coverage.js",
+      "rationale": "The fixture opens a remote inspector while testing V8 coverage.",
+      "sha256": "fadadc3ac8400b93756e3f4838b155a1c4ee551f31c753792d414e9f3bb2a197"
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-inspector-invalid-protocol.js",
+      "rationale": "The child requires a remote --inspect-wait endpoint for the invalid WebSocket exchange.",
+      "sha256": "3bbf5816e93aff68bdc38b1fee3a2190818ba118453f8867009335d9c61908d1"
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-inspector-async-hook-after-done.js",
+      "rationale": "The V8 NodeWorker session requests debugger notifications that the QuickJS session does not provide.",
+      "sha256": "6a555acb27446277b91ce19ac68189f2739141dbe727feee9c9112f6df4bf45f"
+    },
+    {
+      "category": "V8-specific",
+      "file": "sequential/test-cluster-inspect-brk.js",
+      "rationale": "The cluster test requires workers suspended at startup under the V8 inspector.",
+      "sha256": "b558e3a4ea6ef60c93b23c6e0cacb6a84f64c0c7aa6d0c3d53046f3eb9b5ec1b"
+    },
+    {
+      "category": "V8-specific",
+      "file": "sequential/test-resolution-inspect-brk.js",
+      "rationale": "The probe requires a suspended --inspect-brk target before main module resolution.",
+      "sha256": "7d0786054aa1804b45f3ef033d483ca60b96b5d690c4823cefd17caef240df58"
+    },
+    {
+      "category": "legacy API",
+      "file": "sequential/test-debugger-debug-brk.js",
+      "rationale": "This test requires Node's DEP0062 warning for the retired --debug-brk CLI.",
+      "sha256": "aac7ee5310a20d20ace9a8cbe136c105b16079865f33a094e1e939cdaad3b5ec"
+    },
+    {
+      "category": "V8-specific",
+      "file": "parallel/test-inspector-enabled.js",
+      "childFlag": "--inspect",
+      "rationale": "This fixture forwards the exit status and stderr of its --inspect=0 child probing process.binding('inspector')."
+    }
+  ]
+}

@@ -95,15 +95,15 @@ Full results are in `target/napi-tests/results.json`. The rate is passed directo
 
 ## Node.js test suite
 
-On Windows and Linux, Cargo runs a selection of upstream Node.js v24.24.0 regression tests with the default features. Use a `tar` build with xz support. Each test runs the Cargo-built nanojs binary in a fresh temporary directory with a 30-second timeout.
+On Windows and Linux, Cargo runs a selection of upstream Node.js v24.24.0 regression tests with the `full` feature. Use a `tar` build with xz support. Each test runs the Cargo-built nanojs binary in a fresh temporary directory with a 30-second timeout.
 
 ```sh
-cargo test --locked --test node_compat
-cargo test --locked --test node_compat test_path
-cargo test --locked --test node_compat -- --list
+cargo test --locked --features full --test node_compat
+cargo test --locked --features full --test node_compat test_path
+cargo test --locked --features full --test node_compat -- --list
 ```
 
-The case list in `tests/node_compat.rs` covers paths, file URLs, module loading, file I/O, environment variables, subprocesses, OS constants and streams. It includes Windows drive and device paths and Linux directory creation errors. The runner verifies the archive SHA-256 and extracts the original tests, helpers and fixtures. Each ignored case includes a reason. To reproduce a known Windows difference, run `cargo test --locked --test node_compat test_fs_mkdir -- --ignored --exact`.
+The case list in `tests/node_compat.rs` covers paths, file URLs, module loading, file I/O, environment variables, subprocesses, OS constants and streams. It includes Windows drive and device paths and Linux directory creation errors. The runner verifies the archive SHA-256 and extracts the original tests, helpers and fixtures. Each ignored case includes a reason. To run one filesystem case, use `cargo test --locked --features full --test node_compat test_fs_mkdir -- --exact`.
 
 ### Full Windows suite
 
@@ -111,7 +111,7 @@ On a disposable Windows x64 machine, use Python 3.12+, pywin32 and the Windows s
 
 ```powershell
 python -m pip install pywin32
-cargo build --release --locked -p nanojs
+cargo build --release --locked --features full -p nanojs
 python tests/node-suite/run.py
 python tests/node-suite/report.py
 ```
@@ -121,7 +121,7 @@ The runner uses the same 4,910 Node.js v24.24.0 files and result classifications
 Find per-file progress in `target/node-suite/windows/progress.jsonl` and the completed run in `results.json` in the same directory. The report command writes `summary.md`, `summary.json` and `failures.json` there. The published Linux results stay separate. Use `python tests/node-suite/run.py test-path-win32` for a filtered run. To check the Cargo-built binary and return a failing exit code on test failures while preserving the reports, run
 
 ```powershell
-cargo test --release --locked --test node_compat windows_full_suite -- --ignored --exact --nocapture
+cargo test --release --locked --features full --test node_compat windows_full_suite -- --ignored --exact --nocapture
 ```
 
 ### Full Linux suite
@@ -133,7 +133,7 @@ The [Node.js compatibility page](../node-suite/) reports results for every JavaS
 Run it on a disposable Linux x64 environment with Python 3.12+, `util-linux`, and a release binary (tests spawn processes, bind sockets, and write temporary files):
 
 ```sh
-nix develop path:./nix --command cargo build --release --locked
+nix develop path:./nix --command cargo build --release --locked --features full
 python3 -m unittest discover -s tests/node-suite
 python3 tests/node-suite/run.py
 python3 tests/node-suite/report.py
@@ -155,7 +155,7 @@ Reports group classes and subpaths under their parent module. For example, `File
 In the same disposable Linux environment, use Cargo to check the full suite against its release binary. This command preserves the report files and fails if any test fails or none pass.
 
 ```sh
-cargo test --release --locked --test node_compat linux_full_suite -- --ignored --exact --nocapture
+cargo test --release --locked --features full --test node_compat linux_full_suite -- --ignored --exact --nocapture
 ```
 
 ### Linux harness details
@@ -164,15 +164,19 @@ cargo test --release --locked --test node_compat linux_full_suite -- --ignored -
 - Spawns a fresh nanojs process per test file (up to 8 in parallel, then the remaining suites one file at a time) with a 30-second timeout, 1 GiB default address-space cap (overridden by upstream `// RLIMIT_AS:` in bytes), and 2 GiB file-size limit to allow sparse file boundary tests. Timeouts, signals, and unsupported required CLI flags count as failures.
 - Runs each file directly with the runtime’s global `structuredClone`. Upstream checks for leaked globals remain enabled. Tests use the checkout’s own `test/` root for temporary paths. The runner sets `NODE_SKIP_FLAG_CHECK=1` to handle flags directly. It applies the declared environment variables and CLI flags, leaving `--experimental-quic` off so upstream can skip on builds without QUIC. A file requiring that missing flag cannot count as passed.
 - Both platforms run every selected file, including tests of private, V8-specific and legacy APIs. The pass rate uses only passed and failed files. The runner counts upstream skips and verified divergences separately.
-- Each entry in `tests/node-suite/overlay.json` names one file, platform, category and technical rationale. For TAP output, set `test.number` and `test.name` to the exact numbered test and title. A match requires exit 1, all diagnostic excerpts and the SHA-256 of that failure block, including its header and final newline. The runner normalizes checkout paths, internal frame locations and the executable path in TAP diagnostics. Standalone scripts use their complete normalized output.
+- Linux CI runs a separate case audit. After a full Linux run, `python3 tests/node-suite/cases.py` audits individual cases and writes `target/node-suite/case-results.json`. This optional audit leaves the published file totals, pass rate and Cargo check unchanged. The file report uses the first 64 KiB of output. The audit can use a complete TAP log up to 1 MiB to count individual tests, excluding suite rollups. Other scripts count once each. Unusable plans, incomplete logs, cancellations, signals and timeouts keep the file outcome.
+- `tests/node-suite/ignore.json` lists exact Linux cases requiring private Node APIs, V8 features or legacy APIs. TAP rules require exit 1, the file, point number, title and SHA-256 of the normalized failure block. Any preamble must match its own digest. Points with multiple errors stay failed. A standalone rule requires exit 1 and the complete output digest. A launch rejection requires exit 9 and exactly one diagnostic for the specified flag, either declared by the file or forwarded from a child. Each case contributes to one outcome. The case report lists ignores separately from verified overlays, upstream skips and TODOs.
+- Each entry in `tests/node-suite/overlay.json` names one file, platform, category and technical rationale. For TAP output, set `test.number` and `test.name` to the exact numbered test and title. A match requires exit 1, all diagnostic excerpts and the SHA-256 of that failure block, including its header and final newline. Standalone scripts use their complete normalized output.
+- Both formats normalize checkout and executable paths and internal frame locations. Process IDs in child log headers, spawn results and warning prefixes receive stable labels in order of appearance. Distinct processes retain distinct labels. Exit statuses, signals, assertion values and upstream source locations remain part of the digest.
 - The report lists individual matches even when a sibling fails. A file counts as an overlay only when every failure is verified. Incomplete TAP, cancelled tests, crashes, timeouts and truncated failures stay failed. Review the output before changing a digest. Windows writes candidate results to `overlay-report.json`.
+- The report runner checks `--compiler-info` for all features in the `full` preset. Keep `build.json` alongside `results.json` so the publisher can verify the build and result digest.
 - On CI (Ubuntu 26.04), the workflow runs on runtime/engine/suite changes using the runner's Rust toolchain and apt packages:
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential cmake libclang-dev libicu-dev perl pkg-config util-linux
-cargo build --release --locked
+cargo build --release --locked --features full
 ```
 
 Pushes to `main` commit updated reports and trigger the documentation workflow whenever `docs/node-suite.json` changes.
@@ -213,8 +217,8 @@ $env:OPENSSL_STATIC = "1"
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo build --locked
 .\target\debug\nanojs.exe -p "process.platform"
-cargo test --locked --test cli windows::
-cargo test --locked --test node_compat
+cargo test --locked --features full --test cli windows::
+cargo test --locked --features full --test node_compat
 .\tests\windows.ps1
 ```
 

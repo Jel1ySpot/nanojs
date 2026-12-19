@@ -196,6 +196,23 @@ class SuiteTests(unittest.TestCase):
         with patch("run.WINDOWS", False):
             self.assertEqual(run.normalize_output("/TMP/test", "/tmp"), "/TMP/test")
 
+    def test_child_diagnostic_identity(self):
+        import run
+        raw = ("[process 819]: --- stderr ---\n(node:819) Warning: no coverage\n"
+               "/opt/njs: bad option: --prof\n[process 819]: --- stdout ---\n"
+               "[process 819]: status = 9, signal = null\n"
+               "{\n  pid: 901,\n  output: [\n    'pid: 819'\n  ]\n}\n")
+        expected = run.normalize_output(raw, "/work", "/opt/njs")
+        self.assertEqual(expected.count("<pid1>"), 4)
+        self.assertEqual(expected.count("<pid2>"), 1)
+        self.assertIn("'pid: 819'", expected)
+        self.assertIn("<binary>: bad option: --prof", expected)
+        changed = raw.replace("819", "864").replace("'pid: 864'", "'pid: 819'")
+        self.assertEqual(run.normalize_output(changed, "/work", "/opt/njs"), expected)
+        for other in (raw.replace("status = 9", "status = 1"), raw.replace("--prof", "--help"),
+                      raw.replace("node:819", "node:901"), raw + "extra diagnostic\n"):
+            self.assertNotEqual(run.normalize_output(other, "/work", "/opt/njs"), expected)
+
     def test_targeted_overlays(self):
         import run
         first = ('not ok 1 - same title\n  ---\n  message: "private flag"\n'

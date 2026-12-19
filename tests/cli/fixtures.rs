@@ -1757,3 +1757,73 @@ fn buffer_pending_deprecation_includes_dependencies_once() {
         );
     }
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn http_proxy_auth_and_pool_recovery() {
+    let dir = TempDir::new("proxy-credentials");
+    let file=dir.write("entry.mjs",r#"
+import http from 'node:http';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const seen=[];
+const proxy=http.createServer((req,res)=>{seen.push([req.url,req.headers['proxy-authorization']]);res.end('ok')});
+proxy.listen(0,'127.0.0.1');await once(proxy,'listening');
+const proxyEnv={HTTP_PROXY:'http://user:p%25%a@127.0.0.1:'+proxy.address().port};
+const agent=new http.Agent({proxyEnv,keepAlive:true});
+for(const headers of [['Host','example.invalid'],['Host','example.invalid','Proxy-Authorization','Token a'],{'Proxy-Authorization':'Token b'}]){
+ const req=http.get({host:'example.invalid:82',agent,headers},res=>res.resume());
+ await once(req,'close');
+}
+assert.deepEqual(seen.map(x=>x[1]),['Basic '+Buffer.from('user:p%%a').toString('base64'),'Token a','Token b']);
+assert.equal(seen[0][0],'http://example.invalid:82/');
+assert.equal(Object.keys(agent.freeSockets).length,3);
+agent.destroy();proxy.close();
+for(const [host,pattern] of [['example.com','.example.com'],['sub.example.com','example.com']]){
+ const pool=new http.Agent({proxyEnv:{...proxyEnv,NO_PROXY:pattern}});
+ let direct;
+ pool.createSocket=(req,options)=>{direct=!options._proxy;throw Error('expected')};
+ const req=http.get({host,agent:pool});
+ assert.equal((await once(req,'error'))[0].message,'expected');
+ assert(direct);assert.equal(pool.totalSocketCount,0);
+}
+"#);
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn http_pipeline_backpressure_and_paused_upgrade() {
+    let dir = TempDir::new("backpressure");
+    let file=dir.write("entry.mjs",r#"
+import http from 'node:http';
+import net from 'node:net';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+let ended=0,upgrades=0;
+const server=http.createServer({optimizeEmptyRequests:false,highWaterMark:32},(req,res)=>{
+ req.on('end',()=>ended++);req.resume();
+ if(req.url==='/second')res.end('x'.repeat(65536));
+ else setImmediate(()=>{if(req.url==='/close')res.setHeader('Connection','close');res.end('first')});
+});
+server.on('upgrade',(req,socket,head)=>{
+ upgrades++;socket.pause();
+ process.nextTick(()=>{assert(socket.isPaused());socket.end('upgrade:'+head)});
+});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+for(const first of ['first','upgrade','close']){
+ const client=net.connect(server.address().port,'127.0.0.1');
+ let text='';client.on('data',part=>text+=part);
+ const headers=first==='first'?'second HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n':' HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: demo\r\n\r\nextra';
+ client.write('GET /'+first+' HTTP/1.1\r\nHost: x\r\n\r\nGET /'+headers);
+ await once(client,'end');
+ assert(text.includes('first'));
+ if(first==='first')assert(text.includes('x'.repeat(65536)));
+ if(first==='upgrade')assert(text.endsWith('upgrade:extra'));
+}
+assert.equal(upgrades,1);assert.equal(ended,4);
+server.close();
+"#);
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

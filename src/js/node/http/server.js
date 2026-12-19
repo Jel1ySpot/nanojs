@@ -149,9 +149,16 @@ export function accept(socket) {
             if (
                 !response.shouldKeepAlive ||
                 /\bclose\b/i.test(response.getHeader("connection") || "")
-            )
-                socket.end();
-            else if (pending.length && !socket.writableEnded && !socket.destroyed)
+            ) {
+                if (handoff) {
+                    handoff = undefined;
+                    clear();
+                    socket.parser?.free();
+                    // Discard any buffered protocol bytes and finish the transport
+                    // even if the peer keeps its write half open.
+                    socket.end(() => socket.destroy());
+                } else socket.end();
+            } else if (pending.length && !socket.writableEnded && !socket.destroyed)
                 pending[0].response.assignSocket(socket);
             else if (handoff) handoff();
             else idle();
@@ -185,6 +192,7 @@ export function accept(socket) {
         );
         if (info.upgrade && (info.method === "CONNECT" || server.shouldUpgradeCallback(request))) {
             const upgrade = () => {
+                const deferred = parser.state === "handoff";
                 const head = parser.detach();
                 clear();
                 server._httpSockets.delete(socket);
@@ -197,6 +205,7 @@ export function accept(socket) {
                 socket.off("timeout", timeout);
                 socket.off("close", close);
                 socket.setTimeout?.(0);
+                if (deferred) socket.resume();
                 request.upgrade = true;
                 request.complete = true;
                 if (
@@ -210,12 +219,12 @@ export function accept(socket) {
                     socket.destroy();
             };
             if (pending.length) {
+                parser.state = "handoff";
                 parser.paused = true;
                 socket.pause();
                 handoff = () => {
                     handoff = undefined;
                     upgrade();
-                    if (socket.listenerCount("data")) socket.resume();
                 };
             } else upgrade();
             return request;

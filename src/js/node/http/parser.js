@@ -193,7 +193,7 @@ export class Parser {
         }
     }
     resume() {
-        if (!this.paused) return;
+        if (!this.paused || this.state === "handoff") return;
         this.paused = false;
         this.socket?.resume();
         this.feed(empty);
@@ -283,7 +283,7 @@ export class Parser {
                     "Invalid \u0060Transfer-Encoding\u0060 header value"
                 );
             this.incoming = this.owner.headers(info, this);
-            if (this.state === "detached" || this.paused) return false;
+            if (this.state === "detached" || this.state === "handoff") return false;
             if (this.state === "body" && !this.remaining) return this.finish();
             return true;
         }
@@ -338,7 +338,7 @@ export class Parser {
     }
     end() {
         if (this.state === "body" && this.remaining === Infinity) this.finish();
-        if (this.state === "done" || this.state === "detached") return;
+        if (this.state === "done" || this.state === "detached" || this.state === "handoff") return;
         if (this.state !== "head" || this.buffer.length)
             this.owner.error(failure("INVALID_EOF_STATE", "Invalid EOF state"));
         else this.owner.end?.();

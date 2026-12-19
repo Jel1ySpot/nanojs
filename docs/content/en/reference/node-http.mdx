@@ -17,7 +17,7 @@ On Unix, a plain HTTP/1.1 server can listen on a Unix socket with `server.listen
 - `isValidHeaderValue(value: unknown, options?: { httpValidation?: "strict" | "relaxed" }): boolean`
 - `validateHeaderName(name: string): void`
 - `validateHeaderValue(name: string, value: unknown): void`
-- `setGlobalProxyFromEnv()` throws `ERR_NANOJS_UNSUPPORTED`.
+- `setGlobalProxyFromEnv(env = process.env)` returns a function that restores the previous agents.
 - `setMaxIdleHTTPParsers(max: number)`
 
 ## Classes & Interfaces
@@ -69,6 +69,6 @@ Plain HTTP hands off `CONNECT` tunnels through the `connect` event. The server o
 
 The `_http_agent`, `_http_client`, `_http_incoming`, `_http_outgoing` and `_http_server` aliases share constructors with `http`. The agent alias shares its live `globalAgent` accessor. The incoming alias includes `readStart` and `readStop`.
 
-Agents return reusable sockets through the socket’s `free` event and cancel queued requests on destruction. `http.setGlobalProxyFromEnv(env)` replaces the HTTP and HTTPS global agents and returns a restore function. `Agent({ proxyEnv })` accepts HTTP(S) proxy URLs, with lowercase variables taking precedence. `NO_PROXY` supports hostnames, suffixes, optional ports and `*`. HTTPS destinations use CONNECT. The separate fetch client keeps its own transport.
+Agents return reusable sockets through the socket’s `free` event and cancel queued requests on destruction. `http.setGlobalProxyFromEnv(env)` replaces the HTTP and HTTPS global agents and returns a restore function. `Agent({ proxyEnv })` accepts HTTP(S) proxy URLs, with lowercase variables taking precedence. `NO_PROXY` matches a domain and its subdomains with or without a leading dot, optional ports and `*`. An explicit `Proxy-Authorization` header takes precedence over URL credentials. HTTPS destinations use CONNECT. The separate fetch client keeps its own transport.
 
 An HTTP agent subclass that provides custom connection or request handling can serve HTTPS destinations through an encrypted socket. It receives `secureEndpoint: true`. Explicit protocol mismatches and unencrypted tunnel sockets raise `ERR_INVALID_PROTOCOL`.

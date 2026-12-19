@@ -3,7 +3,7 @@ import { Buffer } from "../buffer.js";
 import { codedError } from "../errors.js";
 
 function bypass(host, port, patterns) {
-    host = host.toLowerCase();
+    host = host.toLowerCase().replace(/^\[|\]$/g, "");
     for (let rule of patterns.split(",")) {
         rule = rule.trim().toLowerCase();
         if (!rule) continue;
@@ -13,11 +13,26 @@ function bypass(host, port, patterns) {
             if (Number(match[2]) !== Number(port)) continue;
             rule = match[1];
         }
-        if (rule.startsWith("*")) rule = rule.slice(1);
-        if (rule.startsWith(".") ? host.endsWith(rule) : host === rule.replace(/^\[|\]$/g, ""))
+        const domain = rule.replace(/^\*?\./, "").replace(/^\[|\]$/g, "");
+        if (
+            domain &&
+            (host === domain || (!getBuiltin("net").isIP(host) && host.endsWith("." + domain)))
+        )
             return true;
     }
     return false;
+}
+
+function decode(value) {
+    // Preserve literal percent signs, including malformed UTF-8 sequences.
+    return value.replace(/(?:%[0-9a-f]{2})+/gi, (part) => {
+        try {
+            return decodeURIComponent(part);
+        } catch (e) {
+            if (e instanceof URIError) return part;
+            throw e;
+        }
+    });
 }
 
 export function proxyFor(env, req, options) {
@@ -26,21 +41,32 @@ export function proxyFor(env, req, options) {
     const value = secure
         ? (env.https_proxy ?? env.HTTPS_PROXY)
         : (env.http_proxy ?? env.HTTP_PROXY);
-    if (!value || bypass(options.host, options.port, env.no_proxy ?? env.NO_PROXY ?? "")) return;
+    if (!value) return;
+    const match = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(options.host);
+    const host = (match?.[1] ?? options.host).replace(/^\[|\]$/g, "");
+    const port = Number(match?.[2] ?? options.port);
+    if (bypass(host, port, env.no_proxy ?? env.NO_PROXY ?? "")) return;
     const proxy = new (getBuiltin("url").URL)(value);
     if (!["http:", "https:"].includes(proxy.protocol))
         throw codedError("ERR_INVALID_PROTOCOL", "Unsupported proxy protocol");
-    const authority =
-        (options.host.includes(":") ? "[" + options.host + "]" : options.host) + ":" + options.port;
-    let authorization;
-    if (proxy.username || proxy.password)
-        authorization =
-            "Basic " +
-            Buffer.from(
-                decodeURIComponent(proxy.username) + ":" + decodeURIComponent(proxy.password)
-            ).toString("base64");
+    const authority = (getBuiltin("net").isIP(host) === 6 ? "[" + host + "]" : host) + ":" + port;
+    const authHeader = ([name]) => name.toLowerCase() === "proxy-authorization";
+    const explicit = req._rawHeaders?.find(authHeader)?.[1] ?? req.getHeader("proxy-authorization");
+    const authorization =
+        explicit ??
+        (proxy.username || proxy.password
+            ? "Basic " +
+              Buffer.from(decode(proxy.username) + ":" + decode(proxy.password)).toString("base64")
+            : undefined);
+    if (secure && explicit !== undefined) {
+        if (req._rawHeaders) req._rawHeaders = req._rawHeaders.filter((pair) => !authHeader(pair));
+        else req.removeHeader("proxy-authorization");
+    }
     if (!secure) {
-        if (authorization) req.setHeader("Proxy-Authorization", authorization);
+        if (authorization && explicit === undefined) {
+            if (req._rawHeaders) req._rawHeaders.push(["Proxy-Authorization", authorization]);
+            else req.setHeader("Proxy-Authorization", authorization);
+        }
         if (req.path.startsWith("/")) req.path = "http://" + authority + req.path;
     }
     return {
@@ -59,7 +85,10 @@ export function proxySocket(agent, req, options, callback) {
     if (!secure) {
         const connect = { host, port };
         const socket = tls
-            ? getBuiltin("tls").connect({ ...connect, servername: host })
+            ? getBuiltin("tls").connect({
+                  ...connect,
+                  servername: getBuiltin("net").isIP(host) ? "" : host,
+              })
             : getBuiltin("net").connect(connect);
         callback(null, socket);
         return;

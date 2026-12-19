@@ -104,7 +104,10 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                     ...req._options,
                     _agentKey: req._perRequestCheck ? undefined : key,
                 };
-                this.createSocket(req, options, (err, created) => {
+                let settled = false;
+                const complete = (err, created) => {
+                    if (settled) return;
+                    settled = true;
                     if (err) {
                         this.totalSocketCount--;
                         req.onSocket(null, err);
@@ -130,7 +133,13 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                     (this.sockets[key] ??= []).push(created);
                     if (req._fromQueue) this.emit("free", created, options);
                     req.onSocket(created);
-                });
+                };
+                try {
+                    this.createSocket(req, options, complete);
+                } catch (error) {
+                    if (settled) throw error;
+                    complete(error);
+                }
                 return;
             }
             this.reuseSocket(socket, req);
@@ -140,7 +149,7 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
 
         _dequeue(key) {
             const queue = this.requests[key];
-            if (!queue) return;
+            if (!queue?.length) return;
             const next = queue.shift();
             if (!queue.length) delete this.requests[key];
             next._fromQueue = true;
@@ -150,9 +159,10 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
         _release(socket, key, options) {
             const list = this.sockets[key];
             if (!list?.includes(socket) || socket._httpMessage) return;
+            const queued = this.requests[key]?.length;
             if (
                 !socket.destroyed &&
-                (this.requests[key]?.length ||
+                (queued ||
                     (this.keepAlive &&
                         (this.freeSockets[key]?.length || 0) < this.maxFreeSockets &&
                         this.keepSocketAlive(socket)))
@@ -163,6 +173,13 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                 socket.once("error", destroyIdleSocket);
                 (this.freeSockets[key] ??= []).push(socket);
                 this.emit("free", socket, options);
+                if (
+                    queued &&
+                    !this.requests[key]?.length &&
+                    this.freeSockets[key]?.includes(socket) &&
+                    (!this.keepAlive || !this.keepSocketAlive(socket))
+                )
+                    socket.destroy();
                 this._dequeue(this.requests[key] ? key : Object.keys(this.requests)[0]);
             } else socket.destroy();
         }
@@ -197,6 +214,13 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
             if (req._target?.tunnel)
                 req._agentKey += ":tls" + policyKey(req._options) + verificationKey(req._options);
             if (proxy) req._agentKey += ":proxy:" + proxy.host + ":" + proxy.port + ":" + proxy.tls;
+            if (proxy?.authorization)
+                req._agentKey +=
+                    ":auth:" +
+                    getBuiltin("crypto")
+                        .createHash("sha256")
+                        .update(String(proxy.authorization))
+                        .digest("hex");
             this._acquire(req);
         }
 

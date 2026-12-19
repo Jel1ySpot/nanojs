@@ -17,7 +17,7 @@
 - `isValidHeaderValue(value: unknown, options?: { httpValidation?: "strict" | "relaxed" }): boolean`
 - `validateHeaderName(name: string): void`
 - `validateHeaderValue(name: string, value: unknown): void`
-- `setGlobalProxyFromEnv()` 抛出 `ERR_NANOJS_UNSUPPORTED`。
+- `setGlobalProxyFromEnv(env = process.env)` 返回用于恢复原代理的函数。
 - `setMaxIdleHTTPParsers(max: number)`
 
 ## 类与接口
@@ -69,6 +69,6 @@ HTTP/1.1 分塊傳輸可在 `end()` 前逐塊讀取本文，並於讀取結束�
 
 别名 `_http_agent`、`_http_client`、`_http_incoming`、`_http_outgoing` 和 `_http_server` 与 `http` 共享构造函数。代理模块共享 `globalAgent` 访问器，入站消息模块提供 `readStart` 和 `readStop`。
 
-代理通过套接字的 `free` 事件回收连接，销毁时取消排队的请求。`http.setGlobalProxyFromEnv(env)` 替换 HTTP 和 HTTPS 全局代理并返回恢复函数。`Agent({ proxyEnv })` 接受 HTTP(S) 代理 URL，小写变量优先。`NO_PROXY` 支持主机名、后缀、可选端口和 `*`。HTTPS 目标使用 CONNECT。fetch 使用独立的传输层。
+代理通过套接字的 `free` 事件回收连接，销毁时取消排队的请求。`http.setGlobalProxyFromEnv(env)` 替换 HTTP 和 HTTPS 全局代理并返回恢复函数。`Agent({ proxyEnv })` 接受 HTTP(S) 代理 URL，小写变量优先。`NO_PROXY` 支持域名及其子域名（可带前导点）、可选端口和 `*`。显式指定的 `Proxy-Authorization` 请求头优先于 URL 凭据。HTTPS 目标使用 CONNECT。fetch 使用独立的传输层。
 
 自定义连接或请求处理的 HTTP 代理子类可通过加密套接字访问 HTTPS 目标，并会收到 `secureEndpoint: true`。显式协议冲突和未加密的隧道套接字会触发 `ERR_INVALID_PROTOCOL`。

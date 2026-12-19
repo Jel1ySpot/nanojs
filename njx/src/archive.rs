@@ -75,28 +75,49 @@ fn extensionless_script(m: &Manifest, name: &str, bytes: &[u8]) -> bool {
     if Path::new(name).extension().is_some() {
         return false;
     }
-    fn points_to(key: &str, value: &serde_json::Value, name: &str) -> bool {
+    fn points_to(key: &str, value: &serde_json::Value, name: &str, bytes: &[u8]) -> bool {
         use serde_json::Value;
         match value {
             Value::String(s) => s.strip_prefix("./").is_some_and(|path| {
-                path == name || nanojs_package_json::pattern_key(key, path, name).is_some()
+                if path == name {
+                    return true;
+                }
+                if nanojs_package_json::pattern_key(key, path, name).is_none() {
+                    return false;
+                }
+                let Ok(text) = std::str::from_utf8(bytes) else {
+                    return false;
+                };
+                if text.contains('\0') {
+                    return false;
+                }
+                // A package-wide wildcard also exposes assets. Require module
+                // syntax in this case. Explicit paths and narrower patterns
+                // can still name scripts with only side effects.
+                if path == "*" {
+                    let analysis = cjs_exports::scan(text);
+                    return analysis.module_syntax || analysis.common;
+                }
+                true
             }),
-            Value::Array(items) => items.iter().any(|v| points_to(key, v, name)),
+            Value::Array(items) => items.iter().any(|v| points_to(key, v, name, bytes)),
             Value::Object(map) => map.iter().any(|(k, v)| {
                 let pattern = if k.starts_with(['.', '#']) {
                     k.as_str()
                 } else {
                     key
                 };
-                points_to(pattern, v, name)
+                points_to(pattern, v, name, bytes)
             }),
             _ => false,
         }
     }
     let matches = |path: &String| path.trim_start_matches("./") == name;
     if m.main.as_ref().is_some_and(matches)
-        || m.exports.as_ref().is_some_and(|v| points_to(".", v, name))
-        || points_to("", &m.imports, name)
+        || m.exports
+            .as_ref()
+            .is_some_and(|v| points_to(".", v, name, bytes))
+        || points_to("", &m.imports, name, bytes)
         || match &m.bin {
             Some(Bin::Path(path)) => matches(path),
             Some(Bin::Commands(cmds)) => cmds.values().any(|v| {
@@ -276,6 +297,33 @@ fn extensionless_entries_and_assets() {
     for name in ["README", "LICENSE", ".eslintrc", ".js", "js", "data/notes"] {
         assert!(!js(name));
         assert!(!extensionless_script(&m, name, b"ordinary text"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn package_wide_exports_do_not_classify_all_assets_as_scripts() {
+    let m: Manifest = serde_json::from_value(serde_json::json!({
+        "exports":{"./*":"./*"}, "imports":{"#*":"./*"},
+        "bin":"./entry"
+    }))
+    .unwrap();
+    for (file, bytes) in [
+        ("README", b"ordinary text".as_slice()),
+        ("LICENSE", b"Permission is hereby granted"),
+        ("icon", b"\x89PNG"),
+        ("image", b"module.exports=42\0"),
+        (".eslintrc", b"{}"),
+    ] {
+        assert!(!extensionless_script(&m, file, bytes), "{file}");
+    }
+    for (file, bytes) in [
+        ("entry", b"doSomething()".as_slice()),
+        ("bin/tool", b"#!/usr/bin/env node\n"),
+        ("helper", b"module.exports=42"),
+        ("component", b"export default 42"),
+    ] {
+        assert!(extensionless_script(&m, file, bytes), "{file}");
     }
 }
 

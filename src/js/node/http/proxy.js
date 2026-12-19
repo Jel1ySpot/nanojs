@@ -82,12 +82,13 @@ export function proxyFor(env, req, options) {
 export function proxySocket(agent, req, options, callback) {
     const { host, port, tls, authorization, authority, secure } = options._proxy;
     const transport = getBuiltin(tls ? "https" : "http");
+    const servername = tls && !getBuiltin("net").isIP(host) ? host : "";
     if (!secure) {
         const connect = { host, port };
         const socket = tls
             ? getBuiltin("tls").connect({
                   ...connect,
-                  servername: getBuiltin("net").isIP(host) ? "" : host,
+                  servername,
               })
             : getBuiltin("net").connect(connect);
         callback(null, socket);
@@ -99,6 +100,7 @@ export function proxySocket(agent, req, options, callback) {
     const tunnel = transport.request({
         host,
         port,
+        servername,
         method: "CONNECT",
         path: authority,
         agent: false,

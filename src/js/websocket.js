@@ -143,7 +143,14 @@ export function createWebSocket(connect, compression) {
                     const [name, ...params] = ext
                         .toLowerCase()
                         .split(";")
-                        .map((s) => s.trim());
+                        .map((s) =>
+                            s
+                                .trim()
+                                .replace(
+                                    /^server_max_window_bits="([0-9]+)"$/,
+                                    "server_max_window_bits=$1"
+                                )
+                        );
                     if (
                         !negotiate ||
                         name !== "permessage-deflate" ||
@@ -338,7 +345,9 @@ export function createWebSocket(connect, compression) {
                 .then(async () => {
                     let body =
                         bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes;
-                    if (this.#state !== 1 || !this.#writable()) {
+                    // Local close queues its frame behind sends accepted while OPEN.
+                    // A peer Close or a failed transport cancels unsent data.
+                    if (this.#code !== 1006 || this.#state === 3 || !this.#writable()) {
                         this.#buffered -= size;
                         return;
                     }

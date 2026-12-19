@@ -1827,3 +1827,114 @@ server.close();
     let out = run(&file);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn websocket_send_before_close_preserves_frames() {
+    let dir = TempDir::new("ws-closing");
+    let entry=dir.write("entry.mjs",r#"
+import http from 'node:http';
+import {once} from 'node:events';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+const server=http.createServer();
+const frames=[];
+server.on('upgrade',(req,socket)=>{
+ const accept=createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+ socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: '+accept+'\r\nSec-WebSocket-Extensions: permessage-deflate; server_max_window_bits="12"\r\n\r\n');
+ let input=Buffer.alloc(0);
+ socket.on('data',chunk=>{
+   input=Buffer.concat([input,chunk]);
+   while(input.length>=6 && input.length>=6+(input[1]&127)){
+     const size=input[1]&127, op=input[0]&15;
+     frames.push(op);
+     input=input.subarray(6+size);
+     if(op===8) socket.end(Buffer.from([136,2,3,232]));
+   }
+ });
+});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const ws=new WebSocket('ws://127.0.0.1:'+server.address().port);
+await new Promise((resolve,reject)=>{
+ ws.onopen=()=>{ws.send('hello');ws.send(new Blob(['world']));ws.close(1000);ws.send('too late')};
+ ws.onerror=()=>reject(Error('unexpected failure'));
+ ws.onclose=resolve;
+});
+assert.deepEqual(frames,[1,2,8]);assert.equal(ws.bufferedAmount,0);
+server.close();
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn http_agent_cross_origin_queue_and_late_callbacks() {
+    let dir = TempDir::new("agent-queue");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+const pool=new http.Agent({maxTotalSockets:1});
+const callbacks=[];
+pool.createSocket=(_,options,done)=>callbacks.push(done);
+const start=host=>once(http.get({host,agent:pool}),'error');
+const a=start('a.invalid'),b=start('b.invalid');
+assert.equal(callbacks.length,1);
+callbacks[0](Error('failed'));
+assert.equal(callbacks.length,2);
+pool.destroy();
+callbacks[1](Error('late'));
+await Promise.all([a,b]);assert.equal(pool.totalSocketCount,0);
+const server=http.createServer((req,res)=>res.end('ok'));
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const agent=new http.Agent({keepAlive:true,maxSockets:1,maxFreeSockets:0});
+const opts={agent,host:'127.0.0.1',port:server.address().port};
+const one=http.get(opts,res=>res.resume()),two=http.get(opts);
+two.on('error',()=>{});
+let freed;
+agent.once('free',socket=>{freed=socket;two.destroy()});
+await once(one,'close');
+assert(freed?.destroyed);agent.destroy();server.close();
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn http_closing_response_drains_current_body_only() {
+    let dir = TempDir::new("drain");
+    let entry=dir.write("entry.mjs",r#"
+import http from 'node:http';
+import net from 'node:net';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+for(const second of [false,true]){
+ const seen=[];let first,finish;const completed=new Promise(resolve=>finish=resolve);
+ const server=http.createServer((req,res)=>{
+   seen.push(req.url);
+   req.on('end',()=>{if(req.url==='/body')finish()});req.resume();
+   if(req.url==='/one')first=res;
+   else (first??res).writeHead(200,{Connection:'close'}).end('bye');
+ });
+ server.on('upgrade',(_,socket)=>{seen.push('upgrade');socket.destroy()});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const client=net.connect({host:'127.0.0.1',port:server.address().port,allowHalfOpen:true});
+ client.resume();
+ client.write((second?'GET /one HTTP/1.1\r\nHost: x\r\n\r\n':'')+'POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\na');
+ await once(client,'end');
+ client.write('bcGET /bad HTTP/1.1\r\nHost: x\r\nUpgrade: demo\r\nConnection: upgrade\r\n\r\n');
+ await completed;
+ const closed=once(server,'close');
+ server.close();await closed;
+ client.destroy();
+ assert.deepEqual(seen,second?['/one','/body']:['/body']);
+}
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

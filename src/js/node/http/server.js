@@ -48,7 +48,7 @@ function dispatch(server, request, response) {
 export function accept(socket) {
     const server = this;
     const pending = [];
-    let handoff;
+    let handoff, draining;
     let headerTimer,
         requestTimer,
         count = 0,
@@ -110,6 +110,8 @@ export function accept(socket) {
         clear();
         server._httpSockets.delete(socket);
         socket.parser?.free?.();
+        if (draining && !draining.complete && !draining.destroyed)
+            draining.destroy(codedError("ECONNRESET", "aborted"));
         for (const { request, response } of pending) {
             response._emitClose();
             if (!request.readableEnded) request.destroy(codedError("ECONNRESET", "aborted"));
@@ -150,16 +152,24 @@ export function accept(socket) {
                 !response.shouldKeepAlive ||
                 /\bclose\b/i.test(response.getHeader("connection") || "")
             ) {
-                if (handoff || request.complete) {
-                    // Consume trailing bytes without dispatching another request
-                    // or upgrade after committing to Connection: close. Let TCP
-                    // flush the FIN before releasing the peer's read half.
-                    handoff = undefined;
-                    clear();
-                    socket.parser?.free();
-                    socket.resume();
+                // Only the parser knows which pipelined body is still in
+                // progress. Finish that body, then discard all further bytes.
+                const parser = socket.parser;
+                clear();
+                if (!handoff && parser?.incoming && !parser.incoming.complete) {
+                    draining = parser.incoming;
+                    draining._dump();
+                    process.nextTick(() => socket.parser?.resume());
+                } else {
+                    parser?.free();
                 }
-                socket.end();
+                handoff = undefined;
+                socket.resume();
+                socket.end(() => {
+                    if (socket.destroyed) return;
+                    if (server._closing) socket.destroy();
+                    else socket.setTimeout(server.keepAliveTimeout || 5000, () => socket.destroy());
+                });
             } else if (pending.length && !socket.writableEnded && !socket.destroyed)
                 pending[0].response.assignSocket(socket);
             else if (handoff) handoff();
@@ -184,6 +194,11 @@ export function accept(socket) {
         dispatch(server, request, response);
     };
     const headers = (info, parser) => {
+        if (socket.writableEnded) {
+            parser.free();
+            socket.resume();
+            return null;
+        }
         clearTimeout(headerTimer);
         if (server.maxHeadersCount > 0 && info.headers.length > server.maxHeadersCount)
             throw codedError("HPE_HEADER_OVERFLOW", "Parse Error: Header overflow");
@@ -271,6 +286,12 @@ export function accept(socket) {
     };
     const complete = () => {
         clear();
+        if (socket.writableEnded || draining) {
+            draining = undefined;
+            socket.parser?.free();
+            socket.resume();
+            return;
+        }
         idle();
     };
     const end = () => {
@@ -362,7 +383,8 @@ export function serverClass(secure, ServerResponse) {
         }
         closeIdleConnections() {
             for (const s of this._httpSockets)
-                if (
+                if (s.writableEnded && s.writableFinished) s.destroy();
+                else if (
                     s.parser &&
                     s.bytesRead > 0 &&
                     !s._httpMessage &&

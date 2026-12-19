@@ -21,6 +21,7 @@ function normalizeAgentMaxSockets(value) {
 
 export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: protocolName }) {
     const BaseAgent = class Agent extends EventEmitter {
+        #connecting = new Set();
         constructor(options) {
             super();
             options = options && typeof options === "object" ? options : {};
@@ -100,6 +101,7 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
             }
             if (!socket) {
                 this.totalSocketCount++;
+                this.#connecting.add(req);
                 const options = {
                     ...req._options,
                     _agentKey: req._perRequestCheck ? undefined : key,
@@ -108,10 +110,16 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                 const complete = (err, created) => {
                     if (settled) return;
                     settled = true;
+                    if (!this.#connecting.delete(req)) {
+                        created?.destroy();
+                        return;
+                    }
                     if (err) {
                         this.totalSocketCount--;
                         req.onSocket(null, err);
-                        this._dequeue(key);
+                        this._dequeue(
+                            this.requests[key]?.length ? key : Object.keys(this.requests)[0]
+                        );
                         return;
                     }
                     const timeout = () => {
@@ -177,7 +185,9 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                     queued &&
                     !this.requests[key]?.length &&
                     this.freeSockets[key]?.includes(socket) &&
-                    (!this.keepAlive || !this.keepSocketAlive(socket))
+                    (!this.keepAlive ||
+                        this.freeSockets[key].length > this.maxFreeSockets ||
+                        !this.keepSocketAlive(socket))
                 )
                     socket.destroy();
                 this._dequeue(this.requests[key] ? key : Object.keys(this.requests)[0]);
@@ -258,7 +268,10 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
         }
         destroy() {
             const pending = this.requests;
+            const connecting = this.#connecting;
+            this.#connecting = new Set();
             this.requests = Object.create(null);
+            for (const req of connecting) req.destroy(codedError("ECONNRESET", "socket hang up"));
             for (const queue of Object.values(pending))
                 for (const req of queue) req.destroy(codedError("ECONNRESET", "socket hang up"));
             for (const list of [this.sockets, this.freeSockets]) {

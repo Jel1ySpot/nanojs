@@ -23,7 +23,13 @@ impl Workspace {
             if !dir.join("nano.toml").is_file() && !dir.join("package.json").is_file() {
                 continue;
             }
-            let m = load(dir)?;
+            // An invalid project manifest is fatal. An unreadable ancestor cannot
+            // establish membership, so continue looking for a containing workspace.
+            let m = match load(dir) {
+                Ok(m) => m,
+                Err(_) if dir != cwd => continue,
+                Err(err) => return Err(err),
+            };
             let Some(workspace) = m.workspace else {
                 continue;
             };
@@ -98,12 +104,13 @@ impl Workspace {
             .iter()
             .map(|(name, (path, _))| (path, name))
             .collect();
-        let overrides = load(&self.root)?.overrides;
+        let overrides = crate::model::Overrides::new(&load(&self.root)?)?;
         let mut pending = BTreeMap::new();
         for (name, (_, m)) in &self.members {
             let mut edges = std::collections::BTreeSet::new();
+            let scoped = overrides.under(m)?;
             for (key, spec, _) in m.effective_dependencies(true) {
-                let replacement = crate::model::override_for(&overrides, m, key);
+                let replacement = scoped.range(key).map(|s| Dependency::Range(s.into()));
                 if let Some(path) = self.resolve(key, replacement.as_ref().unwrap_or(spec))? {
                     edges.insert(names[&path]);
                 }
@@ -158,7 +165,10 @@ impl Workspace {
                 .or(m.version.as_deref())
                 .context("workspace version required")?;
             ensure!(
-                version::matches(range, &semver::Version::parse(version)?)?,
+                version::matches(
+                    range,
+                    &semver::Version::parse(version.trim_start_matches('v'))?
+                )?,
                 "workspace member {name}@{version} violates {range}"
             );
         }

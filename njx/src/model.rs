@@ -168,17 +168,82 @@ impl Manifest {
     }
 }
 
-/// Use the same effective constraint for installation and task ordering.
-pub fn override_for(rules: &serde_json::Value, parent: &Manifest, key: &str) -> Option<Dependency> {
-    let scoped = parent
-        .package
-        .name
-        .as_ref()
-        .or(parent.name.as_ref())
-        .and_then(|name| rules.get(name))
-        .and_then(|rule| rule.get(key));
-    let rule = scoped.or_else(|| rules.get(key))?;
-    rule.as_str()
-        .or_else(|| rule.get(".")?.as_str())
-        .map(|range| Dependency::Range(range.into()))
+/// Rules remain in scope for descendants. More specific nested rules take
+/// priority over the root rule for the same dependency.
+#[derive(Clone, Default, PartialEq)]
+pub struct Overrides(Vec<std::rc::Rc<serde_json::Value>>);
+
+impl Overrides {
+    pub fn new(root: &Manifest) -> anyhow::Result<Self> {
+        use serde_json::Value;
+        fn expand(rule: &mut Value, root: &Manifest) -> anyhow::Result<()> {
+            match rule {
+                Value::Object(map) => {
+                    for value in map.values_mut() {
+                        expand(value, root)?
+                    }
+                }
+                Value::String(s) if s.starts_with('$') => {
+                    let name = &s[1..];
+                    let Some(Dependency::Range(range)) = root
+                        .effective_dependencies(true)
+                        .find(|(key, _, _)| key.as_str() == name)
+                        .map(|(_, dep, _)| dep)
+                    else {
+                        anyhow::bail!(
+                            "override {s} must reference a root dependency with a version range"
+                        )
+                    };
+                    *s = range.clone();
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        let mut rules = root.overrides.clone();
+        if rules.is_null() {
+            return Ok(Self::default());
+        }
+        expand(&mut rules, root)?;
+        Ok(Self(vec![rules.into()]))
+    }
+    pub fn under(&self, parent: &Manifest) -> anyhow::Result<Self> {
+        let mut scoped = self.clone();
+        let Some(name) = parent.package.name.as_ref().or(parent.name.as_ref()) else {
+            return Ok(scoped);
+        };
+        let version = parent
+            .package
+            .version
+            .as_deref()
+            .or(parent.version.as_deref());
+        for rules in &self.0 {
+            if let Some(rule) = rules.get(name).filter(|v| v.is_object()) {
+                scoped.0.push(rule.clone().into());
+            }
+            for (key, rule) in rules.as_object().into_iter().flatten() {
+                if key == name || !rule.is_object() {
+                    continue;
+                }
+                let (package, range) = crate::spec::split(key);
+                if package != name {
+                    continue;
+                }
+                let Some(v) = version else { continue };
+                if crate::version::matches(
+                    range,
+                    &semver::Version::parse(v.trim_start_matches('v'))?,
+                )? {
+                    scoped.0.push(rule.clone().into());
+                }
+            }
+        }
+        Ok(scoped)
+    }
+    pub fn range(&self, key: &str) -> Option<&str> {
+        self.0.iter().rev().find_map(|rules| {
+            let rule = rules.get(key)?;
+            rule.as_str().or_else(|| rule.get(".")?.as_str())
+        })
+    }
 }

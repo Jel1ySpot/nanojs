@@ -43,10 +43,20 @@ pub fn execute(command: Cli) -> Result<()> {
                 return task(dir, m, name, args);
             }
             anyhow::ensure!(!ws.members.is_empty(), "no workspace members");
+            let mut found = false;
             for member in ws.ordered()? {
                 let (dir, m) = &ws.members[member];
-                task(dir, m, name, args)?;
+                let present = if m.nano {
+                    m.tasks.contains_key(name)
+                } else {
+                    m.scripts.contains_key(name)
+                };
+                if present {
+                    found = true;
+                    task(dir, m, name, args)?;
+                }
             }
+            anyhow::ensure!(found, "unknown task {name} in all workspace members");
             Ok(())
         }
         Cli::Check { args } => run(Command::new(toolchain::tool("tsc")?)

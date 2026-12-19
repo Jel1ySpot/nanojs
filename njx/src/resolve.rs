@@ -7,7 +7,7 @@ use crate::version;
 use crate::Map;
 use crate::{
     lockfile::LockedPackage,
-    model::{Dependency, Manifest},
+    model::{Dependency, Manifest, Overrides},
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,11 +28,10 @@ struct Node {
 #[derive(Default)]
 struct Resolver {
     nodes: Vec<Node>,
-    overrides: serde_json::Value,
     active: Edges,
     // Reuse subtrees when all inherited names they consulted still resolve
     // identically, including optional peers that were absent.
-    memo: BTreeMap<PathBuf, Vec<(ScopeInputs, Edges)>>,
+    memo: BTreeMap<PathBuf, Vec<(Overrides, ScopeInputs, Edges)>>,
 }
 
 struct Peer {
@@ -41,7 +40,12 @@ struct Peer {
     optional: bool,
 }
 
-fn peers(m: &Manifest, owner: &str, groups: &mut BTreeMap<String, Vec<Peer>>) -> Result<()> {
+fn peers(
+    m: &Manifest,
+    overrides: &Overrides,
+    owner: &str,
+    groups: &mut BTreeMap<String, Vec<Peer>>,
+) -> Result<()> {
     if m.nano {
         return Ok(());
     }
@@ -50,7 +54,8 @@ fn peers(m: &Manifest, owner: &str, groups: &mut BTreeMap<String, Vec<Peer>>) ->
         {
             continue;
         }
-        let (_, range) = spec::parse(name, &Dependency::Range(spec.clone()))?;
+        let spec = overrides.range(name).unwrap_or(spec);
+        let (_, range) = spec::parse(name, &Dependency::Range(spec.into()))?;
         ensure!(!name.contains(':'), "invalid peer dependency {name}");
         groups.entry(name.clone()).or_default().push(Peer {
             owner: owner.to_owned(),
@@ -87,6 +92,7 @@ impl Resolver {
         sources: &mut Sources,
         dir: &Path,
         root: Option<&Manifest>,
+        overrides: &Overrides,
         local: &mut Packages,
         inherited: &Edges,
         used: &mut BTreeSet<String>,
@@ -105,10 +111,15 @@ impl Resolver {
             );
             let mut groups = BTreeMap::new();
             if let Some(m) = root {
-                peers(m, "", &mut groups)?;
+                peers(m, overrides, "", &mut groups)?;
             }
             for (name, p) in local.iter() {
-                peers(&p.manifest, name, &mut groups)?;
+                peers(
+                    &p.manifest,
+                    &overrides.under(&p.manifest)?,
+                    name,
+                    &mut groups,
+                )?;
             }
             let mut changed = false;
             for (name, requests) in &groups {
@@ -173,6 +184,7 @@ impl Resolver {
         m: &Manifest,
         dir: &Path,
         root: bool,
+        overrides: &Overrides,
         inherited: &Edges,
     ) -> Result<(Edges, BTreeSet<String>)> {
         let mut local = BTreeMap::new();
@@ -180,7 +192,7 @@ impl Resolver {
         let mut used = BTreeSet::new();
         for (key, spec, optional) in m.effective_dependencies(root) {
             let replacement = if !root || dir != sources.workspace.root {
-                crate::model::override_for(&self.overrides, m, key)
+                overrides.range(key).map(|s| Dependency::Range(s.into()))
             } else {
                 None
             };
@@ -200,6 +212,7 @@ impl Resolver {
             sources,
             dir,
             root.then_some(m),
+            overrides,
             &mut local,
             inherited,
             &mut used,
@@ -264,18 +277,21 @@ impl Resolver {
                 continue;
             }
             let id = siblings[key];
+            let child_rules = overrides.under(&p.manifest)?;
             let cached = self.memo.get(&p.dir).and_then(|entries| {
-                entries.iter().find(|(inputs, _)| {
-                    inputs
-                        .iter()
-                        .all(|(key, target)| visible.get(key) == target.as_ref())
+                entries.iter().find(|(rules, inputs, _)| {
+                    *rules == child_rules
+                        && inputs
+                            .iter()
+                            .all(|(key, target)| visible.get(key) == target.as_ref())
                 })
             });
-            let (inputs, deps) = if let Some(entry) = cached {
+            let (_, inputs, deps) = if let Some(entry) = cached {
                 entry.clone()
             } else {
                 self.active.insert(p.id.clone(), id);
-                let (deps, read) = self.scope(sources, &p.manifest, &p.dir, false, &visible)?;
+                let (deps, read) =
+                    self.scope(sources, &p.manifest, &p.dir, false, &child_rules, &visible)?;
                 self.active.remove(&p.id);
                 let inputs = read
                     .into_iter()
@@ -284,7 +300,7 @@ impl Resolver {
                         (k, value)
                     })
                     .collect();
-                let entry = (inputs, deps);
+                let entry = (child_rules, inputs, deps);
                 self.memo
                     .entry(p.dir.clone())
                     .or_default()
@@ -395,10 +411,8 @@ pub struct ResolvedPackage {
 }
 
 pub fn solve(sources: &mut Sources, root: &Manifest) -> Result<Resolution> {
-    let mut resolver = Resolver {
-        overrides: root.overrides.clone(),
-        ..Default::default()
-    };
+    let mut resolver = Resolver::default();
+    let overrides = Overrides::new(root)?;
     let mut projects = BTreeMap::new();
     let workspace = sources.workspace;
     for (path, m) in std::iter::once((&workspace.root, root))
@@ -407,7 +421,12 @@ pub fn solve(sources: &mut Sources, root: &Manifest) -> Result<Resolution> {
         sources
             .compatible(m)
             .with_context(|| format!("{}: runtime", path.display()))?;
-        let (edges, _) = resolver.scope(sources, m, path, true, &Edges::new())?;
+        let rules = if path == &workspace.root {
+            overrides.clone()
+        } else {
+            overrides.under(m)?
+        };
+        let (edges, _) = resolver.scope(sources, m, path, true, &rules, &Edges::new())?;
         projects.insert(path.clone(), edges);
     }
     let instances = instances(resolver.nodes, &mut projects);

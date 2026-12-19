@@ -43,7 +43,6 @@ fn npm(bytes: &[u8]) -> Result<Manifest> {
                 | "engines"
                 | "files"
                 | "bundledDependencies"
-                | "main"
                 | "bin"
                 | "imports"
                 | "exports"
@@ -64,6 +63,7 @@ fn npm(bytes: &[u8]) -> Result<Manifest> {
         }
         Err(anyhow::Error::from(err))
     })?;
+    m.main = package.main;
     m.package_type = package.package_type;
     if let serde_json::Value::Object(scripts) = package.scripts {
         m.scripts = scripts
@@ -249,13 +249,13 @@ fn update_dependencies(dev: bool, updates: &[(String, String)], remove: &[String
     } else {
         "dependencies"
     };
-    for group in ["dependencies", "devDependencies"] {
+    for group in ["dependencies", "devDependencies", "optionalDependencies"] {
         if let Some(values) = m.get_mut(group) {
             let values = values.as_object_mut().context("invalid dependencies")?;
             for name in remove {
                 values.shift_remove(name);
             }
-            if group != dest {
+            if group != dest && group != "optionalDependencies" {
                 for (key, _) in updates {
                     values.shift_remove(key);
                 }
@@ -357,9 +357,40 @@ mod tests {
     fn toml_parent_override() {
         let m = nano("schema=1\n[package]\nname='parent'", true).unwrap();
         let rules = serde_json::json!({"child":"^1","parent":{"child":"^2"}});
-        assert!(
-            matches!(crate::model::override_for(&rules,&m,"child"),Some(Dependency::Range(v)) if v=="^2")
+        let root = Manifest {
+            overrides: rules,
+            ..Default::default()
+        };
+        let scoped = crate::model::Overrides::new(&root)
+            .unwrap()
+            .under(&m)
+            .unwrap();
+        assert_eq!(scoped.range("child"), Some("^2"));
+    }
+
+    #[test]
+    fn nested_override_scope_and_root_references() {
+        use crate::model::Overrides;
+        let root=npm(br#"{"dependencies":{"shared":"^2"},"overrides":{"@org/p@^1":{"child":{"nested":"$shared"}},"nested":"^3"}}"#).unwrap();
+        let parent = npm(br#"{"name":"@org/p","version":"v1.1.0"}"#).unwrap();
+        let child = npm(br#"{"name":"child"}"#).unwrap();
+        let rules = Overrides::new(&root).unwrap();
+        assert_eq!(
+            rules
+                .under(&parent)
+                .unwrap()
+                .under(&child)
+                .unwrap()
+                .range("nested"),
+            Some("^2")
         );
+        assert_eq!(rules.under(&child).unwrap().range("nested"), Some("^3"));
+        let bad = npm(br#"{"overrides":{"nested":"$missing"}}"#).unwrap();
+        assert!(Overrides::new(&bad)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("$missing"));
     }
 
     #[test]

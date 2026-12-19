@@ -114,12 +114,15 @@ impl Drop for Worker {
 
 #[derive(Deserialize)]
 struct CompilerInfo {
+    #[serde(default)]
+    app_startup: bool,
     fingerprint: [u8; 8],
     version: String,
     features: Vec<String>,
 }
 
 pub struct Compiler {
+    pub app_startup: bool,
     pub bin: PathBuf,
     pub fp: [u8; 8],
     pub version: String,
@@ -141,6 +144,7 @@ impl Compiler {
             bin,
             worker: Default::default(),
             fp: info.fingerprint,
+            app_startup: info.app_startup,
             version: info.version,
             features: info.features,
         })

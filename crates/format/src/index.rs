@@ -17,6 +17,55 @@ use std::{
     path::PathBuf,
 };
 
+/// Resolve manifest path grants on the machine running the application.
+pub fn expand_grants(args: &mut [String]) -> Result<(), String> {
+    use std::env;
+    for arg in args {
+        let Some((flag, path)) = arg.split_once('=') else {
+            continue;
+        };
+        if !matches!(flag, "--allow-fs-read" | "--allow-fs-write") {
+            continue;
+        }
+        let (key, tail) = path.split_once('/').unwrap_or((path, ""));
+        let home = || env::home_dir();
+        let dir = match key {
+            "$CWD" => env::current_dir().ok(),
+            "$HOME" => home(),
+            "$TMPDIR" => Some(env::temp_dir()),
+            "$CONFIG" | "$CACHE" | "$DATA" => {
+                let (variable, default) = match key {
+                    "$CONFIG" => ("XDG_CONFIG_HOME", ".config"),
+                    "$DATA" => ("XDG_DATA_HOME", ".local/share"),
+                    _ => ("XDG_CACHE_HOME", ".cache"),
+                };
+                env::var_os(variable).map(PathBuf::from).or_else(|| {
+                    if cfg!(windows) {
+                        env::var_os(if key == "$CACHE" {
+                            "LOCALAPPDATA"
+                        } else {
+                            "APPDATA"
+                        })
+                        .map(PathBuf::from)
+                    } else {
+                        home().map(|p| p.join(default))
+                    }
+                })
+            }
+            _ => continue,
+        }
+        .ok_or_else(|| format!("cannot resolve {key}"))?;
+        if tail.starts_with(['/', '\\']) || tail.contains(':') {
+            return Err("invalid permission path".into());
+        }
+        *arg = format!(
+            "{flag}={}",
+            dir.join(tail).to_str().ok_or("invalid permission path")?
+        );
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Package {
     pub src_hash: String,
@@ -42,6 +91,8 @@ pub struct Index {
     pub extract_root: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub directory: Vec<(String, usize)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub startup_args: Vec<String>,
     /// Paths relative to the application extraction root. Older indexes omit this.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub executable_assets: std::collections::BTreeSet<String>,
@@ -56,6 +107,7 @@ impl Index {
             src_cache_hint: None,
             extract_root: None,
             directory: vec![],
+            startup_args: vec![],
             executable_assets: Default::default(),
         }
     }

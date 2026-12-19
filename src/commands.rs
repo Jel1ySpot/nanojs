@@ -101,18 +101,26 @@ pub fn run() -> Result<i32, String> {
         let engine = unsafe {
             engine.with_packages(std::path::Path::new("."), &app.index, Some(app.blobs))?
         };
+        let mut args = app.startup_args;
+        nanojs_format::index::expand_grants(&mut args)?;
         #[cfg(feature = "node")]
-        let engine = if startup_args.is_empty() {
+        args.extend(
+            startup_args
+                .into_iter()
+                .map(|s| s.to_string_lossy().into_owned()),
+        );
+        let engine = if args.is_empty() {
             engine
         } else {
             let options = Cli::command()
-                .no_binary_name(true)
-                .try_get_matches_from(startup_args)
+                .try_get_matches_from(std::iter::once("nanojs".to_owned()).chain(args))
                 .map_err(|e| e.to_string())?;
-            let startup = Cli::from_arg_matches(&options)
+            let mut startup = Cli::from_arg_matches(&options)
                 .map_err(|e| e.to_string())?
                 .run
                 .startup;
+            #[cfg(feature = "node")]
+            apply_permissions(&mut startup)?;
             startup.configure(engine)?
         };
         return engine.run().map(|v| v.exit_code).map_err(|e| e.to_string());
@@ -342,6 +350,7 @@ pub fn run() -> Result<i32, String> {
                 "version": env!("CARGO_PKG_VERSION"),
                 "features": nanojs::info::runtime_info::features(),
                 "fingerprint": njc::ENGINE,
+                "app_startup": cfg!(feature="node"),
             })
         );
         return Ok(0);

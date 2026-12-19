@@ -17,6 +17,7 @@ pub fn write(output: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub struct App {
+    pub startup_args: Vec<String>,
     pub index: Vec<u8>,
     pub blobs: std::collections::HashMap<String, nanojs::engine::ArchiveBytes>,
 }
@@ -47,6 +48,7 @@ pub fn application(path: &Path) -> io::Result<Option<App>> {
         index.extract_root = Some(extract(app.hash, app.assets, &index.executable_assets)?);
     }
     Ok(Some(App {
+        startup_args: std::mem::take(&mut index.startup_args),
         index: index.encode().map_err(io::Error::other)?,
         blobs,
     }))

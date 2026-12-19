@@ -5,14 +5,11 @@ use crate::manifest::{load, validate};
 use crate::toolchain::tool;
 use crate::util::hash;
 use crate::util::{atomic, output, safe};
-use crate::{
-    compiler::Metafile,
-    model::{Bin, Target},
-};
+use crate::{compiler::Metafile, model::Bin};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use semver::Version;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -24,15 +21,15 @@ pub fn pack() -> Result<()> {
     validate(&m.runtime)?;
     let mut packed: toml::Table = toml::from_str(&fs::read_to_string("nano.toml")?)?;
     let mut files = files(Path::new("."))?;
-    if let Target::Map(exports) = &mut m.exports {
+    if let Some(Value::Object(exports)) = &mut m.exports {
         let patterns: Vec<_> = exports
             .keys()
             .filter(|k| k.contains('*'))
             .cloned()
             .collect();
         for key in patterns {
-            let value = exports.remove(&key).unwrap();
-            let Target::Path(value) = value else {
+            let value = exports.shift_remove(&key).unwrap();
+            let Value::String(value) = value else {
                 anyhow::bail!("expected wildcard export path")
             };
             let (prefix, suffix) = value
@@ -56,7 +53,7 @@ pub fn pack() -> Result<()> {
                     ensure!(safe(&public[2..]), "invalid wildcard export");
                     exports
                         .entry(public)
-                        .or_insert(Target::Path(format!("./{path}")));
+                        .or_insert(Value::String(format!("./{path}")));
                     found = true;
                 }
             }
@@ -98,9 +95,9 @@ pub fn pack() -> Result<()> {
         entries.insert(format!("./{path}"));
         Ok(())
     };
-    if let Target::Map(exports) = &m.exports {
+    if let Some(Value::Object(exports)) = &m.exports {
         for item in exports.values() {
-            let Target::Path(path) = item else {
+            let Value::String(path) = item else {
                 anyhow::bail!("package entries must start with ./")
             };
             add_entry(path)?;

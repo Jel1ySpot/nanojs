@@ -6,6 +6,7 @@ use crate::util::atomic;
 use crate::util::hash;
 use crate::version;
 use anyhow::{bail, ensure, Context, Result};
+use nanojs_package_json::PackageJson;
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -27,13 +28,22 @@ pub fn load(dir: &Path) -> Result<Manifest> {
 // Hash the full canonical input, including unknown fields, for existing locks.
 fn npm(bytes: &[u8]) -> Result<Manifest> {
     let mut raw: serde_json::Map<_, _> = serde_json::from_slice(bytes)?;
-    let fingerprint = hash(serde_json::to_vec(&raw)?);
+    let package = PackageJson::from_value(&serde_json::Value::Object(raw.clone()))?;
+    let fingerprint = fingerprint(&raw)?;
     // npm allows arbitrary metadata under keys used by nano.toml.
     raw.retain(|key, _| {
         matches!(
             key.as_str(),
             "name"
                 | "version"
+                | "type"
+                | "workspaces"
+                | "scripts"
+                | "overrides"
+                | "engines"
+                | "files"
+                | "bundledDependencies"
+                | "bundleDependencies"
                 | "main"
                 | "bin"
                 | "imports"
@@ -55,8 +65,17 @@ fn npm(bytes: &[u8]) -> Result<Manifest> {
         }
         Err(anyhow::Error::from(err))
     })?;
+    m.workspace = package
+        .workspaces
+        .map(|members| crate::model::Workspace { members });
     m.fingerprint = fingerprint;
     Ok(m)
+}
+
+fn fingerprint(raw: &impl serde::Serialize) -> Result<String> {
+    let mut canonical = serde_json::to_value(raw)?;
+    canonical.sort_all_objects();
+    Ok(hash(serde_json::to_vec(&canonical)?))
 }
 
 fn nano(text: &str, from_file: bool) -> Result<Manifest> {
@@ -67,7 +86,8 @@ fn nano(text: &str, from_file: bool) -> Result<Manifest> {
         raw.insert("nano".into(), true.into());
     }
     m.nano = from_file;
-    m.fingerprint = hash(serde_json::to_vec(&raw)?);
+    nanojs_package_json::validate(m.exports.as_ref(), Some(&m.imports))?;
+    m.fingerprint = fingerprint(&raw)?;
     Ok(m)
 }
 
@@ -153,10 +173,13 @@ pub fn add(dev: bool, alias: Option<&str>, sources: &[String]) -> Result<()> {
         alias.is_none() || sources.len() == 1,
         "expected one source per alias"
     );
-    let project = Path::new("nano.toml");
-    let mut m: toml::Table = toml::from_str(&fs::read_to_string(project)?)?;
+    let mut updates = Vec::new();
     for arg in sources {
-        let (name, version) = spec::split(arg);
+        let (name, version) = if let Some((name, _)) = arg.split_once("@workspace:") {
+            (name, &arg[name.len() + 1..])
+        } else {
+            spec::split(arg)
+        };
         let key = alias.unwrap_or(name);
         let value = if alias.is_some() {
             if name.contains(':') {
@@ -168,19 +191,70 @@ pub fn add(dev: bool, alias: Option<&str>, sources: &[String]) -> Result<()> {
             version.into()
         };
         spec::parse(key, &Dependency::Range(value.clone()))?;
-        m.entry(if dev {
-            "dev-dependencies"
-        } else {
-            "dependencies"
-        })
-        .or_insert(toml::Value::Table(Default::default()))
-        .as_table_mut()
-        .context("invalid dependencies")?
-        .insert(key.into(), value.into());
+        updates.push((key.to_owned(), value));
     }
-    atomic(project, toml::to_string_pretty(&m)?.as_bytes())?;
+    update_dependencies(dev, &updates, &[])
+}
 
-    Ok(())
+pub fn remove(names: &[String]) -> Result<()> {
+    update_dependencies(false, &[], names)
+}
+fn update_dependencies(dev: bool, updates: &[(String, String)], remove: &[String]) -> Result<()> {
+    let project = Path::new("nano.toml");
+    if project.exists() {
+        let mut m: toml::Table = toml::from_str(&fs::read_to_string(project)?)?;
+        for group in ["dependencies", "dev-dependencies"] {
+            if let Some(values) = m.get_mut(group) {
+                let values = values.as_table_mut().context("invalid dependencies")?;
+                for name in remove {
+                    values.remove(name);
+                }
+            }
+        }
+        for (key, value) in updates {
+            m.entry(if dev {
+                "dev-dependencies"
+            } else {
+                "dependencies"
+            })
+            .or_insert(toml::Value::Table(Default::default()))
+            .as_table_mut()
+            .context("invalid dependencies")?
+            .insert(key.clone(), value.clone().into());
+        }
+        return atomic(project, toml::to_string_pretty(&m)?.as_bytes());
+    }
+    let path = Path::new("package.json");
+    let mut m: serde_json::Map<_, _> = serde_json::from_slice(&fs::read(path)?)?;
+    let dest = if dev {
+        "devDependencies"
+    } else {
+        "dependencies"
+    };
+    for group in ["dependencies", "devDependencies"] {
+        if let Some(values) = m.get_mut(group) {
+            let values = values.as_object_mut().context("invalid dependencies")?;
+            for name in remove {
+                values.shift_remove(name);
+            }
+            if group != dest {
+                for (key, _) in updates {
+                    values.shift_remove(key);
+                }
+            }
+        }
+    }
+    for (key, value) in updates {
+        m.entry(dest)
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .context("invalid dependencies")?
+            .insert(key.clone(), value.clone().into());
+    }
+    let mut bytes = serde_json::to_vec_pretty(&m)?;
+    bytes.push(b'\n');
+    npm(&bytes)?;
+    atomic(path, &bytes)
 }
 
 impl Compiler {

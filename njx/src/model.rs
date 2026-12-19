@@ -88,16 +88,9 @@ pub enum Bin {
     Commands(Map),
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum Target {
-    Path(String),
-    Map(BTreeMap<String, Target>),
-    Alternatives(Vec<Target>),
-    Blocked,
-    #[default]
-    #[serde(skip)]
-    Missing,
+// Distinguish a missing exports field from an explicit null block.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -131,8 +124,17 @@ pub struct Manifest {
     pub version: Option<String>,
     pub main: Option<String>,
     pub bin: Option<Bin>,
-    pub imports: BTreeMap<String, Target>,
-    pub exports: Target,
+    pub imports: serde_json::Value,
+    #[serde(deserialize_with = "present")]
+    pub exports: Option<serde_json::Value>,
+    #[serde(rename = "type")]
+    pub package_type: Option<String>,
+    pub scripts: Map,
+    pub overrides: serde_json::Value,
+    pub engines: serde_json::Value,
+    pub files: serde_json::Value,
+    #[serde(rename = "bundledDependencies", alias = "bundleDependencies")]
+    pub bundled_dependencies: serde_json::Value,
     pub os: Vec<String>,
     pub cpu: Vec<String>,
     pub gypfile: bool,

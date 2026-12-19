@@ -19,7 +19,36 @@ pub fn execute(command: Cli) -> Result<()> {
     match command {
         Cli::Init => manifest::init(),
         Cli::Setup => setup::setup(),
-        Cli::Task(invocation) => task(invocation.name(), invocation.args()),
+        Cli::Task {
+            invocation,
+            workspace,
+            workspaces,
+        } => {
+            let name = invocation.name();
+            let args = invocation.args();
+            if workspace.is_none() && !workspaces {
+                return task(
+                    &env::current_dir()?,
+                    &manifest::load(Path::new("."))?,
+                    name,
+                    args,
+                );
+            }
+            let ws = crate::workspace::Workspace::discover()?;
+            if let Some(member) = workspace {
+                let (dir, m) = ws
+                    .members
+                    .get(&member)
+                    .with_context(|| format!("unknown workspace member {member}"))?;
+                return task(dir, m, name, args);
+            }
+            anyhow::ensure!(!ws.members.is_empty(), "no workspace members");
+            for member in ws.ordered()? {
+                let (dir, m) = &ws.members[member];
+                task(dir, m, name, args)?;
+            }
+            Ok(())
+        }
         Cli::Check { args } => run(Command::new(toolchain::tool("tsc")?)
             .arg("--noEmit")
             .args(args)),
@@ -48,6 +77,11 @@ pub fn execute(command: Cli) -> Result<()> {
             sources,
         } => {
             manifest::add(dev, alias.as_deref(), &sources)?;
+            sync::prepare(Project::current()?, Default::default(), None)?;
+            Ok(())
+        }
+        Cli::Remove { names } => {
+            manifest::remove(&names)?;
             sync::prepare(Project::current()?, Default::default(), None)?;
             Ok(())
         }
@@ -140,23 +174,44 @@ fn script(
     run(cmd.args(args))
 }
 
-fn task(name: &str, rest: &[String]) -> Result<()> {
-    let m = manifest::load(Path::new("."))?;
-    let script = m.tasks.get(name).context("unknown task")?;
-    let mut cmd = task_command(name, script, rest);
-    let path = env::var_os("PATH").unwrap_or_default();
-    cmd.env(
-        "PATH",
-        env::join_paths(
-            [
-                env::current_exe()?.parent().unwrap().to_owned(),
-                setup::bin_dir()?,
-            ]
-            .into_iter()
-            .chain(env::split_paths(&path)),
-        )?,
+fn task(dir: &Path, m: &crate::model::Manifest, name: &str, rest: &[String]) -> Result<()> {
+    let scripts = if m.nano { &m.tasks } else { &m.scripts };
+    anyhow::ensure!(
+        scripts.contains_key(name),
+        "unknown task {name} in {}",
+        dir.display()
     );
-    run(&mut cmd)
+    let path = env::var_os("PATH").unwrap_or_default();
+    let path = env::join_paths(
+        [
+            env::current_exe()?.parent().unwrap().to_owned(),
+            setup::bin_dir()?,
+        ]
+        .into_iter()
+        .chain(env::split_paths(&path)),
+    )?;
+    let events = if m.nano {
+        vec![name.to_owned()]
+    } else {
+        vec![format!("pre{name}"), name.to_owned(), format!("post{name}")]
+    };
+    for event in events {
+        let Some(script) = scripts.get(&event) else {
+            continue;
+        };
+        let mut cmd = task_command(&event, script, if event == name { rest } else { &[] });
+        cmd.current_dir(dir).env("PATH", &path);
+        if !m.nano {
+            cmd.env("INIT_CWD", env::current_dir()?)
+                .env("npm_lifecycle_event", &event)
+                .env("npm_lifecycle_script", script)
+                .env("npm_package_json", dir.join("package.json"))
+                .env("npm_package_name", m.name.as_deref().unwrap_or(""))
+                .env("npm_package_version", m.version.as_deref().unwrap_or(""));
+        }
+        run(&mut cmd)?;
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

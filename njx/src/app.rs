@@ -4,10 +4,10 @@ use crate::bundle;
 use crate::compiler::Metafile;
 use crate::files;
 use crate::files::{digest, files};
+use crate::graph::Graph;
 use crate::manifest::load;
 use crate::toolchain::tool;
 use crate::util::{hex, output};
-use crate::{graph::Graph, model::Target};
 use anyhow::{Context, Result};
 use nanojs_format::{app, index::Package};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,11 +68,27 @@ pub fn build(
     };
     let mut m = g.root.clone();
     if !m.nano && cwd.join("package.json").exists() && !bundle {
-        root.insert("package.json".into(), fs::read(cwd.join("package.json"))?);
+        // Preserve nested package type boundaries in standalone applications.
+        let mut scopes = BTreeSet::new();
+        for file in root.keys() {
+            for dir in Path::new(file).ancestors().skip(1) {
+                scopes.insert(dir.join("package.json"));
+            }
+        }
+        for scope in scopes {
+            if cwd.join(&scope).is_file() {
+                root.insert(
+                    nanojs_format::archive_path(&scope)
+                        .context("invalid package scope")?
+                        .into(),
+                    fs::read(cwd.join(scope))?,
+                );
+            }
+        }
     } else {
         m.nano = true;
     }
-    m.exports = Target::Path(format!("./{entry}"));
+    m.exports = Some(format!("./{entry}").into());
     let embed = files::patterns(&m.assets.embed)?;
     let mut assets = BTreeMap::new();
     if !include.is_empty() || !embed.is_empty() {
@@ -103,9 +119,10 @@ pub fn build(
         .collect();
     deps.retain(|name, _| {
         !bundle
-            && imports
-                .iter()
-                .any(|s| *s == name || s.strip_prefix(name).is_some_and(|r| r.starts_with('/')))
+            && (!m.imports.is_null()
+                || imports.iter().any(|s| {
+                    *s == name || s.strip_prefix(name).is_some_and(|r| r.starts_with('/'))
+                }))
     });
     let mut reachable = BTreeSet::new();
     let mut pending: Vec<_> = deps.values().cloned().collect();

@@ -5,7 +5,7 @@ use crate::files::files;
 use crate::manifest::load;
 use crate::toolchain::tool;
 use crate::util::{atomic, output, safe};
-use crate::{compiler::Metafile, graph::Graph, model::Target};
+use crate::{compiler::Metafile, graph::Graph};
 use anyhow::{ensure, Result};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -43,7 +43,7 @@ pub fn bundle(
                     atomic(&dest.join(name), &bytes)?;
                 }
                 if m.nano {
-                    let exports = (!matches!(m.exports, Target::Missing)).then_some(&m.exports);
+                    let exports = &m.exports;
                     atomic(
                         &dest.join("package.json"),
                         &serde_json::to_vec(&json!({"type":"module","exports":exports}))?,

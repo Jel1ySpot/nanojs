@@ -65,11 +65,16 @@ impl<'a> Sources<'a> {
         let replacement = self.replace.get(&source);
         let local_path = match spec {
             Dependency::Path { path } => Some(path.as_str()),
+            Dependency::Range(s) => s.strip_prefix("file:"),
             _ => None,
         };
         let local = replacement
             .map(|r| self.workspace.root.join(&r.path))
-            .or(self.workspace.resolve(name, spec)?)
+            .or(if dir.starts_with(g.cache.join("src")) {
+                None
+            } else {
+                self.workspace.resolve(name, spec)?
+            })
             .or_else(|| local_path.map(|p| dir.join(p)));
         let tag = match spec {
             Dependency::Git { tag, .. } => tag.as_deref(),

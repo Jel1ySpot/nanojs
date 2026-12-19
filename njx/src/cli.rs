@@ -14,14 +14,19 @@ pub enum Cli {
     Init,
     /// Install local tool links and configure the shell PATH.
     Setup,
-    /// Add dependencies to nano.toml and synchronize.
+    /// Add dependencies to the project manifest and synchronize.
     Add {
-        #[arg(long)]
+        #[arg(long, short = 'D')]
         dev: bool,
         #[arg(long, visible_alias = "as", value_name = "NAME")]
         alias: Option<String>,
         #[arg(required = true, value_name = "SOURCE")]
         sources: Vec<String>,
+    },
+    /// Remove dependencies and synchronize.
+    Remove {
+        #[arg(required = true)]
+        names: Vec<String>,
     },
     /// Resolve, lock and compile project dependencies.
     Sync(SyncOptions),
@@ -40,7 +45,16 @@ pub enum Cli {
     /// Run a script with its locked dependencies.
     Run(Invocation),
     /// Run a project task.
-    Task(Invocation),
+    Task {
+        /// Run the task in a named workspace member.
+        #[arg(long, conflicts_with = "workspaces")]
+        workspace: Option<String>,
+        /// Run the task in dependency order across all members.
+        #[arg(long)]
+        workspaces: bool,
+        #[command(flatten)]
+        invocation: Invocation,
+    },
     /// Run a project or dependency command.
     Bin(Invocation),
     /// Install commands from a package or the current project (.).
@@ -187,7 +201,12 @@ mod tests {
                 "two words",
             ])
             .unwrap();
-            let (Cli::Run(call) | Cli::Task(call) | Cli::Bin(call)) = cli else {
+            let (Cli::Run(call)
+            | Cli::Task {
+                invocation: call, ..
+            }
+            | Cli::Bin(call)) = cli
+            else {
                 panic!()
             };
             assert_eq!(call.name(), "entry");

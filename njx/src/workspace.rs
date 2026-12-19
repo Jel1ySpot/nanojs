@@ -20,7 +20,7 @@ impl Workspace {
         // Escaping a Windows verbatim prefix as a glob turns its '?' into '[?]'.
         let cwd = dunce::canonicalize(env::current_dir()?)?;
         for dir in cwd.ancestors() {
-            if !dir.join("nano.toml").is_file() {
+            if !dir.join("nano.toml").is_file() && !dir.join("package.json").is_file() {
                 continue;
             }
             let m = load(dir)?;
@@ -31,7 +31,11 @@ impl Workspace {
                 root: dir.into(),
                 ..Default::default()
             };
-            for pattern in &workspace.members {
+            let mut paths = std::collections::BTreeSet::new();
+            let mut excluded = std::collections::BTreeSet::new();
+            for raw in &workspace.members {
+                let negative = raw.starts_with('!');
+                let pattern = raw.strip_prefix('!').unwrap_or(raw);
                 ensure!(safe(pattern), "workspace glob must stay inside the root");
                 let glob = format!(
                     "{}/{}",
@@ -49,21 +53,31 @@ impl Workspace {
                         continue;
                     }
                     found = true;
-                    let member = load(&path)?;
-                    let name = member
-                        .package
-                        .name
-                        .as_deref()
-                        .or(member.name.as_deref())
-                        .or_else(|| path.file_name()?.to_str())
-                        .context("missing workspace name")?
-                        .to_owned();
-                    ensure!(
-                        ws.members.insert(name.clone(), (path, member)).is_none(),
-                        "duplicate workspace member {name}"
-                    );
+                    if negative {
+                        excluded.insert(path);
+                    } else {
+                        paths.insert(path);
+                    }
                 }
-                ensure!(found, "no workspace members match {pattern}");
+                ensure!(
+                    negative || found || !m.nano,
+                    "no workspace members match {pattern}"
+                );
+            }
+            for path in paths.into_iter().filter(|p| !excluded.contains(p)) {
+                let member = load(&path)?;
+                let name = member
+                    .package
+                    .name
+                    .as_deref()
+                    .or(member.name.as_deref())
+                    .or_else(|| path.file_name()?.to_str())
+                    .context("missing workspace name")?
+                    .to_owned();
+                ensure!(
+                    ws.members.insert(name.clone(), (path, member)).is_none(),
+                    "duplicate workspace member {name}"
+                );
             }
             if dir == cwd || ws.members.values().any(|(p, _)| cwd.starts_with(p)) {
                 return Ok(ws);
@@ -74,10 +88,50 @@ impl Workspace {
             ..Default::default()
         })
     }
+    pub fn ordered(&self) -> Result<Vec<&String>> {
+        let names: BTreeMap<_, _> = self
+            .members
+            .iter()
+            .map(|(name, (path, _))| (path, name))
+            .collect();
+        let mut pending = BTreeMap::new();
+        for (name, (_, m)) in &self.members {
+            let mut edges = std::collections::BTreeSet::new();
+            for (key, spec) in m
+                .dependencies
+                .iter()
+                .chain(&m.dev)
+                .chain(&m.npm_dev)
+                .chain(&m.optional)
+            {
+                if let Some(path) = self.resolve(key, spec)? {
+                    edges.insert(names[&path]);
+                }
+            }
+            pending.insert(name, edges);
+        }
+        let mut order = Vec::new();
+        while !pending.is_empty() {
+            let next = pending
+                .iter()
+                .find_map(|(name, deps)| deps.is_empty().then_some(*name))
+                .context("cyclic workspace task dependencies")?;
+            pending.remove(next);
+            for deps in pending.values_mut() {
+                deps.remove(next);
+            }
+            order.push(next);
+        }
+        Ok(order)
+    }
     pub fn resolve(&self, key: &str, spec: &Dependency) -> Result<Option<PathBuf>> {
         let (name, range) = match spec {
             Dependency::Range(s) if s.starts_with("workspace:") => {
-                (key, s.strip_prefix("workspace:"))
+                let spec = &s["workspace:".len()..];
+                match spec.rsplit_once('@').filter(|(name, _)| !name.is_empty()) {
+                    Some((name, range)) => (name, Some(range)),
+                    None => (key, Some(spec)),
+                }
             }
             Dependency::Workspace { workspace, version } => {
                 let name = match workspace {
@@ -86,6 +140,9 @@ impl Workspace {
                     Member::Local(false) => anyhow::bail!("invalid workspace dependency {key}"),
                 };
                 (name, version.as_deref())
+            }
+            Dependency::Range(s) if self.members.contains_key(key) && !s.contains(':') => {
+                (key, Some(s.as_str()))
             }
             _ => return Ok(None),
         };

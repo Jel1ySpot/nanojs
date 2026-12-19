@@ -28,6 +28,7 @@ struct Node {
 #[derive(Default)]
 struct Resolver {
     nodes: Vec<Node>,
+    overrides: serde_json::Value,
     active: Edges,
     // Reuse subtrees when all inherited names they consulted still resolve
     // identically, including optional peers that were absent.
@@ -192,6 +193,18 @@ impl Resolver {
                 {
                     continue;
                 }
+                let replacement;
+                let spec = if !root || dir != sources.workspace.root {
+                    let rule = &self.overrides[key];
+                    if let Some(range) = rule.as_str().or_else(|| rule.get(".")?.as_str()) {
+                        replacement = Dependency::Range(range.into());
+                        &replacement
+                    } else {
+                        spec
+                    }
+                } else {
+                    spec
+                };
                 if let Some(pkg) = sources
                     .select(dir, key, spec, optional, &[])
                     .with_context(|| format!("{}: dependency {key}", dir.display()))?
@@ -403,7 +416,10 @@ pub struct ResolvedPackage {
 }
 
 pub fn solve(sources: &mut Sources, root: &Manifest) -> Result<Resolution> {
-    let mut resolver = Resolver::default();
+    let mut resolver = Resolver {
+        overrides: root.overrides.clone(),
+        ..Default::default()
+    };
     let mut projects = BTreeMap::new();
     let workspace = sources.workspace;
     for (path, m) in std::iter::once((&workspace.root, root))

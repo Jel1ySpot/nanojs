@@ -1,17 +1,38 @@
 //! Resolve package entry points, conditions, wildcard exports and private imports.
-use crate::model::{Manifest, Target};
-use crate::util::safe;
-use anyhow::{bail, ensure, Context, Result};
-use std::collections::BTreeMap;
+use crate::model::Manifest;
+use anyhow::{bail, Result};
+use nanojs_package_json::{resolve_exports, resolve_imports, Error, Target};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
-fn select<'a>(v: &'a Target, mode: &str) -> Option<&'a str> {
-    match v {
-        Target::Path(p) => Some(p),
-        Target::Map(map) => ["nanojs", "node", mode, "default"]
-            .iter()
-            .find_map(|k| map.get(*k).and_then(|x| select(x, mode))),
-        Target::Alternatives(a) => a.iter().find_map(|x| select(x, mode)),
-        Target::Blocked | Target::Missing => None,
+// Invert path patterns only to enumerate possible public names. Resolve each
+// name again against the complete map so exclusions and precedence still apply.
+fn candidates(key: &str, value: &Value, ids: &BTreeMap<String, usize>, out: &mut BTreeSet<String>) {
+    if !key.contains('*') {
+        out.insert(key.to_owned());
+        return;
+    }
+    match value {
+        Value::Object(m) => {
+            for v in m.values() {
+                candidates(key, v, ids, out)
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                candidates(key, v, ids, out)
+            }
+        }
+        Value::String(path) => {
+            if let Some((a, b)) = path.strip_prefix("./").and_then(|s| s.split_once('*')) {
+                for name in ids.keys() {
+                    if let Some(part) = name.strip_prefix(a).and_then(|x| x.strip_suffix(b)) {
+                        out.insert(key.replace('*', part));
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -21,18 +42,29 @@ pub fn exports(
     mode: &str,
 ) -> Result<BTreeMap<String, usize>> {
     let mut out = BTreeMap::new();
-    // Private keys occupy a disjoint namespace from public "." and "./..." keys.
-    for (key, value) in &m.imports {
-        if key.starts_with('#') && key.len() > 1 && !key.starts_with("#/") && !key.contains('\0') {
-            if let Some(path) = select(value, mode).and_then(|v| v.strip_prefix("./")) {
-                if let Some(&id) = ids.get(path) {
-                    out.insert(key.clone(), id);
-                }
-            }
+    let conditions = ["nanojs", "node", "module-sync", "node-addons", mode];
+    let mut keys = BTreeSet::new();
+    nanojs_package_json::validate(m.exports.as_ref(), Some(&m.imports))?;
+    if let Some(map) = m.imports.as_object() {
+        for (k, v) in map {
+            candidates(k, v, ids, &mut keys)
         }
     }
-    let e = &m.exports;
-    if !m.nano && matches!(e, Target::Missing) {
+    for key in keys {
+        match resolve_imports(&m.imports, &key, &conditions) {
+            Ok(Target::Local(path)) => {
+                if let Some(id) = ids.get(&path) {
+                    out.insert(key, *id);
+                }
+            }
+            Ok(Target::External(_)) | Err(Error::Undefined) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let Some(e) = &m.exports else {
+        if m.nano {
+            return Ok(out);
+        }
         for (k, &i) in ids {
             out.insert(format!("./{k}"), i);
             if let Some((stem, "js" | "json" | "node" | "mjs" | "cjs")) = k.rsplit_once('.') {
@@ -68,45 +100,31 @@ pub fn exports(
             out.insert(".".into(), i);
         }
         return Ok(out);
-    }
-    let entries = match e {
-        Target::Map(o) if o.keys().any(|k| k.starts_with('.')) => {
-            o.iter().map(|(k, v)| (k.as_str(), v)).collect()
-        }
-        _ => vec![(".", e)],
     };
-    let mut entries: Vec<_> = entries;
-    entries.sort_by_key(|(k, _)| (!k.contains('*'), k.len()));
-    for (k, v) in entries {
-        // Legacy npm folder mappings are ignored by modern Node.
-        if !m.nano && k.ends_with('/') {
-            continue;
-        }
-        ensure!(
-            k == "." || k.strip_prefix("./").is_some_and(safe),
-            "invalid export {k}"
-        );
-        let Some(path) = select(v, mode) else {
-            if matches!(v, Target::Blocked) {
-                let pat = glob::Pattern::new(k)?;
-                out.retain(|key, _| !pat.matches(key));
+    let mut keys = BTreeSet::new();
+    if let Some(map) = e
+        .as_object()
+        .filter(|m| m.keys().any(|k| k.starts_with('.')))
+    {
+        for (key, value) in map {
+            if !key.ends_with('/') {
+                candidates(key, value, ids, &mut keys)
             }
-            continue;
-        };
-        let path = path
-            .strip_prefix("./")
-            .context("export must start with ./")?;
-        ensure!(safe(path), "invalid export path");
-        if let Some((a, b)) = path.split_once('*') {
-            for (name, i) in ids {
-                if let Some(x) = name.strip_prefix(a).and_then(|s| s.strip_suffix(b)) {
-                    out.insert(k.replace('*', x), *i);
+        }
+    } else {
+        keys.insert(".".into());
+    }
+    for key in keys {
+        match resolve_exports(e, &key, &conditions) {
+            Ok(path) => {
+                if let Some(id) = ids.get(&path) {
+                    out.insert(key, *id);
+                } else if m.nano {
+                    bail!("missing export {path}")
                 }
             }
-        } else if let Some(i) = ids.get(path) {
-            out.insert(k.into(), *i);
-        } else if m.nano {
-            bail!("missing export {path}")
+            Err(Error::NotExported) => {}
+            Err(err) => return Err(err.into()),
         }
     }
     Ok(out)

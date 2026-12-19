@@ -103,7 +103,7 @@ impl Invocation {
     }
 }
 
-#[derive(Debug, Args, Default)]
+#[derive(Debug, Args, Clone, Default)]
 pub struct SyncOptions {
     /// Require an existing, matching lockfile.
     #[arg(long)]

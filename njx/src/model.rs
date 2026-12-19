@@ -1,6 +1,7 @@
 //! Manifest data shared by project discovery, resolution and packaging.
-use crate::Map;
+use crate::{toolchain::Profile, Map};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -9,6 +10,13 @@ pub enum Dependency {
     Range(String),
     Path {
         path: String,
+    },
+    Source {
+        source: String,
+        #[serde(default)]
+        os: Vec<String>,
+        #[serde(default)]
+        arch: Vec<String>,
     },
     Git {
         git: String,
@@ -36,6 +44,8 @@ pub struct Replacement {
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Runtime {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profile>,
     pub nanojs: Option<String>,
     pub features: Vec<String>,
     pub os: Vec<String>,
@@ -50,6 +60,8 @@ pub struct Security {
     pub signer_workflow: Option<String>,
     pub cooldown: Option<String>,
     pub allow_fresh: Vec<String>,
+    pub trusted_workflows: Vec<String>,
+    pub allow_sources: Option<Vec<String>>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -61,18 +73,24 @@ pub struct Assets {
 
 #[derive(Clone, Default, Deserialize)]
 pub struct Package {
+    pub repository: Option<String>,
+    pub publish: Option<bool>,
+    pub retract: Option<Vec<Value>>,
     pub name: Option<String>,
     pub version: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize)]
 pub struct Toolchain {
+    pub njx: Option<String>,
     pub release: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
 pub struct Workspace {
     pub members: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -85,7 +103,68 @@ pub struct PeerMeta {
 #[serde(untagged)]
 pub enum Bin {
     Path(String),
-    Commands(Map),
+    Commands(BTreeMap<String, BinEntry>),
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+pub enum BinEntry {
+    Path(String),
+    Target(Box<BinTarget>),
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct BinTarget {
+    pub entry: String,
+    pub default: bool,
+    pub bundle: Option<bool>,
+    pub profile: Option<Profile>,
+    pub assets: Assets,
+    pub define: Map,
+    pub runtime_flags: BTreeMap<String, Value>,
+    pub permissions: Option<BTreeMap<String, Value>>,
+    pub completions: Value,
+    pub man: Value,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Build {
+    pub bundle: bool,
+    pub minify: bool,
+    pub sourcemap: Value,
+    pub conditions: Vec<String>,
+    pub define: Map,
+    pub runtime_flags: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Release {
+    pub tag_format: Option<String>,
+    pub artifacts: Option<Vec<String>>,
+    pub extra_files: Vec<String>,
+    pub binaries: Value,
+    pub installers: Value,
+    pub github: Value,
+    pub provenance: Option<bool>,
+}
+
+impl Release {
+    pub fn tag(&self, version: &str) -> String {
+        self.tag_format
+            .as_deref()
+            .unwrap_or("v{version}")
+            .replace("{version}", version)
+    }
+    pub fn includes(&self, kind: &str) -> bool {
+        self.artifacts
+            .as_ref()
+            .map_or(matches!(kind, "njp" | "checksums"), |a| {
+                a.iter().any(|v| v == kind)
+            })
+    }
 }
 
 // Distinguish a missing exports field from an explicit null block.
@@ -108,13 +187,16 @@ pub struct Manifest {
     pub workspace: Option<Workspace>,
     pub toolchain: Toolchain,
     pub tasks: Map,
+    pub release: Release,
+    pub build: Build,
+    pub permissions: Option<BTreeMap<String, Value>>,
     pub replace: BTreeMap<String, Replacement>,
     pub dependencies: BTreeMap<String, Dependency>,
     #[serde(rename = "dev-dependencies")]
     pub dev: BTreeMap<String, Dependency>,
     #[serde(rename = "devDependencies")]
     pub npm_dev: BTreeMap<String, Dependency>,
-    #[serde(rename = "optionalDependencies")]
+    #[serde(rename = "optionalDependencies", alias = "optional-dependencies")]
     pub optional: BTreeMap<String, Dependency>,
     #[serde(rename = "peerDependencies")]
     pub peers: Map,
@@ -151,14 +233,14 @@ impl Manifest {
             (&self.dependencies, true, false, false),
             (&self.dev, root, false, false),
             (&self.npm_dev, root && !self.nano, true, false),
-            (&self.optional, !self.nano, false, true),
+            (&self.optional, true, false, true),
         ]
         .into_iter()
         .filter(|(_, enabled, _, _)| *enabled)
         .flat_map(move |(deps, _, npm_dev, optional)| {
             deps.iter().filter_map(move |(key, spec)| {
                 if npm_dev && (self.dependencies.contains_key(key) || self.dev.contains_key(key))
-                    || !self.nano && !optional && self.optional.contains_key(key)
+                    || !optional && self.optional.contains_key(key)
                 {
                     return None;
                 }

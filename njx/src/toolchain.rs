@@ -394,8 +394,13 @@ pub fn install(tools: &[Tool]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum Profile {
+    Minimal,
+    NoNode,
     #[value(alias = "default")]
     Full,
     NodeIo,
@@ -406,6 +411,8 @@ pub enum Profile {
 
 pub fn profile(profile: Profile) -> Result<PathBuf> {
     let (name, features) = match profile {
+        Profile::Minimal => ("minimal", ""),
+        Profile::NoNode => ("no-node", "async-io,winter-tc,std-api,wasm"),
         Profile::NodeIo => ("node-io", "node,async-io"),
         Profile::Node => ("node", "node"),
         Profile::WinterTc => ("winter-tc", "winter-tc"),

@@ -5,7 +5,7 @@ use crate::manifest::{load, validate};
 use crate::toolchain::tool;
 use crate::util::hash;
 use crate::util::{atomic, output, safe};
-use crate::{compiler::Metafile, model::Bin};
+use crate::{bins, compiler::Metafile};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use semver::Version;
@@ -16,10 +16,25 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-pub fn pack() -> Result<()> {
+pub fn pack(out: &Path) -> Result<Value> {
     let mut m = load(Path::new("."))?;
     validate(&m.runtime)?;
-    let mut packed: toml::Table = toml::from_str(&fs::read_to_string("nano.toml")?)?;
+    ensure!(m.package.publish != Some(false), "package.publish is false");
+    let short = m.package.name.as_deref().context("missing package.name")?;
+    let name = m
+        .package
+        .repository
+        .as_deref()
+        .context("missing package.repository")?;
+    let version = Version::parse(
+        m.package
+            .version
+            .as_deref()
+            .context("missing package.version")?,
+    )?;
+    let mut meta = metadata(&m, name, short, &version.to_string())?;
+    let mut packed =
+        crate::manifest::resolved_table(&fs::read_to_string("nano.toml")?, Some(Path::new(".")))?;
     let mut files = files(Path::new("."))?;
     if let Some(Value::Object(exports)) = &mut m.exports {
         let patterns: Vec<_> = exports
@@ -60,34 +75,25 @@ pub fn pack() -> Result<()> {
             ensure!(found, "unmatched export {key}");
         }
         packed.insert("exports".into(), toml::Value::try_from(&m.exports)?);
-        files.insert(
-            "nano.toml".into(),
-            toml::to_string_pretty(&packed)?.into_bytes(),
-        );
     }
-    let name = m.package.name.as_deref().context("missing package name")?;
-    let version = Version::parse(m.package.version.as_deref().context("missing version")?)?;
-    let short = name
-        .rsplit('/')
-        .next()
-        .unwrap()
-        .strip_suffix(".git")
-        .context("expected git package")?;
-    ensure!(safe(short), "invalid name");
+    files.insert(
+        "nano.toml".into(),
+        toml::to_string_pretty(&packed)?.into_bytes(),
+    );
     let temp = tempfile::tempdir()?;
-    let meta = temp.path().join("meta.json");
+    let metafile = temp.path().join("meta.json");
     let mut cmd = Command::new(tool("esbuild")?);
     let scope = crate::compiler::ToolScope::new(Path::new("."))?;
-    cmd.current_dir(scope.dir());
-    cmd.args([
-        "--bundle",
-        "--platform=node",
-        "--packages=external",
-        "--format=esm",
-        "--outbase=.",
-    ])
-    .arg(format!("--outdir={}", temp.path().join("out").display()))
-    .arg(format!("--metafile={}", meta.display()));
+    cmd.current_dir(scope.dir())
+        .args([
+            "--bundle",
+            "--platform=node",
+            "--packages=external",
+            "--format=esm",
+            "--outbase=.",
+        ])
+        .arg(format!("--outdir={}", temp.path().join("out").display()))
+        .arg(format!("--metafile={}", metafile.display()));
     let mut entries = BTreeSet::new();
     let mut add_entry = |item: &str| -> Result<()> {
         let path = item
@@ -97,17 +103,52 @@ pub fn pack() -> Result<()> {
         entries.insert(format!("./{path}"));
         Ok(())
     };
-    if let Some(Value::Object(exports)) = &m.exports {
-        for item in exports.values() {
-            let Value::String(path) = item else {
-                anyhow::bail!("package entries must start with ./")
-            };
-            add_entry(path)?;
+    fn visit(value: &Value, add: &mut impl FnMut(&str) -> Result<()>) -> Result<()> {
+        match value {
+            Value::String(s) => add(s)?,
+            Value::Array(a) => {
+                for item in a {
+                    visit(item, add)?
+                }
+            }
+            Value::Object(map) => {
+                for item in map.values() {
+                    visit(item, add)?
+                }
+            }
+            _ => {}
         }
+        Ok(())
     }
-    if let Some(Bin::Commands(commands)) = &m.bin {
-        for path in commands.values() {
-            add_entry(path)?;
+    if let Some(exports) = &m.exports {
+        visit(exports, &mut add_entry)?;
+    }
+    visit(&m.imports, &mut |item| {
+        if item.starts_with("./") && !item.contains('*') {
+            add_entry(item)?;
+        }
+        Ok(())
+    })?;
+    let commands = bins::entries(&m)?;
+    let mut resources = BTreeSet::new();
+    for t in commands.values() {
+        add_entry(&format!("./{}", t.entry))?;
+        m.assets.include.extend(t.assets.include.clone());
+        m.assets.embed.extend(t.assets.embed.clone());
+        for p in t
+            .completions
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.values())
+            .filter_map(Value::as_str)
+            .chain(t.man.as_str())
+        {
+            let file = p.strip_prefix("./").context("expected relative resource")?;
+            ensure!(
+                safe(file) && files.contains_key(file),
+                "missing bin resource {p}"
+            );
+            resources.insert(file.to_owned());
         }
     }
     ensure!(!entries.is_empty(), "package requires exports or bin");
@@ -133,7 +174,7 @@ pub fn pack() -> Result<()> {
         )
         .context("generating declarations with tsgo")?;
     }
-    let inputs = Metafile::read(&meta)?.inputs;
+    let inputs = Metafile::read(&metafile)?.inputs;
     ensure!(
         inputs.keys().all(|name| safe(name)),
         "source outside package"
@@ -141,7 +182,10 @@ pub fn pack() -> Result<()> {
     let mut patterns = files::patterns(&m.assets.include)?;
     patterns.extend(files::patterns(&m.assets.embed)?);
     files.retain(|k, _| {
-        k == "nano.toml" || patterns.iter().any(|p| p.matches(k)) || inputs.contains_key(k)
+        k == "nano.toml"
+            || resources.contains(k)
+            || patterns.iter().any(|p| p.matches(k))
+            || inputs.contains_key(k)
     });
     if declarations.exists() {
         for (path, data) in files::files(&declarations)? {
@@ -172,7 +216,35 @@ pub fn pack() -> Result<()> {
     }
     let bytes = tar.into_inner()?.finish()?;
     let file = format!("{short}-{version}.njp");
-    let mut meta = json!({"schema":1,"name":name,"version":version.to_string(),"tag":format!("v{version}"),"dependencies":packed.get("dependencies"),"runtime":packed.get("runtime"),"retract":packed.get("retract"),"archive":{"file":file,"sha256":hash(&bytes),"size":bytes.len(),"dirhash":format!("h1:{}",STANDARD.encode(digest(&files)))}});
+    meta["dependencies"] = json!(packed.get("dependencies"));
+    meta["runtime"] = json!(packed.get("runtime"));
+    meta["archive"] = json!({"file":file,"sha256":hash(&bytes),"size":bytes.len(),"dirhash":format!("h1:{}",STANDARD.encode(digest(&files)))});
+    atomic(&out.join(&file), &bytes)?;
+    atomic(
+        &out.join("nano-release.json"),
+        &serde_json::to_vec_pretty(&meta)?,
+    )?;
+    Ok(meta)
+}
+
+pub fn metadata(
+    m: &crate::model::Manifest,
+    name: &str,
+    short: &str,
+    version: &str,
+) -> Result<Value> {
+    let tag = m.release.tag(version);
+    ensure!(
+        safe(&tag)
+            && tag
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+.-_/".contains(&b)),
+        "invalid release tag"
+    );
+    let mut meta = json!({
+        "schema":1,"name":name,"repository":name,"package":short,
+        "version":version,"tag":tag,"retract":m.package.retract
+    });
     if let Some(commit) = env::var("GITHUB_SHA").ok().or_else(|| {
         String::from_utf8(output(Command::new("git").args(["rev-parse", "HEAD"])).ok()?)
             .ok()
@@ -183,9 +255,5 @@ pub fn pack() -> Result<()> {
     if let Ok(ts) = env::var("NJX_PUBLISHED_AT") {
         meta["published_at"] = json!(ts)
     }
-    atomic(Path::new(&file), &bytes)?;
-    atomic(
-        Path::new("nano-release.json"),
-        &serde_json::to_vec_pretty(&meta)?,
-    )
+    Ok(meta)
 }

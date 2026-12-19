@@ -18,10 +18,13 @@ unset GITHUB_SHA
 for version in 1.0.0 1.1.0 1.2.0; do
     cat > nano.toml <<TOML
 schema = 1
-retract = [{version = "1.0.0", reason = "withdrawn"}]
 [package]
-name = "git:example.org/team/pkg.git"
+name = "pkg"
+repository = "git:example.org/team/pkg.git"
 version = "$version"
+[[package.retract]]
+version = "1.0.0"
+reason = "withdrawn"
 [exports]
 "." = "./index.ts"
 "./*" = "./src/*.ts"

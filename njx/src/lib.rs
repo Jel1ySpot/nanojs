@@ -22,6 +22,7 @@ mod resolve;
 mod setup;
 mod source;
 mod spec;
+mod startup;
 mod sync;
 mod toolchain;
 mod transport;

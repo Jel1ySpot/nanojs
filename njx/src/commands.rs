@@ -62,7 +62,7 @@ pub fn execute(command: Cli) -> Result<()> {
         Cli::Check { args } => run(Command::new(toolchain::tool("tsc")?)
             .arg("--noEmit")
             .args(args)),
-        Cli::Pack => pack::pack(),
+        Cli::Pack => pack::pack(Path::new(".")).map(|_| ()),
         Cli::Toolchain(Toolchain::List) => toolchain::list(),
         Cli::Toolchain(Toolchain::Install { tools }) => toolchain::install(&tools),
         Cli::Verify {
@@ -116,6 +116,8 @@ pub fn execute(command: Cli) -> Result<()> {
             let graph = sync::prepare(Project::run(file, transformed)?, Default::default(), None)?;
             script(
                 &graph.compiler.bin,
+                &crate::startup::expanded(&graph.root)?,
+                &graph.root.build,
                 &graph.dir,
                 file,
                 invocation.args(),
@@ -123,7 +125,9 @@ pub fn execute(command: Cli) -> Result<()> {
             )
         }
         Cli::Build(build) => {
-            let graph = sync::prepare(Project::entry(&build.file)?, build.options, build.profile)?;
+            let project = Project::entry(&build.file)?;
+            let profile = build.profile.or(project.root.runtime.profile);
+            let graph = sync::prepare(project, build.options, profile)?;
             let output = build
                 .output
                 .unwrap_or_else(|| build.file.with_extension(env::consts::EXE_EXTENSION));
@@ -136,30 +140,40 @@ pub fn execute(command: Cli) -> Result<()> {
                 &build.include,
             )
         }
-        Cli::Bin(invocation) => {
-            let graph = sync::prepare(Project::current()?, Default::default(), None)?;
-            bins::execute(graph, invocation.name(), Some(invocation.args()))
-        }
+        Cli::Bin(invocation) => bins::execute(
+            Project::current,
+            invocation.name(),
+            Some(invocation.args()),
+            Default::default(),
+            None,
+        ),
         Cli::Install { package, options } => {
-            let (project, name) = Project::install(&package)?;
-            let graph = sync::prepare(project, options, None)?;
-            bins::execute(graph, name, None)
+            let (_, name) = Project::install(&package)?;
+            bins::execute(
+                || Ok(Project::install(&package)?.0),
+                name,
+                None,
+                options,
+                None,
+            )
         }
     }
 }
 
 fn script(
     runtime: &Path,
+    startup: &[String],
+    build: &crate::model::Build,
     deps: &Path,
     file: &Path,
     args: &[String],
     transformed: bool,
 ) -> Result<()> {
     let mut cmd = Command::new(runtime);
-    cmd.arg("--deps-dir").arg(deps);
+    cmd.args(startup).arg("--deps-dir").arg(deps);
     if transformed {
         let path = dunce::canonicalize(file)?;
-        let source = compiler::transform(&path, true)?;
+        let source = compiler::transform(&path, true, build)?;
         let mut child = cmd
             .arg("--entry-path")
             .arg(&path)

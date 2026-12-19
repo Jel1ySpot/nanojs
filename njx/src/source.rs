@@ -62,6 +62,14 @@ impl<'a> Sources<'a> {
             "invalid dependency {name}"
         );
         let (source, range) = spec::parse(name, spec)?;
+        if let Dependency::Source { os, arch, .. } = spec {
+            if (!os.is_empty() && !os.iter().any(|v| v == std::env::consts::OS))
+                || (!arch.is_empty() && !arch.iter().any(|v| v == std::env::consts::ARCH))
+            {
+                ensure!(optional, "unsupported platform for {name}");
+                return Ok(None);
+            }
+        }
         let replacement = self.replace.get(&source);
         let local_path = match spec {
             Dependency::Path { path } => Some(path.as_str()),
@@ -76,6 +84,20 @@ impl<'a> Sources<'a> {
                 self.workspace.resolve(name, spec)?
             })
             .or_else(|| local_path.map(|p| dir.join(p)));
+        if let Some(allowed) = &g.security.allow_sources {
+            let kind = if replacement.is_some() || local_path.is_some() {
+                "path"
+            } else if local.is_some() {
+                "workspace"
+            } else {
+                source.split_once(':').unwrap().0
+            };
+            ensure!(
+                allowed.iter().any(|v| v == kind
+                    || (kind == "git" && v == "gh" && source.starts_with("git:github.com/"))),
+                "source disallowed: {source}"
+            );
+        }
         let tag = match spec {
             Dependency::Git { tag, .. } => tag.as_deref(),
             _ => None,

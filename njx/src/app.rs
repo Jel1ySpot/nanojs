@@ -45,6 +45,12 @@ pub fn build(
     bundle: bool,
     patterns: &[glob::Pattern],
 ) -> Result<()> {
+    let bundle = bundle || g.root.build.bundle;
+    let startup_args = crate::startup::arguments(&g.root)?;
+    anyhow::ensure!(
+        startup_args.is_empty() || g.compiler.app_startup,
+        "runtime lacks standalone startup options (requires updated nanojs with node)"
+    );
     let cwd = cwd.canonicalize()?;
     let mut include = files::patterns(&g.root.assets.include)?;
     include.extend_from_slice(patterns);
@@ -115,6 +121,9 @@ pub fn build(
             .into()
     };
     let mut m = g.root.clone();
+    if bundle {
+        m.build = Default::default();
+    }
     if !m.nano && cwd.join("package.json").exists() && !bundle {
         // Preserve nested package type boundaries in standalone applications.
         let mut scopes = BTreeSet::new();
@@ -158,6 +167,7 @@ pub fn build(
     }
     let mut index = g.index.clone();
     index.src_cache_hint = None;
+    index.startup_args = startup_args;
     let mut deps = std::mem::take(&mut index.root_deps);
     let imports: Vec<_> = graph
         .inputs

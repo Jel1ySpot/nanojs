@@ -115,24 +115,49 @@ impl Policy<'_> {
     }
 }
 
-fn policy<'a>(
-    security: &'a crate::model::Security,
-    repo: &'a str,
-    reference: &'a str,
-    release: &'a V,
-) -> Result<Policy<'a>> {
-    let repository = repo
+pub fn artifact(
+    security: &crate::model::Security,
+    repo: &str,
+    tag: &str,
+    release: &V,
+    proof: &Path,
+    file: &str,
+) -> Result<String> {
+    let repo = repo
         .strip_prefix("github.com/")
         .context("GitHub provenance requires github.com")?;
-    let policy = Policy {
-        repo: repository,
-        commit: release["commit"]
-            .as_str()
-            .context("missing release commit")?,
-        workflow: security.signer_workflow.as_deref().unwrap_or(PACK),
-        reference: Some(reference),
-    };
-    Ok(policy)
+    ensure!(
+        crate::registry::git::identity(release, &format!("git:github.com/{repo}.git"))
+            && release["tag"] == tag,
+        "provenance release identity mismatch"
+    );
+    let reference = format!("refs/tags/{tag}");
+    let commit = release["commit"]
+        .as_str()
+        .context("missing release commit")?;
+    let mut workflows: Vec<_> = security
+        .trusted_workflows
+        .iter()
+        .map(String::as_str)
+        .collect();
+    workflows.extend(security.signer_workflow.as_deref());
+    if workflows.is_empty() {
+        workflows.push(PACK)
+    }
+    let mut failure = None;
+    for workflow in workflows {
+        let policy = Policy {
+            repo,
+            commit,
+            workflow,
+            reference: Some(&reference),
+        };
+        match policy.verify(&proof.join(file), &proof.join("provenance.intoto.jsonl")) {
+            Ok(ts) => return Ok(ts),
+            Err(e) => failure = Some(e),
+        }
+    }
+    Err(failure.context("no trusted workflow")?)
 }
 
 pub fn metadata(
@@ -142,10 +167,7 @@ pub fn metadata(
     release: &V,
     proof: &Path,
 ) -> Result<String> {
-    policy(security, repo, &format!("refs/tags/{tag}"), release)?.verify(
-        &proof.join("nano-release.json"),
-        &proof.join("provenance.intoto.jsonl"),
-    )
+    artifact(security, repo, tag, release, proof, "nano-release.json")
 }
 
 pub fn package(
@@ -155,10 +177,7 @@ pub fn package(
     release: &V,
     proof: &Path,
 ) -> Result<String> {
-    let reference = format!("refs/tags/{tag}");
-    let policy = policy(security, repo, &reference, release)?;
-    let bundle = proof.join("provenance.intoto.jsonl");
-    let ts = policy.verify(&proof.join("nano-release.json"), &bundle)?;
+    let ts = metadata(security, repo, tag, release, proof)?;
     let file = release["archive"]["file"]
         .as_str()
         .context("missing archive name")?;
@@ -169,7 +188,7 @@ pub fn package(
         "signed archive mismatch"
     );
     ensure!(
-        policy.verify(&archive, &bundle)? == ts,
+        artifact(security, repo, tag, release, proof, file)? == ts,
         "inconsistent attestations"
     );
     Ok(ts)

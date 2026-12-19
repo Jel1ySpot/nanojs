@@ -95,10 +95,10 @@ pub fn bundle(
             "--bundle",
             "--tree-shaking=true",
             "--platform=node",
-            "--conditions=nanojs",
             "--format=esm",
             "--target=es2022",
         ]);
+    g.root.build.esbuild(&mut cmd, true)?;
     if g.compiler.features.iter().any(|v| v == "node") {
         cmd.arg("--banner:js=import {createRequire as __njxRequire} from 'node:module';const require=__njxRequire(import.meta.url);");
     }

@@ -127,7 +127,7 @@ impl Project {
         }
         if has_manifest() {
             let m = load(Path::new("."))?;
-            if [&m.dependencies, &m.dev, &m.npm_dev]
+            if [&m.dependencies, &m.dev, &m.npm_dev, &m.optional]
                 .iter()
                 .any(|deps| deps.contains_key(package))
             {

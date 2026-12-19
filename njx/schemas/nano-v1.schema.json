@@ -1,0 +1,1258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jel1yspot.github.io/nanojs/schemas/nano-v1.schema.json",
+  "title": "nano.toml manifest (schema 1)",
+  "description": "Manifest format for nanojs / njx CLI applications, packages, and workspaces.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "package": {
+      "$ref": "#/$defs/Package"
+    },
+    "runtime": {
+      "$ref": "#/$defs/Runtime"
+    },
+    "toolchain": {
+      "$ref": "#/$defs/Toolchain"
+    },
+    "bin": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RelativePath"
+        },
+        {
+          "$ref": "#/$defs/BinTable"
+        }
+      ],
+      "description": "String shorthand uses package.name as the command name."
+    },
+    "exports": {
+      "$ref": "#/$defs/ExportsValue"
+    },
+    "imports": {
+      "$ref": "#/$defs/ImportsMap"
+    },
+    "permissions": {
+      "$ref": "#/$defs/Permissions"
+    },
+    "build": {
+      "$ref": "#/$defs/Build"
+    },
+    "assets": {
+      "$ref": "#/$defs/Assets"
+    },
+    "dependencies": {
+      "$ref": "#/$defs/DependencyMap"
+    },
+    "dev-dependencies": {
+      "$ref": "#/$defs/DependencyMap"
+    },
+    "optional-dependencies": {
+      "$ref": "#/$defs/DependencyMap"
+    },
+    "replace": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Replacement"
+      }
+    },
+    "tasks": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Task"
+      }
+    },
+    "test": {
+      "$ref": "#/$defs/TestConfig"
+    },
+    "check": {
+      "$ref": "#/$defs/CheckConfig"
+    },
+    "release": {
+      "$ref": "#/$defs/Release"
+    },
+    "security": {
+      "$ref": "#/$defs/Security"
+    },
+    "workspace": {
+      "$ref": "#/$defs/Workspace"
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Extension namespace for third-party tools and plugins."
+    }
+  },
+  "$defs": {
+    "Semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+    },
+    "SemverRange": {
+      "type": "string",
+      "minLength": 1
+    },
+    "WorkspaceInherit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workspace"
+      ],
+      "properties": {
+        "workspace": {
+          "const": true
+        }
+      }
+    },
+    "RelativePath": {
+      "type": "string",
+      "pattern": "^\\./[^\\u0000]+$",
+      "description": "Package-relative POSIX path starting with ./"
+    },
+    "RepoLocator": {
+      "type": "string",
+      "pattern": "^((gh|github):[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+|git:[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+\\.git|https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+)$"
+    },
+    "Package": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$",
+          "description": "Short package name and default command and archive name."
+        },
+        "repository": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RepoLocator"
+            },
+            {
+              "$ref": "#/$defs/WorkspaceInherit"
+            }
+          ],
+          "description": "Source repository for publication, installation and provenance verification."
+        },
+        "version": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Semver"
+            },
+            {
+              "$ref": "#/$defs/WorkspaceInherit"
+            }
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "license": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/WorkspaceInherit"
+            }
+          ]
+        },
+        "homepage": {
+          "type": "string",
+          "format": "uri"
+        },
+        "readme": {
+          "type": "string",
+          "minLength": 1,
+          "default": "README.md"
+        },
+        "authors": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "$ref": "#/$defs/WorkspaceInherit"
+            }
+          ]
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "publish": {
+          "type": "boolean",
+          "default": true
+        },
+        "retract": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RetractEntry"
+          },
+          "description": "Withdrawn versions emitted into nano-release.json."
+        }
+      }
+    },
+    "RetractEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/Semver"
+        },
+        "range": {
+          "$ref": "#/$defs/SemverRange"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "version"
+          ]
+        },
+        {
+          "required": [
+            "range"
+          ]
+        }
+      ]
+    },
+    "RuntimeProfile": {
+      "type": "string",
+      "enum": [
+        "minimal",
+        "no-node",
+        "node",
+        "node-io",
+        "winter-tc",
+        "wasm",
+        "full"
+      ]
+    },
+    "RuntimeFeature": {
+      "type": "string",
+      "enum": [
+        "node",
+        "async-io",
+        "std-api",
+        "winter-tc",
+        "wasm",
+        "wasm-simd"
+      ]
+    },
+    "Runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nanojs": {
+          "$ref": "#/$defs/SemverRange"
+        },
+        "profile": {
+          "$ref": "#/$defs/RuntimeProfile"
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuntimeFeature"
+          },
+          "uniqueItems": true
+        },
+        "os": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "linux",
+              "macos",
+              "windows",
+              "freebsd",
+              "openbsd",
+              "netbsd"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "arch": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "x86_64",
+              "aarch64",
+              "x86",
+              "arm",
+              "riscv64"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "RuntimeFlags": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "frozen_intrinsics": {
+          "type": "boolean",
+          "default": false
+        },
+        "disallow_code_generation": {
+          "type": "boolean",
+          "default": false
+        },
+        "no_warnings": {
+          "type": "boolean",
+          "default": false
+        },
+        "unhandled_rejections": {
+          "type": "string",
+          "enum": [
+            "throw",
+            "strict",
+            "warn",
+            "warn-with-error-code",
+            "none"
+          ]
+        },
+        "disable_proto": {
+          "type": "string",
+          "enum": [
+            "delete",
+            "throw"
+          ]
+        },
+        "stack_trace_limit": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Toolchain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "release": {
+          "type": "string",
+          "pattern": "^alpha-[0-9]+\\.[0-9]+\\.[0-9]+(?:[.-][0-9A-Za-z.-]+)?-[0-9a-fA-F]{7,40}$"
+        },
+        "njx": {
+          "$ref": "#/$defs/SemverRange"
+        }
+      }
+    },
+    "BinTable": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/RelativePath"
+          },
+          {
+            "$ref": "#/$defs/BinTarget"
+          }
+        ]
+      },
+      "minProperties": 1
+    },
+    "BinTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ],
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "description": {
+          "type": "string"
+        },
+        "default": {
+          "type": "boolean",
+          "default": false
+        },
+        "bundle": {
+          "type": "boolean"
+        },
+        "profile": {
+          "$ref": "#/$defs/RuntimeProfile"
+        },
+        "assets": {
+          "$ref": "#/$defs/Assets"
+        },
+        "define": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "completions": {
+          "$ref": "#/$defs/CompletionsSpec"
+        },
+        "man": {
+          "$ref": "#/$defs/ManSpec"
+        },
+        "runtime_flags": {
+          "$ref": "#/$defs/RuntimeFlags"
+        },
+        "permissions": {
+          "$ref": "#/$defs/Permissions"
+        }
+      }
+    },
+    "CompletionsSpec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "generate"
+          ],
+          "properties": {
+            "generate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "description": "Arguments to the binary. {shell} is replaced by each shell name."
+            },
+            "shells": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "bash",
+                  "zsh",
+                  "fish",
+                  "powershell"
+                ]
+              },
+              "uniqueItems": true,
+              "minItems": 1,
+              "default": [
+                "bash",
+                "zsh",
+                "fish",
+                "powershell"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bash": {
+              "$ref": "#/$defs/RelativePath"
+            },
+            "zsh": {
+              "$ref": "#/$defs/RelativePath"
+            },
+            "fish": {
+              "$ref": "#/$defs/RelativePath"
+            },
+            "powershell": {
+              "$ref": "#/$defs/RelativePath"
+            }
+          },
+          "minProperties": 1
+        }
+      ]
+    },
+    "ManSpec": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RelativePath"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "generate"
+          ],
+          "properties": {
+            "generate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "section": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8,
+              "default": 1
+            }
+          }
+        }
+      ]
+    },
+    "PathGrant": {
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      ]
+    },
+    "Permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fs_read": {
+          "$ref": "#/$defs/PathGrant"
+        },
+        "fs_write": {
+          "$ref": "#/$defs/PathGrant"
+        },
+        "child_process": {
+          "type": "boolean"
+        },
+        "worker": {
+          "type": "boolean"
+        },
+        "net": {
+          "type": "boolean"
+        },
+        "wasi": {
+          "type": "boolean"
+        },
+        "addons": {
+          "type": "boolean"
+        },
+        "inspector": {
+          "type": "boolean"
+        },
+        "openssl_store": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Build": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "type": "boolean",
+          "default": false
+        },
+        "minify": {
+          "type": "boolean",
+          "default": false
+        },
+        "sourcemap": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "inline",
+                "external"
+              ]
+            }
+          ],
+          "default": false
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "define": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "runtime_flags": {
+          "$ref": "#/$defs/RuntimeFlags"
+        }
+      }
+    },
+    "Assets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "embed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "DependencyMap": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Dependency"
+      }
+    },
+    "Dependency": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "$ref": "#/$defs/Replacement"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gh"
+          ],
+          "properties": {
+            "gh": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+            },
+            "version": {
+              "$ref": "#/$defs/SemverRange"
+            },
+            "tag": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "version"
+              ]
+            },
+            {
+              "required": [
+                "tag"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "git"
+          ],
+          "properties": {
+            "git": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+\\.git$"
+            },
+            "version": {
+              "$ref": "#/$defs/SemverRange"
+            },
+            "tag": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "version"
+              ]
+            },
+            {
+              "required": [
+                "tag"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workspace"
+          ],
+          "properties": {
+            "workspace": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
+              ]
+            },
+            "version": {
+              "$ref": "#/$defs/SemverRange"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source"
+          ],
+          "properties": {
+            "source": {
+              "type": "string",
+              "pattern": "^(npm|jsr|gh|git):[^\\s]+$"
+            },
+            "os": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "linux",
+                  "macos",
+                  "windows",
+                  "freebsd",
+                  "openbsd",
+                  "netbsd"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "arch": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "x86_64",
+                  "aarch64",
+                  "x86",
+                  "arm",
+                  "riscv64"
+                ]
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      ]
+    },
+    "Replacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "Task": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "desc": {
+              "type": "string"
+            },
+            "cmd": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "run": {
+              "type": "string",
+              "minLength": 1
+            },
+            "depends": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "cwd": {
+              "type": "string",
+              "minLength": 1
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "env_file": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "watch": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "cmd"
+              ]
+            },
+            {
+              "required": [
+                "run"
+              ]
+            },
+            {
+              "required": [
+                "depends"
+              ]
+            }
+          ],
+          "not": {
+            "required": [
+              "cmd",
+              "run"
+            ]
+          }
+        }
+      ]
+    },
+    "TestConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "isolation": {
+          "type": "string",
+          "enum": [
+            "process",
+            "none"
+          ],
+          "default": "process"
+        },
+        "env_file": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "CheckConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tsconfig": {
+          "type": "string",
+          "minLength": 1
+        },
+        "strict": {
+          "type": "boolean",
+          "default": true
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "Release": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tag_format": {
+          "type": "string",
+          "pattern": ".*\\{version\\}.*",
+          "default": "v{version}"
+        },
+        "provenance": {
+          "type": "boolean",
+          "default": true
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "njp",
+              "binaries",
+              "checksums"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [
+            "njp",
+            "checksums"
+          ]
+        },
+        "extra_files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "github": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "changelog"
+              ],
+              "default": "auto"
+            },
+            "changelog": {
+              "type": "string",
+              "minLength": 1,
+              "default": "CHANGELOG.md"
+            },
+            "draft": {
+              "type": "boolean",
+              "default": false
+            },
+            "prerelease": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "const": "auto"
+                }
+              ],
+              "default": "auto"
+            }
+          }
+        },
+        "binaries": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            },
+            "archive": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "unix": {
+                  "type": "string",
+                  "enum": [
+                    "tar.gz",
+                    "tar.zst",
+                    "zip"
+                  ],
+                  "default": "tar.gz"
+                },
+                "windows": {
+                  "type": "string",
+                  "enum": [
+                    "zip",
+                    "tar.gz"
+                  ],
+                  "default": "zip"
+                }
+              }
+            }
+          }
+        },
+        "installers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "shell": {
+              "type": "boolean",
+              "default": false
+            },
+            "powershell": {
+              "type": "boolean",
+              "default": false
+            },
+            "homebrew": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tap"
+              ],
+              "properties": {
+                "tap": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "formula": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                }
+              }
+            },
+            "scoop": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "bucket"
+              ],
+              "properties": {
+                "bucket": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_attestation": {
+          "type": "boolean",
+          "default": false
+        },
+        "signer_workflow": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trusted_workflows": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "cooldown": {
+          "type": "string",
+          "pattern": "^[0-9]+h$",
+          "default": "0h"
+        },
+        "allow_fresh": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "allow_sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "gh",
+              "git",
+              "jsr",
+              "npm",
+              "path",
+              "workspace"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "Workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "members"
+      ],
+      "properties": {
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "package": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": {
+              "$ref": "#/$defs/Semver"
+            },
+            "repository": {
+              "$ref": "#/$defs/RepoLocator"
+            },
+            "license": {
+              "type": "string",
+              "minLength": 1
+            },
+            "authors": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "dependencies": {
+          "$ref": "#/$defs/DependencyMap"
+        }
+      }
+    },
+    "ExportsValue": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/RelativePath"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportsValue"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ExportsValue"
+          }
+        }
+      ]
+    },
+    "ImportsMap": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^#.+$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": true
+          }
+        ]
+      }
+    }
+  }
+}

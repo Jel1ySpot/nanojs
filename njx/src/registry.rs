@@ -17,7 +17,7 @@ use serde_json::Value as V;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-mod git;
+pub(crate) mod git;
 mod jsr;
 mod npm;
 
@@ -38,7 +38,9 @@ struct Request<'a> {
 }
 
 fn eligible(g: &Registry, source: &str, published: Option<&str>) -> Result<bool> {
-    let security = g.security;
+    check_age(g.security, source, published)
+}
+pub fn check_age(security: &Security, source: &str, published: Option<&str>) -> Result<bool> {
     if security.allow_fresh.iter().any(|s| s == source) {
         return Ok(true);
     }
@@ -124,7 +126,7 @@ pub fn fetch(
                     serde_json::from_slice(&fs::read(proof.join("nano-release.json"))?)?;
                 let ver = old.version.as_deref().context("missing locked version")?;
                 ensure!(
-                    release["name"] == source
+                    git::identity(&release, source)
                         && release["version"] == ver
                         && release["archive"]["dirhash"] == old.dirhash
                         && release["archive"]["sha256"].as_str() == old.archive_sha256.as_deref()

@@ -14,7 +14,11 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-fn releases(name: &str, explicit: Option<&str>) -> Result<V> {
+pub fn identity(doc: &V, source: &str) -> bool {
+    doc["name"] == source && doc.get("repository").is_none_or(|repo| repo == source)
+}
+
+pub fn releases(name: &str, explicit: Option<&str>) -> Result<V> {
     let repo = name.strip_suffix(".git").context("expected .git")?;
     let (host, path) = repo.split_once('/').context("missing host")?;
     let mut all = json!({});
@@ -48,10 +52,34 @@ fn releases(name: &str, explicit: Option<&str>) -> Result<V> {
                 continue;
             }
             if let Some(t) = item["tag_name"].as_str() {
-                let v = t.strip_prefix('v').unwrap_or(t);
-                if Version::parse(v).is_err()
-                    || all[v]["tag"].as_str().is_some_and(|s| Some(s) == explicit)
-                {
+                let mut v = t.strip_prefix('v').unwrap_or(t);
+                let metadata: V;
+                if Version::parse(v).is_err() {
+                    // Custom tag formats carry the version in the release metadata.
+                    if !item["assets"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|x| x["name"] == "nano-release.json"))
+                        || !safe(t)
+                        || !t
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"+.-_/".contains(&b))
+                    {
+                        continue;
+                    }
+                    metadata = serde_json::from_slice(&get(
+                        &format!("git/{name}/@v/{t}.json"),
+                        &format!("https://{repo}/releases/download/{t}/nano-release.json"),
+                    )?)?;
+                    ensure!(
+                        identity(&metadata, &format!("git:{name}")) && metadata["tag"] == t,
+                        "custom release identity mismatch"
+                    );
+                    v = metadata["version"]
+                        .as_str()
+                        .context("missing release version")?;
+                    Version::parse(v)?;
+                }
+                if all[v]["tag"].as_str().is_some_and(|s| Some(s) == explicit) {
                     continue;
                 }
                 all[v] = json!({"tag":t,"signed":item["assets"].as_array().is_some_and(|a|a.iter().any(|x|x["name"]=="provenance.intoto.jsonl"))});
@@ -68,7 +96,7 @@ fn releases(name: &str, explicit: Option<&str>) -> Result<V> {
     Ok(all)
 }
 
-fn release_url(name: &str, all: &V, v: &str) -> String {
+pub fn release_url(name: &str, all: &V, v: &str) -> String {
     format!(
         "https://{}/releases/download/{}",
         name.trim_end_matches(".git"),
@@ -76,7 +104,7 @@ fn release_url(name: &str, all: &V, v: &str) -> String {
     )
 }
 
-fn withdrawn(doc: &V, v: &Version) -> Result<bool> {
+pub fn withdrawn(doc: &V, v: &Version) -> Result<bool> {
     for r in doc["retract"].as_array().into_iter().flatten() {
         if matches(
             r["version"]
@@ -89,6 +117,10 @@ fn withdrawn(doc: &V, v: &Version) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+pub fn is_snapshot(v: &str) -> bool {
+    pseudo(v).is_some()
 }
 
 fn pseudo(v: &str) -> Option<(&str, &str)> {
@@ -151,7 +183,7 @@ pub(super) fn check_notice(
                     &format!("{url}/nano-release.json"),
                 ) {
                     let doc: V = serde_json::from_slice(&raw)?;
-                    if doc["name"] == source && doc["version"] == v {
+                    if identity(&doc, source) && doc["version"] == v {
                         atomic(&notice, &raw)?
                     }
                 }
@@ -225,7 +257,7 @@ pub(super) fn fetch(
         };
         let release: V = serde_json::from_slice(&raw)?;
         ensure!(
-            release["name"] == source && release["version"] == v,
+            identity(&release, source) && release["version"] == v,
             "release identity mismatch"
         );
         let notice = i == 0 && version.pre.is_empty();
@@ -243,6 +275,7 @@ pub(super) fn fetch(
             eprintln!("warning: {source}@{v} was retracted");
         }
         let signed = required
+            || release["provenance"] == true
             || release.get("attestation").is_some()
             || all[&v]["signed"] == true
             || prior.is_some_and(|p| p.provenance.is_some());
@@ -256,13 +289,16 @@ pub(super) fn fetch(
         }
         let mut attested = None;
         let mut published = release["published_at"].clone();
-        let file = release["archive"]["file"]
-            .as_str()
-            .context("missing archive")?;
-        ensure!(
-            safe(file) && !file.contains('/') && file.ends_with(".njp"),
-            "invalid archive"
-        );
+        let file = release["archive"]["file"].as_str();
+        if !notice && file.is_none() && release["binaries"].is_object() {
+            continue;
+        }
+        if let Some(file) = file {
+            ensure!(
+                safe(file) && !file.contains('/') && file.ends_with(".njp"),
+                "invalid archive"
+            );
+        }
         if signed {
             let bundle = get(
                 &format!("{rel}/{v}.intoto.jsonl"),
@@ -281,6 +317,7 @@ pub(super) fn fetch(
                 latest_doc = release;
                 continue;
             }
+            let file = file.context("missing archive")?;
             let bytes = if base.join(&pin[..16]).join(file).is_file() {
                 fs::read(base.join(&pin[..16]).join(file))?
             } else {
@@ -303,6 +340,7 @@ pub(super) fn fetch(
         if signed && prior.is_none() && tag.is_none() && !eligible(g, source, published.as_str())? {
             continue;
         }
+        let file = file.context("missing archive")?;
         meta.tag = Some(actual_tag.into());
         let bytes = if let Some((pin, bytes)) = attested {
             meta.provenance = Some(pin);
@@ -322,6 +360,15 @@ pub(super) fn fetch(
             release["archive"]["dirhash"]
                 == format!("h1:{}", STANDARD.encode(digest(&files(dest)?))),
             "release dirhash mismatch"
+        );
+        let manifest = crate::manifest::load(dest)?;
+        ensure!(
+            manifest.package.repository.as_deref() == Some(source)
+                && manifest.package.version.as_deref() == Some(&v)
+                && release
+                    .get("package")
+                    .is_none_or(|p| p.as_str() == manifest.package.name.as_deref()),
+            "archive package identity mismatch"
         );
         found = Some(v);
         break;

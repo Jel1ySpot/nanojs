@@ -99,7 +99,12 @@ fn extensionless_script(m: &Manifest, name: &str, bytes: &[u8]) -> bool {
         || points_to("", &m.imports, name)
         || match &m.bin {
             Some(Bin::Path(path)) => matches(path),
-            Some(Bin::Commands(cmds)) => cmds.values().any(matches),
+            Some(Bin::Commands(cmds)) => cmds.values().any(|v| {
+                matches(match v {
+                    crate::model::BinEntry::Path(s) => s,
+                    crate::model::BinEntry::Target(t) => &t.entry,
+                })
+            }),
             None => false,
         }
     {
@@ -145,7 +150,13 @@ impl Compiler {
                 if npm && name.ends_with(".ts") && files.contains_key(&name.replace(".ts", ".js")) {
                     continue;
                 }
-                let needs_transform = js(name) && (!name.ends_with("js") || name.ends_with(".jsx"));
+                let needs_transform = js(name)
+                    && (!name.ends_with("js")
+                        || name.ends_with(".jsx")
+                        || id == "root"
+                            && (m.build.minify
+                                || !m.build.define.is_empty()
+                                || !m.build.sourcemap.is_null() && m.build.sourcemap != false));
                 let ty = if !npm || needs_transform {
                     Some(nanojs_package_json::PackageType::Module)
                 } else if matches!(p.extension().and_then(|x| x.to_str()), Some("js") | None) {
@@ -157,7 +168,9 @@ impl Compiler {
                     std::str::from_utf8(bytes)?;
                     let transformed;
                     let src = if needs_transform {
-                        transformed = transform(&p, false)?;
+                        let defaults = Default::default();
+                        transformed =
+                            transform(&p, false, if id == "root" { &m.build } else { &defaults })?;
                         &transformed
                     } else {
                         bytes

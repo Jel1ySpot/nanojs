@@ -17,7 +17,7 @@ pub fn load(dir: &Path) -> Result<Manifest> {
     if path.exists() {
         let text =
             fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-        return nano(&text, true).with_context(|| format!("invalid {}", path.display()));
+        return parse(&text, Some(dir)).with_context(|| format!("invalid {}", path.display()));
     }
     let path = dir.join("package.json");
     let bytes =
@@ -71,9 +71,10 @@ fn npm(bytes: &[u8]) -> Result<Manifest> {
             .filter_map(|(key, value)| value.as_str().map(|cmd| (key, cmd.to_owned())))
             .collect();
     }
-    m.workspace = package
-        .workspaces
-        .map(|members| crate::model::Workspace { members });
+    m.workspace = package.workspaces.map(|members| crate::model::Workspace {
+        members,
+        exclude: vec![],
+    });
     m.fingerprint = fingerprint;
     Ok(m)
 }
@@ -85,13 +86,170 @@ fn fingerprint(raw: &impl serde::Serialize) -> Result<String> {
 }
 
 fn nano(text: &str, from_file: bool) -> Result<Manifest> {
-    let mut m: Manifest = toml::from_str(text)?;
-    ensure!(m.schema == Some(1), "unsupported nano.toml schema");
+    parse(text, from_file.then_some(Path::new(".")))
+}
+
+fn validate_schema(raw: &toml::Table) -> Result<()> {
+    static VALIDATOR: std::sync::LazyLock<jsonschema::Validator> = std::sync::LazyLock::new(|| {
+        let schema = serde_json::from_str(include_str!("../schemas/nano-v1.schema.json"))
+            .expect("bundled schema");
+        jsonschema::validator_for(&schema).expect("valid nano.toml schema")
+    });
+    let value = serde_json::to_value(raw)?;
+    ensure!(value["schema"] == 1, "unsupported nano.toml schema");
+    if raw.contains_key("retract") {
+        bail!("move top-level retract to [[package.retract]]")
+    }
+    if let Err(e) = VALIDATOR.validate(&value) {
+        bail!(
+            "nano.toml{}: {e}. Put third-party fields under [metadata.*]",
+            e.instance_path
+        );
+    }
+    Ok(())
+}
+
+// Materialize inheritance before hashing or copying a member outside its workspace.
+pub fn resolved_table(text: &str, dir: Option<&Path>) -> Result<toml::Table> {
     let mut raw: toml::Table = toml::from_str(text)?;
+    validate_schema(&raw)?;
+    let mut shared = None;
+    for section in [
+        "package",
+        "dependencies",
+        "dev-dependencies",
+        "optional-dependencies",
+    ] {
+        let Some(table) = raw.get_mut(section).and_then(toml::Value::as_table_mut) else {
+            continue;
+        };
+        for (key, value) in table.iter_mut() {
+            if value.get("workspace").and_then(toml::Value::as_bool) != Some(true) {
+                continue;
+            }
+            if shared.is_none() {
+                let path = dir
+                    .context("workspace inheritance requires a member")?
+                    .canonicalize()?;
+                for parent in path.ancestors().skip(1) {
+                    let file = parent.join("nano.toml");
+                    if !file.is_file() {
+                        continue;
+                    }
+                    let root: toml::Table = toml::from_str(&fs::read_to_string(file)?)?;
+                    let Some(ws) = root.get("workspace") else {
+                        continue;
+                    };
+                    validate_schema(&root)?;
+                    let relative = nanojs_format::archive_path(path.strip_prefix(parent)?)
+                        .context("invalid workspace member")?;
+                    let matches = |key: &str| -> Result<bool> {
+                        Ok(files_patterns(ws, key)?.iter().any(|p| {
+                            p.matches_with(
+                                &relative,
+                                glob::MatchOptions {
+                                    require_literal_separator: true,
+                                    ..Default::default()
+                                },
+                            )
+                        }))
+                    };
+                    ensure!(
+                        matches("members")? && !matches("exclude")?,
+                        "package outside workspace"
+                    );
+                    shared = Some(ws.clone());
+                    break;
+                }
+            }
+            let group = if section == "package" {
+                "package"
+            } else {
+                "dependencies"
+            };
+            if let Some(item) = shared
+                .as_ref()
+                .and_then(|w| w.get(group))
+                .and_then(|v| v.get(key))
+            {
+                ensure!(
+                    value.get("version").is_none(),
+                    "cannot override workspace.dependencies.{key} version"
+                );
+                *value = item.clone();
+            } else if section == "package" {
+                bail!("missing workspace.package.{key}")
+            }
+        }
+    }
+    Ok(raw)
+}
+
+fn files_patterns(ws: &toml::Value, key: &str) -> Result<Vec<glob::Pattern>> {
+    ws.get(key)
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|v| {
+            Ok(glob::Pattern::new(
+                v.as_str()
+                    .context("invalid workspace pattern")?
+                    .trim_start_matches("./")
+                    .trim_end_matches('/'),
+            )?)
+        })
+        .collect()
+}
+
+fn parse(text: &str, dir: Option<&Path>) -> Result<Manifest> {
+    let from_file = dir.is_some();
+    let mut raw = resolved_table(text, dir)?;
+    let mut data = raw.clone();
+    for group in ["dependencies", "dev-dependencies", "optional-dependencies"] {
+        if let Some(deps) = data.get_mut(group).and_then(toml::Value::as_table_mut) {
+            for (_, value) in deps.iter_mut() {
+                if let Some(t) = value.as_table_mut() {
+                    if let Some(gh) = t.remove("gh") {
+                        let canonical = spec::repository(&format!("gh:{}", gh.as_str().unwrap()))?;
+                        t.insert("git".into(), canonical[4..].to_owned().into());
+                    }
+                }
+            }
+        }
+    }
+    let mut m: Manifest = toml::Value::Table(data).try_into()?;
+    if let Some(repo) = &mut m.package.repository {
+        *repo = spec::repository(repo)?
+    }
+    if let Some(njx) = &m.toolchain.njx {
+        ensure!(
+            version::matches(njx, &semver::Version::parse(env!("CARGO_PKG_VERSION"))?)?,
+            "incompatible njx version"
+        );
+    }
+    for r in m.package.retract.iter().flatten() {
+        if let Some(range) = r["range"].as_str() {
+            version::Requirement::parse(range).context("invalid package.retract range")?;
+        }
+    }
+    m.replace = std::mem::take(&mut m.replace)
+        .into_iter()
+        .map(|(k, v)| {
+            Ok((
+                if spec::locator(&k) {
+                    spec::repository(&k)?
+                } else {
+                    k
+                },
+                v,
+            ))
+        })
+        .collect::<Result<_>>()?;
     if from_file {
         raw.insert("nano".into(), true.into());
     }
     m.nano = from_file;
+    crate::bins::entries(&m)?;
     nanojs_package_json::validate(m.exports.as_ref(), Some(&m.imports))?;
     m.fingerprint = fingerprint(&raw)?;
     Ok(m)
@@ -220,18 +378,19 @@ fn update_dependencies(dev: bool, updates: &[(String, String)], remove: &[String
     let project = Path::new("nano.toml");
     if project.exists() {
         let mut m: toml::Table = toml::from_str(&fs::read_to_string(project)?)?;
+        validate_schema(&m)?;
         let dest = if dev {
             "dev-dependencies"
         } else {
             "dependencies"
         };
-        for group in ["dependencies", "dev-dependencies"] {
+        for group in ["dependencies", "dev-dependencies", "optional-dependencies"] {
             if let Some(values) = m.get_mut(group) {
                 let values = values.as_table_mut().context("invalid dependencies")?;
                 for name in remove {
                     values.remove(name);
                 }
-                if group != dest {
+                if group != dest && group != "optional-dependencies" {
                     for (key, _) in updates {
                         values.remove(key);
                     }
@@ -245,6 +404,7 @@ fn update_dependencies(dev: bool, updates: &[(String, String)], remove: &[String
                 .context("invalid dependencies")?
                 .insert(key.clone(), value.clone().into());
         }
+        validate_schema(&m)?;
         return atomic(project, toml::to_string_pretty(&m)?.as_bytes());
     }
     let path = Path::new("package.json");
@@ -303,6 +463,124 @@ impl Compiler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_metadata_survives_cache_copy() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let pkg = root.path().join("packages/tool");
+        fs::create_dir_all(&pkg)?;
+        fs::write(root.path().join("nano.toml"),"schema=1\n[workspace]\nmembers=['packages/*']\n[workspace.package]\nrepository='gh:org/tools'\nversion='1.0.0'\n[workspace.dependencies]\nlib='npm:lib@^2'")?;
+        fs::write(pkg.join("nano.toml"),"schema=1\n[package]\nname='tool'\nrepository.workspace=true\nversion.workspace=true\n[dependencies]\nlib.workspace=true")?;
+        let cache = tempfile::tempdir()?;
+        fs::create_dir(cache.path().join("src"))?;
+        let (_, _, copy) = crate::cache::store(cache.path(), &pkg, "tool", None)?;
+        let m = load(&copy)?;
+        assert_eq!(
+            m.package.repository.as_deref(),
+            Some("git:github.com/org/tools.git")
+        );
+        assert_eq!(m.package.version.as_deref(), Some("1.0.0"));
+        assert_eq!(spec::parse("lib", &m.dependencies["lib"])?.1, "^2");
+        Ok(())
+    }
+
+    #[test]
+    fn strict_schema_one() {
+        for extra in [
+            "name='oops'",
+            "overrides={}",
+            "optionalDependencies={}",
+            "retract=[]",
+            "[unknown]",
+            "[package]\nname='git:github.com/o/p.git'",
+            "[package]\nname='A'",
+            "[package]\nrepository='https://github.com/o/../p'",
+            "[[package.retract]]\nreason='why'",
+            "[[package.retract]]\nversion='1.0.0'\nrange='*'\nreason='x'",
+            "bin='./app.ts'",
+            "[bin.foo]\nentry='../escape'",
+            "[bin.foo]\nentry='./../escape'",
+            "[bin.foo]\nentry='./a'\nprofile='bad'",
+            "[bin.foo]\nentry='./a'\nunknown=true",
+            "[bin.foo]\nentry='./a'\n[bin.foo.man]\ngenerate=[]",
+            "[release.binaries]\ntargets=[]",
+            "[build.runtime_flags]\ndisable_proto='bad'",
+        ] {
+            assert!(
+                nano(&format!("schema=1\n{extra}"), true).is_err(),
+                "{extra}"
+            );
+        }
+        let m = nano(
+            "schema=1\nbin='./cli.ts'\n[package]\nname='app'\n[metadata.plugin]\nanything=[1,2]",
+            true,
+        )
+        .unwrap();
+        assert_eq!(crate::bins::entries(&m).unwrap()["app"].entry, "cli.ts");
+        let m = npm(br#"{"name":"@org/app","bin":"lib.js","extra":true}"#).unwrap();
+        assert_eq!(crate::bins::entries(&m).unwrap()["app"].entry, "lib.js");
+    }
+
+    #[test]
+    fn repository_identity_and_structured_bins() {
+        for locator in [
+            "gh:Owner/Repo",
+            "github:Owner/Repo",
+            "git:github.com/Owner/Repo.git",
+            "https://github.com/Owner/Repo",
+            "https://github.com/Owner/Repo.git",
+        ] {
+            let mut m = nano(
+                &format!(
+                    r#"schema=1
+[package]
+name="tool"
+repository="{locator}"
+version="1.2.0"
+[[package.retract]]
+range="^1.0"
+reason="withdrawn"
+[bin]
+first="./first.js"
+[bin.tool]
+entry="./cli.ts"
+bundle=false
+default=true
+profile="minimal"
+man="./cli.1"
+completions={{ generate=["complete","{{shell}}"] }}
+runtime_flags={{ no_warnings=false }}
+permissions={{ fs_read=["$CWD"] }}
+[build]
+bundle=true
+runtime_flags={{no_warnings=true,disable_proto="throw"}}
+[dependencies]
+foo={{gh="Owner/Repo",version="^1"}}"#
+                ),
+                true,
+            )
+            .unwrap();
+            assert_eq!(
+                m.package.repository.as_deref(),
+                Some("git:github.com/Owner/Repo.git")
+            );
+            assert_eq!(
+                spec::parse("foo", &m.dependencies["foo"]).unwrap().0,
+                m.package.repository.clone().unwrap()
+            );
+            let t = &crate::bins::entries(&m).unwrap()["tool"];
+            crate::bins::configure(&mut m, t);
+            assert!(!m.build.bundle);
+            assert_eq!(
+                crate::startup::arguments(&m).unwrap(),
+                [
+                    "--disable-proto=throw",
+                    "--permission",
+                    "--allow-fs-read=$CWD"
+                ]
+            );
+        }
+    }
 
     #[test]
     fn both_manifests_resolve_npm_ranges_identically() {

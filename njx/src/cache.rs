@@ -60,7 +60,16 @@ pub fn store(
     id: &str,
     expected: Option<&str>,
 ) -> Result<(String, String, PathBuf)> {
-    let files = files::files(path)?;
+    let mut files = files::files(path)?;
+    if !path.starts_with(cache.join("src")) {
+        if let Some(bytes) = files.get_mut("nano.toml") {
+            let text = std::str::from_utf8(bytes)?;
+            let resolved = crate::manifest::resolved_table(text, Some(path))?;
+            if resolved != toml::from_str::<toml::Table>(text)? {
+                *bytes = toml::to_string_pretty(&resolved)?.into_bytes();
+            }
+        }
+    }
     let digest = files::digest(&files);
     let src = hex(&digest);
     let h1 = format!("h1:{}", STANDARD.encode(digest));

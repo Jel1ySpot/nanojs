@@ -27,6 +27,42 @@ pub fn workspace_target(spec: &str) -> Result<Option<(&str, &str)>> {
     Ok(Some(pair))
 }
 
+/// The Git identity shared by locks, releases and provenance.
+pub fn repository(s: &str) -> Result<String> {
+    let github = s.strip_prefix("gh:").or_else(|| s.strip_prefix("github:"));
+    let (host, path) = if let Some(path) = github {
+        ("github.com", path)
+    } else {
+        let repo = if let Some(repo) = s.strip_prefix("git:") {
+            ensure!(repo.ends_with(".git"), "expected .git repository suffix");
+            repo
+        } else {
+            s.strip_prefix("https://")
+                .context("expected gh:, github:, git: or https:// repository")?
+        };
+        repo.split_once('/').context("missing repository path")?
+    };
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    ensure!(
+        host.split('.')
+            .all(|part| !part.is_empty()
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            && safe(path)
+            && path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b))
+            && (!host.eq_ignore_ascii_case("github.com") || path.split('/').count() == 2),
+        "invalid repository {s}"
+    );
+    Ok(format!("git:{}/{path}.git", host.to_ascii_lowercase()))
+}
+
+pub fn locator(s: &str) -> bool {
+    ["git:", "gh:", "github:", "https://"]
+        .iter()
+        .any(|prefix| s.starts_with(prefix))
+}
+
 pub fn parse(k: &str, v: &Dependency) -> Result<(String, String)> {
     if !k.contains(':') {
         valid_npm(k)?
@@ -38,12 +74,22 @@ pub fn parse(k: &str, v: &Dependency) -> Result<(String, String)> {
                 .as_deref()
                 .or(tag.as_deref())
                 .context("missing git version")?;
-            return Ok((format!("git:{git}"), version.trim_start_matches('v').into()));
+            return Ok((
+                repository(&format!("git:{git}"))?,
+                version.strip_prefix('v').unwrap_or(version).into(),
+            ));
         }
-        Dependency::Range(s) => s.as_str(),
+        Dependency::Range(s) | Dependency::Source { source: s, .. } => s.as_str(),
         _ => "*",
     };
-    if s.starts_with("npm:") || s.starts_with("git:") || s.starts_with("jsr:") {
+    if locator(s) {
+        let (repo, range) = split(s);
+        return Ok((repository(repo)?, range.into()));
+    }
+    if locator(k) {
+        return Ok((repository(k)?, s.into()));
+    }
+    if s.starts_with("npm:") || s.starts_with("jsr:") {
         let (n, r) = split(s);
         return Ok((n.into(), r.into()));
     }

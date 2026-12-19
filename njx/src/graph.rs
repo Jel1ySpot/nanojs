@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 pub struct Graph {
     pub compiler: Compiler,
     pub root: Manifest,
+    pub root_dir: PathBuf,
     pub dir: PathBuf,
     pub index: Index,
     pub routes: BTreeMap<String, Map>,
@@ -62,6 +63,7 @@ impl Graph {
             .map(|p| (files[&p.id].clone(), translate(&p.deps, &files)))
             .collect();
         let mut g = Self {
+            root_dir: workspace.root.clone(),
             root,
             compiler,
             cache,
@@ -128,6 +130,7 @@ impl Graph {
             )?;
             if path == active {
                 selected = dir;
+                self.root_dir = path.clone();
                 self.index.root_deps = index.root_deps;
                 if let Some((_, m)) = workspace.members.values().find(|(p, _)| p == &path) {
                     self.root = m.clone()

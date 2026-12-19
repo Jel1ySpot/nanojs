@@ -52,8 +52,34 @@ impl ToolScope {
     }
 }
 
-pub fn transform(path: &Path, bundle: bool) -> Result<Vec<u8>> {
+impl crate::model::Build {
+    pub fn esbuild(&self, cmd: &mut Command, bundle: bool) -> Result<()> {
+        if self.minify {
+            cmd.arg("--minify");
+        }
+        if self.sourcemap == "external" {
+            anyhow::bail!("external sourcemaps require a separate esbuild output file")
+        }
+        if self.sourcemap == true || self.sourcemap == "inline" {
+            cmd.arg("--sourcemap=inline");
+        }
+        for (key, value) in &self.define {
+            cmd.arg(format!("--define:{key}={value}"));
+        }
+        if bundle {
+            let conditions = std::iter::once("nanojs")
+                .chain(self.conditions.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(",");
+            cmd.arg(format!("--conditions={conditions}"));
+        }
+        Ok(())
+    }
+}
+
+pub fn transform(path: &Path, bundle: bool, build: &crate::model::Build) -> Result<Vec<u8>> {
     let mut cmd = Command::new(tool("esbuild")?);
+    build.esbuild(&mut cmd, bundle)?;
     let mut temp = None;
     let mut entry = path.to_path_buf();
     if let Some(root) = path

@@ -39,11 +39,12 @@ impl Workspace {
             };
             let mut paths = std::collections::BTreeSet::new();
             let mut excluded = std::collections::BTreeSet::new();
-            for raw in &workspace.members {
+            let exclude = workspace.exclude.iter().map(|s| format!("!{s}"));
+            for raw in workspace.members.iter().cloned().chain(exclude) {
                 let negative = raw.starts_with('!');
                 let pattern = raw
                     .strip_prefix('!')
-                    .unwrap_or(raw)
+                    .unwrap_or(&raw)
                     .trim_start_matches("./")
                     .trim_end_matches('/');
                 ensure!(safe(pattern), "workspace glob must stay inside the root");

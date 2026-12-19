@@ -52,29 +52,34 @@ if (!Object.hasOwn(scripts, name) || typeof scripts[name] !== "string") {
     let child;
     const options = { cwd: path.dirname(manifest), env, stdio: "inherit" };
     if (windows) {
-        // Expand data after cmd has parsed operators and percent substitutions.
-        // Quote embedded quotes and trailing backslashes for the Windows CRT.
-        const tail = args
-            .map((arg, i) => {
+        let command = scripts[name];
+        if (args.length) {
+            // cmd expands percent variables once for the whole line, before
+            // executing SET. Clear the temporary variable before running the script.
+            let key = "NODE_RUN_ARGS";
+            const keys = new Set(Object.keys(env).map(k => k.toUpperCase()));
+            while (keys.has(key)) key += "_";
+            env[key] = args.map(arg => {
                 if (/[\r\n]/.test(arg))
                     throw new TypeError("Script arguments cannot contain line breaks");
-                const key = "NODE_RUN_ARG_" + i;
-                env[key] = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&") + '"';
-                return " !" + key + "!";
-            })
-            .join("");
+                // Quote for the CRT, then escape operators and quotes for cmd.
+                const quoted = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&") + '"';
+                return quoted.replace(/[&|<>()^" \t]/g, "^$&");
+            }).join(" ");
+            command = 'set "' + key + '=" & ' + command + " %" + key + "%";
+        }
         child = spawn(
             process.env.ComSpec || "cmd.exe",
-            ["/d", args.length ? "/v:on" : "/v:off", "/s", "/c", '"' + scripts[name] + tail + '"'],
+            ["/d", "/v:off", "/s", "/c", '"' + command + '"'],
             { ...options, windowsVerbatimArguments: true }
         );
     } else {
-        child = spawn("/bin/sh", ["-c", scripts[name] + ' "$@"', name, ...args], options);
+        child = spawn("/bin/sh", ["-c", scripts[name] + (args.length ? ' "$@"' : ""), name, ...args], options);
     }
     const handlers = new Map();
     for (const signal of ["SIGINT", "SIGTERM"]) {
         const forward = () => {
-            if (!child.pid || child.exitCode !== null) return;
+            if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
             if (windows) child.kill(signal);
             else {
                 // The POSIX child_process backend creates a group for the shell.
@@ -97,7 +102,7 @@ if (!Object.hasOwn(scripts, name) || typeof scripts[name] !== "string") {
     });
     child.once("exit", (code, signal) => {
         cleanup();
-        if (signal) process.exitCode = 128 + require("node:os").constants.signals[signal];
-        else process.exitCode = code;
+        const number = signal && require("node:os").constants.signals[signal];
+        process.exitCode = signal ? (Number.isInteger(number) ? 128 + number : 1) : code;
     });
 }

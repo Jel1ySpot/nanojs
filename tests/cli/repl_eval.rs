@@ -1545,3 +1545,51 @@ if (answer !== 42 || touched) throw Error('unexpected stack hook access');
 "#,
     );
 }
+
+#[cfg(all(feature = "node", feature = "async-io", unix))]
+#[test]
+fn package_script_heredoc() {
+    let dir = TempDir::new("script-heredoc");
+    dir.write(
+        "package.json",
+        r#"{"scripts":{"go":"cat <<EOF\nliteral\nEOF"}}"#,
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .current_dir(dir.path())
+        .args(["--run", "go"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "literal\n");
+}
+#[cfg(all(feature = "node", feature = "async-io", windows))]
+#[test]
+fn package_script_literal_bang() {
+    let dir = TempDir::new("script-bang");
+    dir.write(
+        "package.json",
+        r#"{"scripts":{"go":"\"%NJS_EXE%\" probe.cjs !bang!"}}"#,
+    );
+    dir.write("probe.cjs",r#"console.log(JSON.stringify([process.argv.slice(2),Object.keys(process.env).filter(k=>k.startsWith("NODE_RUN_ARG"))]))"#);
+    let out = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env("NJS_EXE", env!("CARGO_BIN_EXE_nanojs"))
+        .env("bang", "changed")
+        .current_dir(dir.path())
+        .args([
+            "--run",
+            "go",
+            "--",
+            "a!",
+            "%PATH%",
+            "a\" & b",
+            "space here",
+            "tail\\",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out).trim(),
+        r#"[["!bang!","a!","%PATH%","a\" & b","space here","tail\\"],[]]"#
+    );
+}

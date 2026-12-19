@@ -50,6 +50,26 @@ fn separate_value(command: &clap::Command, flag: &str) -> bool {
     })
 }
 
+/// Standalone programs own their argv. Consume only complete, documented
+/// condition flags at the front, preserving the first program argument.
+#[cfg(feature = "node")]
+fn app_conditions(
+    args: &mut std::iter::Peekable<impl Iterator<Item = std::ffi::OsString>>,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    let mut flags = Vec::new();
+    while let Some(flag) = args.peek().and_then(|v| v.to_str()) {
+        let separate = matches!(flag, "-C" | "--conditions");
+        if !separate && !flag.starts_with("--conditions=") {
+            break;
+        }
+        flags.push(args.next().unwrap());
+        if separate {
+            flags.push(args.next().ok_or("missing condition name")?);
+        }
+    }
+    Ok(flags)
+}
+
 pub fn run() -> Result<i32, String> {
     let mut args = std::env::args_os();
     let program = args
@@ -63,28 +83,10 @@ pub fn run() -> Result<i32, String> {
     #[cfg(not(target_os = "linux"))]
     let executable = runtime.as_path();
     if let Some(app) = executable::application(executable).map_err(|e| e.to_string())? {
-        // Only leading condition flags belong to the runtime. Leave ordinary
-        // program arguments (including flags after the first argument) intact.
+        #[cfg(feature = "node")]
         let mut args = args.peekable();
         #[cfg(feature = "node")]
-        let startup_args = {
-            let mut flags = Vec::new();
-            while let Some(flag) = args.peek().and_then(|v| v.to_str()) {
-                if flag == "--" {
-                    args.next();
-                    break;
-                }
-                let separate = matches!(flag, "-C" | "--conditions");
-                if !separate && !flag.starts_with("--conditions=") && !flag.starts_with("-C") {
-                    break;
-                }
-                flags.push(args.next().unwrap());
-                if separate {
-                    flags.push(args.next().ok_or("missing condition name")?);
-                }
-            }
-            flags
-        };
+        let startup_args = app_conditions(&mut args)?;
         let mut argv = vec![runtime.to_string_lossy().into_owned()];
         argv.extend(args.map(|v| v.to_string_lossy().into_owned()));
         let engine = Engine::from_source(
@@ -103,24 +105,40 @@ pub fn run() -> Result<i32, String> {
         };
         let mut args = app.startup_args;
         nanojs_format::index::expand_grants(&mut args)?;
+        let mut argv: Vec<std::ffi::OsString> = std::iter::once("nanojs".into())
+            .chain(args.into_iter().map(Into::into))
+            .collect();
         #[cfg(feature = "node")]
-        args.extend(
-            startup_args
-                .into_iter()
-                .map(|s| s.to_string_lossy().into_owned()),
-        );
-        let engine = if args.is_empty() {
+        let env_options = {
+            argv.extend(startup_args);
+            env_files::node_options(&mut argv, 1)?
+        };
+        let engine = if argv.len() == 1 {
             engine
         } else {
+            #[cfg(feature = "node")]
+            let (options, env_conditions) = match env_options {
+                Some(parsed) => parsed,
+                None => (
+                    Cli::command()
+                        .try_get_matches_from(argv)
+                        .map_err(|e| e.to_string())?,
+                    Vec::new(),
+                ),
+            };
+            #[cfg(not(feature = "node"))]
             let options = Cli::command()
-                .try_get_matches_from(std::iter::once("nanojs".to_owned()).chain(args))
+                .try_get_matches_from(argv)
                 .map_err(|e| e.to_string())?;
             let mut startup = Cli::from_arg_matches(&options)
                 .map_err(|e| e.to_string())?
                 .run
                 .startup;
             #[cfg(feature = "node")]
-            apply_permissions(&mut startup)?;
+            {
+                startup.separate_env_conditions(env_conditions);
+                apply_permissions(&mut startup)?;
+            }
             startup.configure(engine)?
         };
         return engine.run().map(|v| v.exit_code).map_err(|e| e.to_string());
@@ -273,20 +291,15 @@ pub fn run() -> Result<i32, String> {
     let mut env_conditions = Vec::new();
     #[cfg(feature = "node")]
     if matches.subcommand_name() != Some("compile") {
-        if let Some(value) = std::env::var_os("NODE_OPTIONS") {
-            let parsed = value
-                .to_str()
-                .ok_or_else(|| "NODE_OPTIONS must be UTF-8".to_owned())
-                .and_then(|value| env_files::apply_options(value, &mut prefix, first_option));
-            match parsed {
-                Ok((parsed, conditions)) => {
-                    matches = parsed;
-                    env_conditions = conditions;
-                }
-                Err(error) => {
-                    option_error!("{program}: {error}");
-                    return Ok(9);
-                }
+        match env_files::node_options(&mut prefix, first_option) {
+            Ok(Some((parsed, conditions))) => {
+                matches = parsed;
+                env_conditions = conditions;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                option_error!("{program}: {error}");
+                return Ok(9);
             }
         }
     }
@@ -300,10 +313,7 @@ pub fn run() -> Result<i32, String> {
         };
         run.startup.env_flags = env_flags;
         run.startup.explicit_diagnostics = explicit_diagnostics;
-        // NODE_OPTIONS was prepended for clap. Keep its conditions separate
-        // from execArgv so a worker can replace either source independently.
-        run.startup.conditions.drain(..env_conditions.len());
-        run.startup.env_conditions = env_conditions;
+        run.startup.separate_env_conditions(env_conditions);
         if let Some(source) = run.eval.last().or_else(|| run.print.last()) {
             let inline_args: Vec<_> = inline
                 .into_iter()

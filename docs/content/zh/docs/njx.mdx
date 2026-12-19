@@ -246,7 +246,7 @@ console.log(encodeBase64("nanojs"));
 
 `njx build` 基于 `esbuild` 静态分析导入图，将当前宿主 `nanojs` 运行时与所有可达的 NJC v2 包打包为单个 `NJSAP2` 可执行文件：
 
-- 默认构建会保留静态引用的包自引用和 `#` 导入的本地条件分支。用 `./app -C custom` 或 `./app --conditions=custom` 启动独立程序。用 `./app -- -C custom` 将这些参数传给程序本身。
+- 默认构建会保留静态引用的包自引用和 `#` 导入的本地条件分支。用 `./app -C custom` 或 `./app --conditions=custom` 启动独立程序。启用 Node 的独立程序也会读取 `NODE_OPTIONS`。仅开头的 `-C NAME`、`--conditions NAME` 和 `--conditions=NAME` 会选择条件。遇到其他参数时，该参数及后续参数均原样传给程序，包括 `--` 和 `-Ccustom`。
 - `--bundle`：把已锁定的依赖源码图交给 `esbuild` 做 tree-shaking，合并为单份精简字节码（如果依赖需要按模块读取静态资源或动态查找，使用默认多包模式即可）。Windows 上请使用本地 NTFS 临时目录，打包时通过普通用户权限即可创建的目录联接关联各个包。
 - `--profile <minimal|no-node|node|node-io|winter-tc|wasm|full>`：在 nanojs 源码目录中通过 Cargo 构建精简特性运行时（可通过 `NJX_NANOJS_SOURCE` 指定源码路径）；需要本机原生构建依赖且不能同时锁定发行版运行时。
 - `njx build --profile wasm app.mjs` 选择独立 WebAssembly 运行时。需要 `node:wasi` 时使用 `full`。使用 SIMD 模块时，在 `[runtime].features` 中声明 `"wasm-simd"`，并使用添加了 `--features wasm-simd` 的运行时。

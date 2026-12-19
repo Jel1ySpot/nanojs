@@ -49,11 +49,14 @@ pub(super) fn load(matches: &ArgMatches) -> Result<Vec<String>, String> {
     Ok(flags)
 }
 
-pub(super) fn apply_options(
-    value: &str,
+pub(super) fn node_options(
     argv: &mut Vec<std::ffi::OsString>,
     start: usize,
-) -> Result<(ArgMatches, Vec<String>), String> {
+) -> Result<Option<(ArgMatches, Vec<String>)>, String> {
+    let Some(value) = env::var_os("NODE_OPTIONS") else {
+        return Ok(None);
+    };
+    let value = value.to_str().ok_or("NODE_OPTIONS must be UTF-8")?;
     use crate::cli::Cli;
     use clap::CommandFactory;
     use nanojs::engine::node_options;
@@ -95,6 +98,6 @@ pub(super) fn apply_options(
     argv.splice(start..start, options.into_iter().map(Into::into));
     command
         .try_get_matches_from(argv.iter())
-        .map(|matches| (matches, env_conditions))
+        .map(|matches| Some((matches, env_conditions)))
         .map_err(|e| format!("invalid NODE_OPTIONS: {e}"))
 }

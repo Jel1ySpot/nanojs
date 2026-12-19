@@ -519,6 +519,14 @@ pub struct Startup {
 }
 
 impl Startup {
+    /// Options from the environment precede command-line options in clap.
+    /// Keep the two sources separate when workers replace execArgv.
+    #[cfg(feature = "node")]
+    pub fn separate_env_conditions(&mut self, conditions: Vec<String>) {
+        self.conditions.drain(..conditions.len());
+        self.env_conditions = conditions;
+    }
+
     pub fn configure(&self, engine: nanojs::Engine) -> Result<nanojs::Engine, String> {
         #[cfg(feature = "node")]
         let engine = engine.with_startup(nanojs::engine::Startup {

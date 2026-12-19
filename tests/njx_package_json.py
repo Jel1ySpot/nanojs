@@ -138,6 +138,17 @@ new Worker(require.resolve('./worker.cjs'), {execArgv: []}).on('message', v=>con
     assert run(app, "-C", "custom") == "custom custom custom"
     assert run(app, "--conditions=custom") == "custom custom custom"
     assert run(app, "--", "-C", "custom") == expected
+    assert run(app, options={"NODE_OPTIONS": "-C custom"}) == "custom custom custom"
+    write("argv.cjs", """
+console.log(JSON.stringify([process.argv.slice(2), require('dual')]))
+""")
+    app = root.parent / ("argv" + EXE)
+    run("njx", "build", "argv.cjs", "-o", app)
+    for args in [["--"], ["--", "-C", "custom"], ["-Config", "--"], ["-Ccustom"], ["-C=custom"], ["x", "--conditions=custom"]]:
+        assert json.loads(run(app, *args)) == [args, "require"]
+    assert json.loads(run(app, "-C", "custom", "--", "ok")) == [["--", "ok"], "custom"]
+    assert json.loads(run(app, "--conditions", "other", "-Cool",
+                          options={"NODE_OPTIONS": "--conditions=custom"})) == [["-Cool"], "custom"]
     write("errors.cjs", """
 const assert = require('node:assert/strict');
 assert.throws(()=>require('#unknown_node_builtin'), {code:'ERR_UNKNOWN_BUILTIN_MODULE'});

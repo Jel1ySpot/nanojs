@@ -111,7 +111,7 @@ class TLSSocket extends Socket {
         this._parent = this._transport = raw;
         // Nested TLS records normally bypass Readable. Drain data buffered
         // before attachment (including the HTTP CONNECT head) in wire order.
-        const initial =
+        this._initialInput =
             raw instanceof TLSSocket && raw.readableLength ? raw.read(raw.readableLength) : null;
         if (raw instanceof Socket) raw._tlsOwner = this;
         this._handle = this.ssl;
@@ -163,7 +163,6 @@ class TLSSocket extends Socket {
             this.readyState = "open";
             this.emit("connect");
             this._start();
-            if (initial) this._pump(initial);
         };
         if (raw instanceof Socket && (raw.connecting || !raw._handle))
             raw.once("connect", connected);
@@ -236,7 +235,10 @@ class TLSSocket extends Socket {
             protocols: this._protocols,
             session: decodeSession(opts, opts.session),
         });
+        const initial = this._initialInput;
+        this._initialInput = null;
         if (!this._serverSide) this._pump();
+        if (initial && !this.destroyed) this._pump(initial);
     }
     _flushWire(callback) {
         const output = this._wire?.output();

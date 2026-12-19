@@ -150,14 +150,16 @@ export function accept(socket) {
                 !response.shouldKeepAlive ||
                 /\bclose\b/i.test(response.getHeader("connection") || "")
             ) {
-                if (handoff) {
+                if (handoff || request.complete) {
+                    // Consume trailing bytes without dispatching another request
+                    // or upgrade after committing to Connection: close. Let TCP
+                    // flush the FIN before releasing the peer's read half.
                     handoff = undefined;
                     clear();
                     socket.parser?.free();
-                    // Discard any buffered protocol bytes and finish the transport
-                    // even if the peer keeps its write half open.
-                    socket.end(() => socket.destroy());
-                } else socket.end();
+                    socket.resume();
+                }
+                socket.end();
             } else if (pending.length && !socket.writableEnded && !socket.destroyed)
                 pending[0].response.assignSocket(socket);
             else if (handoff) handoff();

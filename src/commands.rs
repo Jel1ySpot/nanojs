@@ -63,6 +63,28 @@ pub fn run() -> Result<i32, String> {
     #[cfg(not(target_os = "linux"))]
     let executable = runtime.as_path();
     if let Some(app) = executable::application(executable).map_err(|e| e.to_string())? {
+        // Only leading condition flags belong to the runtime. Leave ordinary
+        // program arguments (including flags after the first argument) intact.
+        let mut args = args.peekable();
+        #[cfg(feature = "node")]
+        let startup_args = {
+            let mut flags = Vec::new();
+            while let Some(flag) = args.peek().and_then(|v| v.to_str()) {
+                if flag == "--" {
+                    args.next();
+                    break;
+                }
+                let separate = matches!(flag, "-C" | "--conditions");
+                if !separate && !flag.starts_with("--conditions=") && !flag.starts_with("-C") {
+                    break;
+                }
+                flags.push(args.next().unwrap());
+                if separate {
+                    flags.push(args.next().ok_or("missing condition name")?);
+                }
+            }
+            flags
+        };
         let mut argv = vec![runtime.to_string_lossy().into_owned()];
         argv.extend(args.map(|v| v.to_string_lossy().into_owned()));
         let engine = Engine::from_source(
@@ -76,12 +98,24 @@ pub fn run() -> Result<i32, String> {
         )
         .map_err(|e| e.to_string())?;
         // SAFETY: embedded archives belong to the trusted executable.
-        return unsafe {
+        let engine = unsafe {
             engine.with_packages(std::path::Path::new("."), &app.index, Some(app.blobs))?
-        }
-        .run()
-        .map(|v| v.exit_code)
-        .map_err(|e| e.to_string());
+        };
+        #[cfg(feature = "node")]
+        let engine = if startup_args.is_empty() {
+            engine
+        } else {
+            let options = Cli::command()
+                .no_binary_name(true)
+                .try_get_matches_from(startup_args)
+                .map_err(|e| e.to_string())?;
+            let startup = Cli::from_arg_matches(&options)
+                .map_err(|e| e.to_string())?
+                .run
+                .startup;
+            startup.configure(engine)?
+        };
+        return engine.run().map(|v| v.exit_code).map_err(|e| e.to_string());
     }
     // Clap treats the e in -pe as the value of -p. Stop at the script boundary.
     let mut args = std::env::args_os().peekable();
@@ -738,29 +772,19 @@ fn file_entry(
     #[cfg(feature = "node")]
     let entry = if entry.is_dir() {
         let package = entry.join("package.json");
-        let main = if package.is_file() {
+        let main = if !entry.join("nano.toml").is_file() && package.is_file() {
             nanojs_package_json::PackageJson::parse(&read(&package)?)
                 .map_err(|e| format!("{e}: {}", package.display()))?
                 .main
-                .map(|s| entry.join(s))
         } else {
             None
         };
-        let index = entry.join("index.js");
-        main.and_then(|target| {
-            [
-                target.clone(),
-                {
-                    let mut name = target.as_os_str().to_owned();
-                    name.push(".js");
-                    PathBuf::from(name)
-                },
-                target.join("index.js"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
+        nanojs_package_json::legacy::entry("", main.as_deref(), |name| {
+            let candidate = entry.join(name);
+            candidate.is_file().then_some(candidate)
         })
-        .unwrap_or(index)
+        .map_err(|e| format!("{e}: {}", package.display()))?
+        .unwrap_or_else(|| entry.join("index.js"))
     } else {
         entry
     };

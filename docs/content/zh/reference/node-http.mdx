@@ -66,3 +66,5 @@ interface RequestOptions {
 HTTP/1.1 分塊傳輸可在 `end()` 前逐塊讀取本文，並於讀取結束時取得尾端標頭。固定長度的本文也會透過同一個通訊端串流傳送。伺服器可使用 `flushHeaders()` 提早傳送標頭。傳送後修改標頭會擲出 `ERR_HTTP_HEADERS_SENT`。使用 `--max-http-header-size` 設定預設標頭上限。`--insecure-http-parser` 可接受舊式標頭值。
 
 明文 HTTP 支持通过 `connect` 事件接管 `CONNECT` 隧道。服务端的 `shouldUpgradeCallback(request)` 可决定升级请求是否进入 `upgrade` 事件。普通请求的标头数量超过正数 `server.maxHeadersCount` 时，明文服务端通过 `clientError` 报告 `HPE_HEADER_OVERFLOW`。未注册监听器时返回 431。
+
+别名 `_http_agent`、`_http_client`、`_http_incoming`、`_http_outgoing` 和 `_http_server` 与 `http` 共享构造函数。代理模块共享 `globalAgent` 访问器，入站消息模块提供 `readStart` 和 `readStop`。

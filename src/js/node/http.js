@@ -3,7 +3,7 @@ import { createAgentClass } from "./http/agent.js";
 import { clientClass } from "./http/client.js";
 import { serverClass, accept } from "./http/server.js";
 import { maxHeaderSize, resizePool } from "./http/parser.js";
-import { IncomingMessage } from "./http/incoming.js";
+import { IncomingMessage, readStart, readStop } from "./http/incoming.js";
 import { OutgoingMessage } from "./http/outgoing.js";
 import { ServerResponse } from "./http/response.js";
 import { STATUS_CODES, METHODS } from "./http/constants.js";
@@ -105,4 +105,20 @@ export function createHttpModule(config) {
     return moduleExports;
 }
 
-export default createHttpModule({ protocol: "http:", defaultPort: 80, secure: false });
+const http = createHttpModule({ protocol: "http:", defaultPort: 80, secure: false });
+
+export default http;
+export const agent = Object.defineProperty(
+    { Agent: http.Agent },
+    "globalAgent",
+    Object.getOwnPropertyDescriptor(http, "globalAgent")
+);
+export const client = { ClientRequest: http.ClientRequest };
+export const incoming = { IncomingMessage, readStart, readStop };
+export const outgoing = { OutgoingMessage, validateHeaderName, validateHeaderValue };
+export const server = {
+    Server: http.Server,
+    ServerResponse,
+    STATUS_CODES,
+    _connectionListener: accept,
+};

@@ -20,9 +20,7 @@ const fsConstants = isObject(fsModule.constants) ? fsModule.constants : {};
 const osConstants = isObject(osModule.constants) ? osModule.constants : {};
 const cryptoConstants = isObject(cryptoModule.constants) ? cryptoModule.constants : {};
 
-// Node 24's `constants` module exposes exactly these filesystem keys on
-// Linux.  Existing `fs.constants` values win; the remaining keys are filled
-// from the libc bridge and the fixed libuv ABI values below.
+// The legacy flat module exposes a subset of fs.constants.
 const NODE_FS_CONSTANTS = [
     "UV_FS_SYMLINK_DIR",
     "UV_FS_SYMLINK_JUNCTION",
@@ -86,30 +84,6 @@ const NODE_FS_CONSTANTS = [
     "COPYFILE_FICLONE_FORCE",
 ];
 
-// libuv's public ABI values.  `UV_FS_O_*` are zero on Unix (they are Windows
-// share/access flags), and the remaining values are the same on every Unix
-// release.  Values already provided by `fs.constants` take precedence.
-const LIBUV_FS_CONSTANTS = Object.freeze({
-    UV_FS_SYMLINK_DIR: 1,
-    UV_FS_SYMLINK_JUNCTION: 2,
-    UV_DIRENT_UNKNOWN: 0,
-    UV_DIRENT_FILE: 1,
-    UV_DIRENT_DIR: 2,
-    UV_DIRENT_LINK: 3,
-    UV_DIRENT_FIFO: 4,
-    UV_DIRENT_SOCKET: 5,
-    UV_DIRENT_CHAR: 6,
-    UV_DIRENT_BLOCK: 7,
-    UV_FS_O_FILEMAP: 0,
-    UV_FS_O_TEMPORARY: 0,
-    UV_FS_O_SHORT_LIVED: 0,
-    UV_FS_O_SEQUENTIAL: 0,
-    UV_FS_O_RANDOM: 0,
-    UV_FS_COPYFILE_EXCL: 1,
-    UV_FS_COPYFILE_FICLONE: 2,
-    UV_FS_COPYFILE_FICLONE_FORCE: 4,
-});
-
 // Node exposes libuv's scheduling priorities.  These are kept as ABI values
 // rather than copied from the shared `os.constants` table, which exists
 // independently and therefore stays untouched.
@@ -137,21 +111,9 @@ function copyMissing(target, source) {
 
 const constants = {};
 
-for (const name of NODE_FS_CONSTANTS) {
-    if (hasOwn(LIBUV_FS_CONSTANTS, name)) constants[name] = LIBUV_FS_CONSTANTS[name];
-}
 copyPresent(constants, fsConstants, NODE_FS_CONSTANTS);
 
 if (isObject(native)) {
-    const nativeFs = native.fs;
-    if (isObject(nativeFs)) {
-        for (const name of NODE_FS_CONSTANTS) {
-            if (!hasOwn(constants, name) && hasOwn(nativeFs, name)) {
-                constants[name] = nativeFs[name];
-            }
-        }
-    }
-
     // Node flattens os.constants one level: errno, signals, priority, and
     // dlopen.  Top-level UV_UDP_REUSEADDR is not part of legacy constants.
     for (const group of ["errno", "signals", "dlopen"]) {

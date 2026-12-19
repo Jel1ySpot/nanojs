@@ -73,3 +73,5 @@ interface CpuUsage {
 - `platform: string`、`arch: string`、`pid: number`、`ppid: number`、`version: string`、`versions: ProcessVersions`、`release: ProcessRelease`
 - `stdin`、`stdout`、`stderr`（启用 `async-io` 时为 TTY 流）
 - `debugPort: number`、`sourceMapsEnabled: boolean`、`features: object`、`config: object`、`allowedNodeEnvironmentFlags: Set<string>`、`finalization: object`、`report: object`、`moduleLoadList: string[]`
+
+关闭权限模型时，`process.binding(name)` 按需加载并缓存三个对象。`constants` 包含 os、fs、crypto 和 zlib 的常量表，`buffer` 提供 `kMaxLength` 和 `kStringMaxLength`，`uv` 提供 `UV_*` 错误编号、`errname(code)` 和 `getErrorMap()`。其他名称会抛出异常。启用权限模型后，所有调用均抛出 `ERR_ACCESS_DENIED`。

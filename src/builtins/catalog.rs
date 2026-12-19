@@ -68,6 +68,15 @@ pub const BUILTINS: &[Builtin] = &[
         .binding("promises")
         .io(),
     builtin!("http", "node/http").io(),
+    builtin!("_http_agent", "node/http").binding("agent").io(),
+    builtin!("_http_client", "node/http").binding("client").io(),
+    builtin!("_http_incoming", "node/http")
+        .binding("incoming")
+        .io(),
+    builtin!("_http_outgoing", "node/http")
+        .binding("outgoing")
+        .io(),
+    builtin!("_http_server", "node/http").binding("server").io(),
     builtin!("_http_common", "node/http/common").io(),
     builtin!("http2", "node/http2").io(),
     builtin!("https", "node/https").io(),
@@ -88,6 +97,11 @@ pub const BUILTINS: &[Builtin] = &[
     builtin!("repl", "node/repl/index").io(),
     builtin!(prefixed "node:sea", "node/sea"),
     builtin!(prefixed "node:sqlite", "node/sqlite"),
+    builtin!("_stream_readable", "node/stream/index").binding("Readable"),
+    builtin!("_stream_writable", "node/stream/index").binding("Writable"),
+    builtin!("_stream_duplex", "node/stream/index").binding("Duplex"),
+    builtin!("_stream_transform", "node/stream/index").binding("Transform"),
+    builtin!("_stream_passthrough", "node/stream/index").binding("PassThrough"),
     builtin!("stream", "node/stream/index"),
     builtin!("stream/consumers", "node/stream/consumers"),
     builtin!("stream/iter", "node/stream_iter/index"),

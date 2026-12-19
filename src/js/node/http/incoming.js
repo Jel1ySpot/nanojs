@@ -235,3 +235,11 @@ Object.defineProperties(IncomingMessage.prototype, {
         },
     },
 });
+
+export function readStart(socket) {
+    if (socket?.readable && !socket._paused) socket.resume();
+}
+
+export function readStop(socket) {
+    socket?.pause();
+}

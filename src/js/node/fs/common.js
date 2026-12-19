@@ -1,3 +1,4 @@
+import platformConstants from "njs:native/constants";
 import native from "njs:native/std";
 import { getBuiltin } from "../../registry.js";
 import { ERRNO, invalidArgType } from "../errors.js";
@@ -116,6 +117,7 @@ const nativeOpenFlags =
         ? nativeFs._nativeOpenFlags
         : null;
 const constants = {
+    ...platformConstants.fs,
     F_OK: 0,
     R_OK: 4,
     W_OK: 2,

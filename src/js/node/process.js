@@ -410,7 +410,7 @@ process.binding = function binding(name) {
             "ERR_ACCESS_DENIED",
             "process.binding() is blocked by the permission model"
         );
-    throw new Error("No such module: " + String(name));
+    return runtime.load("node/internal/binding.js").getBinding(name);
 };
 import { addonFunction } from "./napi.js";
 addonFunction.fatalException = (err) => process._fatalException(err, false);

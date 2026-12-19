@@ -36,6 +36,7 @@ fn entries() -> BTreeSet<&'static str> {
     if cfg!(feature = "node") {
         files.extend([
             "node/bootstrap.js",
+            "node/internal/binding.js",
             "node/stack_trace.js",
             "node/freeze.js",
             "node/fs/utf8_stream.js",

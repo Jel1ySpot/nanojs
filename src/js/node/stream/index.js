@@ -135,5 +135,5 @@ Stream._uint8ArrayToBuffer = function _uint8ArrayToBuffer(chunk) {
     return new FastBuffer(chunk.buffer, chunk.byteOffset, chunk.byteLength);
 };
 export default Stream;
-export const { Readable, Writable, Duplex, Transform } = Stream;
+export const { Readable, Writable, Duplex, Transform, PassThrough } = Stream;
 export { promises };

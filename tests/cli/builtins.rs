@@ -626,3 +626,49 @@ assert.equal(url.parse('http://[::1]:123/').hostname,'::1');
 "#,
     );
 }
+
+#[test]
+fn legacy_bindings_and_aliases() {
+    let dir = TempDir::new("legacy-bindings");
+    let entry = dir.write("entry.mjs", r#"
+import assert from "node:assert/strict";
+import {createRequire, isBuiltin, builtinModules} from "node:module";
+const require = createRequire(import.meta.url);
+for (const name of ["__proto__", "constructor", "fs", "njs:native/runtime"])
+    assert.throws(()=>process.binding(name), /No such module/);
+const b = process.binding("constants");
+assert(Object.isFrozen(b));
+assert.equal(process.binding("constants"), b);
+for (const id of ["os","fs","crypto","zlib"]) assert.equal(b[id], require(id).constants);
+assert.equal(b.fs.S_IFMT, require("constants").S_IFMT);
+for (const k of ["kMaxLength","kStringMaxLength"]) assert.equal(process.binding("buffer")[k],require("buffer")[k]);
+const uv = process.binding("uv");
+assert.equal(uv.errname(uv.UV_ENOENT),"ENOENT");
+assert.deepEqual(uv.getErrorMap(),require("util").getSystemErrorMap());
+for (const key of ["Readable","Writable","Duplex","Transform","PassThrough"]) {
+    const name = "_stream_"+key.toLowerCase();
+    const value = require(name);
+    assert.equal(value,require("stream")[key]);
+    assert.equal((await import("node:"+name)).default,value);
+    if(key==="Readable") assert.equal(typeof value.prototype.map,"function");
+}
+for (const id of ["agent","client","incoming","outgoing","server"]) {
+    const name = "_http_"+id;
+    assert.equal(isBuiltin(name),isBuiltin("http"));
+    assert.equal(builtinModules.includes(name),isBuiltin("http"));
+    if(!isBuiltin(name)) continue;
+    const value = require(name);
+    assert.equal((await import("node:"+name)).default,value);
+    for(const key of Object.keys(value)) if (!key.startsWith("read")) assert.equal(value[key],require("http")[key]);
+    if(id==="agent"){
+        const old = value.globalAgent;
+        value.globalAgent = new value.Agent();
+        assert.equal(require("http").globalAgent,value.globalAgent);
+        require("http").globalAgent = old;
+        assert.equal(value.globalAgent,old);
+    }
+}
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

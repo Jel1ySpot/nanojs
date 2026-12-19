@@ -131,7 +131,7 @@ The deprecated [`node:punycode`](docs/content/en/reference/node-punycode.mdx) mo
 
 [`node:inspector` and `node:inspector/promises`](docs/content/en/reference/node-inspector.mdx) support local QuickJS sessions for evaluating expressions, inspecting object properties and reading heap usage. Remote debugging and V8 profiling are unavailable.
 
-Private Node `internal/*` modules are unavailable. With `node` and `async-io`, [`_http_common`](docs/content/en/reference/node-http.mdx) exposes the HTTP/1 parser for buffer-based consumers.
+Private Node `internal/*` modules are unavailable. [Process bindings](docs/content/en/reference/node-process.mdx) cover constants, buffer limits and system errors. The [catalog](docs/content/en/reference.mdx) includes legacy stream and HTTP aliases. With `node` and `async-io`, [`_http_common`](docs/content/en/reference/node-http.mdx) exposes the HTTP/1 parser for buffer-based consumers.
 
 On Unix, workers can take ownership of [TCP sockets and listeners](docs/content/en/reference/node-worker-threads.mdx). Worker startup and messages preserve cyclic data, shared memory and transferred file handles. Workers support JavaScript `data:` URLs, piped standard streams and `SHARE_ENV`. [Child process stdio](docs/content/en/reference/node-child-process.mdx) accepts open file descriptors.
 

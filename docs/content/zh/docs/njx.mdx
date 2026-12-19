@@ -37,7 +37,7 @@ njx check src/main.ts
 
 ## 命令与任务
 
-每个目录优先使用 `nano.toml` 处理依赖、工作区发现、清单编辑和任务。仅有 `package.json` 时可运行 `njx add pkg@^1`、`njx add -D tool@^2` 或 `njx remove pkg`，保留 JSON 键顺序并自动同步。根清单的 `overrides` 支持为传递依赖指定替代版本范围，也支持按直接父包指定规则，例如 `{"parent":{"child":"^2"}}`。
+每个目录优先使用 `nano.toml` 处理依赖、工作区发现、清单编辑和任务。仅有 `package.json` 时可运行 `njx add pkg@^1`、`njx add -D tool@^2` 或 `njx remove pkg`，保留 JSON 键顺序并自动同步。两种清单中，用 `-D` 添加已有依赖都会将它移到开发依赖组。根清单的 `overrides` 支持为传递依赖指定替代版本范围，也支持按直接父包指定规则，例如 `{"parent":{"child":"^2"}}`。
 
 使用 `package.json` 时，`njx task check` 依次运行已定义的 `precheck`、`check` 和 `postcheck`，只向主脚本传递附加参数。每一步都会将 njx 工具目录放到 `PATH` 前面，并设置 `INIT_CWD`、`npm_lifecycle_event`、`npm_lifecycle_script`、`npm_package_json`、`npm_package_name` 和 `npm_package_version`。任一步失败即停止。
 
@@ -123,7 +123,7 @@ cooldown = "72h"
 
 ## 工作区（Workspaces）
 
-在 `package.json` 中可用 `"workspaces": ["packages/*", "!packages/ignored"]` 或 `"workspaces": {"packages":["packages/*", "!packages/ignored"]}`。npm 版本范围、`workspace:*`、`workspace:^`、`workspace:~`、`workspace:^1.2.0` 以及 `workspace:utils@^1` 等别名均可指向本地成员。版本不匹配会导致解析失败。用 `njx task --workspace utils check` 执行单个成员的脚本，或用 `njx task --workspaces check` 按依赖顺序执行全部成员的脚本。
+在 `package.json` 中可用 `"workspaces": ["packages/*", "!packages/ignored"]` 或 `"workspaces": {"packages":["packages/*", "!packages/ignored"]}`。npm 版本范围、`workspace:*`、`workspace:^`、`workspace:~`、`workspace:^1.2.0` 以及 `workspace:utils@^1` 等别名均可指向本地成员。成员 glob 可带 `./` 前缀和 `/` 后缀。运行 `njx add --alias local utils@workspace:^` 可将 `workspace:utils@^` 添加到 `local` 键。版本不匹配会导致解析失败。用 `njx task --workspace utils check` 执行单个成员的脚本，或用 `njx task --workspaces check` 按依赖顺序执行全部成员的脚本。
 
 在顶层 `nano.toml` 中声明成员目录：
 

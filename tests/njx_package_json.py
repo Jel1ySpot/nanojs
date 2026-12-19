@@ -30,7 +30,7 @@ def check(root):
 
     manifest = {
         "name": "root", "version": "1.0.0", "type": "module",
-        "workspaces": {"packages": ["packages/*", "!packages/ignored"]},
+        "workspaces": {"packages": ["./packages/*/", "!./packages/ignored/"]},
         "dependencies": {"dual": "workspace:^", "alias": "workspace:dual@~1.0.0"},
         "overrides": {"leaf": "^2"},
         "exports": {".": {"custom": "./custom.cjs", "default": "./default.cjs"}},
@@ -38,16 +38,19 @@ def check(root):
         "bin": {"sample": "./tool.cjs"},
         "scripts": {k: "nanojs task.cjs" for k in ("precheck", "check", "postcheck")},
     }
-    write("package.json", manifest)
+    write("package.json", "\ufeff" + json.dumps(manifest))
     write("packages/ignored/package.json", "{")
     write("packages/dual/package.json", {
         "name": "dual", "version": "1.0.1", "type": "module",
-        "dependencies": {"leaf": "^1"},
+        "dependencies": {"leaf": "^1", "other": "workspace:leaf@^1", "regular": "workspace:leaf@^2"},
+        "optionalDependencies": {"other": "workspace:leaf@^2"},
+        "devDependencies": {"other": "workspace:missing@*", "regular": "workspace:missing@*"},
+        "bundleDependencies": True, "bundledDependencies": [],
         "exports": {".": {"custom": "./custom.cjs", "import": "./import.js",
                            "require": "./require.cjs", "default": "./default.cjs"},
                     "./*": "./*.cjs", "./secret/*": None},
         "imports": {"#leaf": "leaf", "#builtin": "node:path", "#*": "./*.cjs"},
-        "scripts": {"check": "nanojs task.cjs"},
+        "scripts": {"check": "nanojs task.cjs", "unused": False},
     })
     write("packages/leaf/package.json", {
         "name": "leaf", "version": "2.0.1", "main": "./index.cjs",
@@ -127,7 +130,10 @@ new Worker(require.resolve('./worker.cjs'), {execArgv: []}).on('message', v=>con
     assert run(app) == expected
     assert not list(root.rglob("node_modules"))
     manifest["workspaces"] = ["packages/*", "!packages/ignored"]
-    write("package.json", manifest)
+    write("package.json", "\ufeff" + json.dumps(manifest))
+    run("njx", "add", "--alias", "local", "leaf@workspace:^")
+    assert json.loads((root/"package.json").read_text())["dependencies"]["local"] == "workspace:leaf@^"
+    run("njx", "remove", "local")
     run("njx", "add", "leaf@^2")
     assert json.loads((root/"package.json").read_text())["dependencies"]["leaf"] == "^2"
     run("njx", "remove", "leaf")
@@ -172,6 +178,13 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
     write("package.json", "{")
     assert run("njx", "task", "check") == "nano"
     run("njx", "sync")
+    write("nano.toml", 'schema=1\n[workspace]\nmembers=["./legacy/*/"]\n[dependencies]\nlocal="workspace:dot@*"\n')
+    for flag, group in [(["-D"], "dev-dependencies"), ([], "dependencies")]:
+        run("njx", "add", *flag, "--alias", "local", "dot@workspace:^")
+        text = (root / "nano.toml").read_text()
+        assert text.count("local =") == 1
+        assert f'[{group}]\nlocal = "workspace:dot@^"' in text
+        assert (root / "package.json").read_text() == "{"
 
 
 if __name__ == "__main__":

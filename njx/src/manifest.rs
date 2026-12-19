@@ -6,7 +6,7 @@ use crate::util::atomic;
 use crate::util::hash;
 use crate::version;
 use anyhow::{bail, ensure, Context, Result};
-use nanojs_package_json::PackageJson;
+use nanojs_package_json::{strip_bom, PackageJson};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -27,23 +27,22 @@ pub fn load(dir: &Path) -> Result<Manifest> {
 
 // Hash the full canonical input, including unknown fields, for existing locks.
 fn npm(bytes: &[u8]) -> Result<Manifest> {
-    let mut raw: serde_json::Map<_, _> = serde_json::from_slice(bytes)?;
+    let mut raw: serde_json::Map<_, _> = serde_json::from_slice(strip_bom(bytes))?;
     let package = PackageJson::from_value(&serde_json::Value::Object(raw.clone()))?;
     let fingerprint = fingerprint(&raw)?;
+    if let Some(alias) = raw.shift_remove("bundleDependencies") {
+        raw.entry("bundledDependencies").or_insert(alias);
+    }
     // npm allows arbitrary metadata under keys used by nano.toml.
     raw.retain(|key, _| {
         matches!(
             key.as_str(),
             "name"
                 | "version"
-                | "type"
-                | "workspaces"
-                | "scripts"
                 | "overrides"
                 | "engines"
                 | "files"
                 | "bundledDependencies"
-                | "bundleDependencies"
                 | "main"
                 | "bin"
                 | "imports"
@@ -65,6 +64,13 @@ fn npm(bytes: &[u8]) -> Result<Manifest> {
         }
         Err(anyhow::Error::from(err))
     })?;
+    m.package_type = package.package_type;
+    if let serde_json::Value::Object(scripts) = package.scripts {
+        m.scripts = scripts
+            .into_iter()
+            .filter_map(|(key, value)| value.as_str().map(|cmd| (key, cmd.to_owned())))
+            .collect();
+    }
     m.workspace = package
         .workspaces
         .map(|members| crate::model::Workspace { members });
@@ -182,7 +188,13 @@ pub fn add(dev: bool, alias: Option<&str>, sources: &[String]) -> Result<()> {
         };
         let key = alias.unwrap_or(name);
         let value = if alias.is_some() {
-            if name.contains(':') {
+            if let Some(range) = version.strip_prefix("workspace:") {
+                if range.contains('@') {
+                    version.into()
+                } else {
+                    format!("workspace:{name}@{range}")
+                }
+            } else if name.contains(':') {
                 arg.clone()
             } else {
                 format!("npm:{arg}")
@@ -203,29 +215,35 @@ fn update_dependencies(dev: bool, updates: &[(String, String)], remove: &[String
     let project = Path::new("nano.toml");
     if project.exists() {
         let mut m: toml::Table = toml::from_str(&fs::read_to_string(project)?)?;
+        let dest = if dev {
+            "dev-dependencies"
+        } else {
+            "dependencies"
+        };
         for group in ["dependencies", "dev-dependencies"] {
             if let Some(values) = m.get_mut(group) {
                 let values = values.as_table_mut().context("invalid dependencies")?;
                 for name in remove {
                     values.remove(name);
                 }
+                if group != dest {
+                    for (key, _) in updates {
+                        values.remove(key);
+                    }
+                }
             }
         }
         for (key, value) in updates {
-            m.entry(if dev {
-                "dev-dependencies"
-            } else {
-                "dependencies"
-            })
-            .or_insert(toml::Value::Table(Default::default()))
-            .as_table_mut()
-            .context("invalid dependencies")?
-            .insert(key.clone(), value.clone().into());
+            m.entry(dest)
+                .or_insert(toml::Value::Table(Default::default()))
+                .as_table_mut()
+                .context("invalid dependencies")?
+                .insert(key.clone(), value.clone().into());
         }
         return atomic(project, toml::to_string_pretty(&m)?.as_bytes());
     }
     let path = Path::new("package.json");
-    let mut m: serde_json::Map<_, _> = serde_json::from_slice(&fs::read(path)?)?;
+    let mut m: serde_json::Map<_, _> = serde_json::from_slice(strip_bom(&fs::read(path)?))?;
     let dest = if dev {
         "devDependencies"
     } else {
@@ -316,6 +334,31 @@ mod tests {
         assert_eq!(
             m.fingerprint,
             hash(r#"{"dependencies":{"z":{"path":"./z"}},"nano":true,"schema":1}"#)
+        );
+    }
+
+    #[test]
+    fn npm_optional_metadata_is_tolerant() {
+        let m = npm("\u{feff}{\"type\":false,\"scripts\":{\"bad\":true,\"ok\":\"echo ok\"},\"bundleDependencies\":true,\"bundledDependencies\":[\"a\"]}".as_bytes()).unwrap();
+        assert_eq!(m.package_type, None);
+        assert_eq!(m.scripts.len(), 1);
+        assert_eq!(m.scripts["ok"], "echo ok");
+        assert_eq!(m.bundled_dependencies, serde_json::json!(["a"]));
+        let m = npm(br#"{"scripts":false,"type":"module","bundleDependencies":true}"#).unwrap();
+        assert_eq!(
+            m.package_type,
+            Some(nanojs_package_json::PackageType::Module)
+        );
+        assert!(m.scripts.is_empty());
+        assert_eq!(m.bundled_dependencies, true);
+    }
+
+    #[test]
+    fn toml_parent_override() {
+        let m = nano("schema=1\n[package]\nname='parent'", true).unwrap();
+        let rules = serde_json::json!({"child":"^1","parent":{"child":"^2"}});
+        assert!(
+            matches!(crate::model::override_for(&rules,&m,"child"),Some(Dependency::Range(v)) if v=="^2")
         );
     }
 

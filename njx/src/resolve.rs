@@ -178,36 +178,21 @@ impl Resolver {
         let mut local = BTreeMap::new();
         let mut result = Edges::new();
         let mut used = BTreeSet::new();
-        for (deps, enabled, npm_dev, optional) in [
-            (&m.dependencies, true, false, false),
-            (&m.dev, root, false, false),
-            (&m.npm_dev, root && !m.nano, true, false),
-            (&m.optional, !m.nano, false, true),
-        ] {
-            if !enabled {
-                continue;
-            }
-            for (key, spec) in deps {
-                if npm_dev && local.contains_key(key)
-                    || !m.nano && !optional && m.optional.contains_key(key)
-                {
-                    continue;
-                }
-                let replacement = if !root || dir != sources.workspace.root {
-                    crate::model::override_for(&self.overrides, m, key)
-                } else {
-                    None
-                };
-                let spec = replacement.as_ref().unwrap_or(spec);
-                if let Some(pkg) = sources
-                    .select(dir, key, spec, optional, &[])
-                    .with_context(|| format!("{}: dependency {key}", dir.display()))?
-                {
-                    ensure!(
-                        local.insert(key.clone(), pkg).is_none(),
-                        "duplicate dependency {key}"
-                    );
-                }
+        for (key, spec, optional) in m.effective_dependencies(root) {
+            let replacement = if !root || dir != sources.workspace.root {
+                crate::model::override_for(&self.overrides, m, key)
+            } else {
+                None
+            };
+            let spec = replacement.as_ref().unwrap_or(spec);
+            if let Some(pkg) = sources
+                .select(dir, key, spec, optional, &[])
+                .with_context(|| format!("{}: dependency {key}", dir.display()))?
+            {
+                ensure!(
+                    local.insert(key.clone(), pkg).is_none(),
+                    "duplicate dependency {key}"
+                );
             }
         }
         let declared: BTreeSet<_> = local.keys().cloned().collect();

@@ -37,7 +37,7 @@ njx check src/main.ts
 
 ## Commands and tasks
 
-In each directory `nano.toml` takes priority for dependencies, workspace discovery, edits and tasks. With only `package.json`, use `njx add pkg@^1`, `njx add -D tool@^2` or `njx remove pkg`. Each edit preserves JSON key order and runs synchronization. The root `overrides` map accepts transitive package names with replacement ranges and direct parent-specific rules such as `{"parent":{"child":"^2"}}`.
+In each directory `nano.toml` takes priority for dependencies, workspace discovery, edits and tasks. With only `package.json`, use `njx add pkg@^1`, `njx add -D tool@^2` or `njx remove pkg`. Each edit preserves JSON key order and runs synchronization. Adding an existing dependency with `-D` moves it into the development group in either manifest. The root `overrides` map accepts transitive package names with replacement ranges and direct parent-specific rules such as `{"parent":{"child":"^2"}}`.
 
 For `package.json`, `njx task check` runs `precheck`, `check` and `postcheck` in order when defined. Only the main script receives extra arguments. Each step has the njx tools on `PATH`, plus `INIT_CWD`, `npm_lifecycle_event`, `npm_lifecycle_script`, `npm_package_json`, `npm_package_name` and `npm_package_version`. A failure stops the sequence.
 
@@ -123,7 +123,7 @@ Key resolution rules:
 
 ## Workspaces
 
-In `package.json`, use `"workspaces": ["packages/*", "!packages/ignored"]` or `"workspaces": {"packages":["packages/*", "!packages/ignored"]}`. A matching member version resolves locally for npm ranges, `workspace:*`, `workspace:^`, `workspace:~`, `workspace:^1.2.0` and aliases such as `workspace:utils@^1`. A version mismatch fails resolution. Use `njx task --workspace utils check` for one member or `njx task --workspaces check` to run dependencies first.
+In `package.json`, use `"workspaces": ["packages/*", "!packages/ignored"]` or `"workspaces": {"packages":["packages/*", "!packages/ignored"]}`. A matching member version resolves locally for npm ranges, `workspace:*`, `workspace:^`, `workspace:~`, `workspace:^1.2.0` and aliases such as `workspace:utils@^1`. Member globs accept a leading `./` and a trailing `/`. Use `njx add --alias local utils@workspace:^` to add `workspace:utils@^` under `local`. A version mismatch fails resolution. Use `njx task --workspace utils check` for one member or `njx task --workspaces check` to run dependencies first.
 
 Declare workspace members in the root `nano.toml`:
 

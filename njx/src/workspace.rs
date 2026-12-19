@@ -35,7 +35,11 @@ impl Workspace {
             let mut excluded = std::collections::BTreeSet::new();
             for raw in &workspace.members {
                 let negative = raw.starts_with('!');
-                let pattern = raw.strip_prefix('!').unwrap_or(raw);
+                let pattern = raw
+                    .strip_prefix('!')
+                    .unwrap_or(raw)
+                    .trim_start_matches("./")
+                    .trim_end_matches('/');
                 ensure!(safe(pattern), "workspace glob must stay inside the root");
                 let glob = format!(
                     "{}/{}",
@@ -98,13 +102,7 @@ impl Workspace {
         let mut pending = BTreeMap::new();
         for (name, (_, m)) in &self.members {
             let mut edges = std::collections::BTreeSet::new();
-            for (key, spec) in m
-                .dependencies
-                .iter()
-                .chain(&m.dev)
-                .chain(&m.npm_dev)
-                .chain(&m.optional)
-            {
+            for (key, spec, _) in m.effective_dependencies(true) {
                 let replacement = crate::model::override_for(&overrides, m, key);
                 if let Some(path) = self.resolve(key, replacement.as_ref().unwrap_or(spec))? {
                     edges.insert(names[&path]);

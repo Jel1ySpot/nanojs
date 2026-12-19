@@ -127,24 +127,54 @@ pub struct Manifest {
     pub imports: serde_json::Value,
     #[serde(deserialize_with = "present")]
     pub exports: Option<serde_json::Value>,
-    #[serde(rename = "type")]
-    pub package_type: Option<String>,
+    #[serde(skip)]
+    pub package_type: Option<nanojs_package_json::PackageType>,
     pub scripts: Map,
     pub overrides: serde_json::Value,
     pub engines: serde_json::Value,
     pub files: serde_json::Value,
-    #[serde(rename = "bundledDependencies", alias = "bundleDependencies")]
+    #[serde(rename = "bundledDependencies")]
     pub bundled_dependencies: serde_json::Value,
     pub os: Vec<String>,
     pub cpu: Vec<String>,
     pub gypfile: bool,
 }
 
+impl Manifest {
+    /// npm optional dependencies replace regular entries. Development entries
+    /// only supply names that have no production dependency.
+    pub fn effective_dependencies(
+        &self,
+        root: bool,
+    ) -> impl Iterator<Item = (&String, &Dependency, bool)> {
+        [
+            (&self.dependencies, true, false, false),
+            (&self.dev, root, false, false),
+            (&self.npm_dev, root && !self.nano, true, false),
+            (&self.optional, !self.nano, false, true),
+        ]
+        .into_iter()
+        .filter(|(_, enabled, _, _)| *enabled)
+        .flat_map(move |(deps, _, npm_dev, optional)| {
+            deps.iter().filter_map(move |(key, spec)| {
+                if npm_dev && (self.dependencies.contains_key(key) || self.dev.contains_key(key))
+                    || !self.nano && !optional && self.optional.contains_key(key)
+                {
+                    return None;
+                }
+                Some((key, spec, optional))
+            })
+        })
+    }
+}
+
 /// Use the same effective constraint for installation and task ordering.
 pub fn override_for(rules: &serde_json::Value, parent: &Manifest, key: &str) -> Option<Dependency> {
     let scoped = parent
+        .package
         .name
         .as_ref()
+        .or(parent.name.as_ref())
         .and_then(|name| rules.get(name))
         .and_then(|rule| rule.get(key));
     let rule = scoped.or_else(|| rules.get(key))?;

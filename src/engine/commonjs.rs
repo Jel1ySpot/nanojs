@@ -207,6 +207,14 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     crate::native::compile_cache::install(&hooks)?;
     #[cfg(feature = "node")]
     {
+        hooks.set(
+            "nanoScope",
+            Function::new(ctx.clone(), |text: String| {
+                nanojs_package_json::nano_scope(&text)
+                    .ok()
+                    .map(|value| value.to_string())
+            })?,
+        )?;
         hooks.set("parsePackage", Function::new(ctx.clone(), parse_package)?)?;
     }
     if ctx.userdata::<packages::Packages>().is_some() {

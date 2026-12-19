@@ -371,12 +371,25 @@ fn compile_command(options: Compile) -> Result<i32, String> {
                 .ancestors()
                 .skip(1)
                 .take_while(|dir| !dir.ends_with("node_modules"))
-                .map(|dir| dir.join("package.json"))
-                .find(|p| p.is_file());
+                .find_map(|dir| {
+                    ["nano.toml", "package.json"]
+                        .into_iter()
+                        .map(|name| dir.join(name))
+                        .find(|p| p.is_file())
+                });
             let ty = if let Some(path) = manifest {
-                nanojs_package_json::PackageJson::parse(&read(&path)?)
-                    .map_err(|e| format!("{e}: {}", path.display()))?
-                    .package_type
+                if path.ends_with("nano.toml") {
+                    let bytes = read(&path)?;
+                    nanojs_package_json::nano_scope(
+                        std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,
+                    )
+                    .map_err(|e| format!("{e}: {}", path.display()))?;
+                    Some(nanojs_package_json::PackageType::Module)
+                } else {
+                    nanojs_package_json::PackageJson::parse(&read(&path)?)
+                        .map_err(|e| format!("{e}: {}", path.display()))?
+                        .package_type
+                }
             } else {
                 None
             };

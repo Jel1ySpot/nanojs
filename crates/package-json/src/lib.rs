@@ -67,6 +67,30 @@ pub fn strip_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
 }
 
+/// Project just the fields used by module resolution. A nano scope is ESM
+/// and never inherits fields from a neighbouring npm manifest.
+pub fn nano_scope(text: &str) -> Result<Value> {
+    let table: toml::Table = toml::from_str(text).map_err(|_| Error::Config)?;
+    if table.get("schema").and_then(toml::Value::as_integer) != Some(1) {
+        return Err(Error::Config);
+    }
+    let mut scope = serde_json::json!({"type":"module"});
+    if let Some(name) = table
+        .get("package")
+        .and_then(|v| v.get("name"))
+        .and_then(toml::Value::as_str)
+    {
+        scope["name"] = name.into();
+    }
+    for key in ["imports", "exports"] {
+        if let Some(value) = table.get(key) {
+            scope[key] = serde_json::to_value(value).map_err(|_| Error::Config)?;
+        }
+    }
+    validate(scope.get("exports"), scope.get("imports"))?;
+    Ok(scope)
+}
+
 impl PackageJson {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let value: Value = serde_json::from_slice(strip_bom(bytes)).map_err(|_| Error::Config)?;

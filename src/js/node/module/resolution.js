@@ -130,8 +130,8 @@ function packageTarget(info, key, conditions, privateImport) {
 function readPackage(directory) {
     validateString(directory, "paths[0]");
     const nanoPath = path.resolve(directory, "nano.toml");
-    if (Module._stat(nanoPath) === 0) return { exists: true, type: "module", pjsonPath: nanoPath };
-    const pjsonPath = path.resolve(directory, "package.json");
+    const nano = Module._stat(nanoPath) === 0;
+    const pjsonPath = nano ? nanoPath : path.resolve(directory, "package.json");
     if (packageCache.has(pjsonPath)) {
         const cached = packageCache.get(pjsonPath);
         if (cached === null)
@@ -156,7 +156,8 @@ function readPackage(directory) {
             );
     }
     if (text !== undefined) {
-        const resolve = cjsHooks.parsePackage(text);
+        if (nano) text = cjsHooks.nanoScope(text);
+        const resolve = text && cjsHooks.parsePackage(text);
         if (!resolve) {
             packageCache.set(pjsonPath, null);
             throw moduleError(
@@ -173,6 +174,7 @@ function readPackage(directory) {
         packageResolvers.set(result, { resolve, imports: result.imports, exports: result.exports });
         if (result.type === undefined) result.type = "none";
         result.exists = true;
+        if (nano) result.nano = true;
     } else {
         result.type = "none";
         result.exists = false;
@@ -260,7 +262,12 @@ function packageExports(request, root, conditions, mappedBase) {
                   Object.keys(Module._extensions)
               )
             : undefined;
-    const target = packageTarget(info, subpath, conditions, false);
+    const target = packageTarget(
+        info,
+        subpath,
+        info.nano ? ["nanojs", ...conditions] : conditions,
+        false
+    );
     return exactTarget(base, target, conditions);
 }
 
@@ -270,7 +277,12 @@ export function scopeTarget(request, directory, esm) {
     const conditions = esm ? importConditions : HOOK_CONDITIONS_REQUIRE;
     const info = scope(directory, !request.startsWith("#"));
     if (request.startsWith("#")) {
-        const target = packageTarget(info, request, conditions, true);
+        const target = packageTarget(
+            info,
+            request,
+            info?.nano ? ["nanojs", ...conditions] : conditions,
+            true
+        );
         if (target.startsWith("./"))
             return exactTarget(path.dirname(info.pjsonPath), target, conditions);
         if (isBuiltin(target)) return target.startsWith("node:") ? target : "node:" + target;

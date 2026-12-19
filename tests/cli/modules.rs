@@ -2,6 +2,52 @@ use super::common::*;
 #[cfg(feature = "node")]
 use std::{fs, path::Path};
 
+#[cfg(feature = "node")]
+#[test]
+fn nano_manifest_owns_the_module_scope() {
+    let dir = TempDir::new("dual-manifest");
+    dir.write(
+        "nano.toml",
+        r##"schema = 1
+[package]
+name = "app"
+[imports]
+"#local" = "./local.js"
+[exports]
+"." = "./local.js"
+"##,
+    );
+    dir.write("local.js", "export default 42");
+    dir.write("hijack.js", "throw Error('used shadowed package.json')");
+    dir.write("nested/package.json", r#"{"type":"commonjs"}"#);
+    dir.write("nested/item.js", "module.exports=1");
+    let entry = dir.write(
+        "index.js",
+        r#"
+import local from '#local';
+import own from 'app';
+import nested from './nested/item.js';
+console.log(local+own+nested, this === undefined);
+"#,
+    );
+    let cjs = dir.write("main.cjs", "console.log(require('#local').default)");
+    for shadow in [
+        r##"{"type":"commonjs","main":"hijack.js","imports":{"#local":"./hijack.js"}}"##,
+        "{",
+    ] {
+        dir.write("package.json", shadow);
+        for (path, want) in [
+            (entry.as_path(), "85 true"),
+            (dir.path(), "85 true"),
+            (cjs.as_path(), "42"),
+        ] {
+            let out = run(path);
+            assert!(out.status.success(), "{}", stderr(&out));
+            assert_eq!(stdout(&out).trim(), want);
+        }
+    }
+}
+
 #[cfg(all(feature = "node", feature = "async-io"))]
 #[test]
 fn loader_thread_resolves_and_transforms_imports() {

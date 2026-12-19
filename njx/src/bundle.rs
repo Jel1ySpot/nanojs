@@ -26,6 +26,10 @@ pub fn bundle(
         let dest = root.join(source.strip_prefix(cwd)?);
         atomic(&dest, &fs::read(source)?)?;
     }
+    if g.root.nano && cwd.join("nano.toml").is_file() {
+        let scope = nanojs_package_json::nano_scope(&fs::read_to_string(cwd.join("nano.toml"))?)?;
+        atomic(&root.join("package.json"), &serde_json::to_vec(&scope)?)?;
+    }
     let entry = root.join(path.canonicalize()?.strip_prefix(cwd)?);
     let mut pending = vec![(root.clone(), g.index.root_deps.clone())];
     let mut visited = BTreeSet::new();
@@ -43,11 +47,10 @@ pub fn bundle(
                     atomic(&dest.join(name), &bytes)?;
                 }
                 if m.nano {
-                    let exports = &m.exports;
-                    atomic(
-                        &dest.join("package.json"),
-                        &serde_json::to_vec(&json!({"type":"module","exports":exports}))?,
-                    )?;
+                    let scope = nanojs_package_json::nano_scope(&fs::read_to_string(
+                        source.join("nano.toml"),
+                    )?)?;
+                    atomic(&dest.join("package.json"), &serde_json::to_vec(&scope)?)?;
                 }
                 pending.push((dest.clone(), g.routes[&file].clone()));
             }

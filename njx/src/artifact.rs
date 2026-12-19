@@ -56,7 +56,7 @@ pub fn compile(
         deps,
         compiler.fp,
         toolchain::ESBUILD,
-        12, // Compile extensionless wildcard targets.
+        13, // Nano scope precedence and extensionless wildcard targets.
     ))?);
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);

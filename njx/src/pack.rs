@@ -77,6 +77,8 @@ pub fn pack() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let meta = temp.path().join("meta.json");
     let mut cmd = Command::new(tool("esbuild")?);
+    let scope = crate::compiler::ToolScope::new(Path::new("."))?;
+    cmd.current_dir(scope.dir());
     cmd.args([
         "--bundle",
         "--platform=node",
@@ -115,6 +117,7 @@ pub fn pack() -> Result<()> {
     if !sources.is_empty() {
         output(
             Command::new(tool("tsc")?)
+                .current_dir(scope.dir())
                 .args([
                     "--ignoreConfig",
                     "--allowJs",

@@ -52,11 +52,12 @@ pub fn build(
     let meta = temp.path().join("meta.json");
     let outfile = temp.path().join("bundle.mjs");
     let esbuild = tool("esbuild")?;
+    let scope = crate::compiler::ToolScope::new(&cwd)?;
     let scan = |entry: &Path| -> Result<Metafile> {
         output(
             Command::new(&esbuild)
-                .current_dir(&cwd)
-                .arg(entry)
+                .current_dir(scope.dir())
+                .arg(scope.entry(entry)?)
                 .args([
                     "--bundle",
                     "--packages=external",
@@ -73,7 +74,7 @@ pub fn build(
     let mut graph = scan(path)?;
     // esbuild leaves package names external. Follow local package edges too,
     // including the relative imports of each newly discovered entry.
-    if !bundle && !g.root.nano {
+    if !bundle || g.root.nano {
         let mut pending = vec![];
         let mut visited = BTreeSet::new();
         loop {

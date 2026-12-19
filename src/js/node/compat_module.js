@@ -250,6 +250,7 @@ function preloadModules(requests, parent) {
 function nearestPackageJSON(target) {
     let directory = isDirectory(target) ? target : path.dirname(target);
     while (true) {
+        if (fileExists(path.join(directory, "nano.toml"))) return undefined;
         const candidate = path.join(directory, "package.json");
         if (fileExists(candidate)) return path.toNamespacedPath(candidate);
         const parent = path.dirname(directory);

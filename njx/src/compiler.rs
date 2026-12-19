@@ -8,9 +8,77 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+/// esbuild and tsgo discover package.json independently. Give them a
+/// private view of a nano package when its module scope needs projection.
+pub struct ToolScope {
+    root: PathBuf,
+    staged: Option<tempfile::TempDir>,
+}
+
+impl ToolScope {
+    pub fn new(root: &Path) -> Result<Self> {
+        let root = root.canonicalize()?;
+        let mut scope = Self { root, staged: None };
+        let path = scope.root.join("nano.toml");
+        if path.is_file() {
+            let value = nanojs_package_json::nano_scope(&std::fs::read_to_string(path)?)?;
+            if scope.root.join("package.json").exists()
+                || value.get("imports").is_some()
+                || value.get("exports").is_some()
+            {
+                let temp = tempfile::tempdir()?;
+                for (name, bytes) in crate::files::files(&scope.root)? {
+                    if name != "package.json" {
+                        crate::util::atomic(&temp.path().join(name), &bytes)?;
+                    }
+                }
+                crate::util::atomic(
+                    &temp.path().join("package.json"),
+                    &serde_json::to_vec(&value)?,
+                )?;
+                scope.staged = Some(temp);
+            }
+        }
+        Ok(scope)
+    }
+
+    pub fn dir(&self) -> &Path {
+        self.staged.as_ref().map_or(&self.root, |temp| temp.path())
+    }
+    pub fn entry(&self, path: &Path) -> Result<PathBuf> {
+        Ok(self
+            .dir()
+            .join(path.canonicalize()?.strip_prefix(&self.root)?))
+    }
+}
+
 pub fn transform(path: &Path, bundle: bool) -> Result<Vec<u8>> {
     let mut cmd = Command::new(tool("esbuild")?);
-    cmd.arg(path)
+    let mut temp = None;
+    let mut entry = path.to_path_buf();
+    if let Some(root) = path
+        .ancestors()
+        .skip(1)
+        .find(|p| p.join("nano.toml").is_file() || p.join("package.json").is_file())
+        .filter(|p| p.join("nano.toml").is_file())
+    {
+        if bundle {
+            let scope = ToolScope::new(root)?;
+            entry = scope.entry(path)?;
+            cmd.current_dir(scope.dir());
+            temp = scope.staged;
+        } else if root.join("package.json").exists() {
+            let dir = tempfile::tempdir()?;
+            entry = dir
+                .path()
+                .join(path.file_name().context("missing source name")?);
+            std::fs::copy(path, &entry)?;
+            cmd.current_dir(dir.path());
+            temp = Some(dir);
+        }
+    }
+    let _temp = temp;
+    cmd.arg(entry)
         .args(["--target=es2022", "--platform=node", "--format=esm"]);
     if bundle {
         cmd.args(["--bundle", "--packages=external"]);

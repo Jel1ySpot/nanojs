@@ -128,7 +128,12 @@ impl Compiler {
         let mut payload = BTreeMap::new();
         let npm = !m.nano;
         for (name, bytes) in files {
-            if m.nano && name == "package.json" {
+            if name.ends_with("package.json")
+                && (m.nano && name == "package.json"
+                    || name
+                        .strip_suffix("/package.json")
+                        .is_some_and(|p| files.contains_key(&format!("{p}/nano.toml"))))
+            {
                 continue;
             }
             let p = dir.join(name);

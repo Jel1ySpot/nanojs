@@ -342,7 +342,14 @@ impl Command {
                     null(),
                     null(),
                     1,
-                    self.flags | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                    self.flags
+                        | if self.flags & CREATE_NEW_PROCESS_GROUP != 0 {
+                            CREATE_SUSPENDED
+                        } else {
+                            0
+                        }
+                        | CREATE_UNICODE_ENVIRONMENT
+                        | EXTENDED_STARTUPINFO_PRESENT,
                     env.as_ptr().cast(),
                     cwd.as_ptr(),
                     &startup.StartupInfo,
@@ -353,9 +360,31 @@ impl Command {
             if let Some(error) = failure {
                 return Err(error);
             }
-            drop(OwnedHandle::from_raw_handle(info.hThread));
+            let thread = OwnedHandle::from_raw_handle(info.hThread);
+            let process = OwnedHandle::from_raw_handle(info.hProcess);
+            // Assign before the child can spawn descendants. No kill-on-close:
+            // detached programs can outlive their parent.
+            let group = if self.flags & CREATE_NEW_PROCESS_GROUP != 0 {
+                let group = Group::attach(info.dwProcessId, &process).and_then(|group| {
+                    if ResumeThread(thread.as_raw_handle()) == u32::MAX {
+                        Err(io::Error::last_os_error())
+                    } else {
+                        Ok(group)
+                    }
+                });
+                match group {
+                    Ok(group) => Some(group),
+                    Err(error) => {
+                        TerminateProcess(process.as_raw_handle(), 1);
+                        return Err(error);
+                    }
+                }
+            } else {
+                None
+            };
             Ok(Child {
-                process: OwnedHandle::from_raw_handle(info.hProcess),
+                _group: group,
+                process,
                 pid: info.dwProcessId,
                 stdin,
                 stdout,
@@ -431,4 +460,54 @@ pub(in crate::native) fn take_pipe(
         // Clearing inheritance also prevents a second successful claim.
         Ok(OwnedHandle::from_raw_handle(raw))
     }
+}
+
+use std::sync::{LazyLock, Mutex};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+};
+
+static GROUPS: LazyLock<Mutex<std::collections::HashMap<u32, OwnedHandle>>> =
+    LazyLock::new(Mutex::default);
+struct Group(u32);
+impl Group {
+    fn attach(pid: u32, process: &OwnedHandle) -> io::Result<Self> {
+        // SAFETY: the new job is private and the process is suspended.
+        let job = unsafe {
+            let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if raw.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let job = OwnedHandle::from_raw_handle(raw);
+            if AssignProcessToJobObject(raw, process.as_raw_handle()) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            job
+        };
+        GROUPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(pid, job);
+        Ok(Self(pid))
+    }
+}
+impl Drop for Group {
+    fn drop(&mut self) {
+        GROUPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+pub(in crate::native) fn signal_group(pid: u32, signal: i32) -> Result<(), &'static str> {
+    if !super::metrics::supported_signal(signal) {
+        return Err("ENOSYS");
+    }
+    let groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+    let job = groups.get(&pid).ok_or("ESRCH")?;
+    // SAFETY: the lock protects the job handle for the entire operation.
+    if signal != 0 && unsafe { TerminateJobObject(job.as_raw_handle(), 1) } == 0 {
+        return Err("EPERM");
+    }
+    Ok(())
 }

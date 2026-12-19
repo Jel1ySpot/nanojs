@@ -78,6 +78,9 @@ mod node_zlib;
 mod shared_buffer;
 #[cfg(all(feature = "node", feature = "async-io", unix))]
 pub(crate) mod signals;
+#[cfg(all(feature = "node", feature = "async-io", windows))]
+#[path = "windows/signals.rs"]
+pub(crate) mod signals;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod socket_addr;
 #[cfg(any(feature = "winter-tc", feature = "node"))]
@@ -599,7 +602,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
         "cluster" => node_cluster::bindings(ctx)?,
         #[cfg(all(feature = "node", feature = "async-io"))]
         "worker_threads" => node_worker_threads::bindings(ctx)?,
-        #[cfg(all(feature = "node", feature = "async-io", unix))]
+        #[cfg(all(feature = "node", feature = "async-io", any(unix, windows)))]
         "signals" => signals::bindings(ctx)?,
         #[cfg(all(
             feature = "node",

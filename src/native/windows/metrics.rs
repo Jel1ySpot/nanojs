@@ -138,10 +138,14 @@ pub(in crate::native) fn priority(pid: i32, set: Option<i32>) -> Result<i32, &'s
     }
 }
 
+pub(in crate::native) fn supported_signal(signal: i32) -> bool {
+    matches!(signal, 0 | 1 | 2 | 3 | 9 | 15 | 21 | 22)
+}
+
 pub(in crate::native) fn signal(pid: u32, signal: i32) -> Result<(), &'static str> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::*;
-    if !matches!(signal, 0 | 1 | 2 | 9 | 15) {
+    if !supported_signal(signal) {
         return Err("ENOSYS");
     }
     let access = PROCESS_SYNCHRONIZE | if signal == 0 { 0 } else { PROCESS_TERMINATE };

@@ -75,3 +75,5 @@ interface CpuUsage {
 - `debugPort: number`、`sourceMapsEnabled: boolean`、`features: object`、`config: object`、`allowedNodeEnvironmentFlags: Set<string>`、`finalization: object`、`report: object`、`moduleLoadList: string[]`
 
 关闭权限模型时，`process.binding(name)` 按需加载并缓存三个对象。`constants` 包含 os、fs、crypto 和 zlib 的常量表，`buffer` 提供 `kMaxLength` 和 `kStringMaxLength`，`uv` 提供 `UV_*` 错误编号、`errname(code)` 和 `getErrorMap()`。其他名称会抛出异常。启用权限模型后，所有调用均抛出 `ERR_ACCESS_DENIED`。
+
+Windows 控制台通过事件循环派发 `SIGINT`、`SIGBREAK` 和 `SIGHUP`。控制台关闭时系统限制清理时间。负 PID 仅指向运行时创建且仍在跟踪的独立子进程组。向其他 Windows 进程发送非零信号表示请求终止。

@@ -1060,6 +1060,9 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
         let number = if let Some(text) = signal.as_string() {
             match text.to_string()?.as_str() {
                 "SIGINT" => 2,
+                "SIGQUIT" => 3,
+                "SIGBREAK" => 21,
+                "SIGABRT" => 22,
                 "SIGKILL" => 9,
                 "SIGTERM" => 15,
                 "SIGHUP" => 1,
@@ -1071,7 +1074,7 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
         // A zero PID addresses the caller on Windows. Validate before
         // opening the process, including signal 0 (existence check).
         let pid = if pid == 0.0 {
-            if !matches!(number, 0 | 1 | 2 | 9 | 15) {
+            if !super::windows::metrics::supported_signal(number) {
                 return Err(throw(
                     &ctx,
                     SysError::new("EINVAL", "invalid argument", "", "kill"),
@@ -1081,6 +1084,18 @@ pub fn kill<'js>(ctx: Ctx<'js>, pid: f64, signal: Value<'js>) -> Result<bool> {
         } else {
             pid
         };
+        #[cfg(feature = "async-io")]
+        if pid < 0.0 {
+            return super::windows::child::signal_group((-pid) as u32, number)
+                .map(|_| true)
+                .map_err(|code| {
+                    throw(
+                        &ctx,
+                        SysError::new(code, super::windows::errno::message(code), "", "kill"),
+                    )
+                });
+        }
+        #[cfg(not(feature = "async-io"))]
         if pid < 0.0 {
             return Err(throw(
                 &ctx,

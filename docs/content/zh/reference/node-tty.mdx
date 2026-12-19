@@ -12,3 +12,5 @@
 - **`WriteStream`**（继承 `Writable`）：`isTTY`、`columns`、`rows`、`getWindowSize()`、`getColorDepth(env?)`、`hasColors(count?, env?)`、`cursorTo`、`moveCursor`、`clearLine`、`clearScreenDown`，触发 `resize` 事件
 
 `hasColors(count, env)` 按颜色数量（默认 16）判断支持情况。Windows 使用终端环境和系统内部版本号检测色深。
+
+Windows 使用控制台模式标志启用原始输入和 VT 输出。窗口大小通知依赖控制台宿主的布局事件。读取通过复制的描述符进行，支持取消。

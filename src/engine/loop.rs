@@ -634,10 +634,10 @@ pub(super) fn drive(
                 EntryCheckpoint::Pending | EntryCheckpoint::Resolved => {}
             }
 
-            #[cfg(all(feature = "node", unix))]
+            #[cfg(all(feature = "node", any(unix, windows)))]
             let delivering_signals =
                 shared.event_loop.borrow().loop_count > 1 && crate::native::signals::pending(ctx);
-            #[cfg(not(all(feature = "node", unix)))]
+            #[cfg(not(all(feature = "node", any(unix, windows))))]
             let delivering_signals = false;
             if !delivering_signals
                 && !shared.event_loop.borrow_mut().has_work()
@@ -778,7 +778,7 @@ pub(super) fn drive(
                 event_loop.has_work()
             };
             if !has_work {
-                #[cfg(all(feature = "node", unix))]
+                #[cfg(all(feature = "node", any(unix, windows)))]
                 if crate::native::signals::pending(ctx) {
                     std::thread::yield_now();
                     continue;

@@ -9,6 +9,7 @@ use windows_sys::Win32::System::Threading::*;
 pub struct Child {
     pub process: OwnedHandle,
     pub(super) pid: u32,
+    pub(super) _group: Option<super::Group>,
     pub stdin: Option<PipeWriter>,
     pub stdout: Option<PipeReader>,
     pub stderr: Option<PipeReader>,

@@ -12,3 +12,5 @@ Import via `node:tty` or `tty`. Requires `node` + `async-io`.
 - **`WriteStream`** (extends `Writable`): `isTTY`, `columns`, `rows`, `getWindowSize()`, `getColorDepth(env?)`, `hasColors(count?, env?)`, `cursorTo`, `moveCursor`, `clearLine`, `clearScreenDown`, emits `resize`
 
 `hasColors(count, env)` compares a color count (default 16) against the palette size. Windows detection uses the terminal environment and OS build.
+
+Windows uses console mode flags for raw input and VT output. Resize notifications depend on the console host exposing layout events. Reads borrow duplicated descriptors and can be cancelled.

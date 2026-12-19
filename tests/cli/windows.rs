@@ -2149,3 +2149,29 @@ assert.equal(fs.globSync('foo/*.txt',{cwd,withFileTypes:true})[0].parentPath,pat
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn windows_console_subscriptions_and_groups() {
+    let dir = TempDir::new("win-groups");
+    let entry=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+for(const name of ['SIGINT','SIGBREAK','SIGHUP']){
+    const seen=once(process,name);
+    process.kill(process.pid,name);
+    assert.equal((await seen)[0],name);
+}
+const child=spawn(process.execPath,['-e','setInterval(()=>{},10000)'],{detached:true,stdio:'ignore'});
+const done=once(child,'exit');
+try {
+    assert(process.kill(-child.pid,0));
+    assert(process.kill(-child.pid,'SIGTERM'));
+    await done;
+} finally {if(child.exitCode===null)child.kill()}
+assert.throws(()=>process.kill(-process.pid,0),{code:'ESRCH'});
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

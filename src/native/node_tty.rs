@@ -40,7 +40,7 @@ struct TtyState {
     #[cfg(unix)]
     saved_termios: HashMap<i32, libc::termios>,
     #[cfg(windows)]
-    input_mode: super::windows::console::InputMode,
+    modes: HashMap<i32, super::windows::console::ConsoleMode>,
 }
 
 impl Drop for TtyState {
@@ -149,7 +149,13 @@ pub fn is_tty(fd: f64) -> bool {
     unsafe { libc::isatty(fd) == 1 }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[rquickjs::function]
+pub fn is_tty(fd: f64) -> bool {
+    fd_number(fd).is_some_and(super::windows::console::terminal)
+}
+
+#[cfg(not(any(unix, windows)))]
 #[rquickjs::function]
 pub fn is_tty(fd: f64) -> bool {
     use std::io::IsTerminal;
@@ -259,7 +265,8 @@ pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
 #[cfg(windows)]
 #[rquickjs::function]
 pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
-    if require_fd(&ctx, fd)? != 0 || !is_tty(fd) {
+    let number = require_fd(&ctx, fd)?;
+    if !is_tty(fd) {
         return Err(throw_tt(
             &ctx,
             TtyError::new(
@@ -269,11 +276,18 @@ pub fn set_raw_mode<'js>(ctx: Ctx<'js>, fd: f64, enabled: bool) -> Result<()> {
             ),
         ));
     }
-    super::state::<RefCell<TtyState>>(&ctx)
-        .borrow_mut()
-        .input_mode
-        .set_raw(enabled)
-        .map_err(|e| throw_tt(&ctx, TtyError::from_io("setRawMode", e)))
+    let tty = super::state::<RefCell<TtyState>>(&ctx);
+    let mut state = tty.borrow_mut();
+    if enabled {
+        if let std::collections::hash_map::Entry::Vacant(slot) = state.modes.entry(number) {
+            let guard = super::windows::console::ConsoleMode::enable(number, true)
+                .map_err(|e| throw_tt(&ctx, TtyError::from_io("setRawMode", e)))?;
+            slot.insert(guard);
+        }
+    } else {
+        state.modes.remove(&number);
+    }
+    Ok(())
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -324,7 +338,23 @@ pub fn write_sync<'js>(ctx: Ctx<'js>, fd: f64, data: TypedArray<'js, u8>) -> Res
     use std::io::Write;
     let fd = require_fd(&ctx, fd)?;
     let bytes = super::copy_typed_bytes(&data);
+    #[cfg(windows)]
+    if is_tty(fd as f64) {
+        use super::windows::console::ConsoleMode;
+        let tty = super::state::<RefCell<TtyState>>(&ctx);
+        let mut state = tty.borrow_mut();
+        if let std::collections::hash_map::Entry::Vacant(slot) = state.modes.entry(fd) {
+            if let Ok(mode) = ConsoleMode::enable(fd, false) {
+                slot.insert(mode);
+            }
+        }
+    }
     let mut handle: Box<dyn Write> = match fd {
+        #[cfg(windows)]
+        n if n > 2 => Box::new(
+            super::fs::handles::duplicate(n as u32)
+                .map_err(|e| throw_tt(&ctx, TtyError::from_io("write", e)))?,
+        ),
         1 => Box::new(io::stdout()),
         2 => Box::new(io::stderr()),
         _ => {
@@ -672,21 +702,51 @@ async fn read_fd(
     cancel: &CancelToken,
 ) -> std::result::Result<Option<Vec<u8>>, TtyError> {
     use std::io::Read;
-    if fd != 0 {
-        return Err(TtyError::new("EBADF", "bad file descriptor", "read"));
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+    let mut file = std::fs::File::from(
+        super::windows::console::descriptor(fd).map_err(|e| TtyError::from_io("read", e))?,
+    );
+    // A private reader thread cannot be recycled for another operation while
+    // cancellation targets its handle. Dropping the future also cancels it.
+    struct Reader(std::thread::JoinHandle<()>);
+    impl Drop for Reader {
+        fn drop(&mut self) {
+            // SAFETY: the join handle owns the thread handle throughout the call.
+            unsafe { CancelSynchronousIo(self.0.as_raw_handle()) };
+        }
     }
-    let read = blocking::unblock(move || {
-        let mut buffer = vec![0; limit];
-        let count = std::io::stdin()
-            .read(&mut buffer)
-            .map_err(|e| TtyError::from_io("read", e))?;
-        buffer.truncate(count);
-        Ok((count != 0).then_some(buffer))
-    });
-    match futures_util::future::select(Box::pin(read), Box::pin(cancel.cancelled())).await {
-        futures_util::future::Either::Right(_) => Err(TtyError::cancelled()),
-        futures_util::future::Either::Left((result, _)) => result,
-    }
+    let (tx, rx) = async_channel::bounded(1);
+    let reader = Reader(
+        std::thread::Builder::new()
+            .name("nanojs-tty".into())
+            .spawn(move || {
+                let mut buffer = vec![0; limit];
+                if tx.is_closed() {
+                    return;
+                }
+                let result = file
+                    .read(&mut buffer)
+                    .map(|count| {
+                        buffer.truncate(count);
+                        (count != 0).then_some(buffer)
+                    })
+                    .map_err(|e| TtyError::from_io("read", e));
+                let _ = tx.try_send(result);
+            })
+            .map_err(|e| TtyError::from_io("read", e))?,
+    );
+    let result =
+        match futures_util::future::select(Box::pin(rx.recv()), Box::pin(cancel.cancelled())).await
+        {
+            futures_util::future::Either::Right(_) => Err(TtyError::cancelled()),
+            futures_util::future::Either::Left((result, _)) => {
+                result.unwrap_or_else(|_| Err(TtyError::cancelled()))
+            }
+        };
+    rx.close();
+    drop(reader);
+    result
 }
 
 #[cfg(not(any(unix, windows)))]

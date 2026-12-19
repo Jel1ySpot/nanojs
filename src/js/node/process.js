@@ -267,7 +267,14 @@ process.kill = (pid, signal = "SIGTERM") => {
     // Windows cannot deliver a catchable signal via TerminateProcess.
     // Allow the main thread to handle its own shutdown requests.
     if (process.platform === "win32" && !runtime.workerEnv && pid === process.pid) {
-        const name = signal === 2 ? "SIGINT" : signal === 15 ? "SIGTERM" : undefined;
+        const name = {
+            1: "SIGHUP",
+            2: "SIGINT",
+            3: "SIGQUIT",
+            15: "SIGTERM",
+            21: "SIGBREAK",
+            22: "SIGABRT",
+        }[signal];
         if (name && process.listenerCount(name)) {
             process.nextTick(() => process.emit(name, name, signal));
             return true;
@@ -1013,7 +1020,7 @@ function emitUnhandledRejection(reason, promise) {
 runtime.setHook("signal", function onSignal(name, number) {
     if (name === "SIGWINCH") {
         for (const stream of [process.stdout, process.stderr]) {
-            if (stream && typeof stream._refreshSize === "function") {
+            if (stream?.isTTY && typeof stream._refreshSize === "function") {
                 stream._refreshSize();
             }
         }

@@ -6,7 +6,7 @@ use nanojs_format::{
     index::Index,
 };
 use nanojs_package_json::{
-    resolve_exports, resolve_imports, Error as PackageError, PackageJson, Target,
+    legacy, resolve_exports, resolve_imports, Error as PackageError, PackageJson, Target,
 };
 use rquickjs::{qjs, Ctx, Exception, Function, Module, Result, TypedArray, Value};
 use sha2::{Digest, Sha256};
@@ -106,7 +106,8 @@ impl Package {
             .map(|f| -> Checked<PackageJson> {
                 let bytes = &data[f.range.clone()];
                 let value: serde_json::Value =
-                    serde_json::from_slice(bytes).map_err(|_| PackageError::Config.to_string())?;
+                    serde_json::from_slice(nanojs_package_json::strip_bom(bytes))
+                        .map_err(|_| PackageError::Config.to_string())?;
                 if let Some(peers) = value["peerDependencies"].as_object() {
                     missing_peers
                         .extend(peers.keys().filter(|key| !deps.contains_key(*key)).cloned());
@@ -125,45 +126,43 @@ impl Package {
             data,
         })
     }
-    fn lookup(&self, key: &str, cjs: bool, legacy: bool) -> Route<String> {
-        let missing = if cjs {
-            PackageError::MissingCjs
-        } else {
-            PackageError::Missing
-        };
-        let file = |key: &str| {
-            self.files
-                .get(key)
-                .filter(|f| f.kind != 4)
-                .map(|_| self.filename(key))
-        };
-        let extensions = |key: &str| {
-            [".js", ".json", ".node", ".cjs", ".mjs"]
-                .iter()
-                .find_map(|ext| file(&format!("{key}{ext}")))
-        };
+    fn file(&self, key: &str) -> Option<String> {
+        self.files
+            .get(key)
+            .filter(|f| f.kind != 4)
+            .map(|_| self.filename(key))
+    }
+    fn entry(&self, dir: &str, main: Option<&str>) -> Route<String> {
+        legacy::entry(dir, main, |k| self.file(k))
+            .map_err(PackageError::code)?
+            .ok_or(PackageError::MissingCjs.code())
+    }
+    fn lookup(&self, key: &str, cjs: bool, allow_legacy: bool) -> Route<String> {
+        let directory_only = key.ends_with('/');
         let key = key.trim_end_matches('/');
         if !key.is_empty() && !valid(key) {
             return Err(PackageError::Target.code());
         }
-        if let Some(path) = file(key) {
-            return Ok(path);
+        if !directory_only && !key.is_empty() {
+            if let Some(path) = self.file(key) {
+                return Ok(path);
+            }
+            if cjs && allow_legacy {
+                if let Some(path) = legacy::with_extensions(key, |k| self.file(k)) {
+                    return Ok(path);
+                }
+            }
         }
         let prefix = if key.is_empty() {
             String::new()
         } else {
             format!("{key}/")
         };
-        if !cjs || !legacy {
+        if !cjs || !allow_legacy {
             if !cjs && self.files.keys().any(|s| s.starts_with(&prefix)) {
                 return Err(PackageError::Directory.code());
             }
-            return Err(missing.code());
-        }
-        if !key.is_empty() {
-            if let Some(path) = extensions(key) {
-                return Ok(path);
-            }
+            return Err(PackageError::MissingCjs.code());
         }
         let nested;
         let manifest = if key.is_empty() {
@@ -178,17 +177,7 @@ impl Package {
         } else {
             None
         };
-        if let Some(main) = manifest.and_then(|m| m.main.as_deref()) {
-            let path = normalize_lexical(&self.root.join(key).join(main));
-            let rel = self.relative(&path).ok_or(PackageError::Target.code())?;
-            if let Some(target) = file(&rel)
-                .or_else(|| extensions(&rel))
-                .or_else(|| extensions(&format!("{rel}/index")))
-            {
-                return Ok(target);
-            }
-        }
-        extensions(&format!("{prefix}index")).ok_or(missing.code())
+        self.entry(key, manifest.and_then(|m| m.main.as_deref()))
     }
     fn filename(&self, key: &str) -> String {
         // Archive keys use slash separators even on Windows.
@@ -317,6 +306,7 @@ impl Packages {
     }
     fn route(
         &self,
+        ctx: &Ctx,
         base: &str,
         s: &str,
         cjs: bool,
@@ -339,10 +329,21 @@ impl Packages {
             }) else {
                 return Ok(None);
             };
-            let rel = p.relative(&path).ok_or(missing)?;
+            let mut rel = p.relative(&path).ok_or(missing)?;
+            if matches!(
+                s.rsplit(|c| c == '/' || (cfg!(windows) && c == '\\'))
+                    .next(),
+                Some("" | "." | "..")
+            ) {
+                rel.to_mut().push('/');
+            }
             // Absolute disk paths can also name assets omitted from a nano
             // archive. Let the normal filesystem loader check those files.
-            if Path::new(s).is_absolute() && !p.files.contains_key(rel.as_ref()) && path.is_file() {
+            if !rel.ends_with('/')
+                && Path::new(s).is_absolute()
+                && !p.files.contains_key(rel.as_ref())
+                && path.is_file()
+            {
                 return Ok(None);
             }
             return p.lookup(&rel, cjs, true).map(Some);
@@ -361,6 +362,11 @@ impl Packages {
                     Target::Local(path) => return p.lookup(&path, cjs, false).map(Some),
                     Target::External(spec) if spec.starts_with("node:") => return Ok(Some(spec)),
                     Target::External(spec) => {
+                        if let crate::builtins::Resolution::Enabled(id) =
+                            crate::builtins::resolve(ctx, &spec)
+                        {
+                            return Ok(Some(id.to_owned()));
+                        }
                         external = spec;
                         external.as_str()
                     }
@@ -419,12 +425,7 @@ impl Packages {
                 return p.lookup(&target, cjs, false).map(Some);
             }
             if sub == "." {
-                if cjs {
-                    return p.lookup("", true, true).map(Some);
-                }
-                let main = m.main.as_deref().unwrap_or("index.js");
-                let target = main.strip_prefix("./").unwrap_or(main);
-                return p.lookup(target, false, true).map(Some);
+                return p.entry("", m.main.as_deref()).map(Some);
             }
             return p.lookup(&sub[2..], cjs, true).map(Some);
         }
@@ -485,7 +486,7 @@ pub(super) fn resolve(ctx: &Ctx, base: &str, s: &str, cjs: bool) -> Result<Optio
     } else {
         s
     };
-    match pkgs.route(base, s, cjs, &conditions) {
+    match pkgs.route(ctx, base, s, cjs, &conditions) {
         Ok(x) => Ok(x),
         Err(code) => {
             let code = if !cjs && code == "MODULE_NOT_FOUND" {

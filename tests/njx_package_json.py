@@ -131,6 +131,43 @@ new Worker(require.resolve('./worker.cjs'), {execArgv: []}).on('message', v=>con
     run("njx", "add", "leaf@^2")
     assert json.loads((root/"package.json").read_text())["dependencies"]["leaf"] == "^2"
     run("njx", "remove", "leaf")
+    # Bare package entry points retain legacy main lookup for both loaders.
+    write("package.json", {"workspaces": ["legacy/*"], "dependencies": {
+        name: "workspace:*" for name in ("extension", "directory", "dot")
+    }})
+    for name, main, entry in [("extension", "lib", "lib.js"),
+                              ("directory", "./lib/", "lib/index.js"),
+                              ("dot", ".", "index.js")]:
+        write(f"legacy/{name}/package.json", {"name": name, "main": main,
+              "imports": {"#builtin": "path", "#dir": "./ordinary.js/"}})
+        write(f"legacy/{name}/{entry}", """
+const path=require('#builtin');
+const assert=require('node:assert/strict');
+assert.equal(path,require('node:path'));
+assert.throws(()=>require('#dir'),{code:'MODULE_NOT_FOUND'});
+module.exports=path.basename('/a/ok');
+""")
+        write(f"legacy/{name}/ordinary.js", "module.exports='file'")
+    write("legacy/dot/esm.mjs", "export default 'esm'")
+    write("legacy/dot/check.mjs", "import path from '#builtin'; export default path.basename('/a/ok')")
+    write("legacy/dot/sub.js", "module.exports=require('./ordinary.js/')")
+    write("legacy-check.mjs", """
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+for (const name of ['extension','directory','dot']) {
+    assert.equal((await import(name)).default,'ok');
+    assert.equal(require(name),'ok');
+}
+assert.equal((await import('dot/check.mjs')).default,'ok');
+for(const id of ['dot/ordinary.js/','dot/esm','dot/sub.js'])
+    assert.throws(()=>require(id),{code:'MODULE_NOT_FOUND'});
+await assert.rejects(import('dot/ordinary.js/'),{code:'ERR_MODULE_NOT_FOUND'});
+await assert.rejects(import('extension/lib'),{code:'ERR_MODULE_NOT_FOUND'});
+await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'});
+""")
+    run("njx", "sync")
+    run("nanojs", "legacy-check.mjs")
     write("nano.toml", 'schema=1\n[tasks]\ncheck="echo nano"\n')
     write("package.json", "{")
     assert run("njx", "task", "check") == "nano"

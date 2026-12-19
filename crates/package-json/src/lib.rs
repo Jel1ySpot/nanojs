@@ -1,6 +1,8 @@
 //! Filesystem-independent package configuration and target selection.
 use serde_json::Value;
 
+pub mod legacy;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageType {
     Module,
@@ -136,6 +138,29 @@ fn check_path(path: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Invert a local target to enumerate possible static routes. All target stars
+/// receive the same capture. A file that cannot form a valid request is skipped.
+pub fn pattern_key(key: &str, path: &str, file: &str) -> Option<String> {
+    let (prefix, suffix) = key.split_once('*')?;
+    if suffix.contains('*') {
+        return None;
+    }
+    let (start, _) = path.split_once('*')?;
+    let count = path.matches('*').count();
+    let len = file.len().checked_sub(path.len() - count)?;
+    let capture = file.strip_prefix(start)?.get(..len / count)?;
+    if capture.contains('*') || path.replace('*', capture) != file {
+        return None;
+    }
+    check_path(capture).ok()?;
+    check_path(file).ok()?;
+    let candidate = format!("{prefix}{capture}{suffix}");
+    if key.starts_with('#') && !valid_import(&candidate) {
+        return None;
+    }
+    Some(candidate)
+}
+
 fn target(value: &str, private: bool) -> Result<Target> {
     if let Some(path) = value.strip_prefix("./") {
         if path.starts_with('/') {

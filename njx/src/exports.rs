@@ -1,7 +1,7 @@
 //! Resolve package entry points, conditions, wildcard exports and private imports.
 use crate::model::Manifest;
 use anyhow::{bail, Result};
-use nanojs_package_json::{resolve_exports, resolve_imports, Error, Target};
+use nanojs_package_json::{legacy, pattern_key, resolve_exports, resolve_imports, Error, Target};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,10 +24,10 @@ fn candidates(key: &str, value: &Value, ids: &BTreeMap<String, usize>, out: &mut
             }
         }
         Value::String(path) => {
-            if let Some((a, b)) = path.strip_prefix("./").and_then(|s| s.split_once('*')) {
+            if let Some(path) = path.strip_prefix("./").filter(|p| p.contains('*')) {
                 for name in ids.keys() {
-                    if let Some(part) = name.strip_prefix(a).and_then(|x| x.strip_suffix(b)) {
-                        out.insert(key.replace('*', part));
+                    if let Some(candidate) = pattern_key(key, path, name) {
+                        out.insert(candidate);
                     }
                 }
             }
@@ -67,36 +67,26 @@ pub fn exports(
         }
         for (k, &i) in ids {
             out.insert(format!("./{k}"), i);
-            if let Some((stem, "js" | "json" | "node" | "mjs" | "cjs")) = k.rsplit_once('.') {
-                out.entry(format!("./{stem}")).or_insert(i);
-            }
         }
-        // Legacy directory imports search index files after exact and
-        // extensionless matches. Preserve the existing file precedence.
-        for suffix in [
-            "/index.js",
-            "/index.json",
-            "/index.node",
-            "/index.cjs",
-            "/index.mjs",
-        ] {
-            for (k, &i) in ids {
-                if let Some(dir) = k.strip_suffix(suffix) {
-                    out.entry(format!("./{dir}")).or_insert(i);
-                    out.entry(format!("./{dir}/")).or_insert(i);
+        if mode == "require" {
+            for ext in legacy::EXTENSIONS {
+                for (k, &i) in ids {
+                    if let Some(stem) = k.strip_suffix(ext) {
+                        out.entry(format!("./{stem}")).or_insert(i);
+                    }
+                }
+            }
+            for ext in legacy::EXTENSIONS {
+                let suffix = format!("/index{ext}");
+                for (k, &i) in ids {
+                    if let Some(dir) = k.strip_suffix(&suffix) {
+                        out.entry(format!("./{dir}")).or_insert(i);
+                        out.entry(format!("./{dir}/")).or_insert(i);
+                    }
                 }
             }
         }
-        let main = m
-            .main
-            .as_deref()
-            .unwrap_or("index.js")
-            .trim_start_matches("./");
-        if let Some(i) = out
-            .get(&format!("./{main}"))
-            .copied()
-            .or_else(|| ids.get("index.js").copied())
-        {
+        if let Some(i) = legacy::entry("", m.main.as_deref(), |path| ids.get(path).copied())? {
             out.insert(".".into(), i);
         }
         return Ok(out);
@@ -146,6 +136,32 @@ mod tests {
         assert_eq!(map["."], 0);
         assert_eq!(map["./source/foo"], 1);
         assert_eq!(map["./source/foo/"], 2);
+    }
+    #[test]
+    fn inverse_patterns_discard_illegal_captures_and_match_repeated_stars() {
+        let m: Manifest = serde_json::from_value(json!({
+            "imports":{"#*":"./src*.js", "#twice/*":"./*/*.js"},
+            "exports":{"./*":"./*.js","./twice/*":"./*/*.js"}
+        }))
+        .unwrap();
+        let ids = BTreeMap::from([
+            ("node_modules/index.js".into(), 0),
+            ("src/foo.js".into(), 1),
+            ("src.js".into(), 2),
+            ("srcbar.js".into(), 3),
+            ("test/test.js".into(), 4),
+            ("other/test.js".into(), 5),
+        ]);
+        let map = exports(&m, &ids, "import").unwrap();
+        assert_eq!(map["#bar"], 3);
+        assert_eq!(map["#twice/test"], 4);
+        assert_eq!(map["./twice/test"], 4);
+        for key in ["#", "#/foo", "./node_modules/index", "#twice/other"] {
+            assert!(!map.contains_key(key));
+        }
+        let invalid: Manifest =
+            serde_json::from_value(json!({"exports":{"./bad":"./../x"}})).unwrap();
+        assert!(exports(&invalid, &ids, "import").is_err());
     }
     #[test]
     fn conditional_exports_and_exclusions() {

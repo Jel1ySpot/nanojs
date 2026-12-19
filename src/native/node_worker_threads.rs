@@ -644,11 +644,33 @@ fn create_worker<'js>(
     }
     // The child snapshot is authoritative, including a removed NODE_OPTIONS
     // or a nested worker restoring the host value.
-    let inherited = self::process_env(&ctx)
-        .map(|env| env.get("NODE_OPTIONS").cloned())
-        .unwrap_or_else(|| std::env::var("NODE_OPTIONS").ok());
     let options = process_env.get("NODE_OPTIONS");
-    if options != inherited.as_ref() {
+    if flags.is_some() {
+        startup.explicit_diagnostics.clear();
+    }
+    if options != startup.node_options.as_ref() || flags.is_some() {
+        // Replacing execArgv must preserve diagnostics from unchanged NODE_OPTIONS.
+        let inherited_env = if options == startup.node_options.as_ref() {
+            crate::engine::node_options::split(options.map(String::as_str).unwrap_or(""))
+                .map_err(|message| throw_code(&ctx, "ERR_WORKER_INVALID_EXEC_ARGV", message))?
+        } else {
+            Vec::new()
+        };
+        let explicit = |key: &str| {
+            startup
+                .explicit_diagnostics
+                .iter()
+                .chain(&inherited_env)
+                .any(|v| v == key)
+        };
+        startup.diagnostics.trace_exit = explicit("--trace-exit");
+        startup.diagnostics.trace_warnings = explicit("--trace-warnings");
+        startup.diagnostics.no_warnings = explicit("--no-warnings");
+        startup.diagnostics.pending_deprecation = explicit("--pending-deprecation");
+        startup.diagnostics.enable_source_maps = explicit("--enable-source-maps");
+    }
+    if options != startup.node_options.as_ref() {
+        startup.node_options = options.cloned();
         startup.env_conditions.clear();
         let options = options.map(String::as_str).unwrap_or("");
         let invalid = |message: String| throw_code(&ctx, "ERR_WORKER_INVALID_EXEC_ARGV", message);
@@ -685,6 +707,14 @@ fn create_worker<'js>(
         startup.frozen_intrinsics = false;
         startup.network.system_ca = None;
         startup.network.openssl_ca = false;
+        startup.explicit_diagnostics.extend(
+            flags
+                .iter()
+                .filter(|flag| {
+                    crate::engine::node_options::WORKER_DIAGNOSTICS.contains(&flag.as_str())
+                })
+                .cloned(),
+        );
         let mut flags = flags.into_iter();
         while let Some(flag) = flags.next() {
             match flag.as_str() {

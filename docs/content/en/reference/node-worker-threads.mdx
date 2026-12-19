@@ -48,6 +48,8 @@ Worker startup, ports and routed messages preserve graphs and fixed-size shared 
 
 Pass a JavaScript `data:` URL object for an ES module. Set `stdin` to pipe input. Set `stdout` or `stderr` to read that stream without forwarding it to the parent. Worker exit follows output delivery. Passing `SHARE_ENV` shares environment changes with the parent; other environments are copied. Worker `execArgv` accepts preloads, warning controls, source maps and CA selection flags, including `--use-system-ca` and `--no-use-system-ca`.
 
+Each worker reads package conditions, warning flags, exit tracing and source map settings from its own `NODE_OPTIONS` snapshot at creation. Changes to the parent environment affect workers created afterward. An explicit `execArgv` replaces the inherited command-line options independently.
+
 Workers close raw file descriptors they open on exit. Set `trackUnmanagedFds: false` to keep them open for the parent to close.
 
 Use `worker.performance.eventLoopUtilization()` for live loop timing. `worker.cpuUsage()`, `worker.getHeapStatistics()` and `worker.getHeapSnapshot()` run on the worker thread when it services the event loop. Heap data describes QuickJS. Requests reject with `ERR_WORKER_NOT_RUNNING` after exit.

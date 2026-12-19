@@ -58,7 +58,13 @@ fn notify(number: i32) -> bool {
     // synchronous cleanup a chance within the console shutdown deadline.
     drop(done);
     if sent && number == 1 {
-        let _ = wait.recv_timeout(Duration::from_secs(4));
+        // Each queued notification owns one sender. Wait for all of
+        // them to be released, including when a callback fails or exits.
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        while wait
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .is_ok()
+        {}
     }
     sent
 }
@@ -291,8 +297,45 @@ fn pump(ctx: &Ctx) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    #[test]
+    fn close_waits_for_every_subscriber() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let (a, first) = async_channel::bounded(1);
+        let (b, second) = async_channel::bounded(1);
+        LISTENERS
+            .lock()
+            .unwrap()
+            .entry(1)
+            .or_default()
+            .extend([a.clone(), b.clone()]);
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::spawn(move || tx.send(notify(1)).unwrap());
+        first
+            .recv_blocking()
+            .unwrap()
+            .done
+            .unwrap()
+            .send(())
+            .unwrap();
+        let last = second.recv_blocking().unwrap();
+        LISTENERS
+            .lock()
+            .unwrap()
+            .get_mut(&1)
+            .unwrap()
+            .retain(|s| !s.same_channel(&a) && !s.same_channel(&b));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(75)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        drop(last);
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        thread.join().unwrap();
+    }
     #[test]
     fn abandoned_close_notification_releases_handler() {
+        let _guard = TEST_LOCK.lock().unwrap();
         let (tx, rx) = async_channel::bounded(1);
         LISTENERS
             .lock()

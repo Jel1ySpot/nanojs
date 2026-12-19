@@ -31,6 +31,8 @@ struct ReadSlot {
     id: u64,
     task_id: u64,
     cancel: CancelToken,
+    #[cfg(windows)]
+    reader: Option<windows_read::Reader>,
 }
 
 #[derive(Default)]
@@ -406,6 +408,9 @@ pub fn read<'js>(
         let cancel = cancel.clone();
         let registry = super::state::<RefCell<TtyState>>(&ctx);
         async move {
+            #[cfg(windows)]
+            let result = windows_read::read_fd(fd, limit, &cancel, &registry, read_id).await;
+            #[cfg(not(windows))]
             let result = read_fd(fd, limit, &cancel).await;
             {
                 let mut state = registry.borrow_mut();
@@ -437,6 +442,8 @@ pub fn read<'js>(
                 id: read_id,
                 task_id,
                 cancel,
+                #[cfg(windows)]
+                reader: None,
             },
         );
     };
@@ -479,11 +486,14 @@ pub fn set_read_ref(ctx: Ctx<'_>, fd: f64, read_id: f64, refed: bool) -> bool {
 }
 
 #[rquickjs::function]
-pub fn cancel_read(ctx: Ctx<'_>, fd: f64) {
+pub fn cancel_read(ctx: Ctx<'_>, fd: f64, read_id: u64) {
     let Some(fd) = fd_number(fd) else { return };
     {
         let state = super::state::<RefCell<TtyState>>(&ctx);
         let mut state = state.borrow_mut();
+        if !state.reads.get(&fd).is_some_and(|slot| slot.id == read_id) {
+            return;
+        }
         if let Some(slot) = state.reads.remove(&fd) {
             slot.cancel.close();
         }
@@ -700,17 +710,11 @@ fn is_nonpollable_error(error: &io::Error) -> bool {
 }
 
 #[cfg(windows)]
-async fn read_fd(
-    fd: i32,
-    limit: usize,
-    cancel: &CancelToken,
-) -> std::result::Result<Option<Vec<u8>>, TtyError> {
+mod windows_read {
+    use super::*;
     use std::io::Read;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
-    let mut file = std::fs::File::from(
-        super::windows::console::descriptor(fd).map_err(|e| TtyError::from_io("read", e))?,
-    );
     // A private reader thread cannot be recycled for another operation while
     // cancellation targets its handle. Dropping the future also cancels it.
     use std::sync::{
@@ -721,7 +725,7 @@ async fn read_fd(
     const STARTING: u8 = 0;
     const READING: u8 = 1;
     const STOPPED: u8 = 2;
-    struct Reader(std::thread::JoinHandle<()>, Arc<AtomicU8>);
+    pub(super) struct Reader(std::thread::JoinHandle<()>, Arc<AtomicU8>);
     impl Drop for Reader {
         fn drop(&mut self) {
             // Cancellation before submission is sticky. During submission
@@ -746,44 +750,69 @@ async fn read_fd(
             }
         }
     }
-    let state = Arc::new(AtomicU8::new(STARTING));
-    let worker = state.clone();
-    let (tx, rx) = async_channel::bounded(1);
-    let reader = Reader(
-        std::thread::Builder::new()
-            .name("nanojs-tty".into())
-            .spawn(move || {
-                let mut buffer = vec![0; limit];
-                if worker
-                    .compare_exchange(STARTING, READING, Ordering::AcqRel, Ordering::Acquire)
-                    .is_err()
-                {
-                    return;
-                }
-                let read = file.read(&mut buffer);
-                worker.store(STOPPED, Ordering::Release);
-                let result = read
-                    .map(|count| {
-                        buffer.truncate(count);
-                        (count != 0).then_some(buffer)
-                    })
-                    .map_err(|e| TtyError::from_io("read", e));
-                let _ = tx.try_send(result);
-            })
-            .map_err(|e| TtyError::from_io("read", e))?,
-        state,
-    );
-    let result =
-        match futures_util::future::select(Box::pin(rx.recv()), Box::pin(cancel.cancelled())).await
+
+    pub(super) async fn read_fd(
+        fd: i32,
+        limit: usize,
+        cancel: &CancelToken,
+        registry: &RefCell<TtyState>,
+        read_id: u64,
+    ) -> std::result::Result<Option<Vec<u8>>, TtyError> {
+        // A queued future can first be polled after destroy() or replacement.
+        if !registry
+            .borrow()
+            .reads
+            .get(&fd)
+            .is_some_and(|slot| slot.id == read_id)
         {
-            futures_util::future::Either::Right(_) => Err(TtyError::cancelled()),
-            futures_util::future::Either::Left((result, _)) => {
-                result.unwrap_or_else(|_| Err(TtyError::cancelled()))
-            }
-        };
-    rx.close();
-    drop(reader);
-    result
+            return Err(TtyError::cancelled());
+        }
+        let mut file = std::fs::File::from(
+            crate::native::windows::console::descriptor(fd)
+                .map_err(|e| TtyError::from_io("read", e))?,
+        );
+        let state = Arc::new(AtomicU8::new(STARTING));
+        let worker = state.clone();
+        let (tx, rx) = async_channel::bounded(1);
+        let reader = Reader(
+            std::thread::Builder::new()
+                .name("nanojs-tty".into())
+                .spawn(move || {
+                    let mut buffer = vec![0; limit];
+                    if worker
+                        .compare_exchange(STARTING, READING, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let read = file.read(&mut buffer);
+                    worker.store(STOPPED, Ordering::Release);
+                    let result = read
+                        .map(|count| {
+                            buffer.truncate(count);
+                            (count != 0).then_some(buffer)
+                        })
+                        .map_err(|e| TtyError::from_io("read", e));
+                    let _ = tx.try_send(result);
+                })
+                .map_err(|e| TtyError::from_io("read", e))?,
+            state,
+        );
+        // The stream's synchronous cancellation must reach ReadFile before
+        // another stream can consume the same descriptor.
+        registry.borrow_mut().reads.get_mut(&fd).unwrap().reader = Some(reader);
+        let result =
+            match futures_util::future::select(Box::pin(rx.recv()), Box::pin(cancel.cancelled()))
+                .await
+            {
+                futures_util::future::Either::Right(_) => Err(TtyError::cancelled()),
+                futures_util::future::Either::Left((result, _)) => {
+                    result.unwrap_or_else(|_| Err(TtyError::cancelled()))
+                }
+            };
+        rx.close();
+        result
+    }
 }
 
 #[cfg(not(any(unix, windows)))]

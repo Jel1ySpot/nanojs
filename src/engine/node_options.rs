@@ -76,3 +76,11 @@ pub fn split(input: &str) -> Result<Vec<String>, String> {
     args.extend(current);
     Ok(args)
 }
+
+pub const WORKER_DIAGNOSTICS: &[&str] = &[
+    "--trace-exit",
+    "--trace-warnings",
+    "--no-warnings",
+    "--pending-deprecation",
+    "--enable-source-maps",
+];

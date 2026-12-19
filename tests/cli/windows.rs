@@ -2215,3 +2215,145 @@ async function child(env,label){
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn worker_runtime_options_and_console_teardown() {
+    let dir = TempDir::new("worker-options");
+    dir.write("package.json",r##"{"imports":{"#test":{"changed":"./changed.cjs","start":"./start.cjs","default":"./none.cjs"}}}"##);
+    for name in ["start", "changed", "none"] {
+        dir.write(&format!("{name}.cjs"), &format!("module.exports='{name}'"));
+    }
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const {isMainThread,Worker,parentPort}=require('worker_threads');
+const assert=require('assert/strict');
+const {once}=require('events');
+if(isMainThread){
+ (async()=>{
+  const run=async (expected,maps)=>{
+   const w=new Worker(__filename,{execArgv:[]});
+   const result=await once(w,'message');
+   assert.deepEqual(result,[[expected,maps]]);
+   assert.equal((await once(w,'exit'))[0],0);
+  };
+  await run('start',true);
+  process.env.NODE_OPTIONS='--conditions=changed';
+  await run('changed',false);
+  delete process.env.NODE_OPTIONS;
+  await run('none',false);
+ })().catch(e=>{console.error(e);process.exitCode=1});
+}else{
+ for(let i=0;i<4;i++){
+    const fn=()=>{};
+    process.on('SIGWINCH',fn);process.off('SIGWINCH',fn);
+ }
+ parentPort.postMessage([require('#test'),process.sourceMapsEnabled]);
+}
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env("NODE_OPTIONS", "--conditions=start --enable-source-maps")
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_tty_cancelled_read_yields_to_next_reader() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    let dir = TempDir::new("cancel-reads");
+    let file = dir.write(
+        "main.mjs",
+        r#"
+import {ReadStream} from 'node:tty';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const deadline=setTimeout(()=>process.exit(9),8000);
+for(let i=0;i<32;i++){
+ const r=new ReadStream(0);r.read(1);
+ if(i%2)await new Promise(setImmediate);
+ r.destroy();
+ await once(r,'close');
+}
+const active=new ReadStream(0);
+const data=once(active,'data');
+console.log('ready');
+assert.equal((await data)[0].toString(),'x');
+active.destroy();clearTimeout(deadline);
+"#,
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg(file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    if ready.trim() == "ready" {
+        child.stdin.as_mut().unwrap().write_all(b"x").unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(ready.trim(), "ready");
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn windows_output_modes_are_shared_and_restored() {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
+        System::Console::*,
+    };
+    // The console fixture runs only when attached to a Win32 console. A
+    // separate, inactive screen buffer keeps the caller's console unchanged.
+    let output = unsafe {
+        if GetConsoleWindow().is_null() {
+            return;
+        }
+        let raw = CreateConsoleScreenBuffer(
+            GENERIC_READ | GENERIC_WRITE,
+            3,
+            std::ptr::null(),
+            CONSOLE_TEXTMODE_BUFFER,
+            std::ptr::null(),
+        );
+        assert_ne!(raw, INVALID_HANDLE_VALUE);
+        OwnedHandle::from_raw_handle(raw)
+    };
+    let raw = output.as_raw_handle();
+    let initial = ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
+    // SAFETY: output keeps the private screen buffer alive for both calls.
+    assert_ne!(unsafe { SetConsoleMode(raw, initial) }, 0);
+    let file = TempDir::new("console-output");
+    let entry = file.write(
+        "main.cjs",
+        r#"
+const assert=require('assert/strict'),tty=require('tty');
+for(const fd of [1,2]){
+ assert(tty.isatty(fd));
+ assert.throws(()=>new tty.ReadStream(fd).setRawMode(true),{code:'ERR_TTY_INVALID_FD'});
+}
+process.stdout.write('output'); process.stderr.write('error');
+"#,
+    );
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg(entry)
+        .stdout(output.try_clone().unwrap())
+        .stderr(output.try_clone().unwrap())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut restored = 0;
+    assert_ne!(unsafe { GetConsoleMode(raw, &mut restored) }, 0);
+    assert_eq!(initial, restored);
+}

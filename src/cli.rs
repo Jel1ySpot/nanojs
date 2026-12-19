@@ -409,6 +409,9 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(skip)]
     pub env_conditions: Vec<String>,
+    #[cfg(feature = "node")]
+    #[arg(skip)]
+    pub explicit_diagnostics: Vec<String>,
     /// Keep symbolic links when resolving imported modules.
     #[cfg(feature = "node")]
     #[arg(long)]
@@ -610,6 +613,8 @@ impl Startup {
             inline_source: self.inline_source.clone(),
             conditions: self.conditions.clone(),
             env_conditions: self.env_conditions.clone(),
+            node_options: std::env::var("NODE_OPTIONS").ok(),
+            explicit_diagnostics: self.explicit_diagnostics.clone(),
             preserve_symlinks: self.preserve_symlinks
                 || std::env::var_os("NODE_PRESERVE_SYMLINKS").is_some_and(|v| v == "1"),
             no_require_module: self.no_experimental_require_module,

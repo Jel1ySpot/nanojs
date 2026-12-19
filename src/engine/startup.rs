@@ -80,6 +80,9 @@ pub struct Startup {
     pub inline_source: Option<String>,
     pub conditions: Vec<String>,
     pub env_conditions: Vec<String>,
+    /// Snapshot used to distinguish inherited NODE_OPTIONS from a modified environment.
+    pub node_options: Option<String>,
+    pub explicit_diagnostics: Vec<String>,
     pub preserve_symlinks: bool,
     pub package_map: Option<String>,
     pub no_require_module: bool,

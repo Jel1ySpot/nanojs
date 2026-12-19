@@ -529,3 +529,16 @@ pub(in crate::native) fn signal_group(pid: u32, signal: i32) -> Result<(), &'sta
     }
     Ok(())
 }
+
+#[test]
+fn empty_registered_job_is_not_a_live_process_group() {
+    // SAFETY: the test owns a new, unnamed job with no assigned processes.
+    let job = unsafe {
+        let raw = CreateJobObjectW(null(), null());
+        assert!(!raw.is_null());
+        OwnedHandle::from_raw_handle(raw)
+    };
+    let group = Group(u32::MAX);
+    assert!(GROUPS.lock().unwrap().insert(group.0, job).is_none());
+    assert_eq!(signal_group(group.0, 0), Err("ESRCH"));
+}

@@ -142,7 +142,7 @@ class ReadStream extends Readable {
                 // The descriptor may already be gone; destruction still wins.
             }
         }
-        native._cancelRead(this.fd);
+        if (this._njsReadId) native._cancelRead(this.fd, this._njsReadId);
         this._njsReadId = 0;
         callback(error);
     }
@@ -169,7 +169,7 @@ class ReadStream extends Readable {
     }
 
     _njsCancelRead() {
-        native._cancelRead(this.fd);
+        if (this._njsReadId) native._cancelRead(this.fd, this._njsReadId);
     }
 }
 

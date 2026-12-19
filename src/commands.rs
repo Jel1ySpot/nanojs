@@ -248,6 +248,20 @@ pub fn run() -> Result<i32, String> {
         }
     };
     #[cfg(feature = "node")]
+    let explicit_diagnostics = {
+        let cli = matches.subcommand_matches("run").unwrap_or(&matches);
+        nanojs::engine::node_options::WORKER_DIAGNOSTICS
+            .iter()
+            .filter(|flag| {
+                cli.try_get_one::<bool>(&flag[2..].replace('-', "_"))
+                    .ok()
+                    .flatten()
+                    == Some(&true)
+            })
+            .map(|flag| flag.to_string())
+            .collect()
+    };
+    #[cfg(feature = "node")]
     let mut env_conditions = Vec::new();
     #[cfg(feature = "node")]
     if matches.subcommand_name() != Some("compile") {
@@ -277,6 +291,7 @@ pub fn run() -> Result<i32, String> {
             _ => &mut cli.run,
         };
         run.startup.env_flags = env_flags;
+        run.startup.explicit_diagnostics = explicit_diagnostics;
         // NODE_OPTIONS was prepended for clap. Keep its conditions separate
         // from execArgv so a worker can replace either source independently.
         run.startup.conditions.drain(..env_conditions.len());

@@ -168,15 +168,7 @@ pub fn execute(command: Cli) -> Result<()> {
                 Some("ts" | "tsx" | "jsx" | "mts")
             );
             let graph = sync::prepare(Project::run(file, transformed)?, Default::default(), None)?;
-            script(
-                &graph.compiler.bin,
-                &crate::startup::expanded(&graph.root)?,
-                &graph.root.build,
-                &graph.dir,
-                file,
-                invocation.args(),
-                transformed,
-            )
+            script(&graph, file, invocation.args(), transformed)
         }
         Cli::Build(build) => {
             let project = Project::entry(&build.file)?;
@@ -225,19 +217,19 @@ fn add_patterns(cmd: &mut Command, include: &serde_json::Value) -> Result<()> {
 }
 
 fn script(
-    runtime: &Path,
-    startup: &[String],
-    build: &crate::model::Build,
-    deps: &Path,
+    graph: &crate::graph::Graph,
     file: &Path,
     args: &[String],
     transformed: bool,
 ) -> Result<()> {
+    let runtime = &graph.compiler.bin;
     let mut cmd = Command::new(runtime);
-    cmd.args(startup).arg("--deps-dir").arg(deps);
+    cmd.args(crate::startup::expanded(&graph.root)?)
+        .arg("--deps-dir")
+        .arg(&graph.dir);
     if transformed {
         let path = dunce::canonicalize(file)?;
-        let source = compiler::transform(&path, true, build)?;
+        let source = compiler::transform(&path, Some(&graph.compiler), &graph.root.build)?;
         let mut child = cmd
             .arg("--entry-path")
             .arg(&path)

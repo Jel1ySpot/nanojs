@@ -191,7 +191,7 @@ impl Compiler {
                     let src = if needs_transform {
                         let defaults = Default::default();
                         transformed =
-                            transform(&p, false, if id == "root" { &m.build } else { &defaults })?;
+                            transform(&p, None, if id == "root" { &m.build } else { &defaults })?;
                         &transformed
                     } else {
                         bytes

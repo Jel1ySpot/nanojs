@@ -53,7 +53,9 @@ impl ToolScope {
 }
 
 impl crate::model::Build {
-    pub fn esbuild(&self, cmd: &mut Command, bundle: bool) -> Result<()> {
+    pub fn esbuild(&self, bundle: Option<&Compiler>) -> Result<Command> {
+        let mut cmd = Command::new(tool("esbuild")?);
+        cmd.args(["--target=es2022", "--platform=node", "--format=esm"]);
         if self.minify {
             cmd.arg("--minify");
         }
@@ -66,20 +68,28 @@ impl crate::model::Build {
         for (key, value) in &self.define {
             cmd.arg(format!("--define:{key}={value}"));
         }
-        if bundle {
+        if let Some(compiler) = bundle {
             let conditions = std::iter::once("nanojs")
                 .chain(self.conditions.iter().map(String::as_str))
                 .collect::<Vec<_>>()
                 .join(",");
-            cmd.arg(format!("--conditions={conditions}"));
+            cmd.arg("--bundle")
+                .arg(format!("--conditions={conditions}"));
+            // esbuild leaves calls to require Node built-ins in bundled CommonJS.
+            if compiler.features.iter().any(|v| v == "node") {
+                cmd.arg("--banner:js=import {createRequire as __njxRequire} from 'node:module';const require=__njxRequire(import.meta.url);");
+            }
         }
-        Ok(())
+        Ok(cmd)
     }
 }
 
-pub fn transform(path: &Path, bundle: bool, build: &crate::model::Build) -> Result<Vec<u8>> {
-    let mut cmd = Command::new(tool("esbuild")?);
-    build.esbuild(&mut cmd, bundle)?;
+pub fn transform(
+    path: &Path,
+    bundle: Option<&Compiler>,
+    build: &crate::model::Build,
+) -> Result<Vec<u8>> {
+    let mut cmd = build.esbuild(bundle)?;
     let mut temp = None;
     let mut entry = path.to_path_buf();
     if let Some(root) = path
@@ -88,7 +98,7 @@ pub fn transform(path: &Path, bundle: bool, build: &crate::model::Build) -> Resu
         .find(|p| p.join("nano.toml").is_file() || p.join("package.json").is_file())
         .filter(|p| p.join("nano.toml").is_file())
     {
-        if bundle {
+        if bundle.is_some() {
             let scope = ToolScope::new(root)?;
             entry = scope.entry(path)?;
             cmd.current_dir(scope.dir());
@@ -104,15 +114,14 @@ pub fn transform(path: &Path, bundle: bool, build: &crate::model::Build) -> Resu
         }
     }
     let _temp = temp;
-    cmd.arg(entry)
-        .args(["--target=es2022", "--platform=node", "--format=esm"]);
-    if bundle {
-        cmd.args(["--bundle", "--packages=external"]);
+    cmd.arg(entry);
+    if bundle.is_some() {
+        cmd.arg("--packages=external");
     }
     // An esbuild rejection belongs to the transformed module. A failure
     // to launch the tool is an installation error and must fail sync.
     output(&mut cmd).map_err(|err| {
-        if !bundle && !err.is::<std::io::Error>() {
+        if bundle.is_none() && !err.is::<std::io::Error>() {
             CompileError(err.to_string()).into()
         } else {
             err

@@ -3,7 +3,6 @@
 use crate::files;
 use crate::files::files;
 use crate::manifest::load;
-use crate::toolchain::tool;
 use crate::util::{atomic, output, safe};
 use crate::{compiler::Metafile, graph::Graph};
 use anyhow::{ensure, Result};
@@ -11,7 +10,6 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 pub fn bundle(
     g: &Graph,
@@ -87,20 +85,10 @@ pub fn bundle(
             &serde_json::to_vec(&json!({"compilerOptions":{"paths":paths}}))?,
         )?;
     }
-    let mut cmd = Command::new(tool("esbuild")?);
+    let mut cmd = g.root.build.esbuild(Some(&g.compiler))?;
     cmd.current_dir(root)
         .env_remove("NODE_PATH")
         .arg(entry)
-        .args([
-            "--bundle",
-            "--tree-shaking=true",
-            "--platform=node",
-            "--format=esm",
-            "--target=es2022",
-        ]);
-    g.root.build.esbuild(&mut cmd, true)?;
-    if g.compiler.features.iter().any(|v| v == "node") {
-        cmd.arg("--banner:js=import {createRequire as __njxRequire} from 'node:module';const require=__njxRequire(import.meta.url);");
-    }
+        .arg("--tree-shaking=true");
     output(&mut cmd)
 }

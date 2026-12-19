@@ -8,6 +8,33 @@ fn map_decompress_error(error: flate2::DecompressError) -> ZlibFailure {
     }
 }
 
+// Count output as the decoder produces it, including across gzip members.
+// A one-byte probe distinguishes an exact fit from an oversized stream.
+pub(super) struct InflateOutput<'a> {
+    pub chunk_size: usize,
+    pub limit: usize,
+    pub remaining: usize,
+    pub chunks: &'a mut Vec<Vec<u8>>,
+}
+impl InflateOutput<'_> {
+    fn capacity(&self) -> usize {
+        self.chunk_size.min(self.remaining.saturating_add(1))
+    }
+    fn append(&mut self, mut bytes: Vec<u8>, produced: usize) -> Result<(), ZlibFailure> {
+        self.remaining = self
+            .remaining
+            .checked_sub(produced)
+            .ok_or_else(|| ZlibFailure::buffer_too_large(self.limit))?;
+        bytes.truncate(produced);
+        // Avoid retaining a full chunk per tiny gzip member.
+        if bytes.len() < bytes.capacity() / 2 {
+            bytes.shrink_to_fit();
+        }
+        self.chunks.push(bytes);
+        Ok(())
+    }
+}
+
 pub(super) struct FlateDecompressState {
     pub(super) trailing: bool,
     pub(super) unused: usize,
@@ -43,8 +70,7 @@ impl FlateDecompressState {
         &mut self,
         input: &[u8],
         flag: i32,
-        chunk_size: usize,
-        chunks: &mut Vec<Vec<u8>>,
+        sink: &mut InflateOutput<'_>,
     ) -> std::result::Result<(), ZlibFailure> {
         if self.ended {
             self.trailing |= !input.is_empty();
@@ -55,25 +81,25 @@ impl FlateDecompressState {
             // A member boundary is not necessarily end-of-stream: more
             // concatenated members may arrive in a later chunk. `finish` is
             // the only place that decides the gzip stream is complete.
-            gzip.process(input, chunk_size, chunks)?;
+            gzip.process(input, sink)?;
             self.trailing = gzip.trailing;
             self.unused = gzip.unused;
             return Ok(());
         }
         let flush = decompress_flush(flag)?;
-        self.pump(input, flush, chunk_size, chunks).map(|_| ())
+        self.pump(input, flush, sink).map(|_| ())
     }
 
     fn pump(
         &mut self,
         input: &[u8],
         flush: FlushDecompress,
-        chunk_size: usize,
-        chunks: &mut Vec<Vec<u8>>,
+        sink: &mut InflateOutput<'_>,
     ) -> std::result::Result<Status, ZlibFailure> {
         let mut remaining = input;
         loop {
-            let mut output = vec![0_u8; chunk_size];
+            let capacity = sink.capacity();
+            let mut output = vec![0_u8; capacity];
             let before_in = self.decoder.total_in();
             let before_out = self.decoder.total_out();
             let status = match self.decoder.decompress(remaining, &mut output, flush) {
@@ -93,7 +119,7 @@ impl FlateDecompressState {
             let consumed = (self.decoder.total_in() - before_in) as usize;
             let produced = (self.decoder.total_out() - before_out) as usize;
             if produced > 0 {
-                chunks.push(output[..produced].to_vec());
+                sink.append(output, produced)?;
             }
             remaining = &remaining[consumed..];
             if status == Status::StreamEnd {
@@ -103,7 +129,7 @@ impl FlateDecompressState {
                 return Ok(status);
             }
             if remaining.is_empty() {
-                if produced < chunk_size {
+                if produced < capacity {
                     return Ok(status);
                 }
             } else if consumed == 0 && produced == 0 {
@@ -114,8 +140,7 @@ impl FlateDecompressState {
 
     pub(super) fn finish(
         &mut self,
-        chunk_size: usize,
-        chunks: &mut Vec<Vec<u8>>,
+        sink: &mut InflateOutput<'_>,
     ) -> std::result::Result<(), ZlibFailure> {
         if self.ended {
             return Ok(());
@@ -125,7 +150,7 @@ impl FlateDecompressState {
             self.ended = true;
             return Ok(());
         }
-        self.pump(&[], FlushDecompress::Finish, chunk_size, chunks)?;
+        self.pump(&[], FlushDecompress::Finish, sink)?;
         if !self.ended {
             return Err(ZlibFailure::new(
                 "Z_BUF_ERROR",
@@ -176,8 +201,7 @@ impl GzipDecoder {
     fn process(
         &mut self,
         input: &[u8],
-        chunk_size: usize,
-        chunks: &mut Vec<Vec<u8>>,
+        sink: &mut InflateOutput<'_>,
     ) -> std::result::Result<(), ZlibFailure> {
         let mut pos = 0;
         while pos < input.len() {
@@ -199,7 +223,8 @@ impl GzipDecoder {
                     pos += 1;
                 }
                 GzipPhase::Body => {
-                    let mut output = vec![0_u8; chunk_size];
+                    let capacity = sink.capacity();
+                    let mut output = vec![0_u8; capacity];
                     let before_in = self.decoder.total_in();
                     let before_out = self.decoder.total_out();
                     let status = self
@@ -211,7 +236,7 @@ impl GzipDecoder {
                     if produced > 0 {
                         self.crc.update(&output[..produced]);
                         self.size = self.size.wrapping_add(produced as u32);
-                        chunks.push(output[..produced].to_vec());
+                        sink.append(output, produced)?;
                     }
                     pos += consumed;
                     match status {

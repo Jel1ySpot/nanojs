@@ -263,7 +263,13 @@ impl StreamState {
                 engine.process(input, flag, chunk_size, &mut chunks)?
             }
             Engine::FlateDecompress(engine) => {
-                engine.process(input, flag, chunk_size, &mut chunks)?
+                let mut sink = inflate::InflateOutput {
+                    chunk_size,
+                    limit: self.max_output,
+                    remaining: self.max_output.saturating_sub(self.total_out),
+                    chunks: &mut chunks,
+                };
+                engine.process(input, flag, &mut sink)?
             }
             Engine::BrotliCompress(engine) => {
                 engine.process(input, flag, chunk_size, &mut chunks)?
@@ -299,10 +305,16 @@ impl StreamState {
         match &mut self.engine {
             Engine::FlateCompress(engine) => engine.finish(flag, chunk_size, &mut chunks)?,
             Engine::FlateDecompress(engine) => {
+                let mut sink = inflate::InflateOutput {
+                    chunk_size,
+                    limit: self.max_output,
+                    remaining: self.max_output.saturating_sub(self.total_out),
+                    chunks: &mut chunks,
+                };
                 if flag == 4 {
-                    engine.finish(chunk_size, &mut chunks)?
+                    engine.finish(&mut sink)?
                 } else {
-                    engine.process(&[], flag, chunk_size, &mut chunks)?
+                    engine.process(&[], flag, &mut sink)?
                 }
             }
             Engine::BrotliCompress(engine) => {

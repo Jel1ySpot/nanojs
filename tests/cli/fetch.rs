@@ -825,3 +825,62 @@ ws.onclose=e=>e.code===1000?resolve():reject(Error('bad close'));
     assert!(out.status.success(), "{}", stderr(&out));
     server.join().unwrap();
 }
+
+#[test]
+fn websocket_rejects_oversize_after_split_handshake() {
+    use base64ct::{Base64, Encoding};
+    let dir = TempDir::new("ws-limit");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        let request = String::from_utf8(request).unwrap();
+        let key = request
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+            .unwrap()
+            .1
+            .trim();
+        let sha = ring::digest::digest(
+            &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+            format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+        );
+        let accept = Base64::encode_string(sha.as_ref());
+        let prefix=format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nX-Pad: ");
+        // Split the terminator across the default 8192-byte BufReader boundary.
+        let mut reply = prefix.into_bytes();
+        reply.resize(8190, b'x');
+        reply.extend_from_slice(b"\r\n\r\n\x82\x7e\x00\x81");
+        reply.extend_from_slice(&[0; 129]);
+        socket.write_all(&reply).unwrap();
+        let _ = socket.read(&mut [0; 8]);
+    });
+    let file = dir.write(
+        "entry.mjs",
+        &format!(
+            r#"
+const ws=new WebSocket('ws://{addr}/',{{maxPayload:128}});
+let events=[];
+await new Promise((resolve,reject)=>{{
+ ws.onopen=()=>events.push("open");
+ ws.onmessage=()=>reject(Error("oversize message delivered"));
+ ws.onerror=()=>events.push("error");
+ ws.onclose=e=>e.code===1006 && events.join()==="open,error"?resolve():reject(Error(events));
+}});
+"#
+        ),
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+    server.join().unwrap();
+}

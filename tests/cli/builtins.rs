@@ -812,3 +812,42 @@ assert.equal((await once(req,'error'))[0].code,'ERR_INVALID_PROTOCOL');
     let out = run(&file);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn websocket_bounded_inflate() {
+    let dir = TempDir::new("ws-inflate");
+    let file=dir.write("entry.mjs",r#"
+import http from 'node:http';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import z from 'node:zlib';
+import {createHash} from 'node:crypto';
+const data=Buffer.alloc(4096,65);
+const raw=z.deflateRawSync(data,{finishFlush:z.constants.Z_SYNC_FLUSH});
+assert.throws(()=>z.inflateRawSync(raw,{maxOutputLength:128,finishFlush:z.constants.Z_SYNC_FLUSH}),{code:'ERR_BUFFER_TOO_LARGE'});
+const part=z.gzipSync(data);
+assert.equal(z.gunzipSync(part,{maxOutputLength:4096}).length,4096);
+assert.throws(()=>z.gunzipSync(Buffer.concat([part,part]),{maxOutputLength:4096}),{code:'ERR_BUFFER_TOO_LARGE'});
+const server=http.createServer();
+server.on('upgrade',(req,socket)=>{
+ const accept=createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+ socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: '+accept+'\r\nSec-WebSocket-Extensions: permessage-deflate; server_max_window_bits=12\r\n\r\n');
+ const body=raw.subarray(0,-4);
+ socket.write(Buffer.concat([Buffer.from([194,body.length]),body]));
+ socket.on('end',()=>socket.end());
+});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const ws=new WebSocket('ws://127.0.0.1:'+server.address().port,{maxPayload:128});
+let opened=false,failed=false;
+await new Promise((resolve,reject)=>{
+ ws.onopen=()=>opened=true;
+ ws.onmessage=()=>reject(Error('oversize compressed message delivered'));
+ ws.onerror=()=>failed=true;
+ ws.onclose=e=>e.code===1006?resolve():reject(Error('close'));
+});
+assert(opened && failed);server.close();
+"#);
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

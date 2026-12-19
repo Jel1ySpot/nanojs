@@ -129,6 +129,10 @@ export function createWebSocket(connect, compression) {
             const receive = (data) => this.#receive(data);
             const finish = () => this.#finish();
             const upgrade = (res, socket, head) => {
+                if (this.#state !== 0) {
+                    socket.destroy();
+                    return;
+                }
                 this.#socket = socket;
                 const accept = codec.bytesToBase64(
                     crypto.digest("sha1", encode(key + GUID)),
@@ -143,25 +147,30 @@ export function createWebSocket(connect, compression) {
                     if (
                         !negotiate ||
                         name !== "permessage-deflate" ||
-                        new Set(params).size !== params.length ||
+                        new Set(params.map((p) => p.split("=")[0])).size !== params.length ||
                         params.some(
                             (p) =>
                                 ![
                                     "client_no_context_takeover",
                                     "server_no_context_takeover",
-                                ].includes(p)
+                                ].includes(p) && !/^server_max_window_bits=(?:[89]|1[0-5])$/.test(p)
                         )
                     )
                         return fail();
+                    const bits = Number(
+                        params
+                            .find((p) => p.startsWith("server_max_window_bits="))
+                            ?.split("=")[1] ?? 15
+                    );
                     this.#extension = name;
                     this.#inflate = compression.inflater(
                         !params.includes("server_no_context_takeover"),
-                        this.#limit
+                        this.#limit,
+                        bits
                     );
                 }
                 const protocol = res.headers["sec-websocket-protocol"] ?? "";
                 if (
-                    this.#state !== 0 ||
                     res.statusCode !== 101 ||
                     res.headers.upgrade?.toLowerCase() !== "websocket" ||
                     !res.headers.connection
@@ -252,13 +261,19 @@ export function createWebSocket(connect, compression) {
                         return this.#fail();
                     }
                     this.#code = code;
-                    if (this.#state === 1) this.#socket.write(frame(8, bytes));
+                    const reply = this.#state === 1;
                     this.#state = 2;
-                    this.#socket.end();
+                    this.#pending = this.#pending
+                        .then(() => {
+                            if (!this.#writable()) return;
+                            if (reply) this.#socket.write(frame(8, bytes));
+                            this.#socket.end();
+                        })
+                        .catch(() => this.#fail());
                     return;
                 }
                 if (opcode === 9) {
-                    this.#socket.write(frame(10, bytes));
+                    if (this.#state === 1 && this.#writable()) this.#socket.write(frame(10, bytes));
                     continue;
                 }
                 if (opcode === 10) continue;
@@ -298,6 +313,9 @@ export function createWebSocket(connect, compression) {
                 );
             }
         }
+        #writable() {
+            return !this.#socket.destroyed && this.#socket.writable && !this.#socket.writableEnded;
+        }
         send(value) {
             if (this.#state === 0)
                 throw new web.DOMException("WebSocket is connecting", "InvalidStateError");
@@ -320,12 +338,15 @@ export function createWebSocket(connect, compression) {
                 .then(async () => {
                     let body =
                         bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes;
+                    if (this.#state !== 1 || !this.#writable()) {
+                        this.#buffered -= size;
+                        return;
+                    }
                     const compressed = !!this.#extension && size > 0;
                     if (compressed) body = compression.deflate(body);
-                    if (!this.#socket.destroyed)
-                        this.#socket.write(frame(binary ? 2 : 1, body, compressed), () => {
-                            this.#buffered -= size;
-                        });
+                    this.#socket.write(frame(binary ? 2 : 1, body, compressed), () => {
+                        this.#buffered -= size;
+                    });
                 })
                 .catch(() => this.#fail());
         }
@@ -347,10 +368,15 @@ export function createWebSocket(connect, compression) {
                 view(body).setUint16(0, code ?? 1000);
                 body.set(text, 2);
             }
-            this.#pending.then(() => {
-                if (this.#socket.writable) this.#socket.write(frame(8, body));
+            this.#pending = this.#pending
+                .then(() => {
+                    if (this.#writable()) this.#socket.write(frame(8, body));
+                })
+                .catch(() => this.#fail());
+            this.#socket.setTimeout(30000, () => {
+                this.#socket.destroy();
+                this.#finish();
             });
-            this.#socket.setTimeout(30000, () => this.#socket.destroy());
         }
     }
     for (const [name, value] of Object.entries({ CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }))

@@ -35,19 +35,21 @@ const compression = {
             .deflateRawSync(bytes, { finishFlush: zlib.constants.Z_SYNC_FLUSH })
             .subarray(0, -4);
     },
-    inflater(keep, limit) {
+    inflater(keep, limit, windowBits) {
         const zlib = getBuiltin("zlib");
+        const history = 1 << windowBits;
         let dictionary;
         return (bytes) => {
             const out = zlib.inflateRawSync(Buffer.concat([bytes, Buffer.from([0, 0, 255, 255])]), {
                 finishFlush: zlib.constants.Z_SYNC_FLUSH,
                 maxOutputLength: limit,
+                windowBits,
                 dictionary,
             });
             if (keep)
                 dictionary = Buffer.from(
-                    Buffer.concat([dictionary ?? Buffer.alloc(0), out.subarray(-32768)]).subarray(
-                        -32768
+                    Buffer.concat([dictionary ?? Buffer.alloc(0), out.subarray(-history)]).subarray(
+                        -history
                     )
                 );
             return out;

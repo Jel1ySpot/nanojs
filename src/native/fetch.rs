@@ -1177,7 +1177,7 @@ async fn request_head(
         wire.extend_from_slice(b"\r\n");
     }
     if !has_host {
-        let host_header = if port == 80 || port == 443 {
+        let host_header = if url.port().is_none() {
             host.to_string()
         } else {
             format!("{host}:{port}")
@@ -1353,17 +1353,18 @@ async fn read_response_head(
                 "connection closed before response headers",
             ));
         }
-        if let Some(position) = find_bytes(available, b"\r\n\r\n") {
-            head.extend_from_slice(&available[..position + 4]);
-            let consume = position + 4;
-            reader.consume(consume);
+        let previous = head.len();
+        let start = previous.saturating_sub(3);
+        let count = available.len().min(MAX_HEAD_BYTES - previous);
+        head.extend_from_slice(&available[..count]);
+        if let Some(position) = find_bytes(&head[start..], b"\r\n\r\n") {
+            let end = start + position + 4;
+            reader.consume(end - previous);
+            head.truncate(end);
             return Ok(head);
         }
-        let chunk = available.to_vec();
-        let count = chunk.len();
-        head.extend_from_slice(&chunk);
         reader.consume(count);
-        if head.len() > MAX_HEAD_BYTES {
+        if head.len() == MAX_HEAD_BYTES {
             return Err(FetchError::new(
                 FetchErrorKind::Protocol,
                 "response headers are too large",

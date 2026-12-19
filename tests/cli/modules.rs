@@ -603,7 +603,7 @@ fn esm_url_identity() {
         "main.mjs",
         r#"
 import assert from 'node:assert/strict';
-import {pathToFileURL} from 'node:url';
+import {URL,pathToFileURL} from 'node:url';
 const a=await import('./a%20b.mjs?v=1#x');
 const url=new URL('./a%20b.mjs?v=1#x',import.meta.url);
 assert.equal(a,await import(url.href));
@@ -635,6 +635,7 @@ fn package_conditions_and_external_imports() {
     dir.write("node_modules/pkg/default.cjs", "module.exports=7;");
     let entry=dir.write("main.mjs",r#"
 import assert from 'node:assert/strict';
+import {URL} from 'node:url';
 import path from '#p';
 import value from '#dep';
 import { createRequire } from 'node:module';

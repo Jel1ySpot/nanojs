@@ -33,6 +33,7 @@ pub enum Target {
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Error {
     Config,
+    Specifier,
     Target,
     NotExported,
     Undefined,
@@ -43,6 +44,7 @@ pub enum Error {
 impl Error {
     pub fn code(self) -> &'static str {
         match self {
+            Self::Specifier => "ERR_INVALID_MODULE_SPECIFIER",
             Self::Config => "ERR_INVALID_PACKAGE_CONFIG",
             Self::Target => "ERR_INVALID_PACKAGE_TARGET",
             Self::NotExported => "ERR_PACKAGE_PATH_NOT_EXPORTED",
@@ -204,7 +206,12 @@ fn select(v: &Value, conditions: &[&str], star: Option<&str>, private: bool) -> 
             for item in items {
                 match select(item, conditions, star, private) {
                     Ok(Selection::Miss) => continue,
-                    x @ (Err(Error::Target) | Ok(Selection::Blocked)) => last = x,
+                    Err(Error::Target) => last = Err(Error::Target),
+                    Ok(Selection::Blocked) => {
+                        if last.is_ok() {
+                            last = Ok(Selection::Blocked);
+                        }
+                    }
                     x => return x,
                 }
             }
@@ -230,13 +237,13 @@ fn select(v: &Value, conditions: &[&str], star: Option<&str>, private: bool) -> 
         _ => Err(Error::Target),
     }
 }
-fn resolve(v: &Value, key: &str, conditions: &[&str], private: bool) -> Result<Target> {
+fn mapping<'a>(v: &'a Value, key: &'a str, private: bool) -> Result<(&'a Value, Option<&'a str>)> {
     let missing = if private {
         Error::Undefined
     } else {
         Error::NotExported
     };
-    let selected = if private
+    if private
         || v.as_object()
             .is_some_and(|m| m.keys().any(|k| k.starts_with('.')))
     {
@@ -245,7 +252,7 @@ fn resolve(v: &Value, key: &str, conditions: &[&str], private: bool) -> Result<T
             .get(key)
             .filter(|_| !key.contains('*') && !key.ends_with('/'))
         {
-            select(value, conditions, None, private)?
+            Ok((value, None))
         } else {
             let (_, value, star) = map
                 .iter()
@@ -259,13 +266,50 @@ fn resolve(v: &Value, key: &str, conditions: &[&str], private: bool) -> Result<T
                 })
                 .max_by_key(|x| x.0)
                 .ok_or(missing)?;
-            select(value, conditions, Some(star), private)?
+            Ok((value, Some(star)))
         }
     } else if key == "." {
-        select(v, conditions, None, private)?
+        Ok((v, None))
     } else {
-        return Err(missing);
+        Err(missing)
+    }
+}
+
+/// Enumerate potential local files without assuming the conditions of a future
+/// process. Only the selected key participates, including wildcard exclusions.
+pub fn local_targets(map: &Value, key: &str, private: bool) -> Result<Vec<String>> {
+    fn visit(v: &Value, star: Option<&str>, private: bool, out: &mut Vec<String>) {
+        match v {
+            Value::Array(a) => a.iter().for_each(|v| visit(v, star, private, out)),
+            Value::Object(m) => m.values().for_each(|v| visit(v, star, private, out)),
+            Value::String(_) => {
+                // Invalid fallback arms have no file and are checked at load time.
+                if let Ok(Selection::Hit(Target::Local(path))) = select(v, &[], star, private) {
+                    out.push(path);
+                }
+            }
+            _ => {}
+        }
+    }
+    if private && !valid_import(key) {
+        return Err(Error::Specifier);
+    }
+    let mut files = Vec::new();
+    match mapping(map, key, private) {
+        Ok((v, star)) => visit(v, star, private, &mut files),
+        Err(Error::Undefined | Error::NotExported) => {}
+        Err(err) => return Err(err),
+    }
+    Ok(files)
+}
+fn resolve(v: &Value, key: &str, conditions: &[&str], private: bool) -> Result<Target> {
+    let missing = if private {
+        Error::Undefined
+    } else {
+        Error::NotExported
     };
+    let (value, star) = mapping(v, key, private)?;
+    let selected = select(value, conditions, star, private)?;
     match selected {
         Selection::Hit(t) => Ok(t),
         _ => Err(missing),
@@ -280,7 +324,7 @@ pub fn resolve_exports(exports: &Value, subpath: &str, conditions: &[&str]) -> R
 }
 pub fn resolve_imports(imports: &Value, key: &str, conditions: &[&str]) -> Result<Target> {
     if !valid_import(key) {
-        return Err(Error::Config);
+        return Err(Error::Specifier);
     }
     validate(None, Some(imports))?;
     resolve(imports, key, conditions, true)
@@ -356,6 +400,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn invalid_target_survives_null_fallback() {
+        let bad = json!(["../bad", null]);
+        assert_eq!(resolve_exports(&bad, ".", &[]), Err(Error::Target));
+        assert_eq!(
+            resolve_imports(&json!({"#a":bad}), "#a", &[]),
+            Err(Error::Target)
+        );
+        assert_eq!(
+            resolve_exports(&json!(["../bad", null, "./good"]), ".", &[]).unwrap(),
+            "good"
+        );
+        for key in ["#", "#/x"] {
+            assert_eq!(resolve_imports(&json!({}), key, &[]), Err(Error::Specifier));
+            assert_eq!(
+                validate(None, Some(&json!({(key):"./x"}))),
+                Err(Error::Config)
+            );
+        }
+    }
     #[test]
     fn targets() {
         for x in ["..", ".", "%2E.", "a%2Fb", "a%5cb", "a\\b", "node_modules"] {

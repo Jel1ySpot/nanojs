@@ -175,7 +175,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Skipped | Overlay | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3021 | 1553 | 336 | 0 | 66.0% |
+| **Total** | 3016 | 1558 | 336 | 0 | 65.9% |
 | `assert` | 13 | 6 | 0 | 0 | 68.4% |
 | `async_hooks` | 45 | 11 | 0 | 0 | 80.4% |
 | `buffer` | 51 | 19 | 1 | 0 | 72.9% |
@@ -190,9 +190,9 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `domain` | 24 | 26 | 0 | 0 | 48.0% |
 | `events` | 33 | 14 | 0 | 0 | 70.2% |
 | `fs` | 280 | 106 | 10 | 0 | 72.5% |
-| `http` | 299 | 125 | 1 | 0 | 70.5% |
+| `http` | 296 | 128 | 1 | 0 | 69.8% |
 | `http2` | 191 | 124 | 1 | 0 | 60.6% |
-| `https` | 49 | 26 | 1 | 0 | 65.3% |
+| `https` | 47 | 28 | 1 | 0 | 62.7% |
 | `inspector` | 7 | 151 | 3 | 0 | 4.4% |
 | `module` | 68 | 10 | 9 | 0 | 87.2% |
 | `net` | 105 | 72 | 0 | 0 | 59.3% |
@@ -206,9 +206,9 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `readline` | 13 | 9 | 0 | 0 | 59.1% |
 | `repl` | 75 | 27 | 2 | 0 | 73.5% |
 | `sqlite` | 15 | 5 | 0 | 0 | 75.0% |
-| `stream` | 227 | 83 | 0 | 0 | 73.2% |
+| `stream` | 228 | 82 | 0 | 0 | 73.5% |
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
-| `test` | 55 | 31 | 0 | 0 | 64.0% |
+| `test` | 54 | 32 | 0 | 0 | 62.8% |
 | `timers` | 31 | 30 | 0 | 0 | 50.8% |
 | `tls` | 174 | 59 | 15 | 0 | 74.7% |
 | `trace_events` | 1 | 26 | 2 | 0 | 3.7% |

@@ -4,11 +4,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3021,
-      "failed": 1553,
+      "passed": 3016,
+      "failed": 1558,
       "skipped": 336,
       "overlay": 0,
-      "rate": "66.0%"
+      "rate": "65.9%"
     },
     {
       "name": "assert",
@@ -124,11 +124,11 @@
     },
     {
       "name": "http",
-      "passed": 299,
-      "failed": 125,
+      "passed": 296,
+      "failed": 128,
       "skipped": 1,
       "overlay": 0,
-      "rate": "70.5%"
+      "rate": "69.8%"
     },
     {
       "name": "http2",
@@ -140,11 +140,11 @@
     },
     {
       "name": "https",
-      "passed": 49,
-      "failed": 26,
+      "passed": 47,
+      "failed": 28,
       "skipped": 1,
       "overlay": 0,
-      "rate": "65.3%"
+      "rate": "62.7%"
     },
     {
       "name": "inspector",
@@ -252,11 +252,11 @@
     },
     {
       "name": "stream",
-      "passed": 227,
-      "failed": 83,
+      "passed": 228,
+      "failed": 82,
       "skipped": 0,
       "overlay": 0,
-      "rate": "73.2%"
+      "rate": "73.5%"
     },
     {
       "name": "string_decoder",
@@ -268,11 +268,11 @@
     },
     {
       "name": "test",
-      "passed": 55,
-      "failed": 31,
+      "passed": 54,
+      "failed": 32,
       "skipped": 0,
       "overlay": 0,
-      "rate": "64.0%"
+      "rate": "62.8%"
     },
     {
       "name": "timers",

@@ -417,3 +417,45 @@ for(const name of ['zlib','brotli','zstd']){
 "#,
     );
 }
+
+#[test]
+fn https_proxy_uses_the_proxy_name_for_connect() {
+    let dir = TempDir::new("proxy-name");
+    let entry = dir.write(
+        "proxy.mjs",
+        r#"
+import https from 'node:https';
+import tls from 'node:tls';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import fs from 'node:fs';
+const [ca,cert,key]=process.argv.slice(2).map(file=>fs.readFileSync(file,'utf8'));
+tls.setDefaultCACertificates([ca]);
+const proxy=https.createServer({cert,key});
+let received;
+proxy.on('connect',(req,socket)=>{
+ received=[req.headers.host,socket.servername];
+ socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+});
+proxy.listen(0,'localhost');await once(proxy,'listening');
+const agent=new https.Agent({proxyEnv:{HTTPS_PROXY:'https://localhost:'+proxy.address().port}});
+const request=https.get('https://target.invalid/',{agent});
+const [error]=await once(request,'error');
+assert.deepEqual(received,['target.invalid:443','localhost']);
+assert.equal(error.code,'ECONNRESET');
+proxy.close();agent.destroy();
+"#,
+    );
+    let ca = dir.write("ca.pem", include_str!("../fixtures/tls/ca.pem"));
+    let cert = dir.write("cert.pem", include_str!("../fixtures/tls/localhost.pem"));
+    let key = dir.write("key.pem", include_str!("../fixtures/tls/localhost.key"));
+    let out = run_with(
+        &entry,
+        &[
+            ca.to_str().unwrap(),
+            cert.to_str().unwrap(),
+            key.to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+}

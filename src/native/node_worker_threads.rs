@@ -647,19 +647,20 @@ fn create_worker<'js>(
         .get("NODE_OPTIONS")
         .filter(|v| std::env::var("NODE_OPTIONS").as_ref().ok() != Some(*v))
     {
+        startup.env_conditions.clear();
         let invalid = |message: String| throw_code(&ctx, "ERR_WORKER_INVALID_EXEC_ARGV", message);
         let mut options = crate::engine::node_options::split(options)
             .map_err(invalid)?
             .into_iter();
         while let Some(flag) = options.next() {
             match flag.as_str() {
-                "-C" | "--conditions" => startup.conditions.push(
+                "-C" | "--conditions" => startup.env_conditions.push(
                     options
                         .next()
                         .ok_or_else(|| invalid(format!("Missing argument for {flag}")))?,
                 ),
                 _ if flag.starts_with("--conditions=") => startup
-                    .conditions
+                    .env_conditions
                     .push(flag["--conditions=".len()..].into()),
                 "--trace-exit" => startup.diagnostics.trace_exit = true,
                 "--trace-warnings" => startup.diagnostics.trace_warnings = true,
@@ -814,7 +815,8 @@ fn create_worker<'js>(
                 stdin_rx,
                 inbox,
                 process_env,
-                startup,packages,
+                startup,
+                packages,
                 environment,
                 id,
                 entry,

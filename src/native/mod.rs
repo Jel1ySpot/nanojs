@@ -220,7 +220,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 if let Some(file) = &options.package_map {
                     flags.extend(["--experimental-package-map".to_owned(), file.clone()]);
                 }
-                obj.set("conditions", options.conditions.clone())?;
+                obj.set(
+                    "conditions",
+                    options.package_conditions().collect::<Vec<_>>(),
+                )?;
                 for condition in &options.conditions {
                     flags.push(format!("--conditions={condition}"));
                 }

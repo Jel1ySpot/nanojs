@@ -53,7 +53,7 @@ pub(super) fn apply_options(
     value: &str,
     argv: &mut Vec<std::ffi::OsString>,
     start: usize,
-) -> Result<ArgMatches, String> {
+) -> Result<(ArgMatches, Vec<String>), String> {
     use crate::cli::Cli;
     use clap::CommandFactory;
     use nanojs::engine::node_options;
@@ -81,13 +81,20 @@ pub(super) fn apply_options(
             }
         }
     }
-    command
+    let env_matches = command
         .clone()
         .no_binary_name(true)
         .try_get_matches_from(&options)
         .map_err(|e| format!("invalid NODE_OPTIONS: {e}"))?;
+    let env_conditions = env_matches
+        .get_many::<String>("conditions")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
     argv.splice(start..start, options.into_iter().map(Into::into));
     command
         .try_get_matches_from(argv.iter())
+        .map(|matches| (matches, env_conditions))
         .map_err(|e| format!("invalid NODE_OPTIONS: {e}"))
 }

@@ -452,7 +452,7 @@ pub(super) fn resolve(ctx: &Ctx, base: &str, s: &str, cjs: bool) -> Result<Optio
     let conditions = {
         let mut conditions = conditions;
         if let Some(options) = startup.as_ref() {
-            conditions.extend(options.conditions.iter().map(String::as_str));
+            conditions.extend(options.package_conditions());
             if !options.no_addons
                 && (!options.permission || options.grants.iter().any(|(k, _)| *k == "addon"))
             {

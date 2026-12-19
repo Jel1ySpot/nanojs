@@ -79,6 +79,7 @@ pub struct Startup {
     pub inline_args: Vec<String>,
     pub inline_source: Option<String>,
     pub conditions: Vec<String>,
+    pub env_conditions: Vec<String>,
     pub preserve_symlinks: bool,
     pub package_map: Option<String>,
     pub no_require_module: bool,
@@ -120,6 +121,15 @@ pub struct Startup {
 // SAFETY: startup options contain only owned Rust data.
 unsafe impl<'js> rquickjs::JsLifetime<'js> for Startup {
     type Changed<'to> = Self;
+}
+
+impl Startup {
+    pub(crate) fn package_conditions(&self) -> impl Iterator<Item = &str> {
+        self.env_conditions
+            .iter()
+            .chain(&self.conditions)
+            .map(String::as_str)
+    }
 }
 
 impl Engine {

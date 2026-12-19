@@ -103,6 +103,11 @@ if(e.NODE_RUN_SCRIPT_NAME){
     assert run("nanojs", "-C", "custom", "main.mjs") == "custom custom custom"
     assert run("nanojs", "main.mjs", options={"NODE_OPTIONS": "--conditions=custom"}) == "custom custom custom"
     assert run("nanojs", "parent.cjs") == "custom"
+    write("inherited.cjs", """
+const { Worker } = require("worker_threads");
+new Worker(require.resolve('./worker.cjs'), {execArgv: []}).on('message', v=>console.log(v));
+""")
+    assert run("nanojs", "inherited.cjs", options={"NODE_OPTIONS": "-C custom"}) == "custom"
     assert run("njx", "task", "check").splitlines() == ["root precheck", "root check", "root postcheck"]
     assert run("njx", "task", "--workspace", "leaf", "check") == "leaf check"
     assert run("njx", "task", "--workspaces", "check").splitlines() == ["leaf check", "dual check"]

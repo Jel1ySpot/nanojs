@@ -214,6 +214,8 @@ pub fn run() -> Result<i32, String> {
         }
     };
     #[cfg(feature = "node")]
+    let mut env_conditions = Vec::new();
+    #[cfg(feature = "node")]
     if matches.subcommand_name() != Some("compile") {
         if let Some(value) = std::env::var_os("NODE_OPTIONS") {
             let parsed = value
@@ -221,7 +223,10 @@ pub fn run() -> Result<i32, String> {
                 .ok_or_else(|| "NODE_OPTIONS must be UTF-8".to_owned())
                 .and_then(|value| env_files::apply_options(value, &mut prefix, first_option));
             match parsed {
-                Ok(parsed) => matches = parsed,
+                Ok((parsed, conditions)) => {
+                    matches = parsed;
+                    env_conditions = conditions;
+                }
                 Err(error) => {
                     option_error!("{program}: {error}");
                     return Ok(9);
@@ -238,6 +243,10 @@ pub fn run() -> Result<i32, String> {
             _ => &mut cli.run,
         };
         run.startup.env_flags = env_flags;
+        // NODE_OPTIONS was prepended for clap. Keep its conditions separate
+        // from execArgv so a worker can replace either source independently.
+        run.startup.conditions.drain(..env_conditions.len());
+        run.startup.env_conditions = env_conditions;
         if let Some(source) = run.eval.last().or_else(|| run.print.last()) {
             let inline_args: Vec<_> = inline
                 .into_iter()

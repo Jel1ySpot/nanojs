@@ -7,4 +7,5 @@ description = "Ordered package manifest and module target resolution for nanojs 
 license = "MIT"
 
 [dependencies]
+percent-encoding = "2"
 serde_json = { version = "1", features = ["preserve_order"] }

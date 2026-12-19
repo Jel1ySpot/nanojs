@@ -130,18 +130,9 @@ function readPackage(directory) {
         return cached;
     }
     const result = Object.create(null);
-    let data = null;
+    let text;
     try {
-        const text = std.fs.readTextFileSync(pjsonPath).replace(/^\uFEFF/, "");
-        if (!cjsHooks.validatePackage(text)) {
-            packageCache.set(pjsonPath, null);
-            throw moduleError(
-                "ERR_INVALID_PACKAGE_CONFIG",
-                "Invalid package config " + pjsonPath,
-                Error
-            );
-        }
-        data = JSON.parse(text);
+        text = std.fs.readTextFileSync(pjsonPath).replace(/^\uFEFF/, "");
     } catch (error) {
         if (error.code === "ERR_ACCESS_DENIED") throw error;
         if (error.code !== "ENOENT" && error.code !== "ENOTDIR" && error.code !== "EISDIR")
@@ -151,7 +142,16 @@ function readPackage(directory) {
                 Error
             );
     }
-    if (data && typeof data === "object") {
+    if (text !== undefined) {
+        if (!cjsHooks.validatePackage(text)) {
+            packageCache.set(pjsonPath, null);
+            throw moduleError(
+                "ERR_INVALID_PACKAGE_CONFIG",
+                "Invalid package config " + pjsonPath,
+                Error
+            );
+        }
+        const data = JSON.parse(text);
         for (let i = 0; i < packageFields.length; i++) {
             const key = packageFields[i];
             if (Object.hasOwn(data, key)) result[key] = data[key];

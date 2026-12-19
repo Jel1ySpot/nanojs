@@ -59,11 +59,13 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 type Result<T> = std::result::Result<T, Error>;
 
+pub fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+}
+
 impl PackageJson {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let value: Value =
-            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                .map_err(|_| Error::Config)?;
+        let value: Value = serde_json::from_slice(strip_bom(bytes)).map_err(|_| Error::Config)?;
         Self::from_value(&value)
     }
     pub fn from_value(value: &Value) -> Result<Self> {
@@ -72,18 +74,18 @@ impl PackageJson {
         let exports = obj.get("exports");
         let imports = obj.get("imports");
         validate(exports, imports)?;
-        let workspaces = obj
-            .get("workspaces")
-            .map(|ws| {
-                ws.get("packages")
-                    .unwrap_or(ws)
-                    .as_array()
-                    .ok_or(Error::Config)?
+        // Workspace declarations are optional package-manager metadata.
+        let ws = &value["workspaces"];
+        let workspaces = ws
+            .get("packages")
+            .unwrap_or(ws)
+            .as_array()
+            .and_then(|items| {
+                items
                     .iter()
-                    .map(|v| v.as_str().map(str::to_owned).ok_or(Error::Config))
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?;
+                    .map(|v| v.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            });
         Ok(Self {
             name: string("name"),
             version: string("version"),
@@ -121,16 +123,16 @@ pub fn validate(exports: Option<&Value>, imports: Option<&Value>) -> Result<()> 
 }
 
 fn check_path(path: &str) -> Result<()> {
-    let lower = path.to_ascii_lowercase();
-    if lower.contains(['\\', ':', '\0'])
-        || lower.contains("%2f")
-        || lower.contains("%5c")
-        || lower
-            .replace("%2e", ".")
-            .split('/')
-            .any(|v| matches!(v, "." | ".." | "node_modules"))
-    {
-        return Err(Error::Target);
+    for segment in path.split('/') {
+        let decoded = percent_encoding::percent_decode_str(segment)
+            .decode_utf8()
+            .map_err(|_| Error::Target)?;
+        if decoded.contains(['/', '\\', ':', '\0'])
+            || matches!(decoded.as_ref(), "." | "..")
+            || decoded.eq_ignore_ascii_case("node_modules")
+        {
+            return Err(Error::Target);
+        }
     }
     Ok(())
 }
@@ -160,13 +162,20 @@ fn select(v: &Value, conditions: &[&str], star: Option<&str>, private: bool) -> 
         Value::Null => Ok(Selection::Blocked),
         Value::String(path) => {
             let path = match star {
-                Some(s) => path.replace('*', s),
+                Some(s) => {
+                    check_path(s)?;
+                    path.replace('*', s)
+                }
                 None => path.clone(),
             };
             target(&path, private).map(Selection::Hit)
         }
         Value::Array(items) => {
-            let mut last = Ok(Selection::Blocked);
+            let mut last = Ok(if items.is_empty() {
+                Selection::Blocked
+            } else {
+                Selection::Miss
+            });
             for item in items {
                 match select(item, conditions, star, private) {
                     Ok(Selection::Miss) => continue,
@@ -272,6 +281,56 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn optional_workspace_metadata() {
+        for ws in [Value::Null, json!({"nohoist":["**/a"]})] {
+            assert_eq!(
+                PackageJson::from_value(&json!({"workspaces":ws}))
+                    .unwrap()
+                    .workspaces,
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn array_miss_continues_outer_conditions() {
+        let e = json!({"node":[{"browser":"./web.js"}],"default":"./other.js"});
+        assert_eq!(resolve_exports(&e, ".", &["node"]).unwrap(), "other.js");
+        for blocked in [json!([]), json!([null,{"browser":"./web.js"}])] {
+            let e = json!({"node":blocked,"default":"./other.js"});
+            assert_eq!(resolve_exports(&e, ".", &["node"]), Err(Error::NotExported));
+        }
+    }
+
+    #[test]
+    fn validate_capture_even_when_target_changes_or_discards_it() {
+        for capture in [
+            "..",
+            ".",
+            "%2E.",
+            "%6eode_modules",
+            "a/Node%5fModules/x",
+            "a%2fb",
+            "%5C",
+        ] {
+            for target in ["./*js", "./fixed.js"] {
+                assert_eq!(
+                    resolve_exports(&json!({"./*":target}), &format!("./{capture}"), &[]),
+                    Err(Error::Target)
+                );
+                assert_eq!(
+                    resolve_imports(&json!({"#*":target}), &format!("#{capture}"), &[]),
+                    Err(Error::Target)
+                );
+            }
+        }
+        assert_eq!(
+            resolve_exports(&json!("./%6Eode_modules/a"), ".", &[]),
+            Err(Error::Target)
+        );
+    }
+
     #[test]
     fn targets() {
         for x in ["..", ".", "%2E.", "a%2Fb", "a%5cb", "a\\b", "node_modules"] {

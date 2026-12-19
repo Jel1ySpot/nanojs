@@ -9,11 +9,14 @@ fn package_scope_and_map() {
     for (path, contents) in [
         (
             "package.json",
-            r##"{"name":"self","type":"module","main":"entry","exports":{".":{"z":"./a.js","default":"./b.js"},"./*":"./*.js","./private/*":null},"imports":{"#fs":"node:fs","#*":["../escape","./*.js"]}}"##,
+            r##"{"name":"self","type":"module","workspaces":null,"main":"entry","exports":{".":{"z":"./a.js","default":"./b.js"},"./*":"./*.js","./private/*":null},"imports":{"#fs":"node:fs","#*":["../escape","./*.js"]}}"##,
         ),
         ("a.js", "const exports=4; export default exports"),
         ("b.js", "export default 5"),
-        ("nested/package.json", r#"{"type":"commonjs"}"#),
+        (
+            "nested/package.json",
+            r#"{"type":"commonjs","workspaces":{"nohoist":["**/pkg"]}}"#,
+        ),
         ("nested/index.js", "module.exports=6"),
         (
             "entry",
@@ -79,12 +82,29 @@ fn invalid_package_and_format_precedence() {
 const m=require('module'),assert=require('assert/strict');
 assert.equal(require('./empty.js')[Symbol.toStringTag],'Module');
 require('./check.js');
-assert.throws(()=>require('./bad/x.js'),{code:'ERR_INVALID_PACKAGE_CONFIG'});
+const fs=require('fs'), path=require('path');
+const config=path.join(__dirname,'bad','package.json');
+const broken=path.join(__dirname,'broken');
+fs.mkdirSync(broken);
+fs.writeFileSync(path.join(broken,'package.json'),'{');
+assert.throws(()=>m._readPackage(broken),{code:'ERR_INVALID_PACKAGE_CONFIG'});
+fs.writeFileSync(path.join(broken,'package.json'),'{}');
+assert.throws(()=>m._readPackage(broken),{code:'ERR_INVALID_PACKAGE_CONFIG'});
+let first;
+assert.throws(()=>require('./bad/x.js'),e=>{
+    first=e.message;
+    return e.code==='ERR_INVALID_PACKAGE_CONFIG';
+});
+fs.writeFileSync(config,'{}');
+assert.equal(fs.readFileSync(config,'utf8'),'{}');
 const read=m._readPackage;
+assert.throws(()=>read(path.dirname(config)),e=>e.code==='ERR_INVALID_PACKAGE_CONFIG' && e.message===first);
 let calls=0;
 m._readPackage=(dir)=>{calls++;return read(dir)};
 assert.throws(()=>require('./bad/x.js'),{code:'ERR_INVALID_PACKAGE_CONFIG'});
 assert.ok(calls);
+m._readPackage=dir=>dir===path.dirname(config)?{exists:true,type:'commonjs',pjsonPath:config}:read(dir);
+assert.deepEqual(require('./bad/x.js'),{});
 "#,
     )
     .unwrap();

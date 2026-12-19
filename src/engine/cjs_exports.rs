@@ -10,9 +10,12 @@ pub struct Analysis<'a> {
 pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
     let mut reexports = Vec::new();
     let mut tokens = Vec::new();
+    let mut lines = Vec::new();
+    let mut line_break = false;
     let bytes = source.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
+        let count = tokens.len();
         let start = i;
         let ch = bytes[i];
         i += 1;
@@ -28,10 +31,11 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
                 }
                 i += 2;
             }
-            b'/' if matches!(
-                tokens.last(),
-                None | Some(&("=" | "(" | "{" | "[" | "," | ":" | "return" | "!" | ";" | "?"))
-            ) =>
+            b'/' if matches!(tokens.as_slice(), [.., "=", ">"])
+                || matches!(
+                    tokens.last(),
+                    None | Some(&("=" | "(" | "{" | "[" | "," | ":" | "return" | "!" | ";" | "?"))
+                ) =>
             {
                 let mut class = false;
                 while let Some(&c) = bytes.get(i) {
@@ -71,6 +75,14 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
             c if c.is_ascii() => tokens.push(&source[start..i]),
             _ => tokens.push(" "),
         }
+        if tokens.len() == count {
+            line_break |= bytes[start..i.min(bytes.len())]
+                .iter()
+                .any(|c| matches!(c, b'\n' | b'\r'));
+        } else {
+            lines.push(line_break);
+            line_break = false;
+        }
     }
     let mut names = std::collections::BTreeSet::new();
     let mut common = false;
@@ -98,6 +110,8 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
     let mut brackets = 0usize;
     let mut arrows = Vec::new();
     let mut await_binding = false;
+    let mut ternaries = Vec::new();
+    let mut declaration = None;
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 && tokens[index - 1] == "." {
             continue;
@@ -107,26 +121,43 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
         // Concise arrow bodies end at the enclosing delimiter or a
         // separator at the same nesting depth. Calls inside them may nest.
         let depth = blocks.len() + parens.len() + brackets;
-        // An await following a complete expression starts a new statement
-        // (automatic semicolon insertion), not part of the arrow's body.
-        let after_expression = *token == "await"
-            && before.last().is_some_and(|s| {
-                matches!(*s, ")" | "]" | "}")
-                    || (s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-                        && !matches!(
-                            *s,
-                            "await" | "yield" | "typeof" | "void" | "delete" | "in" | "instanceof"
-                        ))
-            });
-        if after_expression || matches!(*token, "," | ";" | ")" | "]" | "}") {
-            while arrows.last().is_some_and(|start| *start >= depth) {
+        // A colon ends arrows inside its conditional, but not an
+        // enclosing arrow whose body contains that conditional.
+        let end_conditional = *token == ":" && ternaries.last() == Some(&depth);
+        if end_conditional {
+            ternaries.pop();
+        }
+        let statement = lines[index] && can_end_expression(before) && starts_statement(token);
+        if matches!(*token, "," | ";" | ")" | "]" | "}") || statement || end_conditional {
+            while arrows.last().is_some_and(|&(level, questions)| {
+                level > depth
+                    || (level == depth && (!end_conditional || questions > ternaries.len()))
+            }) {
                 arrows.pop();
             }
         }
+        if *token == "?"
+            && !matches!(rest.get(1), Some(&("." | "?")))
+            && before.last() != Some(&"?")
+        {
+            ternaries.push(depth);
+        }
         if matches!(before, [.., "=", ">"]) && *token != "{" {
-            arrows.push(depth);
+            arrows.push((depth, ternaries.len()));
+        }
+        if let Some((level, binding)) = &mut declaration {
+            if depth == *level {
+                match *token {
+                    "=" => *binding = false,
+                    "," => *binding = true,
+                    ";" | ")" | "}" => declaration = None,
+                    _ if statement => declaration = None,
+                    _ => {}
+                }
+            }
         }
         match *token {
+            "var" | "let" | "const" if !in_function => declaration = Some((depth, true)),
             "[" => brackets += 1,
             "]" => brackets = brackets.saturating_sub(1),
             "(" => parens.push(matches!(
@@ -142,12 +173,34 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
             "}" => in_function = blocks.pop().unwrap_or(false),
             "return" if !in_function && rest.get(1) != Some(&":") => common = true,
             "await" if !in_function && arrows.is_empty() => {
-                if matches!(before.last(), Some(&("var" | "let" | "const" | "function"))) {
+                if declaration.is_some_and(|(_, binding)| binding)
+                    && matches!(rest.get(1), Some(&("=" | "," | ";" | "]" | "}")) | None)
+                    || before.last() == Some(&"function")
+                {
                     await_binding = true;
                 } else if !await_binding
                     && !matches!(
                         rest.get(1),
-                        None | Some(&(":" | "=" | "," | ";" | ")" | "]" | "}"))
+                        None | Some(
+                            &(":"
+                                | "="
+                                | ","
+                                | ";"
+                                | ")"
+                                | "]"
+                                | "}"
+                                | "."
+                                | "?"
+                                | "in"
+                                | "instanceof"
+                                | "*"
+                                | "|"
+                                | "&"
+                                | ">"
+                                | "<"
+                                | "^"
+                                | "%")
+                        )
                     )
                 {
                     top_level_await = true;
@@ -224,6 +277,27 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
     }
 }
 
+fn starts_statement(token: &str) -> bool {
+    !matches!(token, "in" | "instanceof")
+        && token.as_bytes().first().is_some_and(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'\'' | b'"' | b'{')
+        })
+}
+
+fn can_end_expression(tokens: &[&str]) -> bool {
+    match tokens {
+        [.., ")" | "]" | "}"] | [.., "+", "+"] | [.., "-", "-"] => true,
+        [.., "await" | "yield" | "typeof" | "void" | "delete" | "in" | "instanceof" | "new"
+        | "return" | "throw" | "var" | "let" | "const"] => false,
+        [.., word] => {
+            starts_statement(word) && *word != "{"
+                || word.starts_with('`')
+                || word.starts_with('/') && word.len() > 1
+        }
+        [] => false,
+    }
+}
+
 fn quoted(literal: &str) -> Option<&str> {
     let quote = literal.chars().next()?;
     if !matches!(quote, '\'' | '"') {
@@ -243,6 +317,29 @@ mod tests {
         assert!(scan("f(async () => await g(), await h())").module_syntax);
         assert!(scan("const f=async()=>await g(); await h()").module_syntax);
         assert!(scan("const f=async()=>await g()\nawait h()").module_syntax);
+    }
+
+    #[test]
+    fn arrow_boundaries_and_await_identifiers() {
+        for expr in ["_x", "$x", "'text'", "`text`", "/abc/", "x++", "x--"] {
+            for separator in ["\n", "\nconst next = "] {
+                let src = format!("const f=()=>{expr}{separator}await nextCall()");
+                assert!(scan(&src).module_syntax, "{src}");
+            }
+        }
+        assert!(scan("cond ? async () => await g() : await h()").module_syntax);
+        for src in [
+            "var x=1, await=2; exports.v=await+1",
+            "var {await}=o; await()",
+            "var [await]=a; await+1",
+            "await.foo",
+            "await ? 1 : 2",
+            "await in obj",
+            "const f=async()=>cond ? await g() : await h()",
+            "const f=async()=>await\ng()",
+        ] {
+            assert!(!scan(src).module_syntax, "{src}");
+        }
     }
 
     #[test]

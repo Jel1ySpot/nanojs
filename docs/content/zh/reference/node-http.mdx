@@ -28,7 +28,7 @@
 - **`IncomingMessage`** 继承 `Readable`，提供 `httpVersion`、`headers`、`rawHeaders`、`headersDistinct`、`trailers`、`rawTrailers`、`trailersDistinct`、`method`、`url`、`statusCode`、`statusMessage`、`socket`、`connection`、`signal` 和 `complete`。
 - **`ServerResponse`** 继承 `OutgoingMessage`，支持 `writeHead`、`writeContinue`、`writeProcessing`、`writeEarlyHints`、`write`、`end` 和 `assignSocket`。
 - **`Agent`** 按目标管理连接池，提供 `sockets`、`freeSockets`、`requests`、`totalSocketCount`、`maxSockets`、`maxTotalSockets`、`keepAlive` 和 `destroy()`。
-- **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`** 與 Node 全域建構函式相同。用戶端支援 `ws:`、`wss:`、子通訊協定、分段訊息、ping/pong 與關閉框架。接收訊息上限為 64 MiB。
+- **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`** 與 Node 全域建構函式相同。用戶端支援 `ws:`、`wss:`、子通訊協定、分段訊息、ping/pong 與關閉框架。第二个参数可传入包含 `protocols`、`headers`、`agent`、`proxyEnv`、`perMessageDeflate` 和 `maxPayload` 的选项对象。消息限制默认为 64 MiB，解压后同样生效。
 - 搭配 `node` 與 `winter-tc` 時，加入 `--experimental-eventsource` 即可使用 `new EventSource(url, { withCredentials })`。用戶端支援 UTF-8 事件串流、自訂事件、重試間隔和 `Last-Event-ID`。`close()` 會取消讀取與重連。
 
 ```ts
@@ -70,3 +70,5 @@ HTTP/1.1 分塊傳輸可在 `end()` 前逐塊讀取本文，並於讀取結束�
 别名 `_http_agent`、`_http_client`、`_http_incoming`、`_http_outgoing` 和 `_http_server` 与 `http` 共享构造函数。代理模块共享 `globalAgent` 访问器，入站消息模块提供 `readStart` 和 `readStop`。
 
 代理通过套接字的 `free` 事件回收连接，销毁时取消排队的请求。`http.setGlobalProxyFromEnv(env)` 替换 HTTP 和 HTTPS 全局代理并返回恢复函数。`Agent({ proxyEnv })` 接受 HTTP(S) 代理 URL，小写变量优先。`NO_PROXY` 支持主机名、后缀、可选端口和 `*`。HTTPS 目标使用 CONNECT。fetch 使用独立的传输层。
+
+自定义连接或请求处理的 HTTP 代理子类可通过加密套接字访问 HTTPS 目标，并会收到 `secureEndpoint: true`。显式协议冲突和未加密的隧道套接字会触发 `ERR_INVALID_PROTOCOL`。

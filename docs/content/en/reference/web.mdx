@@ -113,3 +113,5 @@ Available with `node` or `winter-tc`. Standalone `winter-tc` uses ring for SHA-1
 - **`crypto`**: `subtle` (`SubtleCrypto`), `getRandomValues(typedArray)`, `randomUUID()`
 - **`CryptoKey`**: `type`, `extractable`, `algorithm`, `usages`. Structured cloning preserves key material and permissions. Changing the public metadata leaves the internal key unchanged.
 - **`SubtleCrypto`**: `digest`, `generateKey`, `importKey`, `exportKey`, `sign`, `verify`, `encrypt`, `decrypt`, `deriveBits`, `deriveKey` (with `node`, includes SHA-1/256/384/512, HMAC, AES-GCM, ECDSA P-256/P-384/P-521, Ed25519, Ed448, X25519, X448, RSA-PSS, RSASSA-PKCS1-v1_5, RSA-OAEP, MLKEM768-P256, MLKEM768-X25519, MLKEM1024-P384, ML-DSA, ML-KEM)
+
+Standalone `winter-tc` supports WebSocket clients over TCP and TLS, including custom headers, subprotocols and a configurable `maxPayload` in bytes (default 64 MiB). The Node build also supports agents and compression.

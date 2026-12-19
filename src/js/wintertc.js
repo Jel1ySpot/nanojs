@@ -2,6 +2,7 @@ import { beginTiming } from "./timing.js";
 import * as messaging from "./messaging.js";
 import web from "njs:native/web";
 import nativeTimers from "njs:native/timers";
+import runtime from "njs:native/runtime";
 import nativeFetch from "njs:native/fetch";
 import { defineGlobal } from "./globals.js";
 import { FormData, encodeFormData } from "./web_form_data.js";
@@ -1139,3 +1140,9 @@ defineGlobal(
     },
     true
 );
+
+if (!runtime.node) {
+    const { WebSocket, CloseEvent } = runtime.load("websocket_winter.js");
+    defineGlobal("WebSocket", WebSocket);
+    defineGlobal("CloseEvent", CloseEvent);
+}

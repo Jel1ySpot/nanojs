@@ -766,3 +766,62 @@ if (error !== reason || canceled !== reason || body.locked || ac.signal.__listen
 "#,
     );
 }
+
+#[test]
+fn websocket_transport_and_headers() {
+    use base64ct::{Base64, Encoding};
+    let dir = TempDir::new("websocket-transport");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        let request = String::from_utf8(request).unwrap();
+        assert!(request.to_lowercase().contains("x-demo: yes"));
+        let key = request
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+            .unwrap()
+            .1
+            .trim();
+        let sha = ring::digest::digest(
+            &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+            format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+        );
+        let accept = Base64::encode_string(sha.as_ref());
+        write!(socket,"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").unwrap();
+        socket.write_all(b"\x81\x02ok").unwrap();
+        let mut frame = [0; 8];
+        socket.read_exact(&mut frame).unwrap();
+        assert_eq!(frame[0], 129);
+        assert_eq!(frame[6] ^ frame[2], b'h');
+        socket.write_all(b"\x88\x02\x03\xe8").unwrap();
+        socket.read_exact(&mut frame).unwrap();
+        assert_eq!(frame[0], 136);
+    });
+    let file = dir.write(
+        "entry.mjs",
+        &format!(
+            r#"
+const ws=new WebSocket('ws://{addr}/',{{headers:{{'X-Demo':'yes'}},maxPayload:128}});
+await new Promise((resolve,reject)=>{{
+ws.onmessage=e=>{{if(e.data!=='ok')reject(Error('bad data'));ws.send('hi')}};
+ws.onerror=()=>reject(Error('ws failed'));
+ws.onclose=e=>e.code===1000?resolve():reject(Error('bad close'));
+}});
+"#
+        ),
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+    server.join().unwrap();
+}

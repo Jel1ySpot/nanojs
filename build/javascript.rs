@@ -23,6 +23,9 @@ fn entries() -> BTreeSet<&'static str> {
     }
     if cfg!(feature = "winter-tc") {
         files.insert("wintertc.js");
+        if !cfg!(feature = "node") {
+            files.insert("websocket_winter.js");
+        }
     }
     if cfg!(any(feature = "winter-tc", feature = "node")) {
         files.extend([

@@ -113,3 +113,5 @@ interface RequestInit {
 - **`crypto`**：`subtle`（`SubtleCrypto`）、`getRandomValues(typedArray)`、`randomUUID()`
 - **`CryptoKey`**：`type`、`extractable`、`algorithm`、`usages`。结构化克隆保留密钥材料和权限。修改公开元数据不会改变内部密钥。
 - **`SubtleCrypto`**：`digest`、`generateKey`、`importKey`、`exportKey`、`sign`、`verify`、`encrypt`、`decrypt`、`deriveBits`、`deriveKey`（启用 `node` 时包括 SHA-1/256/384/512、HMAC、AES-GCM、ECDSA P-256/P-384/P-521、Ed25519、Ed448、X25519、X448、RSA-PSS、RSASSA-PKCS1-v1_5、RSA-OAEP、MLKEM768-P256、MLKEM768-X25519、MLKEM1024-P384、ML-DSA、ML-KEM）
+
+独立 `winter-tc` 构建支持 TCP 和 TLS 上的 WebSocket 客户端、自定义请求头、子协议以及按字节配置的 `maxPayload`（默认 64 MiB）。Node 构建还支持代理和压缩。

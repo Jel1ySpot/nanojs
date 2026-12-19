@@ -752,3 +752,63 @@ server.close();
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn websocket_deflate_fragments() {
+    let dir = TempDir::new("ws-deflate");
+    let file=dir.write("main.mjs",r#"
+import http from 'node:http';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
+import {createHash} from 'node:crypto';
+const server=http.createServer();
+server.on('upgrade',(req,socket)=>{
+    assert.equal(req.headers['x-demo'],'yes');
+    assert.match(req.headers['sec-websocket-extensions'],/permessage-deflate/);
+    const accept=createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: '+accept+'\r\nSec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover\r\n\r\n');
+    const body=zlib.deflateRawSync('hello',{finishFlush:zlib.constants.Z_SYNC_FLUSH}).subarray(0,-4);
+    socket.write(Buffer.concat([Buffer.from([65,1,body[0],128,body.length-1]),body.subarray(1)]));
+    socket.once('data',frame=>{
+        assert.equal(frame[0],193);
+        socket.end(Buffer.from([136,2,3,232]));
+    });
+});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const ws=new WebSocket('ws://127.0.0.1:'+server.address().port,{headers:{'X-Demo':'yes'}});
+await new Promise((resolve,reject)=>{
+ ws.onmessage=e=>{assert.equal(e.data,'hello');assert.equal(ws.extensions,'permessage-deflate');ws.send('hey')};
+ ws.onerror=()=>reject(Error('compression failed'));
+ ws.onclose=e=>e.code===1000?resolve():reject(Error('close'));
+});
+server.close();
+"#);
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn https_tunnel_agent_requires_tls() {
+    let dir = TempDir::new("https-tunnel");
+    let file=dir.write("entry.mjs",r#"
+import http from 'node:http';
+import https from 'node:https';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+class Tunnel extends http.Agent {
+    addRequest(req,opts){
+        assert.equal(opts.port,443);
+        assert.equal(opts.secureEndpoint,true);
+        req.onSocket({destroy(){}});
+    }
+}
+assert.throws(()=>https.get('https://example.invalid/',{agent:new http.Agent()}),{code:'ERR_INVALID_PROTOCOL'});
+const req=https.get('https://example.invalid/',{agent:new Tunnel()});
+assert.equal((await once(req,'error'))[0].code,'ERR_INVALID_PROTOCOL');
+"#);
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

@@ -128,7 +128,9 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
                 this.setHeader(
                     "Host",
                     formatHost(this.host) +
-                        (target.port === (options.defaultPort ?? this.agent?.defaultPort)
+                        (target.port ===
+                        (options.defaultPort ??
+                            (target.tunnel ? defaultPort : this.agent?.defaultPort))
                             ? ""
                             : ":" + target.port)
                 );
@@ -382,6 +384,14 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
             if (this.destroyed) {
                 socket.destroy();
                 return;
+            }
+            if (this._target.tunnel && !socket.encrypted) {
+                socket.destroy();
+                return process.nextTick(() =>
+                    this.destroy(
+                        codedError("ERR_INVALID_PROTOCOL", "HTTPS agent must provide a TLS socket")
+                    )
+                );
             }
             bindRequest(this, socket);
         }

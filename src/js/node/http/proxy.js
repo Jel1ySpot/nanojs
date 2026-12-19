@@ -89,13 +89,14 @@ export function proxySocket(agent, req, options, callback) {
             return;
         }
         if (head.length) socket.unshift(head);
+        let stream;
         try {
-            const stream = agent.createConnection({ ...options, socket });
-            callback(null, stream);
+            stream = agent.createConnection({ ...options, socket });
         } catch (error) {
             socket.destroy();
-            callback(error);
+            return callback(error);
         }
+        callback(null, stream);
     });
     tunnel.end();
 }

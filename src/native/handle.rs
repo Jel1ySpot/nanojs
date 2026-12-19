@@ -31,7 +31,7 @@ impl<T> HandleTable<T> {
             .max(id.checked_add(1).expect("handle ID space exhausted"));
         self.entries.insert(id, entry)
     }
-    #[cfg(feature = "node")]
+    #[cfg(any(feature = "node", feature = "winter-tc"))]
     pub fn get_mut(&mut self, id: &u64) -> Option<&mut T> {
         self.entries.get_mut(id)
     }

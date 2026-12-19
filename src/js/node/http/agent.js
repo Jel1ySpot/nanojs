@@ -1,3 +1,4 @@
+import { policyKey, verificationKey } from "./tls_policy.js";
 import { proxyFor, proxySocket } from "./proxy.js";
 import { openSocket } from "./connection.js";
 import { getBuiltin } from "../../registry.js";
@@ -193,6 +194,8 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
             const proxy = proxyFor(this.options.proxyEnv, req, req._options);
             req._options._proxy = proxy;
             req._agentKey = this._key(req._options);
+            if (req._target?.tunnel)
+                req._agentKey += ":tls" + policyKey(req._options) + verificationKey(req._options);
             if (proxy) req._agentKey += ":proxy:" + proxy.host + ":" + proxy.port + ":" + proxy.tls;
             this._acquire(req);
         }

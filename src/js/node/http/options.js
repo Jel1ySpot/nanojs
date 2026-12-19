@@ -1,3 +1,4 @@
+import { getBuiltin } from "../../registry.js";
 import native from "njs:native/http";
 import { codedError, invalidArgType, outOfRange } from "../errors.js";
 import { validateBoolean, validateInteger, validateString } from "../validators.js";
@@ -75,7 +76,25 @@ export function normalizeRequestArgs(url, options, callback, protocolName, defau
             throw invalidArgType("options." + key, ["string", "undefined", "null"], options[key]);
     if (options.method != null) validateString(options.method, "options.method");
     const requestProtocol = options.protocol || (parsed && parsed.protocol) || protocolName;
-    if (requestProtocol !== (options.agent?.protocol ?? protocolName)) {
+    const agent = options.agent;
+    const agentProtocol = agent?.protocol ?? protocolName;
+    // An HTTP-derived tunnel agent can supply its own TLS transport. Keep
+    // ordinary HTTP agents and explicit protocol choices strictly separated.
+    let tunnel = false;
+    if (
+        requestProtocol === "https:" &&
+        protocolName === "https:" &&
+        agentProtocol === "http:" &&
+        agent.options?.protocol === undefined
+    ) {
+        const { Agent } = getBuiltin("http");
+        tunnel =
+            agent instanceof Agent &&
+            ["createConnection", "createSocket", "addRequest"].some(
+                (key) => agent[key] !== Agent.prototype[key]
+            );
+    }
+    if (requestProtocol !== agentProtocol && !tunnel) {
         throw codedError(
             "ERR_INVALID_PROTOCOL",
             'Protocol "' + requestProtocol + '" not supported. Expected "' + protocolName + '"',
@@ -91,7 +110,8 @@ export function normalizeRequestArgs(url, options, callback, protocolName, defau
         hostname = "localhost";
     }
     if (port === undefined || port === null || port === "") {
-        port = parsed?.port || options.defaultPort || options.agent?.defaultPort || defaultPort;
+        port =
+            parsed?.port || options.defaultPort || (!tunnel && agent?.defaultPort) || defaultPort;
     }
     port = Number(port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -112,6 +132,7 @@ export function normalizeRequestArgs(url, options, callback, protocolName, defau
     return {
         target: {
             protocol: requestProtocol,
+            tunnel,
             hostname: String(hostname),
             socketPath: options.socketPath,
             port: port,

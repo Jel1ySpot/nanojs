@@ -6,6 +6,8 @@
 //! for a fully buffered response. BodyReader handles HTTP framing.
 //! Fetch uses rustls with the context's trusted root certificates.
 
+#[cfg(not(feature = "node"))]
+mod upgrade;
 use super::handle::{CancelToken, HandleTable};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -120,6 +122,8 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     fetch.set("abort", js_fetch_abort)?;
     fetch.set("read", js_fetch_read)?;
     fetch.set("cancel", js_fetch_cancel)?;
+    #[cfg(not(feature = "node"))]
+    upgrade::install(&fetch)?;
     Ok(fetch)
 }
 
@@ -1085,13 +1089,13 @@ fn decode_body(encoding: Encoding, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(output)
 }
 
-async fn send_request(
+async fn request_head(
     url: &Url,
     method: &str,
     headers: &[(String, String)],
     body: Option<&[u8]>,
     client: &Arc<rustls::ClientConfig>,
-) -> std::result::Result<Response, FetchError> {
+) -> std::result::Result<(Vec<u8>, futures_lite::io::BufReader<Conn>), FetchError> {
     let host = url
         .host_str()
         .ok_or_else(|| FetchError::new(FetchErrorKind::Protocol, "URL has no host"))?;
@@ -1204,6 +1208,17 @@ async fn send_request(
     })?;
 
     let head_bytes = read_response_head(&mut reader).await?;
+    Ok((head_bytes, reader))
+}
+
+async fn send_request(
+    url: &Url,
+    method: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    client: &Arc<rustls::ClientConfig>,
+) -> std::result::Result<Response, FetchError> {
+    let (head_bytes, reader) = request_head(url, method, headers, body, client).await?;
     let head = String::from_utf8_lossy(&head_bytes);
     let mut lines = head.split("\r\n");
     let status_line = lines.next().unwrap_or("");

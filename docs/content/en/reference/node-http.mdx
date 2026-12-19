@@ -28,7 +28,7 @@ On Unix, a plain HTTP/1.1 server can listen on a Unix socket with `server.listen
 - **`IncomingMessage`** extends `Readable` and exposes `httpVersion`, `headers`, `rawHeaders`, `headersDistinct`, `trailers`, `rawTrailers`, `trailersDistinct`, `method`, `url`, `statusCode`, `statusMessage`, `socket`, `connection`, `signal` and `complete`.
 - **`ServerResponse`** extends `OutgoingMessage` and supports `writeHead`, `writeContinue`, `writeProcessing`, `writeEarlyHints`, `write`, `end` and `assignSocket`.
 - **`Agent`** manages per-origin pools with `sockets`, `freeSockets`, `requests`, `totalSocketCount`, `maxSockets`, `maxTotalSockets`, `keepAlive` and `destroy()`.
-- **`WebSocket`**, **`CloseEvent`**, **`MessageEvent`** share the Node globals. The client supports `ws:` and `wss:`, subprotocols, fragmented messages, ping/pong and close frames. Incoming messages are limited to 64 MiB.
+- **`WebSocket`**, **`CloseEvent`**, **`MessageEvent`** share the Node globals. The client supports `ws:` and `wss:`, subprotocols, fragmented messages, ping/pong and close frames. The second argument can be an options object with `protocols`, `headers`, `agent`, `proxyEnv`, `perMessageDeflate` and `maxPayload` (default 64 MiB). The limit applies to decompressed messages.
 - With `node` and `winter-tc`, `--experimental-eventsource` enables `new EventSource(url, { withCredentials })`. The client handles UTF-8 event streams, custom events, retry delays and `Last-Event-ID`. `close()` cancels reads and reconnects.
 
 ```ts
@@ -70,3 +70,5 @@ Plain HTTP hands off `CONNECT` tunnels through the `connect` event. The server o
 The `_http_agent`, `_http_client`, `_http_incoming`, `_http_outgoing` and `_http_server` aliases share constructors with `http`. The agent alias shares its live `globalAgent` accessor. The incoming alias includes `readStart` and `readStop`.
 
 Agents return reusable sockets through the socket’s `free` event and cancel queued requests on destruction. `http.setGlobalProxyFromEnv(env)` replaces the HTTP and HTTPS global agents and returns a restore function. `Agent({ proxyEnv })` accepts HTTP(S) proxy URLs, with lowercase variables taking precedence. `NO_PROXY` supports hostnames, suffixes, optional ports and `*`. HTTPS destinations use CONNECT. The separate fetch client keeps its own transport.
+
+An HTTP agent subclass that provides custom connection or request handling can serve HTTPS destinations through an encrypted socket. It receives `secureEndpoint: true`. Explicit protocol mismatches and unencrypted tunnel sockets raise `ERR_INVALID_PROTOCOL`.

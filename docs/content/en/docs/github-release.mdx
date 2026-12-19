@@ -6,14 +6,19 @@ nanojs uses GitHub Actions and offline Sigstore SLSA provenance to publish packa
 
 ### 1. Configure `nano.toml`
 
-Declare `[package]` with the repository's canonical Git identity (`git:github.com/<owner>/<repo>.git`), a SemVer `version`, and public `[exports]`:
+Use a short name and a separate repository locator. `gh:owner/my-pkg`, `github:owner/my-pkg`, `https://github.com/owner/my-pkg` and `git:github.com/owner/my-pkg.git` share a Git identity. Set `publish = false` to block packing and release.
 
 ```toml
 schema = 1
 
 [package]
-name = "git:github.com/owner/my-pkg.git"
+name = "my-pkg"
+repository = "gh:owner/my-pkg"
 version = "1.0.0"
+
+[[package.retract]]
+version = "0.9.0"
+reason = "Broken CLI entry"
 
 [exports]
 "." = "./src/index.ts"
@@ -61,11 +66,31 @@ jobs:
 
 What the reusable workflow performs:
 1. Builds `njx` from the pinned `njx-ref` commit and installs managed `esbuild` and `tsgo`.
-2. Runs `njx pack` and asserts that `GITHUB_REF` matches `refs/tags/v<version>` and `[package].name` matches `git:github.com/${GITHUB_REPOSITORY}.git`.
-3. Attaches `"attestation": "provenance.intoto.jsonl"` to `nano-release.json`.
-4. Signs both `*.njp` and `nano-release.json` using [`actions/attest`](https://github.com/actions/attest) and saves the offline Sigstore bundle as `provenance.intoto.jsonl`.
-5. Verifies both files offline with `njx verify`.
-6. When `publish: true`, creates the GitHub Release on the pushed tag with `*.njp`, `nano-release.json`, and `provenance.intoto.jsonl`.
+2. Stages the requested assets with `njx release` and checks the tag and canonical repository against GitHub.
+3. With provenance enabled (the default), signs and verifies the assets and metadata, and uploads `provenance.intoto.jsonl` with the release.
+4. Creates the GitHub Release when `publish: true`.
+
+### Binary distribution
+
+Add a `bin` entry and select binary artifacts. The default artifacts are `njp` and `checksums`. Move withdrawal notices to `[[package.retract]]`. The metadata keeps the canonical Git ID in `name` and `repository` and the short name in `package`.
+
+```toml
+[release]
+artifacts = ["njp", "binaries", "checksums"]
+extra_files = ["README.md"]
+
+[release.binaries]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+archive = { unix = "tar.gz", windows = "zip" }
+
+[release.installers]
+shell = true
+powershell = true
+homebrew = { tap = "owner/homebrew-tools" }
+scoop = { bucket = "owner/scoop-tools" }
+```
+
+Run `njx release --binary-only` on each target and collect the archives with `njx release --archives DIR` into an empty output directory (default `target/njx-release`). The reusable workflow coordinates these builds. Completion and man generators run the built command on the build host. Publish the generated formula and manifest to the configured tap and bucket separately.
 
 ## Consuming and verifying signed releases
 

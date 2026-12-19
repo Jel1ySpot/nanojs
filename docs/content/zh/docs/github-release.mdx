@@ -6,14 +6,19 @@ nanojs 使用 GitHub Actions 与离线 Sigstore SLSA 溯源证明，支持通过
 
 ### 1. 配置 `nano.toml`
 
-在 `[package]` 中声明仓库的规范 Git 标识（`git:github.com/<owner>/<repo>.git`）、语义化版本 `version` 以及公开导出表 `[exports]`：
+短包名与仓库定位分开填写。 `gh:owner/my-pkg`、`github:owner/my-pkg`、`https://github.com/owner/my-pkg` 和 `git:github.com/owner/my-pkg.git` 对应同一个 Git 身份。设置 `publish = false` 可禁止打包和发布。
 
 ```toml
 schema = 1
 
 [package]
-name = "git:github.com/owner/my-pkg.git"
+name = "my-pkg"
+repository = "gh:owner/my-pkg"
 version = "1.0.0"
+
+[[package.retract]]
+version = "0.9.0"
+reason = "Broken CLI entry"
 
 [exports]
 "." = "./src/index.ts"
@@ -61,11 +66,31 @@ jobs:
 
 该可复用工作流会依次执行：
 1. 从固定的 `njx-ref` 提交构建 `njx`，并安装受管 `esbuild` 与 `tsgo`。
-2. 执行 `njx pack`，并校验 `GITHUB_REF` 与 `refs/tags/v<version>` 一致、`[package].name` 与 `git:github.com/${GITHUB_REPOSITORY}.git` 一致。
-3. 向 `nano-release.json` 写入 `"attestation": "provenance.intoto.jsonl"`。
-4. 使用 [`actions/attest`](https://github.com/actions/attest) 对 `*.njp` 与 `nano-release.json` 签名，并将离线 Sigstore 证明包保存为 `provenance.intoto.jsonl`。
-5. 使用 `njx verify` 离线校验两个产物。
-6. 当 `publish: true` 时，自动在当前标签上创建 GitHub Release 并上传 `*.njp`、`nano-release.json` 与 `provenance.intoto.jsonl`。
+2. 使用 `njx release` 准备指定产物，并与 GitHub 核对标签及规范仓库身份。
+3. 默认启用溯源证明，对产物与元数据签名并验证，随发布上传 `provenance.intoto.jsonl`。
+4. 当 `publish: true` 时创建 GitHub Release。
+
+### 二进制分发
+
+声明 `bin` 入口后选取二进制产物。默认产物为 `njp` 和 `checksums`。撤回记录迁入 `[[package.retract]]`。发布元数据的 `name` 和 `repository` 保存规范 Git 身份，`package` 保存短包名。
+
+```toml
+[release]
+artifacts = ["njp", "binaries", "checksums"]
+extra_files = ["README.md"]
+
+[release.binaries]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+archive = { unix = "tar.gz", windows = "zip" }
+
+[release.installers]
+shell = true
+powershell = true
+homebrew = { tap = "owner/homebrew-tools" }
+scoop = { bucket = "owner/scoop-tools" }
+```
+
+在每个目标平台运行 `njx release --binary-only`，再用 `njx release --archives DIR` 汇总到空输出目录（默认 `target/njx-release`）。可复用工作流会协调各平台构建。补全和手册生成器会在构建主机运行刚生成的命令。生成的 Homebrew 配方和 Scoop 清单需另行发布到指定的 tap 和 bucket。
 
 ## 消费与校验签名发布包
 

@@ -63,6 +63,43 @@ example = "./src/main.ts"
 - `njx bin example [args...]`：优先运行当前项目 `[bin]` 声明的命令，其次查找唯一匹配的直接依赖命令。
 - `njx install .`：将当前项目的命令编译为独立可执行文件安装到 `$NJX_ROOT/bin`；`njx install <alias>` 安装已声明依赖的命令，`njx install npm:pkg@version` 直接解析并安装外部包的命令。
 
+## 清单和命令选择
+
+[`nano.toml` 版本 1 的 Schema](/nanojs/schemas/nano-v1.schema.json) 拒绝未知的顶层字段。第三方配置放在 `[metadata.tool]` 下。同目录同时存在两份清单时，任务、依赖、ESM 模块作用域、导入和导出均以 `nano.toml` 为准。子目录仍可建立自己的包作用域。
+
+单命令项目可在所有表之前写 `bin = "./src/cli.ts"`，并在 `[package]` 中写 `name = "mycli"`。也可以在同一张表里混用路径和结构化命令。
+
+```toml
+schema = 1
+
+[package]
+name = "mycli"
+repository = "gh:owner/tools"
+version = "1.2.0"
+
+[bin]
+inspect = "./src/inspect.ts"
+
+[bin.mycli]
+entry = "./src/cli.ts"
+default = true
+bundle = true
+define = { DEBUG = "false" }
+assets = { embed = ["templates/**"] }
+runtime_flags = { disallow_code_generation = true }
+permissions = { fs_read = ["$CWD"] }
+man = "./docs/mycli.1"
+completions = { generate = ["completion", "{shell}"], shells = ["bash", "zsh"] }
+```
+
+`njx bin .` 选择唯一命令或标记为默认的命令。 `njx install .` 构建全部命令。命令配置可覆盖 `build.bundle`、`runtime.profile` 以及 `build.define`、`build.runtime_flags`、`permissions` 中的单个键，资源列表合并。按配置构建运行时需要可信的 nanojs 源码和 Cargo。启动选项和权限需要新版启用 Node 的 nanojs。权限复用运行时针对可信代码的 Node API 检查。 `fs_read` 和 `fs_write` 接受布尔值或路径数组，`child_process`、`worker`、`net`、`addons`、`wasi` 等授权接受布尔值。
+
+`njx install gh:owner/tools@^1` 解析符合条件的 Git 标签并在本地构建。冻结的依赖别名和强制证明策略使用经校验的 NJP 源码包。 `njx install --prebuilt gh:owner/tools@1.2.0` 显式选取发布中匹配主机的归档，校验摘要和所需的溯源证明，只安装声明的命令。使用 `njx release` 生成归档、补全文件、手册和安装器。
+
+使用 `njx task --list` 查看任务说明。任务可以用 `cmd` 数组直接指定参数，用 `run` 指定 Shell 命令，或只用 `depends` 声明前置任务。每个前置任务执行一次。 `njx test` 将 `[test]` 的默认值交给 `nanojs --test`，`njx check` 将 `[check]` 用于 `tsgo --noEmit`。Schema 为文件监听预留了 `watch`，为单独的映射文件预留了 `sourcemap = "external"`，当前构建支持内联映射。
+
+成员可以用 `{ workspace = true }` 继承 `[workspace.package]` 的 `version`、`repository`、`license` 和 `authors`。依赖也可以使用同样的写法，优先继承 `[workspace.dependencies]` 中的同名项。可通过 `[workspace].exclude` 排除成员。 `[optional-dependencies]` 支持用 `os` 和 `arch` 筛选来源。使用 `security.allow_sources` 限制允许的来源类型，使用 `security.trusted_workflows` 指定受信任的签名工作流。
+
 ## 快速试用应用
 
 在空目录中初始化清单、添加依赖并运行或打包：
@@ -201,7 +238,7 @@ console.log(encodeBase64("nanojs"));
 
 ### 打包发布（`njx pack`）
 
-当包在 `nano.toml` 中声明了 `[package].name = "git:github.com/owner/repo.git"`、SemVer `version` 与 `[exports]` 时，`njx pack` 会生成可复现的 `tar.zst` 源码包（`<name>-<version>.njp`）与 `nano-release.json`。该过程会展开单 `*` 导出模式、规范化文件权限（`0644` / `0755`）、写入 `GITHUB_SHA`（或本地 `git HEAD`），并调用托管 `tsgo`（`--emitDeclarationOnly --noCheck`）打包 `.d.ts` 类型声明。在 CI 外部打包时，可通过 `NJX_PUBLISHED_AT` 指定 RFC 3339 发布时间。
+当包在 `nano.toml` 中声明了 `[package].name = "mycli"` + `repository = "gh:owner/repo"`、SemVer `version` 与 `[exports]` 或 `bin` 时，`njx pack` 会生成可复现的 `tar.zst` 源码包（`<name>-<version>.njp`）与 `nano-release.json`。该过程会展开单 `*` 导出模式、规范化文件权限（`0644` / `0755`）、写入 `GITHUB_SHA`（或本地 `git HEAD`），并调用托管 `tsgo`（`--emitDeclarationOnly --noCheck`）打包 `.d.ts` 类型声明。在 CI 外部打包时，可通过 `NJX_PUBLISHED_AT` 指定 RFC 3339 发布时间。
 
 可复用的[发包工作流](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml)接受锁定的 `njx-ref` 提交哈希，核对标签与仓库身份，为两个产物签发证明并上传为工作流构件。请在 `v` 前缀标签上调用它，并授予 `id-token: write`、`attestations: write` 与 `contents: read` 权限（若希望直接创建 GitHub Release，可额外传入 `publish: true` 并授予 `contents: write`）。
 
@@ -211,7 +248,7 @@ console.log(encodeBase64("nanojs"));
 
 - 默认构建会保留静态引用的包自引用和 `#` 导入的本地条件分支。用 `./app -C custom` 或 `./app --conditions=custom` 启动独立程序。用 `./app -- -C custom` 将这些参数传给程序本身。
 - `--bundle`：把已锁定的依赖源码图交给 `esbuild` 做 tree-shaking，合并为单份精简字节码（如果依赖需要按模块读取静态资源或动态查找，使用默认多包模式即可）。Windows 上请使用本地 NTFS 临时目录，打包时通过普通用户权限即可创建的目录联接关联各个包。
-- `--profile <node|node-io|winter-tc|wasm|full>`：在 nanojs 源码目录中通过 Cargo 构建精简特性运行时（可通过 `NJX_NANOJS_SOURCE` 指定源码路径）；需要本机原生构建依赖且不能同时锁定发行版运行时。
+- `--profile <minimal|no-node|node|node-io|winter-tc|wasm|full>`：在 nanojs 源码目录中通过 Cargo 构建精简特性运行时（可通过 `NJX_NANOJS_SOURCE` 指定源码路径）；需要本机原生构建依赖且不能同时锁定发行版运行时。
 - `njx build --profile wasm app.mjs` 选择独立 WebAssembly 运行时。需要 `node:wasi` 时使用 `full`。使用 SIMD 模块时，在 `[runtime].features` 中声明 `"wasm-simd"`，并使用添加了 `--features wasm-simd` 的运行时。
 - `[assets].embed`：将包内静态资源直接内嵌进 NJC v2 归档，通过 `import.meta.asset("data.txt")` 零解压读取。
 - `[assets].include` 与 `--include 'public/**'`：将磁盘资源以 zstd 压缩进 `NJSAP2` 容器，首次运行时按摘要幂等解压至 `NANOJS_EXTRACT_DIR`、`$XDG_CACHE_HOME/nanojs/extract`、`~/.cache/nanojs/extract` 或 Unix 下的 `$TMPDIR/nanojs-<uid>`（目录名取 16 位十六进制前缀，完整性按完整摘要校验）。未压缩磁盘资源超过 10 MiB 时会输出体积提示。

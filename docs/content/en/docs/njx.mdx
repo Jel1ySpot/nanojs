@@ -63,6 +63,43 @@ For `.ts`, `.tsx`, `.mts` and `.jsx` entries, `njx run` transforms the entry wit
 - `njx bin example [args...]` runs a command declared in the project's `[bin]` table, or in a direct dependency when unambiguous.
 - `njx install .` installs the project's commands into `$NJX_ROOT/bin` as standalone executables; `njx install <alias>` installs from a declared dependency, and `njx install npm:pkg@version` resolves and installs an external package directly.
 
+## Manifest and command selection
+
+[`nano.toml` schema 1](/nanojs/schemas/nano-v1.schema.json) rejects unknown top-level fields. Put third-party settings under `[metadata.tool]`. A directory containing both manifests uses `nano.toml` for tasks, dependency selection, ESM scope, imports and exports. Nested directories can establish their own package scope.
+
+For a single command, set `bin = "./src/cli.ts"` before any table and `name = "mycli"` under `[package]`. Alternatively, mix path entries and structured commands in the same table.
+
+```toml
+schema = 1
+
+[package]
+name = "mycli"
+repository = "gh:owner/tools"
+version = "1.2.0"
+
+[bin]
+inspect = "./src/inspect.ts"
+
+[bin.mycli]
+entry = "./src/cli.ts"
+default = true
+bundle = true
+define = { DEBUG = "false" }
+assets = { embed = ["templates/**"] }
+runtime_flags = { disallow_code_generation = true }
+permissions = { fs_read = ["$CWD"] }
+man = "./docs/mycli.1"
+completions = { generate = ["completion", "{shell}"], shells = ["bash", "zsh"] }
+```
+
+`njx bin .` selects the sole or default command. `njx install .` builds all commands. Command settings override `build.bundle`, `runtime.profile` and individual keys in `build.define`, `build.runtime_flags` and `permissions`. Asset lists are combined. Profiles use a trusted nanojs checkout and Cargo. Startup flags and permissions require a current Node-enabled nanojs. Permissions enable the runtime's Node API checks for trusted code. Use `fs_read` and `fs_write` with booleans or path arrays, and boolean grants such as `child_process`, `worker`, `net`, `addons` and `wasi`.
+
+`njx install gh:owner/tools@^1` resolves an eligible Git tag and builds locally. Frozen aliases and mandatory attestation use the verified NJP source path. `njx install --prebuilt gh:owner/tools@1.2.0` explicitly selects the host archive from a release and verifies its digest and any required provenance. It installs only the declared commands. Use `njx release` to stage archives, completion files, man pages and installers.
+
+Use `njx task --list` for task descriptions. A task can specify `cmd` as an argument array, `run` as a shell command, or just `depends` for prerequisite tasks. Each prerequisite runs once. `njx test` passes `[test]` defaults to `nanojs --test`, and `njx check` uses `[check]` with `tsgo --noEmit`. The schema reserves `watch` for task watchers and `sourcemap = "external"` for separate map files. The current build supports inline maps.
+
+Members can inherit `version`, `repository`, `license` and `authors` from `[workspace.package]` using `{ workspace = true }`. A dependency with the same syntax takes its shared specifier from `[workspace.dependencies]` when present. Use `[workspace].exclude` to filter member globs. `[optional-dependencies]` accepts source entries with `os` and `arch` filters. `security.allow_sources` limits permitted source types and `security.trusted_workflows` lists additional accepted signers.
+
 ## Try an application
 
 In an empty directory, create a manifest, add dependencies, and run or package the app:
@@ -197,7 +234,7 @@ console.log(encodeBase64("nanojs"));
 
 ### Publishing packages (`njx pack`)
 
-For a package declaring `[package].name = "git:github.com/owner/repo.git"`, a SemVer `version`, and `[exports]`, `njx pack` produces a reproducible `tar.zst` archive (`<name>-<version>.njp`) and `nano-release.json`. It expands single-`*` export patterns, normalizes file modes (`0644` / `0755`), records `GITHUB_SHA` (or the local `git HEAD`), and invokes managed `tsgo` (`--emitDeclarationOnly --noCheck`) to bundle `.d.ts` declarations. Set `NJX_PUBLISHED_AT` to an RFC 3339 timestamp when publishing outside CI.
+For a package declaring `[package].name = "mycli"` + `repository = "gh:owner/repo"`, a SemVer `version`, and `[exports]` or `bin`, `njx pack` produces a reproducible `tar.zst` archive (`<name>-<version>.njp`) and `nano-release.json`. It expands single-`*` export patterns, normalizes file modes (`0644` / `0755`), records `GITHUB_SHA` (or the local `git HEAD`), and invokes managed `tsgo` (`--emitDeclarationOnly --noCheck`) to bundle `.d.ts` declarations. Set `NJX_PUBLISHED_AT` to an RFC 3339 timestamp when publishing outside CI.
 
 The reusable [pack workflow](https://github.com/Jel1ySpot/nanojs/blob/main/.github/workflows/njx-pack.yml) takes a pinned `njx-ref` commit, verifies the tag and repository identity, signs both files, and uploads the bundle as a workflow artifact. Call it on a `v`-prefixed tag with `id-token: write`, `attestations: write`, and `contents: read` (add `publish: true` and `contents: write` to create the GitHub Release directly).
 
@@ -207,7 +244,7 @@ The reusable [pack workflow](https://github.com/Jel1ySpot/nanojs/blob/main/.gith
 
 - Default builds preserve conditional local targets for statically referenced package self-imports and `#` imports. Start the executable with `./app -C custom` or `./app --conditions=custom`. Use `./app -- -C custom` to pass those arguments to the program.
 - `--bundle` stages the locked dependency graph for `esbuild` to tree-shake static JS/TS imports into a single bytecode entry (use the default multi-package mode when packages rely on per-module assets or dynamic lookups). On Windows, use a local NTFS temporary directory. The bundler connects packages with directory junctions, which work with standard user privileges.
-- `--profile <node|node-io|winter-tc|wasm|full>` builds a smaller runtime binary via Cargo from a nanojs source checkout (`NJX_NANOJS_SOURCE` overrides the checkout path). Profiles require native build dependencies and an unpinned runtime.
+- `--profile <minimal|no-node|node|node-io|winter-tc|wasm|full>` builds a smaller runtime binary via Cargo from a nanojs source checkout (`NJX_NANOJS_SOURCE` overrides the checkout path). Profiles require native build dependencies and an unpinned runtime.
 - `njx build --profile wasm app.mjs` selects the standalone WebAssembly runtime. Use `full` for `node:wasi`. For SIMD modules, declare `"wasm-simd"` in `[runtime].features` and use a runtime built with `--features wasm-simd`.
 - `[assets].embed` embeds package-relative bytes directly inside NJC v2 archives for zero-extraction reads via `import.meta.asset("data.txt")`.
 - `[assets].include` and `--include 'public/**'` compress disk assets into the `NJSAP2` container and extract them once by digest under `NANOJS_EXTRACT_DIR`, `$XDG_CACHE_HOME/nanojs/extract`, `~/.cache/nanojs/extract`, or `$TMPDIR/nanojs-<uid>` (Unix), using a 16-hex directory name and full-digest integrity check. `njx` warns when uncompressed disk assets exceed 10 MiB.

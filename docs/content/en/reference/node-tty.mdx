@@ -10,3 +10,5 @@ Import via `node:tty` or `tty`. Requires `node` + `async-io`.
 
 - **`ReadStream`** (extends `Readable`): `isTTY`, `isRaw`, `setRawMode(mode: boolean)` (Unix termios), `ref()`, `unref()`
 - **`WriteStream`** (extends `Writable`): `isTTY`, `columns`, `rows`, `getWindowSize()`, `getColorDepth(env?)`, `hasColors(count?, env?)`, `cursorTo`, `moveCursor`, `clearLine`, `clearScreenDown`, emits `resize`
+
+`hasColors(count, env)` compares a color count (default 16) against the palette size. Windows detection uses the terminal environment and OS build.

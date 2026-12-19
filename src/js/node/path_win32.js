@@ -152,11 +152,10 @@ function resolve(...args) {
         } else if (resolvedDevice.length === 0) {
             path = currentDirectory();
         } else {
-            // Drive-specific cwd; nanojs exposes only the process cwd.
-            path = currentDirectory();
+            path = njs.process.env?.["=" + resolvedDevice.toUpperCase()] || currentDirectory();
             if (
-                path.slice(0, 2).toLowerCase() !== resolvedDevice.toLowerCase() &&
-                path.charCodeAt(2) === CHAR_BACKWARD_SLASH
+                path.slice(0, 2).toLowerCase() !== resolvedDevice.toLowerCase() ||
+                !isPathSeparator(path.charCodeAt(2))
             ) {
                 path = resolvedDevice + "\\";
             }

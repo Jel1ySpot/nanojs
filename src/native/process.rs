@@ -246,6 +246,18 @@ pub fn os_type() -> String {
 
 #[rquickjs::function]
 pub fn release() -> String {
+    #[cfg(windows)]
+    if let Ok(key) =
+        windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+    {
+        if let (Ok(major), Ok(minor), Ok(build)) = (
+            key.get_u32("CurrentMajorVersionNumber"),
+            key.get_u32("CurrentMinorVersionNumber"),
+            key.get_string("CurrentBuildNumber"),
+        ) {
+            return format!("{major}.{minor}.{build}");
+        }
+    }
     #[cfg(target_os = "linux")]
     if let Ok(release) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
         let release = release.trim();
@@ -1208,6 +1220,7 @@ pub fn loadavg<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
     Ok(values)
 }
 
+#[cfg(not(windows))]
 fn cpu_models() -> Vec<(String, f64)> {
     let text = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let mut models = Vec::new();
@@ -1233,6 +1246,7 @@ fn cpu_models() -> Vec<(String, f64)> {
     models
 }
 
+#[cfg(not(windows))]
 fn cpu_times_line(line: &str) -> Option<Vec<u64>> {
     let mut fields = line.split_whitespace();
     fields.next()?;
@@ -1246,6 +1260,7 @@ fn cpu_times_line(line: &str) -> Option<Vec<u64>> {
     Some(values)
 }
 
+#[cfg(not(windows))]
 fn ticks_to_ms(ticks: u64) -> f64 {
     let hz = clock_ticks_per_second().max(1);
     ticks as f64 * 1000.0 / hz as f64
@@ -1253,21 +1268,29 @@ fn ticks_to_ms(ticks: u64) -> f64 {
 
 #[rquickjs::function]
 pub fn cpus<'js>(ctx: Ctx<'js>) -> Result<Array<'js>> {
-    let models = cpu_models();
-    let stat_text = std::fs::read_to_string("/proc/stat").unwrap_or_default();
-    let mut cores: Vec<Vec<u64>> = Vec::new();
-    for line in stat_text.lines() {
-        if let Some(rest) = line.strip_prefix("cpu") {
-            if rest.starts_with(|character: char| character.is_ascii_digit()) {
-                if let Some(values) = cpu_times_line(line) {
-                    cores.push(values);
+    #[cfg(windows)]
+    let (models, cores) = super::windows::metrics::cpu_info();
+    #[cfg(windows)]
+    let ticks_to_ms = |ticks: u64| ticks as f64 / 10000.0;
+    #[cfg(not(windows))]
+    let (models, cores) = {
+        let models = cpu_models();
+        let stat_text = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+        let mut cores: Vec<Vec<u64>> = Vec::new();
+        for line in stat_text.lines() {
+            if let Some(rest) = line.strip_prefix("cpu") {
+                if rest.starts_with(|character: char| character.is_ascii_digit()) {
+                    if let Some(values) = cpu_times_line(line) {
+                        cores.push(values);
+                    }
                 }
             }
         }
-    }
-    if cores.is_empty() {
-        cores.push(vec![0; 8]);
-    }
+        if cores.is_empty() {
+            cores.push(vec![0; 8]);
+        }
+        (models, cores)
+    };
     let output = Array::new(ctx.clone())?;
     for (index, values) in cores.iter().enumerate() {
         let (model, speed) = models

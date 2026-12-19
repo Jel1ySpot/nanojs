@@ -1,3 +1,5 @@
+import { validateInteger } from "./validators.js";
+import { getBuiltin } from "../registry.js";
 import { invalidArgType } from "./errors.js";
 import native from "njs:native/tty";
 import signals from "njs:native/signals";
@@ -203,6 +205,16 @@ function colorDepth(env) {
     ) {
         return 24;
     }
+    if (value.WT_SESSION || value.ConEmuANSI === "ON") return 24;
+    if (value.ANSICON) return 4;
+    if (processObject.platform === "win32") {
+        const [major, , build] = getBuiltin("os").release().split(".").map(Number);
+        if (major >= 10 && build >= 14931) return 24;
+        if (major >= 10 && build >= 10586) return 8;
+        return 4;
+    }
+    if (value.CI !== undefined)
+        return value.GITHUB_ACTIONS || value.GITLAB_CI || value.TRAVIS || value.CIRCLECI ? 8 : 1;
     if (term.length > 0) return 4;
     return 1;
 }
@@ -268,14 +280,13 @@ class WriteStream extends Writable {
         return colorDepth(env === undefined ? processObject.env || {} : env);
     }
 
-    hasColors(depth, env) {
-        if (depth !== null && typeof depth === "object") {
-            env = depth;
-            depth = undefined;
+    hasColors(count = 16, env) {
+        if (count !== null && typeof count === "object" && env === undefined) {
+            env = count;
+            count = 16;
         }
-        const available = this.getColorDepth(env);
-        if (depth === undefined) return available > 1;
-        return available >= Number(depth);
+        validateInteger(count, "count", 2);
+        return 2 ** this.getColorDepth(env) >= count;
     }
 
     cursorTo(x, y, callback) {

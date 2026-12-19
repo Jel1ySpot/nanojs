@@ -41,6 +41,7 @@ function escapeRegExp(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const windows = path.sep === "\\";
 const segmentCache = new Map();
 
 function globSegmentRegExp(segment) {
@@ -67,7 +68,7 @@ function globSegmentRegExp(segment) {
             source += escapeRegExp(ch);
         }
     }
-    compiled = new RegExp(source + "$");
+    compiled = new RegExp(source + "$", windows ? "i" : "");
     segmentCache.set(segment, compiled);
     return compiled;
 }
@@ -102,7 +103,7 @@ export function globCollect(pattern, options) {
         if (relativePath !== "" && relativePath !== ".") {
             if (excludeFunction && excludeFunction(relativePath, dirent)) return true;
             for (const excludePattern of excludes) {
-                if (matchesGlobPath(relativePath, excludePattern, false)) {
+                if (matchesGlobPath(relativePath, excludePattern, windows)) {
                     return true;
                 }
             }
@@ -113,9 +114,8 @@ export function globCollect(pattern, options) {
     function emit(relativePath, absolutePath, dirent, absoluteMode) {
         if (excluded(relativePath, dirent)) return;
         if (settings.withFileTypes) {
-            const slash = absolutePath.lastIndexOf("/");
-            const parent = slash <= 0 ? "/" : absolutePath.slice(0, slash);
-            const name = slash < 0 ? absolutePath : absolutePath.slice(slash + 1);
+            const parent = path.dirname(absolutePath);
+            const name = path.basename(absolutePath);
             const kind =
                 dirent && typeof dirent.isDirectory === "function"
                     ? direntKind(dirent)
@@ -148,14 +148,6 @@ export function globCollect(pattern, options) {
         }
     }
 
-    function joinRelative(base, name) {
-        return base === "" ? name : base + "/" + name;
-    }
-
-    function joinAbsolute(base, name) {
-        return base.endsWith("/") ? base + name : base + "/" + name;
-    }
-
     for (const expanded of expandBraces(pattern.replace(/\\/g, "/"))) {
         const absolute = path.isAbsolute(expanded);
         const root = absolute ? path.parse(expanded).root : "";
@@ -172,12 +164,12 @@ export function globCollect(pattern, options) {
             );
         }
         const segments = normalized.split("/").filter((part) => part !== "" && part !== ".");
-        const startAbsolute = (absolute ? root : settings.cwd).replace(/\\/g, "/");
+        const startAbsolute = path.normalize(absolute ? root : settings.cwd);
 
         function walk(segmentIndex, relativePath, absolutePath) {
             if (segmentIndex >= segments.length) {
-                const parent = absPathDirname(absolutePath);
-                const name = absolutePath.slice(absolutePath.lastIndexOf("/") + 1);
+                const parent = path.dirname(absolutePath);
+                const name = path.basename(absolutePath);
                 emit(
                     relativePath,
                     absolutePath,
@@ -192,9 +184,9 @@ export function globCollect(pattern, options) {
                     emit(relativePath, absolutePath, null, absolute);
                     for (const entry of readEntries(absolutePath)) {
                         if (entry.name[0] === ".") continue;
-                        const childRelative = joinRelative(relativePath, entry.name);
+                        const childRelative = path.join(relativePath, entry.name);
                         if (excluded(childRelative, entry)) continue;
-                        const childAbsolute = joinAbsolute(absolutePath, entry.name);
+                        const childAbsolute = path.join(absolutePath, entry.name);
                         emit(childRelative, childAbsolute, entry, absolute);
                         if (entry.isDirectory()) {
                             walk(segmentIndex, childRelative, childAbsolute);
@@ -206,18 +198,18 @@ export function globCollect(pattern, options) {
                 for (const entry of readEntries(absolutePath)) {
                     if (!entry.isDirectory()) continue;
                     if (entry.name[0] === ".") continue;
-                    const childRelative = joinRelative(relativePath, entry.name);
+                    const childRelative = path.join(relativePath, entry.name);
                     if (excluded(childRelative, entry)) continue;
-                    const childAbsolute = joinAbsolute(absolutePath, entry.name);
+                    const childAbsolute = path.join(absolutePath, entry.name);
                     walk(segmentIndex, childRelative, childAbsolute);
                 }
                 return;
             }
             for (const entry of readEntries(absolutePath)) {
                 if (!globSegmentMatches(entry.name, segment)) continue;
-                const childRelative = joinRelative(relativePath, entry.name);
+                const childRelative = path.join(relativePath, entry.name);
                 if (excluded(childRelative, entry)) continue;
-                const childAbsolute = joinAbsolute(absolutePath, entry.name);
+                const childAbsolute = path.join(absolutePath, entry.name);
                 if (segmentIndex === segments.length - 1) {
                     emit(childRelative, childAbsolute, entry, absolute);
                 } else if (entry.isDirectory()) {
@@ -226,15 +218,9 @@ export function globCollect(pattern, options) {
             }
         }
 
-        walk(0, "", startAbsolute === "/" ? "/" : startAbsolute);
+        walk(0, "", startAbsolute);
     }
     return results;
-}
-
-function absPathDirname(path) {
-    const index = path.lastIndexOf("/");
-    if (index <= 0) return "/";
-    return path.slice(0, index);
 }
 
 function statAsDirent(parentPath, name, absolutePath) {

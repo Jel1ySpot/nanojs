@@ -2121,3 +2121,31 @@ assert(!fs.existsSync(tree));
     assert_eq!(std::fs::read_to_string(denied).unwrap(), "protected");
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn windows_terminal_and_cpu_information() {
+    let dir = TempDir::new("win-console");
+    dir.write("foo/bar.txt", "test");
+    let entry = dir.write(
+        "entry.cjs",
+        r#"
+const assert=require('assert/strict'),fs=require('fs'),os=require('os'),path=require('path');
+assert.match(os.release(),/^\d+\.\d+\.\d+$/);
+const cpus=os.cpus();
+assert(cpus.length>0);
+assert(cpus.every(c=>c.model && c.model!=='unknown' && c.times.idle+c.times.sys+c.times.user>0));
+const t=require('tty').WriteStream.prototype;
+assert(t.hasColors(256,{FORCE_COLOR:'2'}));
+assert(!t.hasColors(257,{FORCE_COLOR:'2'}));
+assert(t.hasColors(16777216,{WT_SESSION:'1'}));
+assert.throws(()=>t.hasColors(1),{code:'ERR_OUT_OF_RANGE'});
+const cwd=__dirname;
+assert.deepEqual(fs.globSync('foo/*.txt',{cwd}),[path.join('foo','bar.txt')]);
+assert.deepEqual(fs.globSync('foo/*.txt',{cwd,exclude:['foo\\bar.txt']}),[]);
+assert.equal(fs.globSync('foo/*.txt',{cwd,withFileTypes:true})[0].parentPath,path.join(cwd,'foo'));
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

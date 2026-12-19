@@ -201,3 +201,67 @@ pub(in crate::native) fn signal_process(
     }
     Ok(())
 }
+
+// SystemProcessorPerformanceInformation reports cumulative times in 100 ns units.
+// KernelTime includes IdleTime. Windows has no separate nice-time counter.
+pub(in crate::native) fn cpu_info() -> (Vec<(String, f64)>, Vec<[u64; 6]>) {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct ProcessorTimes {
+        idle: u64,
+        kernel: u64,
+        user: u64,
+        dpc: u64,
+        interrupt: u64,
+        interrupts: u32,
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQuerySystemInformation(
+            class: u32,
+            data: *mut ProcessorTimes,
+            size: u32,
+            written: *mut u32,
+        ) -> i32;
+    }
+    const PROCESSOR_PERFORMANCE: u32 = 8;
+    let mut size = 0;
+    // SAFETY: query the byte count first, then supply an aligned slice of that size.
+    unsafe { NtQuerySystemInformation(PROCESSOR_PERFORMANCE, std::ptr::null_mut(), 0, &mut size) };
+    let stride = std::mem::size_of::<ProcessorTimes>();
+    let mut data = vec![ProcessorTimes::default(); size as usize / stride];
+    let bytes = std::mem::size_of_val(data.as_slice()) as u32;
+    if bytes == 0
+        || unsafe {
+            NtQuerySystemInformation(PROCESSOR_PERFORMANCE, data.as_mut_ptr(), bytes, &mut size)
+        } < 0
+    {
+        return (Vec::new(), Vec::new());
+    }
+    let mut models = Vec::new();
+    let mut times = Vec::new();
+    for (i, cpu) in data.iter().take(size as usize / stride).enumerate() {
+        let Ok(key) = windows_registry::LOCAL_MACHINE
+            .open(format!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\{i}"))
+        else {
+            break;
+        };
+        let model = key
+            .get_string("ProcessorNameString")
+            .or_else(|_| key.get_string("Identifier"))
+            .unwrap_or_default();
+        models.push((
+            model.trim().to_owned(),
+            f64::from(key.get_u32("~MHz").unwrap_or_default()),
+        ));
+        times.push([
+            cpu.user,
+            0,
+            cpu.kernel.saturating_sub(cpu.idle),
+            cpu.idle,
+            0,
+            cpu.interrupt,
+        ]);
+    }
+    (models, times)
+}

@@ -12,13 +12,14 @@ keywords = ["nanojs", "javascript", "typescript", "package-manager", "quickjs"]
 categories = ["command-line-utilities", "development-tools::build-utils"]
 
 [dependencies]
+nanojs-package-json = { version = "=0.1.0", path = "../crates/package-json" }
 dunce = "1.0.5"
 nanojs-format = { version = "=0.1.0", path = "../crates/format" }
 serde = { version = "1", features = ["derive"] }
 nanojs = { version = "=0.1.0", path = "..", default-features = false }
 anyhow = "1"
 serde_json = "1"
-toml = "0.8"
+toml = { version = "0.8", features = ["preserve_order"] }
 semver = "1"
 sha2 = "0.10"
 base64 = "0.22"

@@ -1,0 +1,10 @@
+[package]
+name = "nanojs-package-json"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Ordered package manifest and module target resolution for nanojs and njx"
+license = "MIT"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

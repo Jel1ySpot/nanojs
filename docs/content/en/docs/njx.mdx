@@ -63,6 +63,8 @@ example = "./src/main.ts"
 
 For `.ts`, `.tsx`, `.mts` and `.jsx` entries, `njx run` transforms the entry with `esbuild` and pipes JavaScript to `nanojs --deps-dir DIR --entry-path PATH -`. Relative imports, diagnostics and `process.argv[1]` keep the original path. The dependency index goes under `$NJX_CACHE_DIR/scripts/`, so the project can be read-only. Existing lockfiles are read without modification. Use `njx sync` to update the project's `nano.lock` and `deps/locked/`.
 
+When the runtime enables the `node` feature, `njx run` adds a local `require` to the ES module it generates for these entries. `njx build --bundle` does the same. Both use `createRequire(import.meta.url)` so bundled CommonJS code can load built-ins with calls like `require("node:path")`.
+
 - `njx task dev [args...]` runs a command from `[tasks]` with positional arguments forwarded.
 - `njx bin example [args...]` runs a command declared in the project's `[bin]` table, or in a direct dependency when unambiguous.
 - `njx install .` installs the project's commands into `$NJX_ROOT/bin` as standalone executables; `njx install <alias>` installs from a declared dependency, and `njx install npm:pkg@version` resolves and installs an external package directly.

@@ -63,6 +63,8 @@ example = "./src/main.ts"
 
 `njx run` 用 `esbuild` 转译 `.ts`、`.tsx`、`.mts` 和 `.jsx` 入口，再通过标准输入将 JavaScript 传给 `nanojs --deps-dir DIR --entry-path PATH -`。相对导入、错误信息与 `process.argv[1]` 沿用原始路径。依赖索引写入 `$NJX_CACHE_DIR/scripts/`，项目目录可只读。已有锁文件仅供读取。要更新项目的 `nano.lock` 和 `deps/locked/`，请运行 `njx sync`。
 
+启用 `node` 功能后，`njx run` 转译上述入口时会在生成的 ES 模块中定义局部 `require`。`njx build --bundle` 也采用这一做法。两者都使用 `createRequire(import.meta.url)`，让打包进来的 CommonJS 代码可以调用 `require("node:path")` 等加载内置模块。
+
 - `njx task dev [args...]`：运行 `[tasks]` 中定义的命令，并透传位置参数。
 - `njx bin example [args...]`：优先运行当前项目 `[bin]` 声明的命令，其次查找唯一匹配的直接依赖命令。
 - `njx install .`：将当前项目的命令编译为独立可执行文件安装到 `$NJX_ROOT/bin`；`njx install <alias>` 安装已声明依赖的命令，`njx install npm:pkg@version` 直接解析并安装外部包的命令。

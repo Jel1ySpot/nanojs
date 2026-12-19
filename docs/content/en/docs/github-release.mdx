@@ -129,6 +129,8 @@ gh workflow run release.yml --ref main -f package=njx -f draft=true
 
 Each tag uses the selected Cargo package version and the short commit SHA. Each archive contains one executable, `LICENSE` and `README.md`.
 
+After publishing, update the released package's version and short commit SHA in [`LATEST_VERSION`](https://github.com/Jel1ySpot/nanojs/blob/main/LATEST_VERSION). Use `nanojs` and `nanojs_sha` for the runtime, or `njx` and `njx_sha` for the package manager. The [install scripts](../#install-njx) use the two `njx` values to select the exact release archive.
+
 | Package | Version source | Tag | Archive |
 | --- | --- | --- | --- |
 | `nanojs` | `Cargo.toml` | `alpha-<version>-<sha>` | `nanojs-<tag>-<target>-release-full.tar.gz` |

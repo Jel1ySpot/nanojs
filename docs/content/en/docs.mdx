@@ -4,6 +4,32 @@ Start by installing `njx` (nanojs box), the companion package manager, toolchain
 
 ## Install `njx`
 
+### Install a prebuilt binary
+
+Choose the command for your shell. The scripts use `curl` and `tar`. On Linux or macOS, you also need `sha256sum` or `shasum`.
+
+**Linux (GNU) and macOS, x64 or arm64**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.sh | sh
+```
+
+**Windows x64, PowerShell**
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.ps1 | Invoke-Expression
+```
+
+**Windows x64, Command Prompt**
+
+```bat
+curl.exe -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.bat -o "%TEMP%\njx-install.bat" && "%TEMP%\njx-install.bat"
+```
+
+The installer reads [`LATEST_VERSION`](https://github.com/Jel1ySpot/nanojs/blob/main/LATEST_VERSION), verifies the archive against `SHA256SUMS.txt`, then checks `njx --version` before replacing an existing executable. From a checkout, run `sh scripts/install.sh`, `.\scripts\install.ps1` or `scripts\install.bat` to use the checkout's version file.
+
+The default directory is `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). Set `NJX_INSTALL_DIR` to change it. The installer adds the directory to your shell profile or Windows user `PATH`. Set `NJX_NO_MODIFY_PATH=1` to manage `PATH` yourself. Open a new terminal and run `njx --version` to check the installation.
+
 ### Via Cargo
 
 Requires Rust 1.89 or later and a C compiler:
@@ -47,9 +73,10 @@ You can pre-populate or inspect the managed toolchain cache under `$NJX_CACHE_DI
 
 ```sh
 njx toolchain install nanojs esbuild tsgo
-njx toolchain install nanojs@alpha-0.1.0-8dca39f
 njx toolchain list
 ```
+
+To install a specific runtime build, run `njx toolchain install nanojs@<tag>` with the full `alpha-<version>-<sha>` tag from [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases).
 
 - Downloaded `nanojs` releases are verified offline against `SOURCE_COMMIT` and the Sigstore `provenance.intoto.jsonl` bundle before extraction.
 - `esbuild` (`0.27.2`) and `tsgo` (`7.0.0-dev.20260707.2`) are verified against built-in SHA-512 pins.

@@ -33,6 +33,32 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 ## Quick start
 
+### Install njx
+
+Pick the command for your shell. The installer reads [`LATEST_VERSION`](LATEST_VERSION), verifies the archive against the release's SHA-256 checksum, and installs `njx` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). It adds that directory to your user `PATH`.
+
+**Linux (GNU) and macOS, x64 or arm64**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.sh | sh
+```
+
+**Windows x64, PowerShell**
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.ps1 | Invoke-Expression
+```
+
+**Windows x64, Command Prompt**
+
+```bat
+curl.exe -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.bat -o "%TEMP%\njx-install.bat" && "%TEMP%\njx-install.bat"
+```
+
+Open a new terminal and run `njx --version`. Run `njx setup` to install the runtime, esbuild and tsgo, then follow the printed `PATH` instructions. See the [installation guide](https://jel1yspot.github.io/nanojs/docs/) for custom directories and manual installation.
+
+### Other installation options
+
 Install the runtime and the package manager separately with [the native build prerequisites](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix). Default Linux and macOS builds require ICU4C 75+. Windows uses embedded ICU4X.
 
 ```sh
@@ -57,6 +83,8 @@ export PATH="$PWD/target/release:$PATH"
 Run `cargo build --release --locked --features full` to enable read-only [host stack inspection](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features) and embed [ICU4X data](https://jel1yspot.github.io/nanojs/reference/intl/) as in the prebuilt releases.
 
 Run `cargo build -p nanojs --release --no-default-features --features minimal` for async I/O and the `njs` system APIs. Replace `minimal` with `no-node` to add Web APIs and `Intl`. See [Runtime](https://jel1yspot.github.io/nanojs/docs/runtime/#cargo-features).
+
+### Run a service
 
 Save a minimal health endpoint as `health.mjs`:
 

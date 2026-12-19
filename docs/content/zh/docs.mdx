@@ -4,6 +4,32 @@
 
 ## 安装 `njx`
 
+### 通过脚本安装预构建版本
+
+选择与你的终端对应的命令。安装脚本使用 `curl` 和 `tar`，Linux 和 macOS 还需要 `sha256sum` 或 `shasum`。
+
+**Linux (GNU) 和 macOS（x64 或 arm64）**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.sh | sh
+```
+
+**Windows x64（PowerShell）**
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.ps1 | Invoke-Expression
+```
+
+**Windows x64（命令提示符）**
+
+```bat
+curl.exe -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/install.bat -o "%TEMP%\njx-install.bat" && "%TEMP%\njx-install.bat"
+```
+
+安装脚本读取 [`LATEST_VERSION`](https://github.com/Jel1ySpot/nanojs/blob/main/LATEST_VERSION)，根据 `SHA256SUMS.txt` 校验压缩包，并在替换已有程序前核对 `njx --version` 的输出。在本地仓库中运行 `sh scripts/install.sh`、`.\scripts\install.ps1` 或 `scripts\install.bat` 时，脚本会读取该仓库的版本文件。
+
+默认安装目录为 `~/.local/bin`（Windows 上为 `%USERPROFILE%\.local\bin`）。可通过 `NJX_INSTALL_DIR` 指定其他目录。脚本会将安装目录加入 shell 配置文件或 Windows 用户级 `PATH`。如需自行管理 `PATH`，请设置 `NJX_NO_MODIFY_PATH=1`。安装完成后，打开新终端并运行 `njx --version` 验证安装结果。
+
 ### 通过 Cargo 安装
 
 需要 Rust 1.89 及以上版本与 C 编译器：
@@ -47,9 +73,10 @@ nanojs --version
 
 ```sh
 njx toolchain install nanojs esbuild tsgo
-njx toolchain install nanojs@alpha-0.1.0-8dca39f
 njx toolchain list
 ```
+
+要安装指定的运行时构建，请从 [GitHub Releases](https://github.com/Jel1ySpot/nanojs/releases) 复制完整的 `alpha-<version>-<sha>` 标签，替换 `njx toolchain install nanojs@<tag>` 中的 `<tag>` 后运行。
 
 - 下载的 `nanojs` 发布包会在解压前离线校验 `SOURCE_COMMIT` 与 Sigstore `provenance.intoto.jsonl` 溯源证明。
 - `esbuild`（`0.27.2`）与 `tsgo`（`7.0.0-dev.20260707.2`）使用内置 SHA-512 摘要固定校验。

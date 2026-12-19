@@ -13,4 +13,6 @@ tests/cli/**/*.rs text eol=lf
 src/js/**/*.js text eol=lf
 tests/*.mjs text eol=lf
 scripts/*.sh text eol=lf
+scripts/*.bat text eol=crlf
+LATEST_VERSION text eol=lf
 tests/*.sh text eol=lf

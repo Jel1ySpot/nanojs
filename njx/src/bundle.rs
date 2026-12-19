@@ -22,7 +22,7 @@ pub fn bundle(
 ) -> Result<Vec<u8>> {
     let root = temp.join("project");
     for name in graph.inputs.keys() {
-        let source = cwd.join(name).canonicalize()?;
+        let source = dunce::canonicalize(cwd.join(name))?;
         let dest = root.join(source.strip_prefix(cwd)?);
         atomic(&dest, &fs::read(source)?)?;
     }
@@ -30,7 +30,7 @@ pub fn bundle(
         let scope = nanojs_package_json::nano_scope(&fs::read_to_string(cwd.join("nano.toml"))?)?;
         atomic(&root.join("package.json"), &serde_json::to_vec(&scope)?)?;
     }
-    let entry = root.join(path.canonicalize()?.strip_prefix(cwd)?);
+    let entry = root.join(dunce::canonicalize(path)?.strip_prefix(cwd)?);
     let mut pending = vec![(root.clone(), g.index.root_deps.clone())];
     let mut visited = BTreeSet::new();
     while let Some((dir, deps)) = pending.pop() {

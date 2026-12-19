@@ -51,7 +51,7 @@ pub fn build(
         startup_args.is_empty() || g.compiler.app_startup,
         "runtime lacks standalone startup options (requires updated nanojs with node)"
     );
-    let cwd = cwd.canonicalize()?;
+    let cwd = dunce::canonicalize(cwd)?;
     let mut include = files::patterns(&g.root.assets.include)?;
     include.extend_from_slice(patterns);
     let temp = tempfile::tempdir()?;
@@ -93,7 +93,7 @@ pub fn build(
             }
             let Some(file) = pending.pop() else { break };
             if !graph.inputs.contains_key(&file) && cwd.join(&file).is_file() {
-                let path = cwd.join(&file).canonicalize()?;
+                let path = dunce::canonicalize(cwd.join(&file))?;
                 anyhow::ensure!(path.starts_with(&cwd), "package entry outside project");
                 graph.inputs.extend(scan(&path)?.inputs);
             }
@@ -108,7 +108,7 @@ pub fn build(
         "main.mjs".to_owned()
     } else {
         for k in graph.inputs.keys() {
-            let file = cwd.join(k).canonicalize()?;
+            let file = dunce::canonicalize(cwd.join(k))?;
             root.insert(
                 nanojs_format::archive_path(file.strip_prefix(&cwd)?)
                     .context("invalid path")?
@@ -116,7 +116,7 @@ pub fn build(
                 fs::read(file)?,
             );
         }
-        nanojs_format::archive_path(path.canonicalize()?.strip_prefix(&cwd)?)
+        nanojs_format::archive_path(dunce::canonicalize(path)?.strip_prefix(&cwd)?)
             .context("invalid path")?
             .into()
     };

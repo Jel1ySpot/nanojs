@@ -17,7 +17,7 @@ pub struct ToolScope {
 
 impl ToolScope {
     pub fn new(root: &Path) -> Result<Self> {
-        let root = root.canonicalize()?;
+        let root = dunce::canonicalize(root)?;
         let mut scope = Self { root, staged: None };
         let path = scope.root.join("nano.toml");
         if path.is_file() {
@@ -48,7 +48,7 @@ impl ToolScope {
     pub fn entry(&self, path: &Path) -> Result<PathBuf> {
         Ok(self
             .dir()
-            .join(path.canonicalize()?.strip_prefix(&self.root)?))
+            .join(dunce::canonicalize(path)?.strip_prefix(&self.root)?))
     }
 }
 

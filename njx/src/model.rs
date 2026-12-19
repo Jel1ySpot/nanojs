@@ -186,10 +186,12 @@ pub struct Manifest {
     pub assets: Assets,
     pub workspace: Option<Workspace>,
     pub toolchain: Toolchain,
-    pub tasks: Map,
+    pub tasks: BTreeMap<String, Value>,
     pub release: Release,
     pub build: Build,
     pub permissions: Option<BTreeMap<String, Value>>,
+    pub check: Value,
+    pub test: Value,
     pub replace: BTreeMap<String, Replacement>,
     pub dependencies: BTreeMap<String, Dependency>,
     #[serde(rename = "dev-dependencies")]

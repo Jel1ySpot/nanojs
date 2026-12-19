@@ -21,18 +21,28 @@ pub fn execute(command: Cli) -> Result<()> {
         Cli::Setup => setup::setup(),
         Cli::Task {
             invocation,
+            list,
             workspace,
             workspaces,
         } => {
-            let name = invocation.name();
-            let args = invocation.args();
+            let (name, args) = invocation
+                .argv
+                .split_first()
+                .map_or(("", &[][..]), |(s, a)| (s.as_str(), a));
+            let invoke = |dir: &Path, m: &crate::model::Manifest| -> Result<()> {
+                if list {
+                    for (key, v) in &m.tasks {
+                        println!("{key}\t{}", v["desc"].as_str().unwrap_or_default());
+                    }
+                    for key in m.scripts.keys() {
+                        println!("{key}");
+                    }
+                    return Ok(());
+                }
+                task(dir, m, name, args)
+            };
             if workspace.is_none() && !workspaces {
-                return task(
-                    &env::current_dir()?,
-                    &manifest::load(Path::new("."))?,
-                    name,
-                    args,
-                );
+                return invoke(&env::current_dir()?, &manifest::load(Path::new("."))?);
             }
             let ws = crate::workspace::Workspace::discover()?;
             if let Some(member) = workspace {
@@ -40,7 +50,7 @@ pub fn execute(command: Cli) -> Result<()> {
                     .members
                     .get(&member)
                     .with_context(|| format!("unknown workspace member {member}"))?;
-                return task(dir, m, name, args);
+                return invoke(dir, m);
             }
             anyhow::ensure!(!ws.members.is_empty(), "no workspace members");
             let mut found = false;
@@ -51,17 +61,56 @@ pub fn execute(command: Cli) -> Result<()> {
                 } else {
                     m.scripts.contains_key(name)
                 };
-                if present {
+                if list || present {
                     found = true;
-                    task(dir, m, name, args)?;
+                    invoke(dir, m)?;
                 }
             }
             anyhow::ensure!(found, "unknown task {name} in all workspace members");
             Ok(())
         }
-        Cli::Check { args } => run(Command::new(toolchain::tool("tsc")?)
-            .arg("--noEmit")
-            .args(args)),
+        Cli::Check { args } => {
+            let mut cmd = Command::new(toolchain::tool("tsc")?);
+            cmd.arg("--noEmit");
+            if Path::new("nano.toml").is_file() {
+                let m = manifest::load(Path::new("."))?;
+                let config = &m.check;
+                if config["strict"] != false {
+                    cmd.arg("--strict");
+                }
+                if let Some(path) = config["tsconfig"].as_str() {
+                    cmd.arg("--project").arg(path);
+                } else if args.is_empty() {
+                    add_patterns(&mut cmd, &config["include"])?;
+                }
+            }
+            run(cmd.args(args))
+        }
+        Cli::Test { args } => {
+            let graph = sync::prepare(Project::current()?, Default::default(), None)?;
+            let mut cmd = Command::new(&graph.compiler.bin);
+            cmd.args(crate::startup::expanded(&graph.root)?)
+                .arg("--deps-dir")
+                .arg(&graph.dir)
+                .arg("--test");
+            let config = &graph.root.test;
+            for (key, flag) in [
+                ("concurrency", "test-concurrency"),
+                ("isolation", "test-isolation"),
+                ("env_file", "env-file"),
+            ] {
+                if let Some(value) = config.get(key) {
+                    let value = value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_owned);
+                    cmd.arg(format!("--{flag}={value}"));
+                }
+            }
+            if args.is_empty() {
+                add_patterns(&mut cmd, &config["include"])?;
+            }
+            run(cmd.args(args))
+        }
         Cli::Pack => pack::pack(Path::new(".")).map(|_| ()),
         Cli::Toolchain(Toolchain::List) => toolchain::list(),
         Cli::Toolchain(Toolchain::Install { tools }) => toolchain::install(&tools),
@@ -160,6 +209,21 @@ pub fn execute(command: Cli) -> Result<()> {
     }
 }
 
+fn add_patterns(cmd: &mut Command, include: &serde_json::Value) -> Result<()> {
+    let mut paths = std::collections::BTreeSet::new();
+    for pattern in include.as_array().into_iter().flatten() {
+        let pattern = pattern.as_str().context("invalid include pattern")?;
+        let mut found = false;
+        for path in glob::glob(pattern)? {
+            paths.insert(path?);
+            found = true;
+        }
+        anyhow::ensure!(found, "unmatched include {pattern}");
+    }
+    cmd.args(paths);
+    Ok(())
+}
+
 fn script(
     runtime: &Path,
     startup: &[String],
@@ -199,43 +263,100 @@ fn script(
 }
 
 fn task(dir: &Path, m: &crate::model::Manifest, name: &str, rest: &[String]) -> Result<()> {
-    let scripts = if m.nano { &m.tasks } else { &m.scripts };
+    if m.nano {
+        let mut done = std::collections::BTreeSet::new();
+        let mut pending = vec![(name, false)];
+        let mut active = std::collections::BTreeSet::new();
+        while let Some((key, ready)) = pending.pop() {
+            if done.contains(key) {
+                continue;
+            }
+            let t = m
+                .tasks
+                .get(key)
+                .with_context(|| format!("unknown task {key}"))?;
+            if !ready {
+                anyhow::ensure!(active.insert(key), "cyclic task {key}");
+                pending.push((key, true));
+                for dep in t["depends"].as_array().into_iter().flatten().rev() {
+                    pending.push((dep.as_str().unwrap(), false));
+                }
+                continue;
+            }
+            active.remove(key);
+            done.insert(key);
+            let args = if key == name { rest } else { &[] };
+            let mut cmd = if let Some(argv) = t["cmd"].as_array() {
+                let mut cmd = Command::new(argv[0].as_str().unwrap());
+                cmd.args(argv[1..].iter().map(|v| v.as_str().unwrap()))
+                    .args(args);
+                cmd
+            } else if let Some(script) = t.as_str().or_else(|| t["run"].as_str()) {
+                task_command(key, script, args)
+            } else {
+                continue;
+            };
+            cmd.current_dir(dir.join(t["cwd"].as_str().unwrap_or(".")))
+                .env("PATH", task_path()?);
+            for file in t["env_file"].as_str().into_iter().chain(
+                t["env_file"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.as_str()),
+            ) {
+                for line in std::fs::read_to_string(dir.join(file))?
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.starts_with('#') && !s.is_empty())
+                {
+                    let (name, value) = line
+                        .split_once('=')
+                        .context("invalid task environment entry")?;
+                    cmd.env(name.trim(), value.trim().trim_matches(['\'', '"']));
+                }
+            }
+            for (k, v) in t["env"].as_object().into_iter().flatten() {
+                cmd.env(k, v.as_str().unwrap());
+            }
+            run(&mut cmd)?;
+        }
+        return Ok(());
+    }
+    let scripts = &m.scripts;
     anyhow::ensure!(
         scripts.contains_key(name),
         "unknown task {name} in {}",
         dir.display()
     );
+    let path = task_path()?;
+    for event in [format!("pre{name}"), name.to_owned(), format!("post{name}")] {
+        let Some(script) = scripts.get(&event) else {
+            continue;
+        };
+        let mut cmd = task_command(&event, script, if event == name { rest } else { &[] });
+        cmd.current_dir(dir)
+            .env("PATH", &path)
+            .env("INIT_CWD", env::current_dir()?)
+            .env("npm_lifecycle_event", &event)
+            .env("npm_lifecycle_script", script)
+            .env("npm_package_json", dir.join("package.json"))
+            .env("npm_package_name", m.name.as_deref().unwrap_or(""))
+            .env("npm_package_version", m.version.as_deref().unwrap_or(""));
+        run(&mut cmd)?;
+    }
+    Ok(())
+}
+fn task_path() -> Result<std::ffi::OsString> {
     let path = env::var_os("PATH").unwrap_or_default();
-    let path = env::join_paths(
+    Ok(env::join_paths(
         [
             env::current_exe()?.parent().unwrap().to_owned(),
             setup::bin_dir()?,
         ]
         .into_iter()
         .chain(env::split_paths(&path)),
-    )?;
-    let events = if m.nano {
-        vec![name.to_owned()]
-    } else {
-        vec![format!("pre{name}"), name.to_owned(), format!("post{name}")]
-    };
-    for event in events {
-        let Some(script) = scripts.get(&event) else {
-            continue;
-        };
-        let mut cmd = task_command(&event, script, if event == name { rest } else { &[] });
-        cmd.current_dir(dir).env("PATH", &path);
-        if !m.nano {
-            cmd.env("INIT_CWD", env::current_dir()?)
-                .env("npm_lifecycle_event", &event)
-                .env("npm_lifecycle_script", script)
-                .env("npm_package_json", dir.join("package.json"))
-                .env("npm_package_name", m.name.as_deref().unwrap_or(""))
-                .env("npm_package_version", m.version.as_deref().unwrap_or(""));
-        }
-        run(&mut cmd)?;
-    }
-    Ok(())
+    )?)
 }
 
 #[cfg(windows)]

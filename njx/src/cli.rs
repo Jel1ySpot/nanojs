@@ -52,8 +52,10 @@ pub enum Cli {
         /// Run the task in dependency order across all members.
         #[arg(long)]
         workspaces: bool,
+        #[arg(long, conflicts_with = "argv")]
+        list: bool,
         #[command(flatten)]
-        invocation: Invocation,
+        invocation: TaskInvocation,
     },
     /// Run a project or dependency command.
     Bin(Invocation),
@@ -62,6 +64,11 @@ pub enum Cli {
         package: String,
         #[command(flatten)]
         options: SyncOptions,
+    },
+    /// Run nanojs --test using project defaults.
+    Test {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// Type-check with tsgo --noEmit.
     Check {
@@ -92,6 +99,12 @@ pub struct Invocation {
     /// Entry file or command name followed by arguments passed through unchanged.
     #[arg(required = true, num_args = 1.., trailing_var_arg = true, value_name = "ENTRY")]
     argv: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct TaskInvocation {
+    #[arg(required_unless_present="list", num_args=1..,trailing_var_arg=true,value_name="TASK")]
+    pub argv: Vec<String>,
 }
 
 impl Invocation {
@@ -201,13 +214,12 @@ mod tests {
                 "two words",
             ])
             .unwrap();
-            let (Cli::Run(call)
-            | Cli::Task {
-                invocation: call, ..
-            }
-            | Cli::Bin(call)) = cli
-            else {
-                panic!()
+            let call = match cli {
+                Cli::Run(call) | Cli::Bin(call) => call,
+                Cli::Task { invocation, .. } => Invocation {
+                    argv: invocation.argv,
+                },
+                _ => panic!(),
             };
             assert_eq!(call.name(), "entry");
             assert_eq!(

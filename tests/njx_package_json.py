@@ -34,12 +34,17 @@ def check(root):
         "dependencies": {"dual": "workspace:^", "alias": "workspace:dual@~1.0.0"},
         "overrides": {"leaf": "^2"},
         "exports": {".": {"custom": "./custom.cjs", "default": "./default.cjs"}},
-        "imports": {"#pkg": "dual", "#path": "node:path"},
+        "imports": {"#pkg": "dual", "#path": "node:path",
+                    "#flavor": {"custom": "./flavor.cjs", "default": "./default.cjs"},
+                    "#unknown_node_builtin": "node:missing-xyz"},
         "bin": {"sample": "./tool.cjs"},
         "scripts": {k: "nanojs task.cjs" for k in ("precheck", "check", "postcheck")},
     }
     write("package.json", "\ufeff" + json.dumps(manifest))
     write("packages/ignored/package.json", "{")
+    write("packages/no-script/package.json", {"name": "no-script"})
+    write("flavor.cjs", "module.exports = require('./flavor-value.cjs')")
+    write("flavor-value.cjs", "module.exports='custom'")
     write("packages/dual/package.json", {
         "name": "dual", "version": "1.0.1", "type": "module",
         "dependencies": {"leaf": "^1", "other": "workspace:leaf@^1", "regular": "workspace:leaf@^2"},
@@ -53,7 +58,7 @@ def check(root):
         "scripts": {"check": "nanojs task.cjs", "unused": False},
     })
     write("packages/leaf/package.json", {
-        "name": "leaf", "version": "2.0.1", "main": "./index.cjs",
+        "name": "leaf", "version": "v2.0.1", "main": "./index.cjs",
         "scripts": {"check": "nanojs task.cjs"},
     })
     write("packages/leaf/index.cjs", "module.exports = 42")
@@ -73,6 +78,8 @@ import assert from 'node:assert/strict';
 import path from '#path';
 import value from '#pkg';
 import self from 'root';
+import flavor from '#flavor';
+assert.equal(flavor,self);
 const require=createRequire(import.meta.url);
 assert.equal(require('#path'),path);
 assert.equal(findPackageJSON('#pkg',import.meta.url),findPackageJSON('dual/require',import.meta.url));
@@ -128,9 +135,32 @@ new Worker(require.resolve('./worker.cjs'), {execArgv: []}).on('message', v=>con
     app = root.parent / ("app" + EXE)
     run("njx", "build", "main.mjs", "-o", app)
     assert run(app) == expected
+    assert run(app, "-C", "custom") == "custom custom custom"
+    assert run(app, "--conditions=custom") == "custom custom custom"
+    assert run(app, "--", "-C", "custom") == expected
+    write("errors.cjs", """
+const assert = require('node:assert/strict');
+assert.throws(()=>require('#unknown_node_builtin'), {code:'ERR_UNKNOWN_BUILTIN_MODULE'});
+for (const key of ['#', '#/x'])
+    assert.throws(()=>require(key), {code:'ERR_INVALID_MODULE_SPECIFIER'});
+assert.throws(()=>require.resolve('dual',{paths:[]}), {code:'MODULE_NOT_FOUND'});
+assert.throws(()=>require.resolve('dual',{paths:'bad'}), {code:'ERR_INVALID_ARG_VALUE'});
+""")
+    run("nanojs", "errors.cjs")
     assert not list(root.rglob("node_modules"))
+    write("alt/node_modules/dual/index.js", "module.exports = 'local'")
+    write("paths.cjs", """
+const path=require('path');
+const root=path.join(__dirname,'alt');
+require('assert/strict').equal(require.resolve('dual',{paths:[root]}),
+    path.join(root,'node_modules','dual','index.js'));
+""")
+    run("nanojs", "paths.cjs")
     manifest["workspaces"] = ["packages/*", "!packages/ignored"]
+    manifest["optionalDependencies"] = {"leaf": "^2"}
     write("package.json", "\ufeff" + json.dumps(manifest))
+    run("njx", "remove", "leaf")
+    assert "leaf" not in json.loads((root / "package.json").read_text())["optionalDependencies"]
     run("njx", "add", "--alias", "local", "leaf@workspace:^")
     assert json.loads((root/"package.json").read_text())["dependencies"]["local"] == "workspace:leaf@^"
     run("njx", "remove", "local")
@@ -146,12 +176,13 @@ new Worker(require.resolve('./worker.cjs'), {execArgv: []}).on('message', v=>con
                               ("dot", ".", "index.js"),
                               ("plain", "entry", "entry")]:
         write(f"legacy/{name}/package.json", {"name": name, "main": main,
-              "imports": {"#builtin": "path", "#dir": "./ordinary.js/"}})
+              "imports": {"#builtin": "path", "#dir": "./ordinary.js/", "#unknown_node_builtin": "node:missing-xyz"}})
         write(f"legacy/{name}/{entry}", """
 const path=require('#builtin');
 const assert=require('node:assert/strict');
 assert.equal(path,require('node:path'));
 assert.throws(()=>require('#dir'),{code:'MODULE_NOT_FOUND'});
+assert.throws(()=>require('#unknown_node_builtin'),{code:'ERR_UNKNOWN_BUILTIN_MODULE'});
 module.exports=path.basename('/a/ok');
 """)
         write(f"legacy/{name}/ordinary.js", "module.exports='file'")
@@ -180,6 +211,25 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
 """)
     run("njx", "sync")
     run("nanojs", "legacy-check.mjs")
+    write("workspace/package.json", {
+        "workspaces": ["members/*"],
+        "dependencies": {"provider": "workspace:*", "peer": "^2"},
+        "overrides": {"provider@^1": {"peer": "$peer", "nested": {"peer": "^2"}}},
+    })
+    write("workspace/members/provider/package.json", {
+        "name": "provider", "version": "v1.0.1", "peerDependencies": {"peer": "^1"},
+        "dependencies": {"nested": {"path":"../../nested"}}, "exports": {"./*": "./bin/*"},
+    })
+    write("workspace/members/provider/bin/run", "module.exports=require('peer')+require('nested')")
+    write("workspace/members/peer/package.json", {"name": "peer", "version": "2.0.1"})
+    write("workspace/members/peer/index.js", "module.exports=21")
+    write("workspace/nested/package.json", {
+        "name": "nested", "peerDependencies": {"peer": "^1"},
+    })
+    write("workspace/nested/index.js", "module.exports=require('peer')")
+    write("workspace/index.mjs", "import n from 'provider/run'; console.log(n)")
+    run("njx", "sync", cwd=root/"workspace")
+    assert run("nanojs", "index.mjs", cwd=root/"workspace") == "42"
     write("nano.toml", 'schema=1\n[tasks]\ncheck="echo nano"\n')
     write("package.json", "{")
     assert run("njx", "task", "check") == "nano"
@@ -191,6 +241,17 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
         assert text.count("local =") == 1
         assert f'[{group}]\nlocal = "workspace:dot@^"' in text
         assert (root / "package.json").read_text() == "{"
+    write("nano-entry.js", "import value from 'local'; console.log(value)")
+    assert run("njx", "run", "nano-entry.js") == "ok"
+    assert run("nanojs", "nano-entry.js") == "ok"
+    write("unrelated/package.json", "{")
+    write("unrelated/project/package.json", {"name":"independent"})
+    run("njx","sync",cwd=root/"unrelated/project")
+    write("directory.js", "throw Error('escaped entry')")
+    write("directory/index.js", "console.log('inside')")
+    for main in ["", False]:
+        write("directory/package.json", {"main": main})
+        assert run("nanojs", "directory") == "inside"
 
 
 if __name__ == "__main__":

@@ -172,6 +172,14 @@ require('assert/strict').equal(require.resolve('dual',{paths:[root]}),
     write("package.json", "\ufeff" + json.dumps(manifest))
     run("njx", "remove", "leaf")
     assert "leaf" not in json.loads((root / "package.json").read_text())["optionalDependencies"]
+    for flags, dest in [([], "dependencies"), (["-D"], "devDependencies")]:
+        write("package.json", {**manifest, "optionalDependencies": {"leaf": "^1", "keep": "workspace:leaf@^2"}})
+        run("njx", "add", *flags, "leaf@^2")
+        updated = json.loads((root / "package.json").read_text())
+        assert updated[dest]["leaf"] == "^2"
+        assert updated["optionalDependencies"] == {"keep": "workspace:leaf@^2"}
+        run("njx", "sync", "--frozen")
+        run("njx", "remove", "leaf", "keep")
     run("njx", "add", "--alias", "local", "leaf@workspace:^")
     assert json.loads((root/"package.json").read_text())["dependencies"]["local"] == "workspace:leaf@^"
     run("njx", "remove", "local")
@@ -320,6 +328,11 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
         assert text.count("local =") == 1
         assert f'[{group}]\nlocal = "workspace:dot@^"' in text
         assert (root / "package.json").read_text() == "{"
+    for flags, dest in [(["-D"], "dev-dependencies"), ([], "dependencies")]:
+        write("nano.toml", 'schema=1\n[workspace]\nmembers=["legacy/*"]\n[optional-dependencies]\nlocal="workspace:missing@*"\n')
+        run("njx", "add", *flags, "--alias", "local", "dot@workspace:^")
+        text = (root / "nano.toml").read_text()
+        assert text.count("local =") == 1 and f'[{dest}]\nlocal = "workspace:dot@^"' in text
     write("nano-entry.js", "import value from 'local'; console.log(value)")
     assert run("njx", "run", "nano-entry.js") == "ok"
     assert run("nanojs", "nano-entry.js") == "ok"

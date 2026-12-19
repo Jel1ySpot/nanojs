@@ -390,7 +390,7 @@ fn update_dependencies(dev: bool, updates: &[(String, String)], remove: &[String
                 for name in remove {
                     values.remove(name);
                 }
-                if group != dest && group != "optional-dependencies" {
+                if group != dest {
                     for (key, _) in updates {
                         values.remove(key);
                     }
@@ -420,7 +420,7 @@ fn update_dependencies(dev: bool, updates: &[(String, String)], remove: &[String
             for name in remove {
                 values.shift_remove(name);
             }
-            if group != dest && group != "optionalDependencies" {
+            if group != dest {
                 for (key, _) in updates {
                     values.shift_remove(key);
                 }

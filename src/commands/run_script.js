@@ -20,7 +20,7 @@ if (!manifest) throw Error("Can't find package.json for directory " + cwd);
 const text = fs.readFileSync(manifest, "utf8");
 let pkg;
 try {
-    pkg = JSON.parse(text);
+    pkg = JSON.parse(text.replace(/^\uFEFF/, ""));
 } catch (error) {
     throw Error("Can't parse " + manifest + ": " + error.message);
 }

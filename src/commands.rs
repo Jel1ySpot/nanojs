@@ -393,7 +393,7 @@ fn compile_command(options: Compile) -> Result<i32, String> {
                         std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,
                     )
                     .map_err(|e| format!("{e}: {}", path.display()))?;
-                    Some(nanojs_package_json::PackageType::Module)
+                    None
                 } else {
                     nanojs_package_json::PackageJson::parse(&read(&path)?)
                         .map_err(|e| format!("{e}: {}", path.display()))?

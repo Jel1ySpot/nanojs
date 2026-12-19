@@ -65,7 +65,7 @@ example = "./src/main.ts"
 
 ## 清单和命令选择
 
-[`nano.toml` 版本 1 的 Schema](/nanojs/schemas/nano-v1.schema.json) 拒绝未知的顶层字段。第三方配置放在 `[metadata.tool]` 下。同目录同时存在两份清单时，任务、依赖、ESM 模块作用域、导入和导出均以 `nano.toml` 为准。子目录仍可建立自己的包作用域。
+[`nano.toml` 版本 1 的 Schema](/nanojs/schemas/nano-v1.schema.json) 拒绝未知的顶层字段。第三方配置放在 `[metadata.tool]` 下。同目录同时存在两份清单时，任务、依赖、导入和导出均以 `nano.toml` 为准。在该作用域中，含静态 ESM 语法或顶层 `await` 的 `.js` 文件按 ESM 加载，其余 `.js` 文件按 CommonJS 加载。子目录仍可建立自己的包作用域。
 
 单命令项目可在所有表之前写 `bin = "./src/cli.ts"`，并在 `[package]` 中写 `name = "mycli"`。也可以在同一张表里混用路径和结构化命令。
 

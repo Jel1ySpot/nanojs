@@ -157,7 +157,7 @@ impl Compiler {
                             && (m.build.minify
                                 || !m.build.define.is_empty()
                                 || !m.build.sourcemap.is_null() && m.build.sourcemap != false));
-                let ty = if !npm || needs_transform {
+                let ty = if needs_transform {
                     Some(nanojs_package_json::PackageType::Module)
                 } else if matches!(p.extension().and_then(|x| x.to_str()), Some("js") | None) {
                     package_type(files, name)?
@@ -244,6 +244,10 @@ pub fn attach(bytes: &mut Vec<u8>) -> Result<bool> {
 
 fn package_type(files: &Files, name: &str) -> Result<Option<nanojs_package_json::PackageType>> {
     for dir in Path::new(name).ancestors().skip(1) {
+        let nano = dir.join("nano.toml");
+        if files.contains_key(nanojs_format::archive_path(&nano).unwrap().as_ref()) {
+            return Ok(None);
+        }
         let manifest = dir.join("package.json");
         if let Some(bytes) = files.get(nanojs_format::archive_path(&manifest).unwrap().as_ref()) {
             return Ok(nanojs_package_json::PackageJson::parse(bytes)

@@ -65,7 +65,7 @@ For `.ts`, `.tsx`, `.mts` and `.jsx` entries, `njx run` transforms the entry wit
 
 ## Manifest and command selection
 
-[`nano.toml` schema 1](/nanojs/schemas/nano-v1.schema.json) rejects unknown top-level fields. Put third-party settings under `[metadata.tool]`. A directory containing both manifests uses `nano.toml` for tasks, dependency selection, ESM scope, imports and exports. Nested directories can establish their own package scope.
+[`nano.toml` schema 1](/nanojs/schemas/nano-v1.schema.json) rejects unknown top-level fields. Put third-party settings under `[metadata.tool]`. A directory containing both manifests uses `nano.toml` for tasks, dependency selection, imports and exports. In a nano scope, static ESM syntax or top-level `await` selects ESM for `.js` files. Other `.js` files use CommonJS. Nested directories can establish their own package scope.
 
 For a single command, set `bin = "./src/cli.ts"` before any table and `name = "mycli"` under `[package]`. Alternatively, mix path entries and structured commands in the same table.
 

@@ -67,14 +67,14 @@ pub fn strip_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
 }
 
-/// Project just the fields used by module resolution. A nano scope is ESM
-/// and never inherits fields from a neighbouring npm manifest.
+/// A nano scope shadows a neighbouring npm manifest but leaves untyped
+/// JavaScript to the runtime's syntax detection.
 pub fn nano_scope(text: &str) -> Result<Value> {
     let table: toml::Table = toml::from_str(text).map_err(|_| Error::Config)?;
     if table.get("schema").and_then(toml::Value::as_integer) != Some(1) {
         return Err(Error::Config);
     }
-    let mut scope = serde_json::json!({"type":"module"});
+    let mut scope = serde_json::json!({});
     if let Some(name) = table
         .get("package")
         .and_then(|v| v.get("name"))

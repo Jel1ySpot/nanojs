@@ -268,6 +268,16 @@ await assert.rejects(import('directory/lib/'),{code:'ERR_UNSUPPORTED_DIR_IMPORT'
     write("nano-entry.js", "import value from 'local'; console.log(value)")
     assert run("njx", "run", "nano-entry.js") == "ok"
     assert run("nanojs", "nano-entry.js") == "ok"
+    # nano.toml establishes a scope without forcing an untyped .js into ESM.
+    write("legacy-value.js", "module.exports = 42")
+    write("common.js", "console.log(require('./legacy-value.js'))")
+    assert run("nanojs", "common.js") == "42"
+    assert run("njx", "run", "common.js") == "42"
+    run("nanojs", "compile", "common.js")
+    assert run("nanojs", "common.njc") == "42"
+    app = root.parent / ("common" + EXE)
+    run("njx", "build", "common.js", "-o", app)
+    assert run(app) == "42"
     write("unrelated/package.json", "{")
     write("unrelated/project/package.json", {"name":"independent"})
     run("njx","sync",cwd=root/"unrelated/project")

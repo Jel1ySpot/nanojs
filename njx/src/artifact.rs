@@ -56,7 +56,7 @@ pub fn compile(
         deps,
         compiler.fp,
         toolchain::ESBUILD,
-        13, // Nano scope precedence and extensionless wildcard targets.
+        14, // Detect the format of untyped JavaScript in nano scopes.
     ))?);
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);

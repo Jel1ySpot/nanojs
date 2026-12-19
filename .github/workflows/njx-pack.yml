@@ -1,4 +1,4 @@
-name: Pack a nanojs source release
+name: Pack a nanojs release
 
 on:
   workflow_call:
@@ -16,7 +16,85 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: plan
+        shell: python
+        run: |
+          import json, os, tomllib
+          with open('nano.toml', 'rb') as f:
+              release = tomllib.load(f).get('release', {})
+          runners = {
+              'x86_64-unknown-linux-gnu': 'ubuntu-24.04',
+              'aarch64-unknown-linux-gnu': 'ubuntu-24.04-arm',
+              'aarch64-apple-darwin': 'macos-15',
+              'x86_64-apple-darwin': 'macos-15-intel',
+              'x86_64-pc-windows-msvc': 'windows-2025',
+          }
+          targets = []
+          if 'binaries' in release.get('artifacts', []):
+              targets = release.get('binaries', {}).get('targets', ['x86_64-unknown-linux-gnu'])
+          matrix = [{'target': t, 'runner': runners[t]} for t in targets]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('matrix=' + json.dumps(matrix), file=out)
+
+  binaries:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: package
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Jel1ySpot/nanojs
+          ref: ${{ inputs.njx-ref }}
+          path: tools
+          persist-credentials: false
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          vcpkg install openssl:x64-windows-static-md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "OPENSSL_DIR=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md" >> $env:GITHUB_ENV
+          "OPENSSL_STATIC=1" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install pkg-config openssl@3
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Build the host tools
+        shell: bash
+        working-directory: tools
+        run: cargo build --locked --release --workspace --features icu4x
+      - name: Build the host archive
+        shell: bash
+        working-directory: package
+        run: ../tools/target/release/njx release --binary-only --out-dir ../binary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: binary/
+          if-no-files-found: error
+
   pack:
+    needs: [plan, binaries]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.binaries.result == 'success' || needs.binaries.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -38,37 +116,51 @@ jobs:
         run: |
           cargo build --locked --release -p njx
           target/release/njx toolchain install esbuild tsgo
+      - uses: actions/download-artifact@v4
+        if: needs.binaries.result == 'success'
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: archives
       - name: Package the tagged source
+        id: package
         working-directory: package
         run: |
           set -euo pipefail
-          export NJX_PUBLISHED_AT
-          NJX_PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          ../tools/target/release/njx pack
-          jq '.attestation = "provenance.intoto.jsonl"' nano-release.json > signed.json
-          mv signed.json nano-release.json
+          export NJX_PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ../tools/target/release/njx release --archives ../archives --out-dir ../release
+          cd ../release
           test "$GITHUB_REF" = "refs/tags/$(jq -er .tag nano-release.json)"
-          test "$(jq -er .name nano-release.json)" = "git:github.com/${GITHUB_REPOSITORY}.git"
-          mkdir ../release
-          cp nano-release.json "$(jq -er .archive.file nano-release.json)" ../release/
-      - name: Sign the package and its metadata
+          test "$(jq -er .repository nano-release.json)" = "git:github.com/${GITHUB_REPOSITORY}.git"
+          if jq -e '.github.notes == "changelog"' nano-release.json; then
+            changelog="$(jq -r '.github.changelog // "CHANGELOG.md"' nano-release.json)"
+            test -f "../package/$changelog"
+            test "$(realpath --relative-to=../package "../package/$changelog")" = "$changelog"
+            cp "../package/$changelog" release-notes.md
+          fi
+          if jq -e '.provenance' nano-release.json; then
+            jq '.attestation = "provenance.intoto.jsonl"' nano-release.json > signed.json
+            mv signed.json nano-release.json
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Sign all release assets
+        if: steps.package.outputs.sign == 'true'
         id: provenance
         uses: actions/attest@v4
         with:
           create-storage-record: false
-          subject-path: |
-            release/*.njp
-            release/nano-release.json
-      - name: Include the offline verification bundle
+          subject-path: release/*
+      - name: Verify and include the offline verification bundle
+        if: steps.package.outputs.sign == 'true'
         env:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
           set -euo pipefail
-          cp "$BUNDLE" release/provenance.intoto.jsonl
-          for file in release/*.njp release/nano-release.json; do
+          for file in release/*; do
             tools/target/release/njx verify "$file" "$BUNDLE" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
               Jel1ySpot/nanojs/.github/workflows/njx-pack.yml
           done
+          cp "$BUNDLE" release/provenance.intoto.jsonl
       - uses: actions/upload-artifact@v4
         with:
           name: nano-release
@@ -76,7 +168,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: inputs.publish
+    if: "!cancelled() && inputs.publish && needs.pack.result == 'success'"
     needs: pack
     runs-on: ubuntu-24.04
     permissions:
@@ -86,7 +178,18 @@ jobs:
         with:
           name: nano-release
           path: release
-      - name: Publish signed package
+      - name: Publish the verified tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes release/*
+        run: |
+          set -euo pipefail
+          doc=release/nano-release.json
+          flags=(--generate-notes)
+          if [[ -f release/release-notes.md ]]; then
+            flags=(--notes-file release/release-notes.md)
+          fi
+          if jq -e '.github.draft' "$doc"; then flags+=(--draft); fi
+          if jq -e '.github.prerelease == true or ((.github.prerelease == null or .github.prerelease == "auto") and (.version | split("+")[0] | contains("-")))' "$doc"; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" release/*

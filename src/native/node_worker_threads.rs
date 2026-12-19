@@ -639,14 +639,28 @@ fn create_worker<'js>(
     startup.preserve_symlinks |= process_env
         .get("NODE_PRESERVE_SYMLINKS")
         .is_some_and(|v| v == "1");
+    if flags.is_some() {
+        startup.conditions.clear();
+    }
     // Inherited settings already live in the cloned startup configuration.
     if let Some(options) = process_env
         .get("NODE_OPTIONS")
         .filter(|v| std::env::var("NODE_OPTIONS").as_ref().ok() != Some(*v))
     {
         let invalid = |message: String| throw_code(&ctx, "ERR_WORKER_INVALID_EXEC_ARGV", message);
-        for flag in crate::engine::node_options::split(options).map_err(invalid)? {
+        let mut options = crate::engine::node_options::split(options)
+            .map_err(invalid)?
+            .into_iter();
+        while let Some(flag) = options.next() {
             match flag.as_str() {
+                "-C" | "--conditions" => startup.conditions.push(
+                    options
+                        .next()
+                        .ok_or_else(|| invalid(format!("Missing argument for {flag}")))?,
+                ),
+                _ if flag.starts_with("--conditions=") => startup
+                    .conditions
+                    .push(flag["--conditions=".len()..].into()),
                 "--trace-exit" => startup.diagnostics.trace_exit = true,
                 "--trace-warnings" => startup.diagnostics.trace_warnings = true,
                 "--no-warnings" => startup.diagnostics.no_warnings = true,
@@ -662,7 +676,6 @@ fn create_worker<'js>(
     }
     let mut snapshots = 0;
     if let Some(flags) = flags {
-        startup.conditions.clear();
         startup.require.clear();
         startup.import.clear();
         startup.frozen_intrinsics = false;
@@ -787,6 +800,9 @@ fn create_worker<'js>(
     let builder = std::thread::Builder::new().name(thread_name);
     #[cfg(windows)]
     let builder = builder.stack_size(8 * 1024 * 1024);
+    let packages = ctx
+        .userdata::<crate::engine::packages::Packages>()
+        .map(|p| (*p).clone());
     let handle = builder
         .spawn(move || {
             worker_main(
@@ -798,7 +814,7 @@ fn create_worker<'js>(
                 stdin_rx,
                 inbox,
                 process_env,
-                startup,
+                startup,packages,
                 environment,
                 id,
                 entry,
@@ -861,6 +877,7 @@ fn worker_main(
     inbox: Receiver<ThreadMessage>,
     process_env: HashMap<String, String>,
     startup: crate::engine::Startup,
+    packages: Option<crate::engine::packages::Packages>,
     environment: HashMap<String, Payload>,
     id: u64,
     entry: PathBuf,
@@ -930,6 +947,10 @@ fn worker_main(
             None => Engine::new(options),
         }
         .map_err(|error| error.message().to_string())?;
+        let engine = match packages {
+            Some(pkgs) => engine.with_userdata(pkgs).map_err(|e| e.to_string())?,
+            None => engine,
+        };
         if let Some(mb) = memory_mb {
             engine.limit_worker_heap(mb, snapshots, exhausted.clone())?;
         }

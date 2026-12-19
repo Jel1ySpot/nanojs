@@ -56,7 +56,7 @@ pub fn compile(
         deps,
         compiler.fp,
         toolchain::ESBUILD,
-        9, // Resolve native addons from the package instance.
+        10, // Ordered package maps and scope-aware JavaScript formats.
     ))?);
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);

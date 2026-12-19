@@ -1,5 +1,5 @@
 import urls from "../url.js";
-import { path } from "../../core.js";
+import { path, cjsHooks } from "../../core.js";
 import { resolveBuiltin, getBuiltin } from "../../registry.js";
 import { resolveURL } from "./import_meta.js";
 import { importConditions, isModule } from "./resolution.js";
@@ -15,14 +15,17 @@ function load(url) {
     if (url.startsWith("node:")) return { format: "builtin" };
     if (!url.startsWith("file:")) return { format: "module" };
     const filename = urls.fileURLToPath(url);
+    const source = getBuiltin("fs").readFileSync(filename);
     const format = filename.endsWith(".json")
         ? "json"
-        : filename.endsWith(".cjs") || (filename.endsWith(".js") && !isModule(filename))
+        : filename.endsWith(".cjs") ||
+            ((filename.endsWith(".js") || !path.extname(filename)) &&
+                !isModule(filename, cjsHooks.moduleSyntax(codec.decodeBytes(source, "utf8"))))
           ? "commonjs"
           : "module";
     return {
         format,
-        source: format === "commonjs" ? null : getBuiltin("fs").readFileSync(filename),
+        source: format === "commonjs" ? null : source,
     };
 }
 export async function createLoader(modules) {

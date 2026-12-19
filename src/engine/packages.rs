@@ -5,6 +5,9 @@ use nanojs_format::{
     archive::{self, File},
     index::Index,
 };
+use nanojs_package_json::{
+    resolve_exports, resolve_imports, Error as PackageError, PackageJson, Target,
+};
 use rquickjs::{qjs, Ctx, Exception, Function, Module, Result, TypedArray, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,10 +18,12 @@ use std::{
 };
 
 type Map = HashMap<String, String>;
+type Route<T> = std::result::Result<T, &'static str>;
 type Checked<T> = std::result::Result<T, String>;
 const ENGINE: &[u8; 8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine.id"));
 
 /// An immutable view into a disk archive or the current executable.
+#[derive(Clone)]
 pub struct ArchiveBytes {
     map: std::sync::Arc<memmap2::Mmap>,
     range: Range<usize>,
@@ -51,7 +56,7 @@ impl std::ops::Deref for ArchiveBytes {
 
 struct Package {
     logical: String,
-    self_name: Option<String>,
+    manifest: Option<PackageJson>,
     missing_peers: Vec<String>,
     root: PathBuf,
     deps: Map,
@@ -64,14 +69,15 @@ struct Archive {
     hash: String,
     instance: String,
     sha: Option<String>,
-    embedded: std::cell::Cell<Option<ArchiveBytes>>,
-    package: std::cell::OnceCell<Checked<Package>>,
+    embedded: Option<ArchiveBytes>,
+    package: std::sync::OnceLock<Checked<Package>>,
 }
-pub(super) struct Packages {
+#[derive(Clone)]
+pub(crate) struct Packages {
     root: Map,
     src: PathBuf,
     by_hash: Map,
-    packages: HashMap<String, Archive>,
+    packages: HashMap<String, std::sync::Arc<Archive>>,
 }
 // Contains only Rust-owned data.
 unsafe impl<'js> rquickjs::JsLifetime<'js> for Packages {
@@ -94,24 +100,23 @@ impl Package {
         } = archive::parse(ENGINE, &data, hash)?;
         // A package can use its own public name only through its exports map.
         let mut missing_peers = Vec::new();
-        let self_name = files
+        let manifest = files
             .get("package.json")
             .filter(|f| f.kind == 2)
-            .and_then(|f| {
-                let manifest: serde_json::Value =
-                    serde_json::from_slice(&data[f.range.clone()]).ok()?;
-                if let Some(peers) = manifest["peerDependencies"].as_object() {
+            .map(|f| -> Checked<PackageJson> {
+                let bytes = &data[f.range.clone()];
+                let value: serde_json::Value =
+                    serde_json::from_slice(bytes).map_err(|_| PackageError::Config.to_string())?;
+                if let Some(peers) = value["peerDependencies"].as_object() {
                     missing_peers
                         .extend(peers.keys().filter(|key| !deps.contains_key(*key)).cloned());
                 }
-                if manifest["exports"].is_null() {
-                    return None;
-                }
-                manifest["name"].as_str().map(str::to_owned)
-            });
+                PackageJson::from_value(&value).map_err(|e| e.to_string())
+            })
+            .transpose()?;
         Ok(Self {
             logical,
-            self_name,
+            manifest,
             missing_peers,
             root,
             deps,
@@ -119,6 +124,71 @@ impl Package {
             files,
             data,
         })
+    }
+    fn lookup(&self, key: &str, cjs: bool, legacy: bool) -> Route<String> {
+        let missing = if cjs {
+            PackageError::MissingCjs
+        } else {
+            PackageError::Missing
+        };
+        let file = |key: &str| {
+            self.files
+                .get(key)
+                .filter(|f| f.kind != 4)
+                .map(|_| self.filename(key))
+        };
+        let extensions = |key: &str| {
+            [".js", ".json", ".node", ".cjs", ".mjs"]
+                .iter()
+                .find_map(|ext| file(&format!("{key}{ext}")))
+        };
+        let key = key.trim_end_matches('/');
+        if !key.is_empty() && !valid(key) {
+            return Err(PackageError::Target.code());
+        }
+        if let Some(path) = file(key) {
+            return Ok(path);
+        }
+        let prefix = if key.is_empty() {
+            String::new()
+        } else {
+            format!("{key}/")
+        };
+        if !cjs || !legacy {
+            if !cjs && self.files.keys().any(|s| s.starts_with(&prefix)) {
+                return Err(PackageError::Directory.code());
+            }
+            return Err(missing.code());
+        }
+        if !key.is_empty() {
+            if let Some(path) = extensions(key) {
+                return Ok(path);
+            }
+        }
+        let nested;
+        let manifest = if key.is_empty() {
+            self.manifest.as_ref()
+        } else if let Some(f) = self
+            .files
+            .get(&format!("{prefix}package.json"))
+            .filter(|f| f.kind == 2)
+        {
+            nested = PackageJson::parse(&self.data[f.range.clone()]).map_err(PackageError::code)?;
+            Some(&nested)
+        } else {
+            None
+        };
+        if let Some(main) = manifest.and_then(|m| m.main.as_deref()) {
+            let path = normalize_lexical(&self.root.join(key).join(main));
+            let rel = self.relative(&path).ok_or(PackageError::Target.code())?;
+            if let Some(target) = file(&rel)
+                .or_else(|| extensions(&rel))
+                .or_else(|| extensions(&format!("{rel}/index")))
+            {
+                return Ok(target);
+            }
+        }
+        extensions(&format!("{prefix}index")).ok_or(missing.code())
     }
     fn filename(&self, key: &str) -> String {
         // Archive keys use slash separators even on Windows.
@@ -156,14 +226,14 @@ impl Packages {
             };
             packages.insert(
                 name.clone(),
-                Archive {
+                std::sync::Arc::new(Archive {
                     path: dir.join(&name),
                     hash: meta.src_hash,
                     instance,
                     sha: meta.sha256,
-                    embedded: std::cell::Cell::new(embedded),
+                    embedded,
                     package: Default::default(),
-                },
+                }),
             );
         }
         Ok(Self {
@@ -185,7 +255,7 @@ impl Packages {
         .ok_or("MODULE_NOT_FOUND")?;
         a.package
             .get_or_init(|| {
-                let data = match a.embedded.take() {
+                let data = match a.embedded.clone() {
                     Some(v) => v,
                     None => ArchiveBytes::open(&a.path).map_err(|e| e.to_string())?,
                 };
@@ -198,7 +268,13 @@ impl Packages {
                 Package::parse(data, self.src.join(&a.instance[..16]), &a.hash)
             })
             .as_ref()
-            .map_err(|_| "ERR_INVALID_NJC")
+            .map_err(|msg| {
+                if msg == PackageError::Config.code() {
+                    PackageError::Config.code()
+                } else {
+                    "ERR_INVALID_NJC"
+                }
+            })
     }
     fn owner(&self, path: &Path) -> Option<&Package> {
         let hash = path.strip_prefix(&self.src).ok()?.iter().next()?.to_str()?;
@@ -244,6 +320,7 @@ impl Packages {
         base: &str,
         s: &str,
         cjs: bool,
+        conditions: &[&str],
     ) -> std::result::Result<Option<String>, &'static str> {
         let base = Path::new(base);
         let owner = self.owner(base);
@@ -263,42 +340,40 @@ impl Packages {
                 return Ok(None);
             };
             let rel = p.relative(&path).ok_or(missing)?;
-            for suffix in [
-                "",
-                ".mjs",
-                ".js",
-                ".cjs",
-                ".json",
-                ".node",
-                "/index.mjs",
-                "/index.js",
-                "/index.cjs",
-                "/index.json",
-                "/index.node",
-            ] {
-                let name = if rel.is_empty() {
-                    suffix.trim_start_matches('/').to_owned()
-                } else {
-                    format!("{rel}{suffix}")
-                };
-                if p.files.get(&name).is_some_and(|f| f.kind != 4) {
-                    return Ok(Some(p.filename(&name)));
-                }
+            // Absolute disk paths can also name assets omitted from a nano
+            // archive. Let the normal filesystem loader check those files.
+            if Path::new(s).is_absolute() && !p.files.contains_key(rel.as_ref()) && path.is_file() {
+                return Ok(None);
             }
-            return if Path::new(s).is_absolute() {
-                Ok(None)
-            } else {
-                Err(missing)
-            };
+            return p.lookup(&rel, cjs, true).map(Some);
         }
-        if s.starts_with('#') {
-            if let Some(p) = owner {
+        let external;
+        let s = if s.starts_with('#') {
+            let p = owner.ok_or(PackageError::Undefined.code())?;
+            if let Some(m) = &p.manifest {
+                match resolve_imports(
+                    m.imports.as_ref().unwrap_or(&serde_json::Value::Null),
+                    s,
+                    conditions,
+                )
+                .map_err(PackageError::code)?
+                {
+                    Target::Local(path) => return p.lookup(&path, cjs, false).map(Some),
+                    Target::External(spec) if spec.starts_with("node:") => return Ok(Some(spec)),
+                    Target::External(spec) => {
+                        external = spec;
+                        external.as_str()
+                    }
+                }
+            } else {
                 let file = p.exports[cjs as usize]
                     .get(s)
-                    .ok_or("ERR_PACKAGE_IMPORT_NOT_DEFINED")?;
+                    .ok_or(PackageError::Undefined.code())?;
                 return Ok(Some(p.filename(file)));
             }
-        }
+        } else {
+            s
+        };
         let deps = owner.map_or(&self.root, |p| &p.deps);
         let end = if s.starts_with("git:") {
             s.match_indices(".git")
@@ -315,7 +390,11 @@ impl Packages {
                 .map_or(s.len(), |(i, _)| i)
         };
         let key = &s[..end];
-        let p = if let Some(p) = owner.filter(|p| p.self_name.as_deref() == Some(key)) {
+        let p = if let Some(p) = owner.filter(|p| {
+            p.manifest
+                .as_ref()
+                .is_some_and(|m| m.exports.is_some() && m.name.as_deref() == Some(key))
+        }) {
             p
         } else if let Some(id) = deps.get(key) {
             self.open(id)?
@@ -328,6 +407,27 @@ impl Packages {
             )?
         };
         let sub = format!(".{}", &s[key.len()..]);
+        // A standalone app's boot edge always points to the compiled entry.
+        if let Some(m) = p
+            .manifest
+            .as_ref()
+            .filter(|_| !(owner.is_none() && p.logical == "root"))
+        {
+            if let Some(exports) = &m.exports {
+                let target =
+                    resolve_exports(exports, &sub, conditions).map_err(PackageError::code)?;
+                return p.lookup(&target, cjs, false).map(Some);
+            }
+            if sub == "." {
+                if cjs {
+                    return p.lookup("", true, true).map(Some);
+                }
+                let main = m.main.as_deref().unwrap_or("index.js");
+                let target = main.strip_prefix("./").unwrap_or(main);
+                return p.lookup(target, false, true).map(Some);
+            }
+            return p.lookup(&sub[2..], cjs, true).map(Some);
+        }
         let file = p.exports[cjs as usize]
             .get(&sub)
             .ok_or("ERR_PACKAGE_PATH_NOT_EXPORTED")?;
@@ -338,9 +438,61 @@ pub(super) fn resolve(ctx: &Ctx, base: &str, s: &str, cjs: bool) -> Result<Optio
     let Some(pkgs) = ctx.userdata::<Packages>() else {
         return Ok(None);
     };
-    match pkgs.route(base, s, cjs) {
+    if s.starts_with("file:") || s.starts_with("data:") {
+        return Ok(None);
+    }
+    let conditions = vec![
+        "node",
+        "module-sync",
+        if cjs { "require" } else { "import" },
+    ];
+    #[cfg(feature = "node")]
+    let startup = ctx.userdata::<super::Startup>();
+    #[cfg(feature = "node")]
+    let conditions = {
+        let mut conditions = conditions;
+        if let Some(options) = startup.as_ref() {
+            conditions.extend(options.conditions.iter().map(String::as_str));
+            if !options.no_addons
+                && (!options.permission || options.grants.iter().any(|(k, _)| *k == "addon"))
+            {
+                conditions.push("node-addons");
+            }
+        } else {
+            conditions.push("node-addons")
+        }
+        conditions
+    };
+    #[cfg(feature = "node")]
+    let scoped = if pkgs.owner(Path::new(base)).is_none()
+        && !Path::new(s).is_absolute()
+        && !s.starts_with('.')
+        && Path::new(base).is_absolute()
+    {
+        match crate::native::hook(ctx, "packageScope")? {
+            Some(check) => check.call::<_, Option<String>>((s, base, !cjs))?,
+            None => None,
+        }
+    } else {
+        None
+    };
+    #[cfg(feature = "node")]
+    let s = if let Some(target) = scoped.as_deref() {
+        if target.starts_with("node:") || Path::new(target).is_absolute() {
+            return Ok(Some(target.to_owned()));
+        }
+        target
+    } else {
+        s
+    };
+    match pkgs.route(base, s, cjs, &conditions) {
         Ok(x) => Ok(x),
         Err(code) => {
+            let code = if !cjs && code == "MODULE_NOT_FOUND" {
+                PackageError::Missing.code()
+            } else {
+                code
+            };
             let e = Exception::from_message(
                 ctx.clone(),
                 &format!("{code}: {s} from {}", pkgs.debug_name(base)),
@@ -349,6 +501,30 @@ pub(super) fn resolve(ctx: &Ctx, base: &str, s: &str, cjs: bool) -> Result<Optio
             Err(e.throw())
         }
     }
+}
+
+pub(super) fn kind(ctx: Ctx, name: String) -> Option<u8> {
+    ctx.userdata::<Packages>()?.get(&name).map(|(f, _)| f.kind)
+}
+
+pub(super) fn manifest(ctx: Ctx, base: String, key: String) -> Option<String> {
+    let pkgs = ctx.userdata::<Packages>()?;
+    let owner = pkgs.owner(Path::new(&base));
+    let package = if key.is_empty()
+        || owner.is_some_and(|p| {
+            p.manifest
+                .as_ref()
+                .is_some_and(|m| m.name.as_ref() == Some(&key) && m.exports.is_some())
+        }) {
+        owner?
+    } else {
+        let deps = owner.map_or(&pkgs.root, |p| &p.deps);
+        pkgs.open(deps.get(&key)?).ok()?
+    };
+    package
+        .manifest
+        .as_ref()
+        .map(|_| package.filename("package.json"))
 }
 
 // Called synchronously by Module::from_load_fn with the validated archive path.

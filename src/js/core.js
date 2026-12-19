@@ -878,9 +878,14 @@ function cjsLoadResolved(filename, parentFilename) {
         return cached.exports;
     }
     let ext = path.extname(filename);
+    const kind = cjsHooks.packageKind?.(filename);
     const hooked = typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined;
     if (hooked && typeof hooked.format === "string") ext = "." + hooked.format;
-    else if (ext === ".js" && cjsHooks.isModule?.(filename)) ext = ".mjs";
+    else if (
+        kind === 0 ||
+        (kind == null && (ext === ".js" || !ext) && cjsHooks.isModule?.(filename))
+    )
+        ext = ".mjs";
     const hookedSource =
         hooked && hooked.source !== undefined && hooked.source !== null
             ? String(hooked.source)
@@ -889,7 +894,7 @@ function cjsLoadResolved(filename, parentFilename) {
         hookedSource === undefined &&
         cjsHooks.loadExtension &&
         ext !== ".mjs" &&
-        (!cjsHooks.packageRead || ext === ".node")
+        (kind == null || ext === ".node")
     ) {
         const module = cjsModuleRecord(filename, parentFilename, {}, false);
         cjsCache[filename] = module;

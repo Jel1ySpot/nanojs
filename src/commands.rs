@@ -306,8 +306,23 @@ fn compile_command(options: Compile) -> Result<i32, String> {
     let source = read(&entry)?;
     let format = match options.format.and_then(ModuleFormat::explicit) {
         Some(format) => format,
-        None if entry.extension().is_some_and(|ext| ext == "js") => {
-            detect(std::str::from_utf8(&source).map_err(|e| e.to_string())?)
+        None if entry.extension().is_none_or(|ext| ext == "js") => {
+            let text = std::str::from_utf8(&source).map_err(|e| e.to_string())?;
+            let scope = dunce::canonicalize(&entry).map_err(|e| e.to_string())?;
+            let manifest = scope
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| !dir.ends_with("node_modules"))
+                .map(|dir| dir.join("package.json"))
+                .find(|p| p.is_file());
+            let ty = if let Some(path) = manifest {
+                nanojs_package_json::PackageJson::parse(&read(&path)?)
+                    .map_err(|e| format!("{e}: {}", path.display()))?
+                    .package_type
+            } else {
+                None
+            };
+            nanojs::engine::determine_js_format(&entry, text, ty)
         }
         None => infer_format(&entry)?,
     };
@@ -715,10 +730,9 @@ fn file_entry(
     let entry = if entry.is_dir() {
         let package = entry.join("package.json");
         let main = if package.is_file() {
-            let meta: serde_json::Value = serde_json::from_slice(&read(&package)?)
-                .map_err(|e| format!("{}: {e}", package.display()))?;
-            meta.get("main")
-                .and_then(|s| s.as_str())
+            nanojs_package_json::PackageJson::parse(&read(&package)?)
+                .map_err(|e| format!("{e}: {}", package.display()))?
+                .main
                 .map(|s| entry.join(s))
         } else {
             None
@@ -727,7 +741,11 @@ fn file_entry(
         main.and_then(|target| {
             [
                 target.clone(),
-                target.with_extension("js"),
+                {
+                    let mut name = target.as_os_str().to_owned();
+                    name.push(".js");
+                    PathBuf::from(name)
+                },
                 target.join("index.js"),
             ]
             .into_iter()

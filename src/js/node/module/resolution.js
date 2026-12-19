@@ -2,7 +2,7 @@ import { loadedBuiltin } from "../../registry.js";
 import runtime from "njs:native/runtime";
 import { loadMap } from "./package_map.js";
 import std from "njs:native/std";
-import { path } from "../../core.js";
+import { path, cjsHooks } from "../../core.js";
 import { invalidArgValue } from "../errors.js";
 import { validateString } from "../validators.js";
 import Module from "../module_base.js";
@@ -25,8 +25,11 @@ function scope(directory, accessibleOnly = false) {
         directory = parent;
     }
 }
+export function packageType(filename) {
+    return scope(path.dirname(filename), true)?.type;
+}
 export function isModule(filename, syntax = false) {
-    const type = scope(path.dirname(filename), true)?.type;
+    const type = packageType(filename);
     if (type === "module" || type === "commonjs") return type === "module";
     return syntax;
 }
@@ -112,13 +115,33 @@ function resolveLookupPaths(request, parent) {
 }
 
 const packageFields = ["name", "main", "type", "exports", "imports"];
+const packageCache = new Map();
 function readPackage(directory) {
     validateString(directory, "paths[0]");
-    const pjsonPath = path.join(directory, "package.json");
+    const pjsonPath = path.resolve(directory, "package.json");
+    if (packageCache.has(pjsonPath)) {
+        const cached = packageCache.get(pjsonPath);
+        if (cached === null)
+            throw moduleError(
+                "ERR_INVALID_PACKAGE_CONFIG",
+                "Invalid package config " + pjsonPath,
+                Error
+            );
+        return cached;
+    }
     const result = Object.create(null);
     let data = null;
     try {
-        data = JSON.parse(std.fs.readTextFileSync(pjsonPath));
+        const text = std.fs.readTextFileSync(pjsonPath).replace(/^\uFEFF/, "");
+        if (!cjsHooks.validatePackage(text)) {
+            packageCache.set(pjsonPath, null);
+            throw moduleError(
+                "ERR_INVALID_PACKAGE_CONFIG",
+                "Invalid package config " + pjsonPath,
+                Error
+            );
+        }
+        data = JSON.parse(text);
     } catch (error) {
         if (error.code === "ERR_ACCESS_DENIED") throw error;
         if (error.code !== "ENOENT" && error.code !== "ENOTDIR" && error.code !== "EISDIR")
@@ -140,35 +163,19 @@ function readPackage(directory) {
         result.exists = false;
     }
     result.pjsonPath = pjsonPath;
+    packageCache.set(pjsonPath, result);
     return result;
 }
 
 const HOOK_CONDITIONS_REQUIRE = ["require", "node", "module-sync"];
 if (!runtime.noAddons && (!processObject.permission || processObject.permission.has("addon")))
     HOOK_CONDITIONS_REQUIRE.push("node-addons");
-function packageTarget(target, conditions) {
-    if (typeof target === "string" || target === null) return target;
-    if (Array.isArray(target)) {
-        for (const item of target) {
-            const selected = packageTarget(item, conditions);
-            if (selected !== undefined) return selected;
-        }
-        return undefined;
-    }
-    if (target && typeof target === "object")
-        for (const [key, value] of Object.entries(target))
-            if (key === "default" || conditions.includes(key)) {
-                const selected = packageTarget(value, conditions);
-                if (selected !== undefined) return selected;
-            }
-}
-
 export const importConditions = [
     "import",
     ...HOOK_CONDITIONS_REQUIRE.slice(1),
-    ...runtime.conditions,
+    ...(runtime.conditions ?? []),
 ];
-HOOK_CONDITIONS_REQUIRE.push(...runtime.conditions);
+HOOK_CONDITIONS_REQUIRE.push(...(runtime.conditions ?? []));
 function file(candidate) {
     if (Module._stat(candidate) !== 0) return;
     return preserveSymlinks ? candidate : (loadedBuiltin("fs") ?? std.fs).realpathSync(candidate);
@@ -205,38 +212,32 @@ function fromPath(base, directoryOnly, extensions) {
     }
     return withExtensions(path.join(base, "index"), extensions);
 }
-function mappedTarget(map, key, conditions) {
-    if (Object.hasOwn(map, key)) return packageTarget(map[key], conditions);
-    let best;
-    for (const pattern of Object.keys(map)) {
-        const star = pattern.indexOf("*");
-        if (
-            star < 0 ||
-            !key.startsWith(pattern.slice(0, star)) ||
-            !key.endsWith(pattern.slice(star + 1))
-        )
-            continue;
-        if (
-            !best ||
-            star > best.indexOf("*") ||
-            (star === best.indexOf("*") && pattern.length > best.length)
-        )
-            best = pattern;
-    }
-    if (!best) return;
-    const star = best.indexOf("*");
-    const replacement = key.slice(star, key.length - best.length + star + 1);
-    return packageTarget(map[best], conditions)?.replaceAll("*", () => replacement);
+function exactTarget(base, target, conditions) {
+    const filename = path.resolve(base, target);
+    const match = file(filename);
+    if (match) return match;
+    const esm = conditions === importConditions;
+    if (esm && Module._stat(filename) === 1)
+        throw moduleError(
+            "ERR_UNSUPPORTED_DIR_IMPORT",
+            "Directory import '" + filename + "' is not supported",
+            Error
+        );
+    throw moduleError(
+        esm ? "ERR_MODULE_NOT_FOUND" : "MODULE_NOT_FOUND",
+        "Cannot find module '" + filename + "'",
+        Error
+    );
 }
 function packageExports(request, root, conditions, mappedBase) {
     const parts = request.split("/");
     const count = request.startsWith("@") ? 2 : 1;
-    if (parts.length < count || !parts[0] || parts.some((k) => k === ".." || k === ".")) return;
+    if (parts.length < count || !parts[0]) return;
     const base = mappedBase ?? path.join(root, parts.slice(0, count).join("/"));
     if (Module._stat(base) !== 1) return;
     const info = Module._readPackage(base);
     const subpath = parts.length === count ? "." : "./" + parts.slice(count).join("/");
-    if (info.exports == null)
+    if (info.exports === undefined)
         return mappedBase
             ? fromPath(
                   path.resolve(base, subpath),
@@ -244,33 +245,34 @@ function packageExports(request, root, conditions, mappedBase) {
                   Object.keys(Module._extensions)
               )
             : undefined;
-    const map = info.exports;
-    const selected =
-        typeof map === "object" && Object.keys(map).some((k) => k.startsWith("."))
-            ? mappedTarget(map, subpath, conditions)
-            : subpath === "."
-              ? packageTarget(map, conditions)
-              : undefined;
-    if (!selected)
-        throw moduleError(
-            "ERR_PACKAGE_PATH_NOT_EXPORTED",
-            "Package subpath '" + subpath + "' is not defined by 'exports' in " + info.pjsonPath,
-            Error
+    const target = cjsHooks.packageTarget(JSON.stringify(info.exports), subpath, conditions, false);
+    return exactTarget(base, target, conditions);
+}
+
+// Locked dependencies and the filesystem resolver both consult the importing
+// scope first. External names are passed back to the caller's dependency graph.
+export function scopeTarget(request, directory, esm) {
+    const conditions = esm ? importConditions : HOOK_CONDITIONS_REQUIRE;
+    const info = scope(directory, !request.startsWith("#"));
+    if (request.startsWith("#")) {
+        const target = cjsHooks.packageTarget(
+            JSON.stringify(info?.imports ?? {}),
+            request,
+            conditions,
+            true
         );
+        if (target.startsWith("./"))
+            return exactTarget(path.dirname(info.pjsonPath), target, conditions);
+        if (isBuiltin(target)) return target.startsWith("node:") ? target : "node:" + target;
+        return target;
+    }
     if (
-        !selected.startsWith("./") ||
-        selected.split("/").some((k) => k === ".." || k === "node_modules")
-    )
-        throw moduleError(
-            "ERR_INVALID_PACKAGE_TARGET",
-            "Invalid package target " + selected,
-            Error
-        );
-    const filename = path.resolve(base, selected);
-    const match = file(filename);
-    if (!match)
-        throw moduleError("MODULE_NOT_FOUND", "Cannot find module '" + filename + "'", Error);
-    return match;
+        info?.exports !== undefined &&
+        info.name &&
+        (request === info.name || request.startsWith(info.name + "/"))
+    ) {
+        return packageExports(request, null, conditions, path.dirname(info.pjsonPath));
+    }
 }
 function findPath(request, paths, isMain = false, conditions = HOOK_CONDITIONS_REQUIRE) {
     validateString(request, "request");
@@ -313,41 +315,11 @@ function findPath(request, paths, isMain = false, conditions = HOOK_CONDITIONS_R
 function resolveRequest(request, directory, options, esm = false) {
     const relative = isRelative(request);
     const conditions = esm ? importConditions : HOOK_CONDITIONS_REQUIRE;
-    if (request.startsWith("#")) {
-        const info = scope(directory);
-        const target = info?.imports && mappedTarget(info.imports, request, conditions);
-        if (!target)
-            throw moduleError(
-                "ERR_PACKAGE_IMPORT_NOT_DEFINED",
-                "Package import specifier '" + request + "' is not defined",
-                Error
-            );
-        if (isBuiltin(target)) return target.startsWith("node:") ? target : "node:" + target;
-        if (
-            !target ||
-            target.startsWith("#") ||
-            target.startsWith("/") ||
-            target.includes("\\") ||
-            target.includes(":") ||
-            (target.startsWith(".") && !target.startsWith("./")) ||
-            target.split("/").some((k) => k === ".." || k === "node_modules")
-        )
-            throw moduleError(
-                "ERR_INVALID_PACKAGE_TARGET",
-                "Invalid package target " + target,
-                Error
-            );
-        return resolveRequest(target, path.dirname(info.pjsonPath), undefined, esm);
-    }
     if (!relative && !path.isAbsolute(request)) {
-        const info = scope(directory, true);
-        if (
-            info?.exports != null &&
-            info.name &&
-            (request === info.name || request.startsWith(info.name + "/"))
-        ) {
-            const self = packageExports(request, null, conditions, path.dirname(info.pjsonPath));
-            if (self) return self;
+        const target = scopeTarget(request, directory, esm);
+        if (target) {
+            if (path.isAbsolute(target) || target.startsWith("node:")) return target;
+            return resolveRequest(target, directory, undefined, esm);
         }
     }
     if (runtime.packageMap && !relative && !path.isAbsolute(request)) {

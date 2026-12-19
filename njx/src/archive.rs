@@ -82,46 +82,41 @@ impl Compiler {
         let mut payload = BTreeMap::new();
         let npm = !m.nano;
         for (name, bytes) in files {
+            if m.nano && name == "package.json" {
+                continue;
+            }
             let p = dir.join(name);
             let (kind, data) = if embed.iter().any(|pat| pat.matches(name)) {
                 (4, bytes.clone())
             } else if name.ends_with(".json") {
                 (2, bytes.clone())
-            } else if js(name) {
+            } else if js(name)
+                || (npm
+                    && Path::new(name).extension().is_none()
+                    && std::str::from_utf8(bytes).is_ok()
+                    && !bytes.contains(&0))
+            {
                 if npm && name.ends_with(".ts") && files.contains_key(&name.replace(".ts", ".js")) {
                     continue;
                 }
-                let mode = if npm && name.ends_with(".js") {
-                    commonjs(files, name)?
-                } else {
-                    Some(name.ends_with(".cjs"))
-                };
                 let transformed;
-                let src = if !name.ends_with("js") || name.ends_with(".jsx") {
+                let needs_transform = js(name) && (!name.ends_with("js") || name.ends_with(".jsx"));
+                let src = if needs_transform {
                     transformed = transform(&p, false)?;
                     &transformed
                 } else {
                     bytes
                 };
-                // Let QuickJS disambiguate untyped .js files without executing them.
-                let cjs = mode.unwrap_or(true);
-                let compiled = self
-                    .compile(src, cjs)
-                    .map(|bytes| (u8::from(cjs), bytes))
-                    .or_else(|err| {
-                        if mode.is_some() || !err.is::<CompileError>() {
-                            return Err(err);
-                        }
-                        self.compile(src, false)
-                            .map(|bytes| (0, bytes))
-                            .map_err(|other| {
-                                if other.is::<CompileError>() {
-                                    err
-                                } else {
-                                    other
-                                }
-                            })
-                    });
+                let ty = if !npm || needs_transform {
+                    Some(nanojs_package_json::PackageType::Module)
+                } else if matches!(p.extension().and_then(|x| x.to_str()), Some("js") | None) {
+                    package_type(files, name)?
+                } else {
+                    None
+                };
+                let cjs = nanojs::engine::determine_js_format(&p, std::str::from_utf8(src)?, ty)
+                    == nanojs::Format::Cjs;
+                let compiled = self.compile(src, cjs).map(|bytes| (u8::from(cjs), bytes));
                 match compiled {
                     Ok(result) => result,
                     // npm tarballs may contain intentionally invalid sources. Preserve
@@ -182,21 +177,13 @@ pub fn attach(bytes: &mut Vec<u8>) -> Result<bool> {
     Ok(true)
 }
 
-fn commonjs(files: &Files, name: &str) -> Result<Option<bool>> {
+fn package_type(files: &Files, name: &str) -> Result<Option<nanojs_package_json::PackageType>> {
     for dir in Path::new(name).ancestors().skip(1) {
         let manifest = dir.join("package.json");
         if let Some(bytes) = files.get(nanojs_format::archive_path(&manifest).unwrap().as_ref()) {
-            #[derive(serde::Deserialize)]
-            struct PackageType {
-                r#type: Option<String>,
-            }
-            let package: PackageType = serde_json::from_slice(bytes)
-                .with_context(|| format!("{}.type", dir.join("package.json").display()))?;
-            return Ok(match package.r#type.as_deref() {
-                Some("module") => Some(false),
-                Some("commonjs") => Some(true),
-                _ => None,
-            });
+            return Ok(nanojs_package_json::PackageJson::parse(bytes)
+                .with_context(|| manifest.display().to_string())?
+                .package_type);
         }
     }
     Ok(None)

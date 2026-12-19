@@ -8,8 +8,10 @@ import {
     findPath,
     readPackage,
     resolveRequest,
+    scopeTarget,
     HOOK_CONDITIONS_REQUIRE,
     isModule,
+    packageType,
 } from "./module/resolution.js";
 import Module from "./module_base.js";
 import { isPreloading, preloadParent } from "./module/preload.js";
@@ -300,21 +302,42 @@ function findPackageJSON(specifier, base = "data:") {
 
     if (specifier === "") return undefined;
     if (isBare) {
-        for (const modules of nodeModulePaths(baseDirectory)) {
-            const candidate = path.join(modules, specifier, "package.json");
-            if (fileExists(candidate)) return path.toNamespacedPath(candidate);
+        const parent = path.join(baseDirectory, "_");
+        if (!specifier.startsWith("#")) {
+            const name = specifier
+                .split("/")
+                .slice(0, specifier.startsWith("@") ? 2 : 1)
+                .join("/");
+            const archive = cjsHooks.packageManifest?.(parent, name);
+            if (archive) return path.toNamespacedPath(archive);
+            const own = nearestPackageJSON(parent);
+            if (own) {
+                const info = Module._readPackage(path.dirname(own));
+                if (info.name === name && info.exports !== undefined) return own;
+            }
+            if (!cjsHooks.packageResolve) {
+                for (const modules of nodeModulePaths(baseDirectory)) {
+                    const candidate = path.join(modules, name, "package.json");
+                    if (fileExists(candidate)) return path.toNamespacedPath(candidate);
+                }
+            }
         }
-        throw moduleError(
-            "ERR_MODULE_NOT_FOUND",
-            "Cannot find package '" + specifier + "' imported from " + base
-        );
+        const resolved =
+            cjsHooks.packageResolve?.(parent, specifier, true) ??
+            resolveRequest(specifier, baseDirectory, undefined, true);
+        if (isBuiltin(resolved))
+            throw moduleError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
+        const archive = cjsHooks.packageManifest?.(resolved, "");
+        return archive ? path.toNamespacedPath(archive) : nearestPackageJSON(resolved);
     }
 
     let target;
     if (specifier.startsWith("file:")) target = fileHrefToPath(specifier);
     else if (path.isAbsolute(specifier)) target = specifier;
     else target = path.resolve(baseDirectory, specifier);
-    if (!fileExists(target)) {
+    const archived = cjsHooks.packageManifest?.(target, "");
+    if (archived) return path.toNamespacedPath(archived);
+    if (!fileExists(target) && !isDirectory(target)) {
         throw moduleError(
             "ERR_MODULE_NOT_FOUND",
             "Cannot find module '" + specifier + "' imported from " + base
@@ -1104,7 +1127,7 @@ cjsHooks.extensions = Module._extensions;
 cjsHooks.loadExtension = (module, filename) => module.load(filename);
 cjsHooks.requireModule = !runtime.noRequireModule;
 cjsHooks.isModule = isModule;
-runtime.setHook("entryIsModule", isModule);
+runtime.setHook("packageType", packageType);
 runtime.setHook("cjsReexport", (base, id) => {
     if (Module.isBuiltin(id)) return;
     let target;
@@ -1153,6 +1176,9 @@ cjsHooks.finishLoading = (module) => {
         circular.delete(module);
     }
 };
+runtime.setHook("packageScope", (request, base, esm) =>
+    scopeTarget(request, path.dirname(base), esm)
+);
 runtime.setHook("packageImport", (name, base) =>
     resolveRequest(name, path.dirname(base), undefined, true)
 );
@@ -1163,7 +1189,11 @@ runtime.setHook("runMain", (filename) => {
 });
 Module._extensions[".js"] = function compileJavaScript(module, filename) {
     const source = readTextFile(filename);
-    if (filename.endsWith(".js") && cjsHooks.moduleSyntax(source) && isModule(filename, true)) {
+    if (
+        (filename.endsWith(".js") || !path.extname(filename)) &&
+        cjsHooks.moduleSyntax(source) &&
+        isModule(filename, true)
+    ) {
         delete cjsCache[filename];
         module.exports = cjsRequireModule(filename);
         cjsCache[filename] = module;

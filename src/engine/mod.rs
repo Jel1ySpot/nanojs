@@ -26,7 +26,7 @@ pub mod loader;
 mod loader_thread;
 #[cfg(feature = "node")]
 pub mod node_options;
-mod packages;
+pub(crate) mod packages;
 mod specifier;
 #[cfg(feature = "node")]
 mod startup;
@@ -52,6 +52,39 @@ use rquickjs::{
 };
 
 pub use nanojs_format::Format;
+use nanojs_package_json::PackageType;
+
+/// Apply extension and scope rules before consulting syntax.
+pub fn determine_js_format(
+    path: &std::path::Path,
+    source: &str,
+    pkg_type: Option<PackageType>,
+) -> Format {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("mjs") => Format::Esm,
+        Some("cjs") => Format::Cjs,
+        _ => match pkg_type {
+            Some(PackageType::Module) => Format::Esm,
+            Some(PackageType::CommonJs) => Format::Cjs,
+            None if crate::cjs_exports::scan(source).module_syntax => Format::Esm,
+            None => Format::Cjs,
+        },
+    }
+}
+
+#[cfg(feature = "node")]
+fn scoped_format(ctx: &Ctx, name: &str, source: &str) -> rquickjs::Result<Format> {
+    let kind = match crate::native::hook(ctx, "packageType")? {
+        Some(check) => check.call::<_, Option<String>>((name,))?,
+        None => None,
+    };
+    let package_type = match kind.as_deref() {
+        Some("module") => Some(PackageType::Module),
+        Some("commonjs") => Some(PackageType::CommonJs),
+        _ => None,
+    };
+    Ok(determine_js_format(name.as_ref(), source, package_type))
+}
 
 /// Inputs for one engine run.
 #[derive(Clone, Debug)]
@@ -239,17 +272,14 @@ impl Engine {
     /// inline source, a file keeps its canonical filename in argv.
     pub fn detect_entry_format(mut self) -> Result<Self, EngineError> {
         let source = self.entry_source()?;
-        let analysis = crate::cjs_exports::scan(&source);
         #[cfg(feature = "node")]
         {
             self.check_package_type = true;
         }
-        self.options.format =
-            if analysis.common || (cfg!(feature = "node") && !analysis.module_syntax) {
-                Format::Cjs
-            } else {
-                Format::Esm
-            };
+        #[cfg(not(feature = "node"))]
+        {
+            self.options.format = determine_js_format(&self.options.entry, &source, None);
+        }
         self.source = Some(source);
         Ok(self)
     }
@@ -429,21 +459,9 @@ impl Engine {
         bootstrap(ctx).map_err(|error| caught(ctx, error))?;
         #[cfg(feature = "node")]
         if self.check_package_type {
-            if let Some(is_module) =
-                crate::native::hook(ctx, "entryIsModule").map_err(|e| caught(ctx, e))?
-            {
-                self.options.format = if is_module
-                    .call::<_, bool>((
-                        shared.entry_display.as_str(),
-                        matches!(self.options.format, Format::Esm),
-                    ))
-                    .map_err(|e| caught(ctx, e))?
-                {
-                    Format::Esm
-                } else {
-                    Format::Cjs
-                };
-            }
+            self.options.format =
+                scoped_format(ctx, &shared.entry_display, self.source.as_deref().unwrap())
+                    .map_err(|e| caught(ctx, e))?;
         }
         #[cfg(feature = "node")]
         shared.milestones.bootstrap.set(clock::now());

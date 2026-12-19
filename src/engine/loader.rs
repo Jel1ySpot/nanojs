@@ -126,6 +126,9 @@ impl NanoResolver {
             return Ok(name.to_string());
         }
         if let Some(path) = super::packages::resolve(ctx, base, name, false)? {
+            if path.starts_with("node:") {
+                return self.resolve_public(ctx, base, &path);
+            }
             return Ok(path);
         }
         #[cfg(feature = "node")]
@@ -180,7 +183,8 @@ impl NanoResolver {
             ));
         }
 
-        let is_relative = name.starts_with("./")
+        let is_relative = matches!(name, "." | "..")
+            || name.starts_with("./")
             || name.starts_with("../")
             || cfg!(windows) && (name.starts_with(".\\") || name.starts_with("..\\"));
         if !is_relative && !is_absolute {
@@ -233,7 +237,7 @@ impl NanoResolver {
                 .userdata::<super::Startup>()
                 .is_some_and(|s| s.preserve_symlinks);
         #[cfg(feature = "node")]
-        if !joined.is_file() && joined.extension().is_none() {
+        if !joined.is_file() {
             if let Some(missing) = crate::native::hook(ctx, "missingImport")? {
                 return missing.call((joined.to_string_lossy().as_ref(), base));
             }
@@ -389,17 +393,14 @@ impl Loader for NanoLoader {
                 .set("data", ctx.json_parse(text.as_bytes())?)?;
             return Ok(module);
         }
-        if ext == Some("cjs") || (cfg!(feature = "node") && ext == Some("js")) {
-            let analysis = crate::cjs_exports::scan(text);
+        if ext == Some("cjs") || (cfg!(feature = "node") && (ext == Some("js") || ext.is_none())) {
             #[cfg(feature = "node")]
-            let common = ext == Some("cjs")
-                || match crate::native::hook(ctx, "entryIsModule")? {
-                    Some(check) => !check.call::<_, bool>((name, analysis.module_syntax))?,
-                    None => analysis.common,
-                };
+            let common =
+                ext == Some("cjs") || super::scoped_format(ctx, name, text)? == super::Format::Cjs;
             #[cfg(not(feature = "node"))]
             let common = true;
             if common {
+                let analysis = crate::cjs_exports::scan(text);
                 let names = super::commonjs::export_names(ctx, name, analysis)?;
                 let module = declare_file_module(
                     ctx,

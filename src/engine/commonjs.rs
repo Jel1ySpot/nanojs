@@ -145,13 +145,58 @@ pub(super) fn export_names(
     Ok(names)
 }
 
+#[cfg(feature = "node")]
+fn package_target(
+    ctx: Ctx,
+    json: String,
+    key: String,
+    conditions: Vec<String>,
+    private: bool,
+) -> Result<String> {
+    use nanojs_package_json::{resolve_exports, resolve_imports, Error, Target};
+    let conditions: Vec<_> = conditions.iter().map(String::as_str).collect();
+    let result = serde_json::from_str(&json)
+        .map_err(|_| Error::Config)
+        .and_then(|map| {
+            if private {
+                resolve_imports(&map, &key, &conditions)
+            } else {
+                resolve_exports(&map, &key, &conditions).map(Target::Local)
+            }
+        });
+    match result {
+        Ok(Target::Local(path)) => Ok(format!("./{path}")),
+        Ok(Target::External(s)) => Ok(s),
+        Err(error) => {
+            let e = rquickjs::Exception::from_message(ctx.clone(), &format!("{error}: {key}"))?;
+            e.as_object().set("code", error.code())?;
+            Err(e.throw())
+        }
+    }
+}
+
 /// Loader hooks are private to the embedded CommonJS implementation.
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     use super::packages;
     let hooks = rquickjs::Object::new(ctx.clone())?;
     #[cfg(feature = "node")]
     crate::native::compile_cache::install(&hooks)?;
+    #[cfg(feature = "node")]
+    {
+        hooks.set("packageTarget", Function::new(ctx.clone(), package_target)?)?;
+        hooks.set(
+            "validatePackage",
+            Function::new(ctx.clone(), |source: String| {
+                nanojs_package_json::PackageJson::parse(source.as_bytes()).is_ok()
+            })?,
+        )?;
+    }
     if ctx.userdata::<packages::Packages>().is_some() {
+        hooks.set("packageKind", Function::new(ctx.clone(), packages::kind)?)?;
+        hooks.set(
+            "packageManifest",
+            Function::new(ctx.clone(), packages::manifest)?,
+        )?;
         hooks.set(
             "packageResolve",
             Function::new(

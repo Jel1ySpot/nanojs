@@ -9,12 +9,14 @@ Import via `node:module` or `module`.
 - `--no-addons` omits the `node-addons` export condition.
 - `--experimental-package-map FILE` reads local package URLs and dependency IDs from a JSON `packages` object. The closest enclosing package selects dependency versions. Relative URLs are based on the map file. Local `#` imports and wildcard export paths use package metadata.
 - `--preserve-symlinks` or `NODE_PRESERVE_SYMLINKS=1` keeps dependency paths through symbolic links. `--no-experimental-require-module` makes `require()` of `.mjs` files throw `ERR_REQUIRE_ESM`.
+- `findPackageJSON(specifier, base?)` locates the manifest for relative paths, file URLs, self references, `#` imports and locked packages including subpaths. Use `import.meta.url` as the base in ES modules.
+- Manifest lookups cache successful, absent and invalid results per directory. Conditional targets follow declaration order. The most specific single-star pattern wins, and a blocked target raises `ERR_PACKAGE_PATH_NOT_EXPORTED`. Invalid maps and unsafe targets raise `ERR_INVALID_PACKAGE_CONFIG` and `ERR_INVALID_PACKAGE_TARGET`. Use `NODE_OPTIONS` or worker `execArgv` to supply additional conditions.
 - `isBuiltin(moduleName: string): boolean`
 - `syncBuiltinESMExports(): void`
 - `registerHooks(options: RegisterHooksOptions): { deregister(): void }` (sync CJS resolve/load hooks)
 - With `async-io`, `--loader=MODULE` (alias `--experimental-loader`) runs ESM `initialize`, `resolve` and file `load` hooks in a separate QuickJS thread. Resolution hooks can return a file URL and a load hook can provide JavaScript module source. Hooks run in reverse registration order and must call the next hook or set `shortCircuit: true`.
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
-- `findPackageJSON(specifier, base?)`, `findSourceMap(path, error?)`
+- `findSourceMap(path, error?)`
 - `getSourceMapsSupport()`, `setSourceMapsSupport(enabled, options?)`. Enable source maps before loading CommonJS or ES modules to use original file positions in JavaScript stacks.
 - `eval()` honors `//# sourceURL=` as a display name. Set `generatedCode: true` to map generated scripts with a source URL and `nodeModules: true` to map dependencies under `node_modules`.
 - `enableCompileCache(directory?)` also accepts `{ directory, portable }`. The cache stores per-function buffer sizes to preallocate compiler memory for unchanged CommonJS and ES modules. QuickJS always compiles the source; disk profiles contain no executable bytecode. The default directory is `node-compile-cache` under the system temporary directory.

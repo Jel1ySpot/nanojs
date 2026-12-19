@@ -1,0 +1,138 @@
+"""Offline package.json integration checks. Run after cargo build."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+BIN = Path(__file__).resolve().parents[1] / "target" / os.getenv("PROFILE", "debug")
+EXE = ".exe" if os.name == "nt" else ""
+
+
+def check(root):
+    env = dict(os.environ, NANOJS=str(BIN / ("nanojs" + EXE)),
+               NJX_CACHE_DIR=str(root.parent / "cache"), NJX_ROOT=str(root.parent/"tools"),
+               NANOJS_EXTRACT_DIR=str(root.parent / "extract"),
+               PATH=str(BIN) + os.pathsep + os.environ["PATH"])
+    env.pop("NODE_OPTIONS", None)
+
+    def write(path, data):
+        file = root / path
+        file.parent.mkdir(exist_ok=True, parents=True)
+        file.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf8")
+
+    def run(*args, cwd=root, status=0, options=None):
+        program = BIN / (args[0] + EXE) if args[0] in ("nanojs", "njx") else args[0]
+        result = subprocess.run([program, *args[1:]], cwd=cwd, env=env | (options or {}),
+                                capture_output=True, text=True, timeout=90)
+        assert result.returncode == status, (args, result.returncode, result.stdout, result.stderr)
+        return result.stdout.strip()
+
+    manifest = {
+        "name": "root", "version": "1.0.0", "type": "module",
+        "workspaces": {"packages": ["packages/*", "!packages/ignored"]},
+        "dependencies": {"dual": "workspace:^", "alias": "workspace:dual@~1.0.0"},
+        "overrides": {"leaf": "^2"},
+        "exports": {".": {"custom": "./custom.cjs", "default": "./default.cjs"}},
+        "imports": {"#pkg": "dual", "#path": "node:path"},
+        "bin": {"sample": "./tool.cjs"},
+        "scripts": {k: "nanojs task.cjs" for k in ("precheck", "check", "postcheck")},
+    }
+    write("package.json", manifest)
+    write("packages/ignored/package.json", "{")
+    write("packages/dual/package.json", {
+        "name": "dual", "version": "1.0.1", "type": "module",
+        "dependencies": {"leaf": "^1"},
+        "exports": {".": {"custom": "./custom.cjs", "import": "./import.js",
+                           "require": "./require.cjs", "default": "./default.cjs"},
+                    "./*": "./*.cjs", "./secret/*": None},
+        "imports": {"#leaf": "leaf", "#builtin": "node:path", "#*": "./*.cjs"},
+        "scripts": {"check": "nanojs task.cjs"},
+    })
+    write("packages/leaf/package.json", {
+        "name": "leaf", "version": "2.0.1", "main": "./index.cjs",
+        "scripts": {"check": "nanojs task.cjs"},
+    })
+    write("packages/leaf/index.cjs", "module.exports = 42")
+    write("packages/dual/import.js", """
+import value from '#leaf';
+import path from '#builtin';
+import self from 'dual/require';
+import num from '#require';
+export default [value,path.sep.length,self,num].join(':');
+""")
+    for name in ("custom", "default", "require"):
+        for prefix in ("", "packages/dual/"):
+            write(prefix + name + ".cjs", f"module.exports='{name}'")
+    write("main.mjs", """
+import {createRequire,findPackageJSON} from 'node:module';
+import assert from 'node:assert/strict';
+import path from '#path';
+import value from '#pkg';
+import self from 'root';
+const require=createRequire(import.meta.url);
+assert.equal(require('#path'),path);
+assert.equal(findPackageJSON('#pkg',import.meta.url),findPackageJSON('dual/require',import.meta.url));
+assert.throws(()=>require('dual/secret/no'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
+assert.throws(()=>require('leaf'),{code:'MODULE_NOT_FOUND'});
+console.log(value,require('alias'),self);
+""")
+    write("worker.cjs", "require('worker_threads').parentPort.postMessage(require('dual'))")
+    write("parent.cjs", """
+new (require('worker_threads').Worker)(require.resolve('./worker.cjs'),
+    {execArgv:['-C','custom']}).on('message',v=>console.log(v));
+""")
+    write("tool.cjs", "console.log(require('dual'))")
+    for prefix in ("", "packages/dual/", "packages/leaf/"):
+        write(prefix + "task.cjs", """
+const e=process.env;
+if(e.NODE_RUN_SCRIPT_NAME){
+  if(e.NODE_RUN_PACKAGE_JSON_PATH!==__dirname+require('path').sep+'package.json')throw Error('path');
+  console.log(JSON.stringify(process.argv.slice(2)));
+  process.exitCode=7;
+}else{
+  if(!e.npm_lifecycle_script || !e.INIT_CWD || !e.npm_package_json || !e.npm_package_version)throw Error('env');
+  console.log(e.npm_package_name+' '+e.npm_lifecycle_event);
+}
+""")
+    run("njx", "sync")
+    run("njx", "sync", "--frozen")
+    expected = "42:1:require:require require default"
+    assert run("nanojs", "main.mjs") == expected
+    assert run("njx", "run", "main.mjs") == expected
+    assert run("nanojs", "-C", "custom", "main.mjs") == "custom custom custom"
+    assert run("nanojs", "main.mjs", options={"NODE_OPTIONS": "--conditions=custom"}) == "custom custom custom"
+    assert run("nanojs", "parent.cjs") == "custom"
+    assert run("njx", "task", "check").splitlines() == ["root precheck", "root check", "root postcheck"]
+    assert run("njx", "task", "--workspace", "leaf", "check") == "leaf check"
+    assert run("njx", "task", "--workspaces", "check").splitlines() == ["leaf check", "dual check"]
+    args = ["two words", "x&y", "a'b", "%PATH%", "a!b", "", 'a"b', "end\\"]
+    assert json.loads(run("nanojs", "--run", "check", "--", *args, cwd=root/"packages", status=7)) == args
+    run("njx", "add", "-D", "leaf@workspace:~")
+    updated = json.loads((root / "package.json").read_text())
+    assert list(updated) == [*manifest, "devDependencies"]
+    assert updated["devDependencies"]["leaf"] == "workspace:~"
+    run("njx", "remove", "leaf")
+    assert not (root / "nano.toml").exists()
+    assert run("njx", "bin", "sample") == "require"
+    run("njx", "install", ".")
+    assert run(root.parent / "tools" / "bin" / ("sample" + EXE)) == "require"
+    app = root.parent / ("app" + EXE)
+    run("njx", "build", "main.mjs", "-o", app)
+    assert run(app) == expected
+    assert not list(root.rglob("node_modules"))
+    manifest["workspaces"] = ["packages/*", "!packages/ignored"]
+    write("package.json", manifest)
+    run("njx", "add", "leaf@^2")
+    assert json.loads((root/"package.json").read_text())["dependencies"]["leaf"] == "^2"
+    run("njx", "remove", "leaf")
+    write("nano.toml", 'schema=1\n[tasks]\ncheck="echo nano"\n')
+    write("package.json", "{")
+    assert run("njx", "task", "check") == "nano"
+    run("njx", "sync")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(tmp) / "project")
+    print("njx package.json passed")

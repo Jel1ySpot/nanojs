@@ -107,7 +107,7 @@ Use `resourceLimits.maxOldGenerationSizeMb` to cap a worker’s QuickJS heap. On
 
 [`node:vm`](docs/content/en/reference/node-vm.mdx) supports explicit module linking and synthetic modules with live exports. `--experimental-shadow-realm` enables separate globals and module state for `ShadowRealm`.
 
-Node builds search ancestor `node_modules` directories for [installed packages](docs/content/en/reference/node-module.mdx). `--experimental-package-map FILE` selects dependencies by importer. For a directory entry, the CLI tries `package.json`’s `main` and then `index.js`. Node builds also resolve extensionless entries, trying the exact file before appending `.js`. For `.js` entries, nanojs detects CommonJS syntax such as `require()`, `module.exports` assignments and top-level `return`. Static ES module syntax takes precedence. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent. For inline code, `--input-type module` and `--input-type commonjs` select the same formats.
+Node builds search ancestor `node_modules` directories for [installed packages](docs/content/en/reference/node-module.mdx). `--experimental-package-map FILE` selects dependencies by importer. For a directory entry, the CLI tries `package.json`’s `main` and then `index.js`. Node builds also resolve extensionless entries, trying the exact file before appending `.js`. For `.js` and extensionless entries the nearest `package.json` selects `module` or `commonjs`. With no declared type, static ESM syntax or top-level `await` selects ESM and other files use CommonJS. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent. For inline code, `--input-type module` and `--input-type commonjs` select the same formats.
 
 On Linux, `nanojs --watch app.mjs` restarts on dependency changes. `--watch-path` selects explicit paths and `--watch-kill-signal` controls shutdown.
 
@@ -141,7 +141,7 @@ On Windows and Unix, [`node:cluster`](docs/content/en/reference/node-cluster.mdx
 
 ### Bundling dependencies
 
-The workspace also builds [njx (nanojs box)](docs/content/en/docs/njx.mdx), a package manager, toolchain manager, and application builder with workspace support and offline [Sigstore provenance verification](docs/content/en/docs/njx.mdx#slsa-provenance). For TypeScript and JSX, `njx run app.ts` streams transformed code to nanojs and keeps generated files in the cache. Run `njx sync` to compile locked dependencies into `deps/locked`, then execute `nanojs app.mjs` or package a standalone binary with `njx build app.mjs -o app`.
+The workspace also builds [njx (nanojs box)](docs/content/en/docs/njx.mdx), a package manager, toolchain manager, and application builder with workspace support and offline [Sigstore provenance verification](docs/content/en/docs/njx.mdx#slsa-provenance). For TypeScript and JSX, `njx run app.ts` streams transformed code to nanojs and keeps generated files in the cache. `njx` prefers `nano.toml` and otherwise uses `package.json` for dependencies, workspaces and scripts. Run `njx sync` to compile locked dependencies into `deps/locked`, then execute `nanojs app.mjs` or package a standalone binary with `njx build app.mjs -o app`.
 
 For a single JavaScript bundle, run esbuild on your build machine:
 

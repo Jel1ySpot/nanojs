@@ -9,12 +9,14 @@
 - `--no-addons` 會移除 `node-addons` 匯出條件。
 - `--experimental-package-map FILE` 從 JSON 的 `packages` 物件讀取本機套件 URL 與相依套件識別碼。以最接近匯入端的套件決定相依版本，相對 URL 則以對應檔所在目錄為準。本機 `#` 匯入與萬用字元匯出路徑使用套件中繼資料。
 - `--preserve-symlinks` 或 `NODE_PRESERVE_SYMLINKS=1` 可保留相依模組的符號連結路徑。指定 `--no-experimental-require-module` 後，以 `require()` 載入 `.mjs` 會拋出 `ERR_REQUIRE_ESM`。
+- `findPackageJSON(specifier, base?)` 支持相对路径、文件 URL、自引用、`#` 导入以及锁定的包名和子路径。ES 模块可用 `import.meta.url` 作为基准。
+- 每个目录都会缓存清单存在、缺失或无效的结果。解析按条件声明顺序进行，优先采用最具体的单星号模式。被屏蔽的导出抛出 `ERR_PACKAGE_PATH_NOT_EXPORTED`，无效映射和不安全的目标分别抛出 `ERR_INVALID_PACKAGE_CONFIG` 和 `ERR_INVALID_PACKAGE_TARGET`。可通过 `NODE_OPTIONS` 或 worker 的 `execArgv` 添加条件。
 - `isBuiltin(moduleName: string): boolean`
 - `syncBuiltinESMExports(): void`
 - `registerHooks(options: RegisterHooksOptions): { deregister(): void }`（同步 CJS resolve/load 钩子）
 - 搭配 `async-io`，`--loader=MODULE`（別名 `--experimental-loader`）會在獨立的 QuickJS 執行緒中執行 ESM 的 `initialize`、`resolve` 和檔案 `load` 掛鉤。解析掛鉤可回傳檔案 URL，載入掛鉤可提供 JavaScript 模組原始碼。掛鉤依註冊的相反順序執行，必須呼叫下一個掛鉤或設定 `shortCircuit: true`。
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
-- `findPackageJSON(specifier, base?)`、`findSourceMap(path, error?)`
+- `findSourceMap(path, error?)`
 - `getSourceMapsSupport()`、`setSourceMapsSupport(enabled, options?)`。在載入 CommonJS 或 ES 模組前啟用來源對映，JavaScript 堆疊就會顯示原始檔案位置。
 - `eval()` 會使用 `//# sourceURL=` 指定的顯示名稱。設定 `generatedCode: true` 可對映有來源網址的動態腳本；`nodeModules: true` 則會對映 `node_modules` 下的相依套件。
 - `enableCompileCache(directory?)` 也接受 `{ directory, portable }`。快取會記錄各函式的緩衝區大小，讓編譯器為內容未變的 CommonJS 與 ES 模組預先配置記憶體。QuickJS 每次都會編譯原始碼，磁碟快取不含可執行的位元碼。預設目錄為系統暫存目錄下的 `node-compile-cache`。

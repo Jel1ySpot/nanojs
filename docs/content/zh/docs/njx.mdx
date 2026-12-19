@@ -37,6 +37,10 @@ njx check src/main.ts
 
 ## 命令与任务
 
+每个目录优先使用 `nano.toml` 处理依赖、工作区发现、清单编辑和任务。仅有 `package.json` 时可运行 `njx add pkg@^1`、`njx add -D tool@^2` 或 `njx remove pkg`，保留 JSON 键顺序并自动同步。根清单的 `overrides` 支持为传递依赖指定替代版本范围，也支持按直接父包指定规则，例如 `{"parent":{"child":"^2"}}`。
+
+使用 `package.json` 时，`njx task check` 依次运行已定义的 `precheck`、`check` 和 `postcheck`，只向主脚本传递附加参数。每一步都会将 njx 工具目录放到 `PATH` 前面，并设置 `INIT_CWD`、`npm_lifecycle_event`、`npm_lifecycle_script`、`npm_package_json`、`npm_package_name` 和 `npm_package_version`。任一步失败即停止。
+
 在 Windows 上，可将本地构建的 `nanojs.exe` 放在 `njx.exe` 旁或加入 `PATH`。`njx build src/main.ts` 默认生成 `src/main.exe`。`njx task` 使用 Windows PowerShell，保留空参数和最后一条外部命令的退出码。`njx setup` 在 `$NJX_ROOT/bin` 中安装或更新可执行文件和 TypeScript 标准库，并打印用于更新当前 PowerShell 会话 `PATH` 的命令。升级前请关闭正在运行的工具。
 
 在 Unix 上运行 `njx setup` 可初始化缓存目录，并将 `njx`、`nanojs`、`esbuild` 与 `tsgo` 链接至 `$NJX_ROOT/bin`（默认 `~/.njx/bin`），同时按当前 Shell 向 `.bashrc`、`.zshrc` 或 `.profile` 追加一次 `PATH` 导出语句。
@@ -110,14 +114,16 @@ cooldown = "72h"
 - npm 支持标准 semver 版本范围、条件导出、通配符模式、JSON 模块和传统深度导入。`njx` 会解析项目根目录的 `devDependencies`，并按操作系统和 CPU 架构筛选 `optionalDependencies`。带 `gypfile` 或 `binding.gyp` 的可选包须自带预编译的 `.node` 文件。`njx` 跳过本地原生编译。
 - 对于 `peerDependencies` 中的每一项，`njx` 从父包的依赖开始，逐层向上查找最近的提供者。`host` 和 `npm:host` 都能提供名为 `host` 的 peer。插件与父包共享同一个宿主模块实例。同一个插件绑定不同宿主时，各自使用独立的实例。
 - 缺少必需的 peer 时，`njx` 会选择满足同层各包要求的版本。在 `peerDependenciesMeta` 中标记为 `"optional": true` 的 peer 仅在已提供时参与解析。版本范围冲突会导致同步失败。未声明版本的本地包会跳过版本检查。使用 `--frozen` 前，先运行 `njx sync` 更新旧锁文件。
-- 同时声明 `name` 和 `exports` 映射的包可以通过公开入口导入自身。对于包内私有引用，`njx` 会精确匹配 `package.json` 的 `imports` 映射中以 `#` 开头的键，解析到本地文件。`import` 和 `require` 可以分别指定目标文件。
-- 对于未声明模块类型的 `.js` 文件，`njx` 先按 CommonJS 编译，解析失败后再按 ESM 编译。包内 JavaScript 文件的语法错误会在加载该文件时抛出。
+- 声明 `name` 和 `exports` 的包可通过公开入口自引用。npm 归档在加载时按声明顺序求值 `exports` 以及精确或通配的 `#` 导入。导入目标可以是本地文件、已声明的依赖或 `node:` 内置模块。运行 `nanojs -C development app.mjs` 启用自定义条件。
+- npm 包中 `.js` 和无后缀文件优先采用最近清单指定的模块类型。未指定时，静态 ESM 语法或顶层 `await` 选择 ESM，其余使用 CommonJS。
 - 通过 ESM 导入 CommonJS 归档时，可以访问默认导出和静态分析识别出的命名导出，包括通过 `module.exports = require("./file")` 转导出的名称。运行 `njx sync` 可重新生成包含这些元数据的归档。
 - 当 npm 包引用未声明的依赖时，nanojs 会检查该包的各个直接依赖是否指向唯一的匹配目标。若匹配到不同目标，解析会报 `MODULE_NOT_FOUND`。传统的 `main` 字段可以指向包含索引文件的目录。
 - npm 归档将 `.node` 文件解析到磁盘上的包实例。请使用适配当前系统和架构的可信 Node-API 二进制文件。旧归档可通过 `njx sync` 刷新。单文件构建会将 `package.json` 等 npm JSON 文件一起解压到磁盘。Unix 下缓存和解压后的可执行文件、`.node`、`.so` 和 `.dylib` 文件使用 `0555` 权限。
 - JSR 解析支持从模块依赖图中提取带版本的 `jsr:` / `npm:` 依赖，并在锁文件中记录发布时间。
 
 ## 工作区（Workspaces）
+
+在 `package.json` 中可用 `"workspaces": ["packages/*", "!packages/ignored"]` 或 `"workspaces": {"packages":["packages/*", "!packages/ignored"]}`。npm 版本范围、`workspace:*`、`workspace:^`、`workspace:~`、`workspace:^1.2.0` 以及 `workspace:utils@^1` 等别名均可指向本地成员。版本不匹配会导致解析失败。用 `njx task --workspace utils check` 执行单个成员的脚本，或用 `njx task --workspaces check` 按依赖顺序执行全部成员的脚本。
 
 在顶层 `nano.toml` 中声明成员目录：
 
@@ -231,6 +237,7 @@ bash tests/njx_acceptance.sh    # 离线同步、执行、静态资源、单文�
 bash tests/njx_commands.sh      # tasks、bin、install、--bundle、stdio、伪版本与签名块
 bash tests/njx_readonly.sh      # 只读项目中的转译入口
 bash tests/njx_registry.sh      # 本地回环镜像、可复现打包、cooldown、retract 与摘要校验
+python tests/njx_package_json.py # package.json, scripts, workspace, NJC
 bash tests/njx_workspace.sh     # 工作区依赖隔离与 Linux mmap 检查
 bash tests/njx_toolchains.sh    # 固定版本工具下载、离线复用与损坏检测
 bash tests/njx_provenance.sh    # 真实可复用工作流 SLSA 证明校验

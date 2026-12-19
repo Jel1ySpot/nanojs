@@ -12,6 +12,7 @@ mod distribution;
 mod exports;
 mod files;
 mod graph;
+mod install;
 mod lockfile;
 mod manifest;
 mod model;

@@ -121,6 +121,21 @@ impl Project {
         fs::write(script, code)?;
         Self::standalone(root)
     }
+    // A checked-out Git application is its own project. Do not apply
+    // development overrides or load an untrusted lock from the source tree.
+    pub fn tagged(dir: &Path, mut root: Manifest) -> Result<Self> {
+        root.dev.clear();
+        root.replace.clear();
+        let workspace = Workspace {
+            root: dir.to_owned(),
+            ..Default::default()
+        };
+        let mut project = Self::new(workspace, root)?;
+        project.entry = dir.to_owned();
+        project.lock = None;
+        Ok(project)
+    }
+
     pub fn install(package: &str) -> Result<(Self, &str)> {
         if package == "." {
             return Ok((Self::current()?, package));

@@ -201,16 +201,11 @@ pub fn execute(command: Cli) -> Result<()> {
             Default::default(),
             None,
         ),
-        Cli::Install { package, options } => {
-            let (_, name) = Project::install(&package)?;
-            bins::execute(
-                || Ok(Project::install(&package)?.0),
-                name,
-                None,
-                options,
-                None,
-            )
-        }
+        Cli::Install {
+            package,
+            options,
+            prebuilt,
+        } => crate::install::install(&package, options, prebuilt),
     }
 }
 

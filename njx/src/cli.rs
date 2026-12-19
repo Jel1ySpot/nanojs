@@ -61,6 +61,9 @@ pub enum Cli {
     Bin(Invocation),
     /// Install commands from a package or the current project (.).
     Install {
+        /// Explicitly download a verified host binary archive from a Git release.
+        #[arg(long)]
+        prebuilt: bool,
         package: String,
         #[command(flatten)]
         options: SyncOptions,

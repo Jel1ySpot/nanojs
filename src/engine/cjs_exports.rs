@@ -95,13 +95,40 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
     let mut blocks = Vec::new();
     let mut control = false;
     let mut in_function = false;
+    let mut brackets = 0usize;
+    let mut arrows = Vec::new();
+    let mut await_binding = false;
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 && tokens[index - 1] == "." {
             continue;
         }
         let rest = &tokens[index..];
         let before = &tokens[..index];
+        // Concise arrow bodies end at the enclosing delimiter or a
+        // separator at the same nesting depth. Calls inside them may nest.
+        let depth = blocks.len() + parens.len() + brackets;
+        // An await following a complete expression starts a new statement
+        // (automatic semicolon insertion), not part of the arrow's body.
+        let after_expression = *token == "await"
+            && before.last().is_some_and(|s| {
+                matches!(*s, ")" | "]" | "}")
+                    || (s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                        && !matches!(
+                            *s,
+                            "await" | "yield" | "typeof" | "void" | "delete" | "in" | "instanceof"
+                        ))
+            });
+        if after_expression || matches!(*token, "," | ";" | ")" | "]" | "}") {
+            while arrows.last().is_some_and(|start| *start >= depth) {
+                arrows.pop();
+            }
+        }
+        if matches!(before, [.., "=", ">"]) && *token != "{" {
+            arrows.push(depth);
+        }
         match *token {
+            "[" => brackets += 1,
+            "]" => brackets = brackets.saturating_sub(1),
             "(" => parens.push(matches!(
                 before.last(),
                 Some(&("if" | "for" | "while" | "switch" | "catch" | "with"))
@@ -114,7 +141,18 @@ pub fn scan<'a>(source: &'a str) -> Analysis<'a> {
             }
             "}" => in_function = blocks.pop().unwrap_or(false),
             "return" if !in_function && rest.get(1) != Some(&":") => common = true,
-            "await" if !in_function && rest.get(1) != Some(&":") => top_level_await = true,
+            "await" if !in_function && arrows.is_empty() => {
+                if matches!(before.last(), Some(&("var" | "let" | "const" | "function"))) {
+                    await_binding = true;
+                } else if !await_binding
+                    && !matches!(
+                        rest.get(1),
+                        None | Some(&(":" | "=" | "," | ";" | ")" | "]" | "}"))
+                    )
+                {
+                    top_level_await = true;
+                }
+            }
             "export" if blocks.is_empty() => esm = true,
             "import"
                 if matches!(rest, ["import", ".", "meta", ..])
@@ -197,6 +235,15 @@ fn quoted(literal: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::scan;
+
+    #[test]
+    fn concise_arrows_and_sloppy_bindings_are_not_top_level_await() {
+        assert!(!scan("module.exports = async () => await f(a, b) + await g()").module_syntax);
+        assert!(!scan("var await = 1; module.exports = await + 2;").module_syntax);
+        assert!(scan("f(async () => await g(), await h())").module_syntax);
+        assert!(scan("const f=async()=>await g(); await h()").module_syntax);
+        assert!(scan("const f=async()=>await g()\nawait h()").module_syntax);
+    }
 
     #[test]
     fn scan_collects_named_exports_and_reexports_without_execution() {

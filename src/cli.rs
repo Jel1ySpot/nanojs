@@ -402,6 +402,10 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(skip)]
     pub inline_source: Option<String>,
+    /// Add a condition for package exports and imports. May be repeated.
+    #[cfg(feature = "node")]
+    #[arg(long, short = 'C', value_name = "NAME")]
+    pub conditions: Vec<String>,
     /// Keep symbolic links when resolving imported modules.
     #[cfg(feature = "node")]
     #[arg(long)]
@@ -601,6 +605,7 @@ impl Startup {
             use_strict: self.use_strict,
             inline_args: self.inline_args.clone(),
             inline_source: self.inline_source.clone(),
+            conditions: self.conditions.clone(),
             preserve_symlinks: self.preserve_symlinks
                 || std::env::var_os("NODE_PRESERVE_SYMLINKS").is_some_and(|v| v == "1"),
             no_require_module: self.no_experimental_require_module,

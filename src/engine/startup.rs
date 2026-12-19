@@ -78,6 +78,7 @@ pub struct Startup {
     pub use_strict: bool,
     pub inline_args: Vec<String>,
     pub inline_source: Option<String>,
+    pub conditions: Vec<String>,
     pub preserve_symlinks: bool,
     pub package_map: Option<String>,
     pub no_require_module: bool,

@@ -140,3 +140,5 @@ wasm-simd = ["wasm", "nanojs-wasm/simd"]
 - **`wasm`**：独立于事件循环安装 `globalThis.WebAssembly`。与 `node` 组合时启用 `node:wasi`。
 - **`node`**：安装 `process`、`Buffer`、`global`、WebCrypto、`Intl` 与同步 Node 内置模块（`fs`、`path`、`crypto`、`zlib`、`vm`、`v8`、`node:sqlite`、`node:test` 等）。与 `async-io` 组合后启用 `fs/promises`、`timers`、`net`、`dgram`、`http`、`http2`、`https`、`tls`、`dns`、`tty`、`worker_threads`、`child_process` 与 `cluster`。
 - **所有配置**：QuickJS 在任何特性组合下均提供 `queueMicrotask`、`atob`、`btoa` 与 `performance`。
+
+启用 `node` 后，可在入口前重复指定 `--conditions=name` 或 `-C name` 添加包导入和导出条件。

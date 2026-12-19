@@ -161,9 +161,12 @@ function packageTarget(target, conditions) {
             }
 }
 
-const importConditions = HOOK_CONDITIONS_REQUIRE.map((name) =>
-    name === "require" ? "import" : name
-);
+export const importConditions = [
+    "import",
+    ...HOOK_CONDITIONS_REQUIRE.slice(1),
+    ...runtime.conditions,
+];
+HOOK_CONDITIONS_REQUIRE.push(...runtime.conditions);
 function file(candidate) {
     if (Module._stat(candidate) !== 0) return;
     return preserveSymlinks ? candidate : (loadedBuiltin("fs") ?? std.fs).realpathSync(candidate);
@@ -274,7 +277,9 @@ function findPath(request, paths, isMain = false, conditions = HOOK_CONDITIONS_R
     const bare = !absolute && !isRelative(request);
     const roots = absolute ? ["/"] : (paths ?? nodeModulePaths(currentDirectory()));
     const directoryOnly =
-        /(?:\/|^|\/\.{1,2})$/.test(request) || request === "." || request === "..";
+        /(?:\/|^|\/\.{1,2})$/.test(path.sep === "\\" ? request.replaceAll("\\", "/") : request) ||
+        request === "." ||
+        request === "..";
     const extensions = Object.keys(Module._extensions);
     if (!extensions.includes(".cjs")) extensions.push(".cjs");
     for (let i = 0; i < roots.length; i++) {
@@ -315,8 +320,14 @@ function resolveRequest(request, directory, options, esm = false) {
                 "Package import specifier '" + request + "' is not defined",
                 Error
             );
+        if (isBuiltin(target)) return target.startsWith("node:") ? target : "node:" + target;
         if (
-            !target.startsWith("./") ||
+            !target ||
+            target.startsWith("#") ||
+            target.startsWith("/") ||
+            target.includes("\\") ||
+            target.includes(":") ||
+            (target.startsWith(".") && !target.startsWith("./")) ||
             target.split("/").some((k) => k === ".." || k === "node_modules")
         )
             throw moduleError(

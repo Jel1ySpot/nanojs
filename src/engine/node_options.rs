@@ -9,6 +9,8 @@ pub const ALLOWED: &[&str] = &[
     "--allow-openssl-store",
     "--allow-wasi",
     "--allow-worker",
+    "--conditions",
+    "-C",
     "--diagnostic-dir",
     "--disable-proto",
     "--disable-warning",

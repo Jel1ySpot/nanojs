@@ -12,17 +12,26 @@ runtime.setHook("runModule", function runModule(meta, evaluate) {
     return evaluate();
 });
 
-runtime.setHook("metaResolver", (filename) => {
-    let parent;
-    return function resolve(specifier) {
-        const text = String(specifier);
-        if (isBuiltin(text)) return text.startsWith("node:") ? text : "node:" + text;
-        if (/^(?:\.{1,2}(?:\/|$)|\/|[a-z][a-z0-9+.-]*:)/i.test(text))
-            return new url.URL(text, (parent ??= url.pathToFileURL(filename).href)).href;
-        const archived = cjsHooks.packageResolve?.(filename, text, true);
-        if (archived) return url.pathToFileURL(archived).href;
-        return url.pathToFileURL(resolveRequest(text, path.dirname(filename), undefined, true))
-            .href;
+export function resolveURL(specifier, parent) {
+    const text = String(specifier);
+    if (isBuiltin(text)) return text.startsWith("node:") ? text : "node:" + text;
+    if (path.sep === "\\" && path.isAbsolute(text) && !text.startsWith("/"))
+        return url.pathToFileURL(text).href;
+    if (
+        /^(?:\.{1,2}(?:\/|$)|\/|[a-z][a-z0-9+.-]*:)/i.test(text) ||
+        (path.sep === "\\" && /^\.{1,2}\\/.test(text))
+    )
+        return new url.URL(text, parent).href;
+    const filename = url.fileURLToPath(parent);
+    const resolved =
+        cjsHooks.packageResolve?.(filename, text, true) ??
+        resolveRequest(text, path.dirname(filename), undefined, true);
+    return isBuiltin(resolved) ? resolved : url.pathToFileURL(resolved).href;
+}
+
+runtime.setHook("metaResolver", (filename, href) => {
+    return function resolve(specifier, parent = href ?? url.pathToFileURL(filename).href) {
+        return resolveURL(specifier, parent);
     };
 });
 runtime.setHook("missingImport", (name, base) => {

@@ -589,3 +589,67 @@ if (require.resolve("./alias.cjs") !== require.resolve("./target.cjs")) throw ne
     let output = run(&entry);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn esm_url_identity() {
+    let dir = TempDir::new("esm-url");
+    dir.write("dep.mjs", "export default 42;");
+    dir.write(
+        "a b.mjs",
+        "import n from './dep.mjs'; export {n}; export const meta=import.meta;",
+    );
+    let entry = dir.write(
+        "main.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+const a=await import('./a%20b.mjs?v=1#x');
+const url=new URL('./a%20b.mjs?v=1#x',import.meta.url);
+assert.equal(a,await import(url.href));
+assert.equal(a.meta.url,url.href);
+assert.equal(a.n,42);
+assert.equal(a.meta.resolve('./dep.mjs'),new URL('./dep.mjs',url).href);
+assert.equal(pathToFileURL(a.meta.filename).href,url.href.split('?')[0]);
+assert.notEqual(a,await import('./a%20b.mjs?v=2#x'));
+assert.notEqual(a,await import('./a%20b.mjs?v=1#y'));
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn package_conditions_and_external_imports() {
+    let dir = TempDir::new("esm-conditions");
+    dir.write(
+        "package.json",
+        r##"{"imports":{"#p":"node:path","#dep":"pkg"}}"##,
+    );
+    dir.write(
+        "node_modules/pkg/package.json",
+        r#"{"exports":{"custom":"./other.cjs","default":"./default.cjs"}}"#,
+    );
+    dir.write("node_modules/pkg/other.cjs", "module.exports=42;");
+    dir.write("node_modules/pkg/default.cjs", "module.exports=7;");
+    let entry=dir.write("main.mjs",r#"
+import assert from 'node:assert/strict';
+import path from '#p';
+import value from '#dep';
+import { createRequire } from 'node:module';
+const require=createRequire(import.meta.url);
+assert.equal(value,42);
+assert.equal(require('#dep'),42);
+assert.equal(require('#p'),path);
+assert.equal(import.meta.resolve('#p'),'node:path');
+assert.equal(import.meta.resolve('./x',new URL('./a/b',import.meta.url)),new URL('./a/x',import.meta.url).href);
+assert.equal(import.meta.resolve(import.meta.filename),import.meta.url);
+"#);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args(["--conditions=no", "-C", "custom"])
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}

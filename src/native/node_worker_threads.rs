@@ -662,6 +662,7 @@ fn create_worker<'js>(
     }
     let mut snapshots = 0;
     if let Some(flags) = flags {
+        startup.conditions.clear();
         startup.require.clear();
         startup.import.clear();
         startup.frozen_intrinsics = false;
@@ -690,7 +691,10 @@ fn create_worker<'js>(
                 "--no-experimental-require-module" => startup.no_require_module = true,
                 "--no-addons" => startup.no_addons = true,
                 "--enable-source-maps" => startup.diagnostics.enable_source_maps = true,
-                "--import" | "--require" | "-r" => {
+                _ if flag.starts_with("--conditions=") => startup
+                    .conditions
+                    .push(flag["--conditions=".len()..].into()),
+                "--import" | "--require" | "-r" | "--conditions" | "-C" => {
                     let Some(name) = flags.next() else {
                         return Err(throw_code(
                             &ctx,
@@ -698,7 +702,9 @@ fn create_worker<'js>(
                             format!("Missing argument for {flag}"),
                         ));
                     };
-                    if flag == "--import" {
+                    if flag == "--conditions" || flag == "-C" {
+                        startup.conditions.push(name);
+                    } else if flag == "--import" {
                         startup.import.push(name);
                     } else {
                         startup.require.push(name);

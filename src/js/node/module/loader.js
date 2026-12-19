@@ -1,17 +1,15 @@
 import urls from "../url.js";
 import { path } from "../../core.js";
 import { resolveBuiltin, getBuiltin } from "../../registry.js";
-import { resolveRequest, isModule } from "./resolution.js";
+import { resolveURL } from "./import_meta.js";
+import { importConditions, isModule } from "./resolution.js";
 import { codedError } from "../errors.js";
 import codec from "../../codec.js";
 
 function resolve(specifier, context) {
     const builtin = resolveBuiltin(specifier);
     if (builtin) return { url: builtin };
-    if (/^(?:[a-z][a-z0-9+.-]*:|\/|\.{1,2}\/)/i.test(specifier))
-        return { url: new urls.URL(specifier, context.parentURL).href };
-    const base = path.dirname(urls.fileURLToPath(context.parentURL));
-    return { url: urls.pathToFileURL(resolveRequest(specifier, base, undefined, true)).href };
+    return { url: resolveURL(specifier, context.parentURL) };
 }
 function load(url) {
     if (url.startsWith("node:")) return { format: "builtin" };
@@ -40,7 +38,7 @@ export async function createLoader(modules) {
         const context = resolving
             ? {
                   parentURL: path.isAbsolute(base) ? urls.pathToFileURL(base).href : base,
-                  conditions: ["node", "import", "module-sync"],
+                  conditions: importConditions.slice(),
                   importAttributes: {},
               }
             : { importAttributes: {} };

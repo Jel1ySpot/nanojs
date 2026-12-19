@@ -140,3 +140,5 @@ wasm-simd = ["wasm", "nanojs-wasm/simd"]
 - **`wasm`** — Installs `globalThis.WebAssembly` independently of the event loop. Pair with `node` for `node:wasi`.
 - **`node`** — Installs `process`, `Buffer`, `global`, WebCrypto, `Intl`, and synchronous Node built-ins (`fs`, `path`, `crypto`, `zlib`, `vm`, `v8`, `node:sqlite`, `node:test`, etc.). Pairing with `async-io` unlocks `fs/promises`, `timers`, `net`, `dgram`, `http`, `http2`, `https`, `tls`, `dns`, `tty`, `worker_threads`, `child_process`, and `cluster`.
 - **Every profile** — QuickJS always provides `queueMicrotask`, `atob`, `btoa`, and `performance`.
+
+With `node`, repeat `--conditions=name` or `-C name` before the entry to select additional package import and export conditions.

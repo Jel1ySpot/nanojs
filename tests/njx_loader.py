@@ -23,9 +23,10 @@ def check(root):
     }))
     (pkg / "package.json").write_text(json.dumps({
         "name": "locked", "version": "1.0.0",
-        "exports": {".": "./entry.mjs", "./value": "./value.cjs"},
+        "exports": {".": "./entry.mjs", "./value": "./value.cjs", "./format": "./format.cjs"},
     }))
     (pkg / "value.cjs").write_text("exports.answer=42;")
+    (pkg / "format.cjs").write_text("globalThis.archiveRuns=(globalThis.archiveRuns||0)+1;")
     (pkg / "entry.mjs").write_text("export default import.meta.url;")
     (root / "facade.cjs").write_text("module.exports=require('locked/value')")
     (root / "hooks.mjs").write_text("""
@@ -41,7 +42,7 @@ export function load(url, context, next) {
 """)
     (root / "main.mjs").write_text("""
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { register, registerHooks, createRequire } from 'node:module';
 import { answer } from './facade.cjs';
 import file from 'locked';
 assert.equal(answer,42);
@@ -49,6 +50,21 @@ assert.equal((await import(file+'?v=1#one')).default,file+'?v=1#one');
 if (process.argv[2] === 'register') register('./hooks.mjs', import.meta.url);
 assert.equal((await import('from-loader')).default,42);
 assert.equal((await import(file+'?v=2')).default,file+'?v=2');
+const require=createRequire(import.meta.url);
+let matches=0;
+const sync=registerHooks({
+    resolve(s,c,n) { if(s==='locked/value') matches++; return n(s); },
+    load(u,c,n) {
+        if(u.endsWith('/format.cjs'))return {format:'module',shortCircuit:true};
+        return n(u);
+    }
+});
+assert.equal(require('locked/value').answer,42);
+assert.equal(matches,1);
+const ns=await import('locked/format');
+assert.equal(Object.hasOwn(ns,'default'),false);
+assert.equal(globalThis.archiveRuns,1);
+sync.deregister();
 """)
     for command in ([BIN / ("njx" + EXE), "sync"],
                     [nanojs, "main.mjs", "register"],

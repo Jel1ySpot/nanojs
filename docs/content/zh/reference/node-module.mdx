@@ -14,7 +14,7 @@
 - `isBuiltin(moduleName: string): boolean`
 - `syncBuiltinESMExports(): void`
 - `registerHooks(options: RegisterHooksOptions): { deregister(): void }`（同步 CJS 和 ESM resolve/load 钩子）
-- 启用 `async-io` 后，`--loader=MODULE`（别名 `--experimental-loader`）在独立的 QuickJS 线程中运行 ESM 钩子，并共享包归档。先运行同步钩子，再运行异步钩子，每组均按注册顺序逆序执行。钩子接收导入属性，须调用下一个钩子或设置 `shortCircuit: true`。加载钩子可为自定义 URL 提供源码或覆盖文件格式。
+- 启用 `async-io` 后，`--loader=MODULE`（别名 `--experimental-loader`）在独立的 QuickJS 线程中运行 ESM 钩子，并共享包归档。先运行同步钩子，再运行异步钩子，每组均按注册顺序逆序执行。钩子接收导入属性，须调用下一个钩子或设置 `shortCircuit: true`。加载钩子可为自定义 URL 提供源码或覆盖文件格式。 解析钩子可向加载链传递 `format` 和 `importAttributes`。加载钩子可处理内建模块和 `data:` URL。覆盖归档模块格式时，需要磁盘上的原始源码或钩子提供的源码。只有字节码时会抛出 `ERR_NANOJS_UNSUPPORTED`。
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
 - `findSourceMap(path, error?)`
 - `getSourceMapsSupport()`、`setSourceMapsSupport(enabled, options?)`。在載入 CommonJS 或 ES 模組前啟用來源對映，JavaScript 堆疊就會顯示原始檔案位置。
@@ -22,7 +22,7 @@
 - `enableCompileCache(directory?)` 也接受 `{ directory, portable }`。快取會記錄各函式的緩衝區大小，讓編譯器為內容未變的 CommonJS 與 ES 模組預先配置記憶體。QuickJS 每次都會編譯原始碼，磁碟快取不含可執行的位元碼。預設目錄為系統暫存目錄下的 `node-compile-cache`。
 - `NODE_COMPILE_CACHE=DIR` 會在預載前啟用快取。`NODE_COMPILE_CACHE_PORTABLE=1` 使用相對於快取目錄的路徑，方便一併移動專案與快取。`portable` 選項優先於環境變數。設定 `NODE_DISABLE_COMPILE_CACHE=1` 時回傳 `DISABLED`；缺少讀取或寫入權限時回傳 `FAILED`。
 - `getCompileCacheDir()` 回傳目前使用的版本目錄或 `undefined`。可在啟動子行程等時機呼叫 `flushCompileCache()`，提前寫入原本會在結束時儲存的配置資料。撤銷目錄存取權會捨棄尚未寫入的資料。
-- `runMain(main?)`。启用 `async-io` 后，`register(specifier, parentURL?, options?)` 可在运行时向加载器线程注册钩子。初始化支持 JSON 数据，暂不支持转移列表。文件加载钩子可提供 `module`、`commonjs` 和 `json` 源码。导入 JSON 需指定 JSON 类型属性。
+- `runMain(main?)`。启用 `async-io` 后，`register(specifier, parentURL?, options?)` 可在运行时向加载器线程注册钩子。初始化接受有限的 JSON 数值、字符串、布尔值、null、只含可枚举数据属性的普通对象及无额外属性的稠密数组，暂不支持转移列表。文件加载钩子可提供 `module`、`commonjs` 和 `json` 源码。导入 JSON 需指定 JSON 类型属性。
 
 ## 类与接口
 

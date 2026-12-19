@@ -14,7 +14,7 @@ Import via `node:module` or `module`.
 - `isBuiltin(moduleName: string): boolean`
 - `syncBuiltinESMExports(): void`
 - `registerHooks(options: RegisterHooksOptions): { deregister(): void }` (sync CJS and ESM resolve/load hooks)
-- With `async-io`, `--loader=MODULE` (alias `--experimental-loader`) runs ESM hooks in a separate QuickJS thread with the same package archives. Synchronous hooks run first, then asynchronous hooks. Each group runs newest first. Hooks receive import attributes and must call the next hook or set `shortCircuit: true`. A load hook can supply source for a custom URL or override the format of a file.
+- With `async-io`, `--loader=MODULE` (alias `--experimental-loader`) runs ESM hooks in a separate QuickJS thread with the same package archives. Synchronous hooks run first, then asynchronous hooks. Each group runs newest first. Hooks receive import attributes and must call the next hook or set `shortCircuit: true`. A load hook can supply source for a custom URL or override the format of a file. Resolve hooks can return `format` and `importAttributes` for the load chain. Load hooks can intercept built-ins and `data:` URLs. Changing an archive entry’s format requires the original source on disk or source from a hook. Bytecode alone raises `ERR_NANOJS_UNSUPPORTED`.
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
 - `findSourceMap(path, error?)`
 - `getSourceMapsSupport()`, `setSourceMapsSupport(enabled, options?)`. Enable source maps before loading CommonJS or ES modules to use original file positions in JavaScript stacks.
@@ -22,7 +22,7 @@ Import via `node:module` or `module`.
 - `enableCompileCache(directory?)` also accepts `{ directory, portable }`. The cache stores per-function buffer sizes to preallocate compiler memory for unchanged CommonJS and ES modules. QuickJS always compiles the source; disk profiles contain no executable bytecode. The default directory is `node-compile-cache` under the system temporary directory.
 - `NODE_COMPILE_CACHE=DIR` enables caching before preloads. `NODE_COMPILE_CACHE_PORTABLE=1` uses paths relative to the cache, so a project and its cache can move together. The `portable` option overrides this setting. `NODE_DISABLE_COMPILE_CACHE=1` returns `DISABLED`. Missing read or write permission returns `FAILED`.
 - `getCompileCacheDir()` returns the active versioned directory or `undefined`. `flushCompileCache()` persists pending profiles before shutdown, for example before starting a child process. Revoking directory access discards pending profiles.
-- `runMain(main?)`. With `async-io`, `register(specifier, parentURL?, options?)` installs hooks on the loader thread at runtime. Initialization supports JSON data. Transfer lists are unsupported. File load hooks can provide `module`, `commonjs` and `json` source. JSON imports require the JSON type attribute.
+- `runMain(main?)`. With `async-io`, `register(specifier, parentURL?, options?)` installs hooks on the loader thread at runtime. Initialization accepts finite JSON values, plain objects with enumerable data properties and dense arrays without extra properties. Transfer lists are unsupported. File load hooks can provide `module`, `commonjs` and `json` source. JSON imports require the JSON type attribute.
 
 ## Classes & Interfaces
 

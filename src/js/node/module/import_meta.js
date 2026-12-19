@@ -15,10 +15,13 @@ runtime.setHook("runModule", function runModule(meta, evaluate) {
 export function resolveURL(specifier, parent) {
     const text = String(specifier);
     if (isBuiltin(text)) return text.startsWith("node:") ? text : "node:" + text;
-    if (path.isAbsolute(text) && (!parent || (path.sep === "\\" && !text.startsWith("/")))) {
-        const i = text.search(/[?#]/);
-        if (i < 0) return url.pathToFileURL(text).href;
-        return new url.URL(url.pathToFileURL(text.slice(0, i)).href + text.slice(i)).href;
+    // Absolute ESM specifiers are URL paths. Preserve existing percent escapes.
+    if (path.isAbsolute(text)) {
+        if (path.sep === "\\" && !text.startsWith("/")) {
+            const slash = text.replaceAll("\\", "/");
+            return new url.URL((slash.startsWith("//") ? "file:" : "file:///") + slash).href;
+        }
+        return new url.URL(text, parent || "file:///").href;
     }
     if (
         /^(?:\.{1,2}(?:\/|$)|\/|[a-z][a-z0-9+.-]*:)/i.test(text) ||
@@ -53,7 +56,7 @@ runtime.setHook("directoryImport", (directory, base) => {
     if (file) message += '\nDid you mean to import "' + file + '"?';
     throw codedError("ERR_UNSUPPORTED_DIR_IMPORT", message);
 });
-runtime.setHook("dataModule", (name) => {
+export function dataSource(name) {
     const comma = name.indexOf(",");
     if (comma < 0) throw codedError("ERR_INVALID_URL", "Invalid URL", TypeError);
     const fields = name.slice(5, comma).toLowerCase().split(";");
@@ -67,4 +70,5 @@ runtime.setHook("dataModule", (name) => {
     return fields.at(-1) === "base64"
         ? codec.decodeBytes(codec.base64ToBytes(source, /[-_]/.test(source)), "utf8")
         : source;
-});
+}
+runtime.setHook("dataModule", dataSource);

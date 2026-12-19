@@ -27,13 +27,44 @@ pub(crate) fn script_label<'a>(name: &'a str, kind: &str) -> std::borrow::Cow<'a
 }
 
 #[cfg(feature = "node")]
+#[derive(Default)]
+pub(super) struct RequireInput(pub std::cell::RefCell<Option<(String, Option<String>)>>);
+
+#[cfg(feature = "node")]
+#[derive(Default)]
+struct ResolutionHints(std::cell::RefCell<Option<(String, serde_json::Value)>>);
+
+#[cfg(feature = "node")]
+pub(super) fn require_id(ctx: &Ctx, path: String, supplied: bool) -> Result<String> {
+    super::internal::resolve("", &path)?;
+    if Path::new(&path).is_absolute() {
+        if !ctx
+            .userdata::<super::Startup>()
+            .is_some_and(|s| s.preserve_symlinks)
+        {
+            if let Ok(real) = dunce::canonicalize(&path) {
+                return Ok(real.to_string_lossy().into_owned());
+            }
+        }
+    } else if !supplied
+        || !has_url_scheme(&path)
+        || path.starts_with("njs:")
+        || path.starts_with("nanojs:")
+    {
+        return Err(Error::new_loading(&path));
+    }
+    Ok(path)
+}
+
+#[cfg(feature = "node")]
 fn loader_hook(
     ctx: &Ctx,
     kind: &'static str,
     name: &str,
     base: &str,
     attributes: Option<&ImportAttributes>,
-) -> Result<Option<String>> {
+    hints: Option<&serde_json::Value>,
+) -> Result<Option<serde_json::Value>> {
     let hook = crate::native::hook(ctx, "esmHooks")?;
     #[cfg(feature = "async-io")]
     let asynchronous = crate::native::shared(ctx)?.loader.get().is_some();
@@ -51,14 +82,30 @@ fn loader_hook(
             }
         }
     }
-    let context = serde_json::json!({"base":base,"importAttributes":values}).to_string();
-    if let Some(hook) = hook {
-        return hook.call((kind, name, context));
+    let mut context = serde_json::json!({"base":base,"importAttributes":values});
+    if let Some(hints) = hints {
+        for k in ["format", "importAttributes"] {
+            if let Some(v) = hints.get(k) {
+                context[k] = v.clone();
+            }
+        }
     }
-    #[cfg(feature = "async-io")]
-    return super::loader_thread::call(ctx, kind, name, &context);
-    #[cfg(not(feature = "async-io"))]
-    Ok(None)
+    let context = context.to_string();
+    let encoded: Option<String> = if let Some(hook) = hook {
+        hook.call((kind, name, context))?
+    } else {
+        #[cfg(feature = "async-io")]
+        {
+            super::loader_thread::call(ctx, kind, name, &context)?
+        }
+        #[cfg(not(feature = "async-io"))]
+        {
+            None
+        }
+    };
+    encoded
+        .map(|s| serde_json::from_str(&s).map_err(|_| Error::new_loading(name)))
+        .transpose()
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -76,31 +123,49 @@ impl Resolver for NanoResolver {
             return Ok(id);
         }
         #[cfg(feature = "node")]
-        let resolved =
-            if let Some(url) = loader_hook(ctx, "resolve", name, base, _attributes.as_ref())? {
-                super::internal::resolve(base, &url)?;
-                if url.starts_with("file:") {
-                    if let Ok(path) = crate::node_url::to_file_path(&url) {
-                        let preserve = ctx
-                            .userdata::<super::Startup>()
-                            .is_some_and(|s| s.preserve_symlinks);
-                        let path = if preserve {
-                            path
-                        } else {
-                            dunce::canonicalize(&path).unwrap_or(path)
-                        };
-                        file_id(&path, &url)?
+        let mut hints = None;
+        #[cfg(feature = "node")]
+        let resolved = if base.is_empty()
+            && crate::native::state::<RequireInput>(ctx)
+                .0
+                .borrow()
+                .as_ref()
+                .is_some_and(|(id, _)| id == name)
+        {
+            name.to_owned()
+        } else if let Some(result) =
+            loader_hook(ctx, "resolve", name, base, _attributes.as_ref(), None)?
+        {
+            let url = result["url"]
+                .as_str()
+                .ok_or_else(|| Error::new_resolving(base, name))?
+                .to_owned();
+            if result.get("format").is_some() || result.get("importAttributes").is_some() {
+                hints = Some(result);
+            }
+            super::internal::resolve(base, &url)?;
+            if url.starts_with("file:") {
+                if let Ok(path) = crate::node_url::to_file_path(&url) {
+                    let preserve = ctx
+                        .userdata::<super::Startup>()
+                        .is_some_and(|s| s.preserve_symlinks);
+                    let path = if preserve {
+                        path
                     } else {
-                        url
-                    }
-                } else if url.starts_with("node:") || url == "nanojs:runtime-info" {
-                    self.resolve_public(ctx, base, &url)?
+                        dunce::canonicalize(&path).unwrap_or(path)
+                    };
+                    file_id(&path, &url)?
                 } else {
                     url
                 }
+            } else if url.starts_with("node:") || url == "nanojs:runtime-info" {
+                self.resolve_public(ctx, base, &url)?
             } else {
-                self.resolve_public(ctx, base, name)?
-            };
+                url
+            }
+        } else {
+            self.resolve_public(ctx, base, name)?
+        };
         #[cfg(not(feature = "node"))]
         let resolved = self.resolve_public(ctx, base, name)?;
         #[cfg(feature = "node")]
@@ -119,6 +184,12 @@ impl Resolver for NanoResolver {
                     return Ok(url);
                 }
             }
+        }
+        #[cfg(feature = "node")]
+        if let Some(hints) = hints {
+            crate::native::state::<ResolutionHints>(ctx)
+                .0
+                .replace(Some((resolved.clone(), hints)));
         }
         Ok(resolved)
     }
@@ -185,11 +256,17 @@ impl NanoResolver {
             let url = if name.starts_with("file:") {
                 url::Url::parse(name)
             } else if Path::new(name).is_absolute() {
-                let i = name.find(['?', '#']).unwrap_or(name.len());
-                let mut url = crate::node_url::from_file_path(Path::new(&name[..i]))
-                    .map_err(|_| Error::new_resolving(base, name))?;
-                url.push_str(&name[i..]);
-                url::Url::parse(&url)
+                #[cfg(windows)]
+                let slash = name.replace('\\', "/");
+                #[cfg(windows)]
+                let href = if slash.starts_with("//") {
+                    format!("file:{slash}")
+                } else {
+                    format!("file:///{slash}")
+                };
+                #[cfg(not(windows))]
+                let href = format!("file://{name}");
+                url::Url::parse(&href)
             } else {
                 let parent =
                     url::Url::from_file_path(base).map_err(|_| Error::new_resolving(base, name))?;
@@ -339,11 +416,6 @@ impl Loader for NanoLoader {
             return super::internal::load(ctx, name);
         }
 
-        #[cfg(feature = "node")]
-        if name.starts_with("njs:builtin:") {
-            return Module::declare_def::<crate::builtins::facade::Builtin, _>(ctx.clone(), name);
-        }
-
         if name == "nanojs:runtime-info" {
             return Module::declare_def::<crate::info::js_runtime_info, _>(
                 ctx.clone(),
@@ -351,15 +423,6 @@ impl Loader for NanoLoader {
             );
         }
 
-        #[cfg(feature = "node")]
-        if name.starts_with("data:") {
-            let decode =
-                crate::native::hook(ctx, "dataModule")?.ok_or_else(|| Error::new_loading(name))?;
-            let source: String = decode.call((name,))?;
-            let module = Module::declare(ctx.clone(), name, source)?;
-            module.meta()?.set("url", name)?;
-            return Ok(module);
-        }
         #[cfg(feature = "node")]
         let local = if name.starts_with("file:") {
             crate::node_url::to_file_path(name).ok()
@@ -390,7 +453,20 @@ impl Loader for NanoLoader {
         }
         let path = Path::new(name);
         #[cfg(feature = "node")]
-        let transformed = if crate::native::hook(ctx, "esmHooks")?.is_some() || {
+        let hints = crate::native::state::<ResolutionHints>(ctx)
+            .0
+            .take()
+            .filter(|(key, _)| key == id)
+            .map(|(_, h)| h);
+        #[cfg(feature = "node")]
+        let input = crate::native::state::<RequireInput>(ctx);
+        #[cfg(feature = "node")]
+        let required = input.0.borrow().as_ref().is_some_and(|(key, _)| key == id);
+        #[cfg(feature = "node")]
+        let transformed = if required {
+            let (_, source) = input.0.borrow_mut().take().unwrap();
+            Some(serde_json::json!({"format":"module","source":source}))
+        } else if crate::native::hook(ctx, "esmHooks")?.is_some() || {
             #[cfg(feature = "async-io")]
             {
                 crate::native::shared(ctx)?.loader.get().is_some()
@@ -401,34 +477,48 @@ impl Loader for NanoLoader {
             }
         } {
             let url;
-            let href = if local.is_some() || virtual_url {
+            let href = if let Some(public) = id.strip_prefix("njs:builtin:") {
+                public
+            } else if local.is_some() || virtual_url {
                 id
             } else {
                 url = crate::node_url::from_file_path(path)
                     .map_err(|e| Error::new_loading_message(name, e.message()))?;
                 &url
             };
-            loader_hook(ctx, "load", href, "", attributes.as_ref())?
+            loader_hook(ctx, "load", href, "", attributes.as_ref(), hints.as_ref())?
         } else {
             None
         };
+        #[cfg(feature = "node")]
+        let format = transformed
+            .as_ref()
+            .and_then(|v| v["format"].as_str())
+            .or_else(|| hints.as_ref().and_then(|v| v["format"].as_str()));
+        #[cfg(feature = "node")]
+        let source = transformed.as_ref().and_then(|v| v["source"].as_str());
         #[cfg(not(feature = "node"))]
-        let transformed: Option<String> = None;
-        let (format, source) = match transformed.as_deref() {
-            Some(encoded) => match encoded.split_once('\n') {
-                Some((fmt, source)) => (Some(fmt), Some(source)),
-                None => (Some(encoded), None),
-            },
-            None => (None, None),
-        };
+        let (format, source): (Option<&str>, Option<&str>) = (None, None);
+        #[cfg(feature = "node")]
+        if id.starts_with("njs:builtin:")
+            && source.is_none()
+            && matches!(format, None | Some("builtin"))
+        {
+            return Module::declare_def::<crate::builtins::facade::Builtin, _>(ctx.clone(), id);
+        }
         let disk;
         let text = if let Some(source) = source {
             source
+        } else if cfg!(feature = "node") && id.starts_with("data:") {
+            let decode =
+                crate::native::hook(ctx, "dataModule")?.ok_or_else(|| Error::new_loading(id))?;
+            disk = decode.call::<_, String>((id,))?;
+            disk.as_str()
         } else {
             if virtual_url {
                 return Err(Error::new_loading(id));
             }
-            if let Some(module) = super::packages::load(ctx, id)? {
+            if let Some(module) = super::packages::load(ctx, id, format)? {
                 return Ok(module);
             }
             disk = std::fs::read_to_string(path).map_err(|e| {
@@ -450,6 +540,12 @@ impl Loader for NanoLoader {
                 .map(ImportAttributes::get_type)
                 .transpose()?
                 .flatten();
+            #[cfg(feature = "node")]
+            let kind = hints
+                .as_ref()
+                .and_then(|v| v.get("importAttributes"))
+                .map(|attrs| attrs["type"].as_str().map(str::to_owned))
+                .unwrap_or(kind);
             if kind.as_deref() != Some("json") {
                 let error = rquickjs::Exception::from_message(
                     ctx.clone(),
@@ -482,7 +578,12 @@ impl Loader for NanoLoader {
                     cjs_facade(name, names.iter().map(String::as_str)),
                 )?;
                 install_cjs_loader(ctx, &module)?;
-                if transformed.is_some() {
+                #[cfg(feature = "node")]
+                if source.is_some() {
+                    module.meta()?.set(
+                        "fromDisk",
+                        transformed.as_ref().is_some_and(|v| v["fromDisk"] == true),
+                    )?;
                     module.meta()?.set("cjsSource", text)?;
                 }
                 return Ok(module);
@@ -504,7 +605,7 @@ pub(super) fn install_cjs_loader<'js>(ctx: &Ctx<'js>, module: &Module<'js>) -> R
 
 pub(super) fn cjs_facade<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> String {
     let mut source = format!(
-        "const value=import.meta.load({},import.meta.cjsSource,import.meta.url);export default value;\n",
+        "const value=import.meta.load({},import.meta.cjsSource,import.meta.url,import.meta.fromDisk);export default value;\n",
         js_string(name)
     );
     for (i, key) in names.into_iter().enumerate() {
@@ -538,7 +639,12 @@ pub(super) fn install_file_meta<'js>(
     {
         let meta = module.meta()?;
         meta.set("main", false)?;
-        return meta.set("url", name);
+        let href = name.strip_prefix("njs:builtin:").unwrap_or(name);
+        if let Some(factory) = crate::native::hook(ctx, "metaResolver")? {
+            let resolve: rquickjs::Function = factory.call((href, href))?;
+            meta.set("resolve", resolve)?;
+        }
+        return meta.set("url", href);
     }
     let local;
     let (url, name) = if name.starts_with("file:") {

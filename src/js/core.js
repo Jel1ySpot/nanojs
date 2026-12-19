@@ -677,15 +677,12 @@ function cjsResolveDefault(specifier, fromDirectory) {
     );
 }
 
-function cjsResolve(specifier, fromDirectory, parentFilename, options) {
+function cjsResolve(specifier, fromDirectory, parentFilename, options, details) {
+    if (typeof cjsHooks.resolve === "function")
+        return cjsHooks.resolve(specifier, fromDirectory, parentFilename, options, details);
     const archived =
         options?.paths === undefined && cjsHooks.packageResolve?.(parentFilename ?? "", specifier);
-    if (archived) return archived;
-    if (typeof cjsHooks.resolve === "function") {
-        const hooked = cjsHooks.resolve(specifier, fromDirectory, parentFilename, options);
-        if (typeof hooked === "string" && hooked.length > 0) return hooked;
-    }
-    return cjsResolveDefault(specifier, fromDirectory);
+    return archived || cjsResolveDefault(specifier, fromDirectory);
 }
 
 export { cjsHooks };
@@ -740,16 +737,19 @@ function cjsMakeRequire(filename, dirname) {
             const mock = cjsHooks.moduleMocks.get(cjsHooks.resolveBuiltin(specifier) ?? specifier);
             if (mock) return mock.require();
         }
-        if (!specifier.startsWith("node:") && cjsCache[specifier])
-            return cjsCache[specifier].exports;
-        const builtin = cjsBuiltin(specifier);
-        if (builtin != null) return builtin;
-        const resolved = cjsResolve(specifier, dirname, filename);
+        const details = cjsHooks.hasResolveHooks?.() ? {} : undefined;
+        if (!details) {
+            if (!specifier.startsWith("node:") && cjsCache[specifier])
+                return cjsCache[specifier].exports;
+            const builtin = cjsBuiltin(specifier);
+            if (builtin != null) return builtin;
+        }
+        const resolved = cjsResolve(specifier, dirname, filename, undefined, details);
         const mock = cjsHooks.moduleMocks?.get(resolved);
         if (mock) return mock.require();
         const resolvedBuiltin = cjsBuiltin(resolved);
         if (resolvedBuiltin != null) return resolvedBuiltin;
-        return cjsLoadResolved(resolved, filename);
+        return cjsLoadResolved(resolved, filename, undefined, resolved, details);
     }
     const require = function require(specifier) {
         const trace = cjsHooks.requireTrace;
@@ -764,7 +764,7 @@ function cjsMakeRequire(filename, dirname) {
     };
     require.resolve = function resolve(specifier, options) {
         validateRequest(specifier, true);
-        if (cjsHooks.resolveBuiltin?.(specifier)) return specifier;
+        if (!cjsHooks.hasResolveHooks?.() && cjsHooks.resolveBuiltin?.(specifier)) return specifier;
         return cjsResolve(specifier, dirname, filename, options);
     };
     if (cjsHooks.resolveLookupPaths) {
@@ -864,16 +864,14 @@ export function cjsRequireModule(filename, supplied) {
                 " not supported. Instead change the require to a dynamic import() which is available in all CommonJS modules.",
             "ERR_REQUIRE_ESM"
         );
-    const namespace = supplied
-        ? cjsHooks.requireTransformed(filename, supplied)
-        : cjsHooks.requireEsm(filename);
+    const namespace = cjsHooks.requireEsm(filename, supplied?.source);
     const exports = Object.hasOwn(namespace, "module.exports")
         ? namespace["module.exports"]
         : namespace;
     return exports;
 }
 
-function cjsLoadResolved(filename, parentFilename, supplied, cacheKey = filename) {
+function cjsLoadResolved(filename, parentFilename, supplied, cacheKey = filename, details) {
     cjsHooks.reportDependency?.(filename);
     if (cjsCache[cacheKey]) {
         const cached = cjsCache[cacheKey];
@@ -883,7 +881,8 @@ function cjsLoadResolved(filename, parentFilename, supplied, cacheKey = filename
     let ext = path.extname(filename);
     const kind = cjsHooks.packageKind?.(filename);
     const hooked =
-        supplied ?? (typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined);
+        supplied ??
+        (typeof cjsHooks.load === "function" ? cjsHooks.load(filename, details) : undefined);
     if (hooked && typeof hooked.format === "string")
         ext =
             hooked.format === "module"
@@ -961,12 +960,12 @@ function cjsExecuteEntry(source, filename) {
     return cjsEvaluate(module, source, null, true);
 }
 
-function cjsLoadEntry(filename, source, url) {
+function cjsLoadEntry(filename, source, url, fromDisk) {
     return cjsLoadResolved(
         filename,
         null,
         source === undefined ? undefined : { format: "commonjs", source },
-        source !== undefined && /[?#]/.test(url) ? url : filename
+        source !== undefined && !fromDisk && /[?#]/.test(url) ? url : filename
     );
 }
 

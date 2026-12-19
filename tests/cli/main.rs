@@ -17,6 +17,8 @@ mod globals;
 mod intl;
 #[cfg(all(feature = "node", feature = "async-io"))]
 mod lifecycle;
+#[cfg(feature = "node")]
+mod loader_edges;
 #[cfg(feature = "std-api")]
 mod modules;
 #[cfg(feature = "std-api")]

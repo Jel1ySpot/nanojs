@@ -64,11 +64,32 @@ pub(crate) fn import<'js>(ctx: &Ctx<'js>, path: &str) -> Result<Object<'js>> {
     import_sync(ctx, CString::new(format!("./{path}"))?, false)
 }
 
-pub(super) fn require_esm<'js>(ctx: Ctx<'js>, path: String) -> Result<Object<'js>> {
-    if !std::path::Path::new(&path).is_absolute() {
-        return Err(Error::new_loading(&path));
+pub(super) fn require_esm<'js>(
+    ctx: Ctx<'js>,
+    path: String,
+    source: Option<String>,
+) -> Result<Object<'js>> {
+    #[cfg(feature = "node")]
+    {
+        // Resolution and synchronous hooks already ran in the require call.
+        // Hand the canonical ID and optional transformed text to the native
+        // loader only for the duration of this synchronous import.
+        let id = super::loader::require_id(&ctx, path, source.is_some())?;
+        let specifier = CString::new(id.as_str())?;
+        let pending = crate::native::state::<super::loader::RequireInput>(&ctx);
+        let previous = pending.0.replace(Some((id, source)));
+        let result = import_sync(&ctx, specifier, true);
+        pending.0.replace(previous);
+        result
     }
-    import_sync(&ctx, CString::new(path)?, true)
+    #[cfg(not(feature = "node"))]
+    {
+        let _ = source;
+        if !std::path::Path::new(&path).is_absolute() {
+            return Err(Error::new_loading(&path));
+        }
+        import_sync(&ctx, CString::new(path)?, true)
+    }
 }
 fn import_sync<'js>(ctx: &Ctx<'js>, specifier: CString, user: bool) -> Result<Object<'js>> {
     // SAFETY: the context and string stay live during the call. The helper

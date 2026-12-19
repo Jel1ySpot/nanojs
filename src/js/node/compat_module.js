@@ -201,7 +201,10 @@ cjsHooks.createModule = function createModule(filename, parentFilename) {
     const module = new Module(filename, parent);
     module.filename = filename;
     module.path = path.dirname(filename);
-    module.paths = nodeModulePaths(module.path);
+    module.paths =
+        !path.isAbsolute(filename) && urlModule.URL.canParse(filename)
+            ? []
+            : nodeModulePaths(module.path);
     return module;
 };
 
@@ -408,16 +411,6 @@ function registerHooks(hooks) {
     return instance;
 }
 
-function ensureHookSync(result, name) {
-    if (result && typeof result.then === "function") {
-        throw moduleError(
-            "ERR_INVALID_RETURN_VALUE",
-            'The "' + name + '" hook must return synchronously'
-        );
-    }
-    return result;
-}
-
 function hookUrl(value) {
     const text = String(value);
     if (path.isAbsolute(text)) return pathToFileHref(text);
@@ -431,98 +424,91 @@ function hookPath(value) {
 }
 
 function formatForPath(filename) {
+    if (!path.isAbsolute(filename)) return resolveBuiltin(filename) ? "builtin" : undefined;
+    const kind = cjsHooks.packageKind?.(filename);
+    if (kind != null) return ["module", "commonjs", "json"][kind];
     const extension = path.extname(filename);
     if (extension === ".json") return "json";
     if (extension === ".mjs") return "module";
-    if (extension === ".cjs" || extension === ".js") return "commonjs";
-    return undefined;
+    if (extension === ".cjs") return "commonjs";
+    if (extension === ".js" || !extension) return packageType(filename);
 }
 
-cjsHooks.resolve = function cjsResolveHook(specifier, fromDirectory, parentFilename, options) {
-    if (resolveHooks.length === 0) return resolveRequest(specifier, fromDirectory, options);
+cjsHooks.hasResolveHooks = () => resolveHooks.length !== 0;
+cjsHooks.resolve = function (specifier, fromDirectory, parentFilename, options, details) {
+    function defaultResolve(name, parent) {
+        const builtin = resolveBuiltin(name);
+        if (builtin) return builtin;
+        if (
+            parent &&
+            !path.isAbsolute(parent) &&
+            urlModule.URL.canParse(parent) &&
+            !path.isAbsolute(name)
+        )
+            throw moduleError(
+                "MODULE_NOT_FOUND",
+                "Cannot resolve " + name + " from " + parent,
+                Error
+            );
+        const archived =
+            options?.paths === undefined && cjsHooks.packageResolve?.(parent ?? "", name);
+        return (
+            archived ||
+            resolveRequest(
+                name,
+                parent && path.isAbsolute(parent) ? path.dirname(parent) : fromDirectory,
+                options
+            )
+        );
+    }
+    if (!resolveHooks.length) return defaultResolve(specifier, parentFilename);
     const parentURL = parentFilename
-        ? pathToFileHref(parentFilename)
+        ? hookUrl(parentFilename)
         : pathToFileHref(path.join(fromDirectory, "__nanojs_hook_parent__.js"));
     const context = {
         conditions: HOOK_CONDITIONS_REQUIRE.slice(),
-        importAttributes: null,
+        importAttributes: {},
         parentURL,
     };
-
-    function nextResolve(currentSpecifier, _currentContext) {
-        const resolved = resolveRequest(String(currentSpecifier), fromDirectory, options);
-        return {
-            url: hookUrl(resolved),
-            format: formatForPath(resolved),
-            shortCircuit: true,
-        };
-    }
-
-    function run(index, currentSpecifier, currentContext) {
-        if (index < 0) {
-            return nextResolve(currentSpecifier, currentContext);
-        }
-        const hook = resolveHooks[index];
-        return ensureHookSync(
-            hook.resolve(currentSpecifier, currentContext, (nextSpecifier, nextContext) =>
-                run(index - 1, nextSpecifier, nextContext || currentContext)
-            ),
-            "resolve"
+    const loader = runtime.load("node/module/loader.js");
+    const result = loader.runSync(resolveHooks, "resolve", specifier, context, (name, ctx) => {
+        const resolved = defaultResolve(
+            String(name),
+            ctx.parentURL === parentURL ? parentFilename : hookPath(ctx.parentURL)
         );
-    }
-
-    const result = run(resolveHooks.length - 1, specifier, context);
-    if (result === undefined || result === null) return undefined;
-    if (typeof result !== "object" || typeof result.url !== "string") {
-        throw moduleError(
-            "ERR_INVALID_RETURN_VALUE",
-            'The "resolve" hook must return an object with a "url" property'
-        );
+        return { url: hookUrl(resolved), format: formatForPath(resolved), shortCircuit: true };
+    });
+    if (typeof result?.url !== "string" || !urlModule.URL.canParse(result.url))
+        throw moduleError("ERR_INVALID_RETURN_VALUE", "resolve must return an absolute URL");
+    if (details) {
+        details.format = result.format;
+        details.importAttributes = result.importAttributes;
     }
     return hookPath(result.url);
 };
 
-cjsHooks.load = function cjsLoadHook(filename) {
-    if (loadHooks.length === 0) return undefined;
-    const url = pathToFileHref(filename);
-    const format = formatForPath(filename) || "commonjs";
+cjsHooks.load = function (filename, details) {
+    if (!loadHooks.length && !details?.format) return;
+    const url = hookUrl(filename);
+    const format = details?.format ?? formatForPath(filename);
     const context = {
         conditions: HOOK_CONDITIONS_REQUIRE.slice(),
         format,
-        importAttributes: null,
+        importAttributes: details?.importAttributes ?? {},
     };
-
-    let fallback;
-    function nextLoad(_currentUrl, currentContext) {
-        return (fallback = {
-            format: currentContext && currentContext.format ? currentContext.format : format,
-            source: null,
-            shortCircuit: true,
-        });
-    }
-
-    function run(index, currentUrl, currentContext) {
-        if (index < 0) {
-            return nextLoad(currentUrl, currentContext);
-        }
-        const hook = loadHooks[index];
-        return ensureHookSync(
-            hook.load(currentUrl, currentContext, (nextUrl, nextContext) =>
-                run(index - 1, nextUrl, nextContext || currentContext)
-            ),
-            "load"
-        );
-    }
-
-    const result = run(loadHooks.length - 1, url, context);
-    if (result === undefined || result === null) return undefined;
-    if (typeof result !== "object") {
-        throw moduleError("ERR_INVALID_RETURN_VALUE", 'The "load" hook must return an object');
-    }
-    if (result === fallback && result.source == null && result.format === format) return;
+    const loader = runtime.load("node/module/loader.js");
+    const result = loader.runSync(loadHooks, "load", url, context, (name, ctx) => {
+        if (name !== url || (!path.isAbsolute(filename) && urlModule.URL.canParse(filename)))
+            return loader.load(name, ctx);
+        return { format: ctx.format, source: null, shortCircuit: true };
+    });
+    if (!result || typeof result !== "object")
+        throw moduleError("ERR_INVALID_RETURN_VALUE", "load must return an object");
+    if (result.source == null && result.format === formatForPath(filename) && !details?.format)
+        return;
     return {
-        source: result.source == null ? undefined : String(result.source),
-        format: typeof result.format === "string" ? result.format : undefined,
+        source: result.source == null ? undefined : loader.sourceText(result.source),
+        format: result.format ?? format,
     };
 };
 
@@ -559,9 +545,23 @@ function register(specifier, parentURL, options) {
         )
             invalid();
         active.add(value);
-        for (const key of Reflect.ownKeys(value)) {
+        const array = Array.isArray(value);
+        const keys = Reflect.ownKeys(value);
+        if (array && keys.length !== value.length + 1) invalid();
+        for (const key of keys) {
+            if (array && key === "length") continue;
+            if (
+                array &&
+                (typeof key !== "string" ||
+                    !Number.isInteger(+key) ||
+                    +key < 0 ||
+                    +key >= value.length ||
+                    String(+key) !== key)
+            )
+                invalid();
             const property = Object.getOwnPropertyDescriptor(value, key);
-            if (typeof key === "symbol" || !("value" in property)) invalid();
+            if (typeof key === "symbol" || !property?.enumerable || !("value" in property))
+                invalid();
             validate(property.value);
         }
         active.delete(value);
@@ -1167,7 +1167,7 @@ cjsHooks.requireModule = !runtime.noRequireModule;
 cjsHooks.isModule = isModule;
 runtime.setHook("packageType", packageType);
 runtime.setHook("cjsReexport", (base, id) => {
-    if (Module.isBuiltin(id)) return;
+    if (Module.isBuiltin(id) || (!path.isAbsolute(base) && !path.isAbsolute(id))) return;
     let target;
     try {
         target = cjsHooks.packageResolve?.(base, id) ?? resolveRequest(id, path.dirname(base));

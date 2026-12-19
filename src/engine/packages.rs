@@ -583,7 +583,11 @@ fn load_error<T>(ctx: &Ctx, name: &str, data: &[u8]) -> Result<T> {
     Err(Exception::throw_syntax(ctx, &message))
 }
 
-pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>>> {
+pub(super) fn load<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    format: Option<&str>,
+) -> Result<Option<Module<'js>>> {
     let Some(pkgs) = ctx.userdata::<Packages>() else {
         return Ok(None);
     };
@@ -592,6 +596,21 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
         return Ok(None);
     };
     let kind = file.kind;
+    // Bytecode is tied to the original parse goal. A different format
+    // requires source from the materialized package, never reinterpret bytecode.
+    if let Some(requested) = format {
+        if ["module", "commonjs", "json"].get(kind as usize).copied() != Some(requested) {
+            if Path::new(path.as_ref()).is_file() {
+                return Ok(None);
+            }
+            let error = Exception::from_message(
+                ctx.clone(),
+                "Changing the format of archived bytecode requires source",
+            )?;
+            error.as_object().set("code", "ERR_NANOJS_UNSUPPORTED")?;
+            return Err(error.throw());
+        }
+    }
     let module = match kind {
         // SAFETY: archives are installed only by Engine::with_packages.
         0 => unsafe { Module::from_load_fn(ctx.clone(), name, read_module)? },

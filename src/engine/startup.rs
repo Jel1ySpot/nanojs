@@ -167,7 +167,8 @@ impl Startup {
     pub(super) fn preload(&self, ctx: &Ctx, shared: &Rc<Shared>) -> Result<(), EngineError> {
         #[cfg(feature = "async-io")]
         if !self.loaders.is_empty() {
-            let loader = super::loader_thread::LoaderThread::start(self, shared.argv[0].clone())?;
+            let loader =
+                super::loader_thread::LoaderThread::start(ctx, self, shared.argv[0].clone())?;
             shared
                 .loader
                 .set(loader)

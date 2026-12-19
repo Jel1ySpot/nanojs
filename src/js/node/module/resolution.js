@@ -319,7 +319,7 @@ function resolveRequest(request, directory, options, esm = false) {
         const target = scopeTarget(request, directory, esm);
         if (target) {
             if (path.isAbsolute(target) || target.startsWith("node:")) return target;
-            return resolveRequest(target, directory, undefined, esm);
+            return resolveRequest(target, path.dirname(scope(directory).pjsonPath), undefined, esm);
         }
     }
     if (runtime.packageMap && !relative && !path.isAbsolute(request)) {

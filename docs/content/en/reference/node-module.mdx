@@ -14,7 +14,7 @@ Import via `node:module` or `module`.
 - `isBuiltin(moduleName: string): boolean`
 - `syncBuiltinESMExports(): void`
 - `registerHooks(options: RegisterHooksOptions): { deregister(): void }` (sync CJS and ESM resolve/load hooks)
-- With `async-io`, `--loader=MODULE` (alias `--experimental-loader`) runs ESM `initialize`, `resolve` and file `load` hooks in a separate QuickJS thread. Resolution hooks can return a file URL and a load hook can provide JavaScript module source. Hooks run in reverse registration order and must call the next hook or set `shortCircuit: true`.
+- With `async-io`, `--loader=MODULE` (alias `--experimental-loader`) runs ESM hooks in a separate QuickJS thread with the same package archives. Synchronous hooks run first, then asynchronous hooks. Each group runs newest first. Hooks receive import attributes and must call the next hook or set `shortCircuit: true`. A load hook can supply source for a custom URL or override the format of a file.
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
 - `findSourceMap(path, error?)`
 - `getSourceMapsSupport()`, `setSourceMapsSupport(enabled, options?)`. Enable source maps before loading CommonJS or ES modules to use original file positions in JavaScript stacks.

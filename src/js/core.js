@@ -782,7 +782,7 @@ function cjsMakeRequire(filename, dirname) {
     return require;
 }
 
-function cjsEvaluate(module, source, parent, entry = false) {
+function cjsEvaluate(module, source, parent, entry = false, cacheKey = module.filename) {
     const dirname = path.dirname(module.filename);
     const require = cjsMakeRequire(module.filename, dirname);
     module.require = require;
@@ -828,7 +828,7 @@ function cjsEvaluate(module, source, parent, entry = false) {
         cjsHooks.finishLoading?.(module);
         return module.exports;
     } catch (error) {
-        delete cjsCache[module.filename];
+        delete cjsCache[cacheKey];
         throw error;
     }
 }
@@ -854,7 +854,7 @@ function cjsModuleRecord(filename, parentFilename, exports, loaded) {
     };
 }
 
-export function cjsRequireModule(filename) {
+export function cjsRequireModule(filename, supplied) {
     if (cjsHooks.requireModule === false)
         throw cjsError(
             "require() of ES Module " +
@@ -862,17 +862,19 @@ export function cjsRequireModule(filename) {
                 " not supported. Instead change the require to a dynamic import() which is available in all CommonJS modules.",
             "ERR_REQUIRE_ESM"
         );
-    const namespace = cjsHooks.requireEsm(filename);
+    const namespace = supplied
+        ? cjsHooks.requireTransformed(filename, supplied)
+        : cjsHooks.requireEsm(filename);
     const exports = Object.hasOwn(namespace, "module.exports")
         ? namespace["module.exports"]
         : namespace;
     return exports;
 }
 
-function cjsLoadResolved(filename, parentFilename, supplied) {
+function cjsLoadResolved(filename, parentFilename, supplied, cacheKey = filename) {
     cjsHooks.reportDependency?.(filename);
-    if (cjsCache[filename]) {
-        const cached = cjsCache[filename];
+    if (cjsCache[cacheKey]) {
+        const cached = cjsCache[cacheKey];
         if (cached.loaded === false) cjsHooks.circular?.(cached);
         return cached.exports;
     }
@@ -880,7 +882,13 @@ function cjsLoadResolved(filename, parentFilename, supplied) {
     const kind = cjsHooks.packageKind?.(filename);
     const hooked =
         supplied ?? (typeof cjsHooks.load === "function" ? cjsHooks.load(filename) : undefined);
-    if (hooked && typeof hooked.format === "string") ext = "." + hooked.format;
+    if (hooked && typeof hooked.format === "string")
+        ext =
+            hooked.format === "module"
+                ? ".mjs"
+                : hooked.format === "commonjs"
+                  ? ".cjs"
+                  : "." + hooked.format;
     else if (
         kind === 0 ||
         (kind == null && (ext === ".js" || !ext) && cjsHooks.isModule?.(filename))
@@ -891,18 +899,19 @@ function cjsLoadResolved(filename, parentFilename, supplied) {
             ? String(hooked.source)
             : undefined;
     if (
+        !hooked?.format &&
         hookedSource === undefined &&
         cjsHooks.loadExtension &&
         ext !== ".mjs" &&
         (kind == null || ext === ".node")
     ) {
         const module = cjsModuleRecord(filename, parentFilename, {}, false);
-        cjsCache[filename] = module;
+        cjsCache[cacheKey] = module;
         module.parent?.children.push(module);
         try {
             return cjsHooks.loadExtension(module, filename);
         } catch (error) {
-            delete cjsCache[filename];
+            delete cjsCache[cacheKey];
             throw error;
         }
     }
@@ -921,20 +930,23 @@ function cjsLoadResolved(filename, parentFilename, supplied) {
             );
         }
         const module = cjsModuleRecord(filename, parentFilename, exports, true);
-        cjsCache[filename] = module;
+        cjsCache[cacheKey] = module;
         return exports;
     }
     if (ext === ".mjs") {
-        const exports = cjsRequireModule(filename);
-        cjsCache[filename] = cjsModuleRecord(filename, parentFilename, exports, true);
+        const exports = cjsRequireModule(
+            filename,
+            hooked?.format === "module" ? hooked : undefined
+        );
+        cjsCache[cacheKey] = cjsModuleRecord(filename, parentFilename, exports, true);
         return exports;
     }
     // Failed reads must not leave an empty module in the cache.
     const source = hookedSource !== undefined ? hookedSource : cjsRead(filename);
     const module = cjsModuleRecord(filename, parentFilename, {}, false);
-    cjsCache[filename] = module;
+    cjsCache[cacheKey] = module;
     if (module.parent) module.parent.children.push(module);
-    return cjsEvaluate(module, source, module.parent);
+    return cjsEvaluate(module, source, module.parent, false, cacheKey);
 }
 
 function cjsExecuteEntry(source, filename) {
@@ -947,11 +959,12 @@ function cjsExecuteEntry(source, filename) {
     return cjsEvaluate(module, source, null, true);
 }
 
-function cjsLoadEntry(filename, source) {
+function cjsLoadEntry(filename, source, url) {
     return cjsLoadResolved(
         filename,
         null,
-        source === undefined ? undefined : { format: "commonjs", source }
+        source === undefined ? undefined : { format: "commonjs", source },
+        source !== undefined && /[?#]/.test(url) ? url : filename
     );
 }
 

@@ -27,15 +27,36 @@ pub(crate) fn script_label<'a>(name: &'a str, kind: &str) -> std::borrow::Cow<'a
 }
 
 #[cfg(feature = "node")]
-fn loader_hook(ctx: &Ctx, kind: &'static str, name: &str, base: &str) -> Result<Option<String>> {
-    if let Some(hook) = crate::native::hook(ctx, "esmHooks")? {
-        let result: Option<String> = hook.call((kind, name, base))?;
-        if result.is_some() {
-            return Ok(result);
+fn loader_hook(
+    ctx: &Ctx,
+    kind: &'static str,
+    name: &str,
+    base: &str,
+    attributes: Option<&ImportAttributes>,
+) -> Result<Option<String>> {
+    let hook = crate::native::hook(ctx, "esmHooks")?;
+    #[cfg(feature = "async-io")]
+    let asynchronous = crate::native::shared(ctx)?.loader.get().is_some();
+    #[cfg(not(feature = "async-io"))]
+    let asynchronous = false;
+    if hook.is_none() && !asynchronous {
+        return Ok(None);
+    }
+    let mut values = std::collections::BTreeMap::new();
+    if let Some(attrs) = attributes {
+        for key in attrs.keys() {
+            let key = key?;
+            if let Some(value) = attrs.get(&key)? {
+                values.insert(key, value);
+            }
         }
     }
+    let context = serde_json::json!({"base":base,"importAttributes":values}).to_string();
+    if let Some(hook) = hook {
+        return hook.call((kind, name, context));
+    }
     #[cfg(feature = "async-io")]
-    return super::loader_thread::call(ctx, kind, name, base);
+    return super::loader_thread::call(ctx, kind, name, &context);
     #[cfg(not(feature = "async-io"))]
     Ok(None)
 }
@@ -55,18 +76,32 @@ impl Resolver for NanoResolver {
             return Ok(id);
         }
         #[cfg(feature = "node")]
-        if let Some(url) = loader_hook(ctx, "resolve", name, base)? {
-            if url.starts_with("file:") {
-                // A loader can supply source for a virtual file URL that
-                // cannot be represented by a path on the current platform.
-                return Ok(match crate::node_url::to_file_path(&url) {
-                    Ok(path) => file_id(&path, &url)?,
-                    Err(_) => url,
-                });
-            }
-            super::internal::resolve(base, &url)?;
-            return self.resolve_public(ctx, base, &url);
-        }
+        let resolved =
+            if let Some(url) = loader_hook(ctx, "resolve", name, base, _attributes.as_ref())? {
+                super::internal::resolve(base, &url)?;
+                if url.starts_with("file:") {
+                    if let Ok(path) = crate::node_url::to_file_path(&url) {
+                        let preserve = ctx
+                            .userdata::<super::Startup>()
+                            .is_some_and(|s| s.preserve_symlinks);
+                        let path = if preserve {
+                            path
+                        } else {
+                            dunce::canonicalize(&path).unwrap_or(path)
+                        };
+                        file_id(&path, &url)?
+                    } else {
+                        url
+                    }
+                } else if url.starts_with("node:") || url == "nanojs:runtime-info" {
+                    self.resolve_public(ctx, base, &url)?
+                } else {
+                    url
+                }
+            } else {
+                self.resolve_public(ctx, base, name)?
+            };
+        #[cfg(not(feature = "node"))]
         let resolved = self.resolve_public(ctx, base, name)?;
         #[cfg(feature = "node")]
         if ctx
@@ -139,12 +174,6 @@ impl NanoResolver {
         if name == "nanojs:runtime-info" {
             return Ok(name.to_string());
         }
-        if let Some(path) = super::packages::resolve(ctx, base, name, false)? {
-            if path.starts_with("node:") {
-                return self.resolve_public(ctx, base, &path);
-            }
-            return Ok(path);
-        }
         #[cfg(feature = "node")]
         if name.starts_with("file:")
             || (name.contains(['?', '#', '%'])
@@ -155,22 +184,32 @@ impl NanoResolver {
         {
             let url = if name.starts_with("file:") {
                 url::Url::parse(name)
+            } else if Path::new(name).is_absolute() {
+                let i = name.find(['?', '#']).unwrap_or(name.len());
+                let mut url = crate::node_url::from_file_path(Path::new(&name[..i]))
+                    .map_err(|_| Error::new_resolving(base, name))?;
+                url.push_str(&name[i..]);
+                url::Url::parse(&url)
             } else {
                 let parent =
                     url::Url::from_file_path(base).map_err(|_| Error::new_resolving(base, name))?;
-                #[cfg(windows)]
-                let name = if Path::new(name).is_absolute() {
-                    format!("file:///{}", name.replace('\\', "/"))
-                } else {
-                    name.to_owned()
-                };
-                parent.join(&name)
+                parent.join(name)
             }
             .map_err(|_| Error::new_resolving(base, name))?;
             let path = crate::node_url::to_file_path(url.as_str())
                 .map_err(|e| Error::new_resolving_message(base, name, e.message()))?;
-            let resolved = self.resolve_path(ctx, base, &path.to_string_lossy())?;
+            let resolved =
+                match super::packages::resolve(ctx, base, &path.to_string_lossy(), false)? {
+                    Some(path) => path,
+                    None => self.resolve_path(ctx, base, &path.to_string_lossy())?,
+                };
             return file_id(Path::new(&resolved), url.as_str());
+        }
+        if let Some(path) = super::packages::resolve(ctx, base, name, false)? {
+            if path.starts_with("node:") {
+                return self.resolve_public(ctx, base, &path);
+            }
+            return Ok(path);
         }
         #[cfg(not(feature = "node"))]
         if name.starts_with("file://") {
@@ -328,30 +367,18 @@ impl Loader for NanoLoader {
             None
         };
         #[cfg(feature = "node")]
-        if name.starts_with("file:") && local.is_none() {
-            // Only the resolve hook can return an unmapped file URL.
-            // Never interpret it as a local filename on fallback.
-            let encoded =
-                loader_hook(ctx, "load", name, "")?.ok_or_else(|| Error::new_loading(name))?;
-            let source = encoded
-                .strip_prefix("module\n")
-                .ok_or_else(|| Error::new_loading(name))?;
-            let module = Module::declare(ctx.clone(), name, source)?;
-            let meta = module.meta()?;
-            meta.set("main", false)?;
-            meta.set("url", name)?;
-            return Ok(module);
-        }
+        let virtual_url = local.is_none() && !Path::new(name).is_absolute() && has_url_scheme(name);
+        #[cfg(not(feature = "node"))]
+        let virtual_url = false;
         let id = name;
         #[cfg(feature = "node")]
         let name = local.as_deref().and_then(Path::to_str).unwrap_or(id);
-        if let Some(module) = super::packages::load(ctx, id)? {
-            return Ok(module);
-        }
+
         #[cfg(feature = "node")]
-        if ctx
-            .userdata::<super::Startup>()
-            .is_some_and(|s| s.permission)
+        if !virtual_url
+            && ctx
+                .userdata::<super::Startup>()
+                .is_some_and(|s| s.permission)
         {
             if let Some(check) = crate::native::hook(ctx, "moduleRead")? {
                 check.call::<_, ()>((name,))?;
@@ -373,30 +400,48 @@ impl Loader for NanoLoader {
                 false
             }
         } {
-            let url = crate::node_url::from_file_path(path)
-                .map_err(|e| Error::new_loading_message(name, e.message()))?;
-            loader_hook(ctx, "load", if local.is_some() { id } else { &url }, "")?
+            let url;
+            let href = if local.is_some() || virtual_url {
+                id
+            } else {
+                url = crate::node_url::from_file_path(path)
+                    .map_err(|e| Error::new_loading_message(name, e.message()))?;
+                &url
+            };
+            loader_hook(ctx, "load", href, "", attributes.as_ref())?
         } else {
             None
         };
         #[cfg(not(feature = "node"))]
         let transformed: Option<String> = None;
+        let (format, source) = match transformed.as_deref() {
+            Some(encoded) => match encoded.split_once('\n') {
+                Some((fmt, source)) => (Some(fmt), Some(source)),
+                None => (Some(encoded), None),
+            },
+            None => (None, None),
+        };
         let disk;
-        let (ext, text) = if let Some((format, source)) =
-            transformed.as_deref().and_then(|s| s.split_once('\n'))
-        {
-            match format {
-                #[cfg(feature = "node")]
-                "module" => return declare_source(ctx, id, source.to_owned()),
-                "commonjs" => (Some("cjs"), source),
-                "json" => (Some("json"), source),
-                _ => return Err(Error::new_loading(id)),
-            }
+        let text = if let Some(source) = source {
+            source
         } else {
+            if virtual_url {
+                return Err(Error::new_loading(id));
+            }
+            if let Some(module) = super::packages::load(ctx, id)? {
+                return Ok(module);
+            }
             disk = std::fs::read_to_string(path).map_err(|e| {
                 Error::new_loading_message(name, format!("{}: {e}", path.display()))
             })?;
-            (path.extension().and_then(|e| e.to_str()), disk.as_str())
+            disk.as_str()
+        };
+        let ext = match format {
+            Some("module") => Some("mjs"),
+            Some("commonjs") => Some("cjs"),
+            Some("json") => Some("json"),
+            None => path.extension().and_then(|e| e.to_str()),
+            _ => return Err(Error::new_loading(id)),
         };
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         if ext == Some("json") {
@@ -459,7 +504,7 @@ pub(super) fn install_cjs_loader<'js>(ctx: &Ctx<'js>, module: &Module<'js>) -> R
 
 pub(super) fn cjs_facade<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> String {
     let mut source = format!(
-        "const value=import.meta.load({},import.meta.cjsSource);export default value;\n",
+        "const value=import.meta.load({},import.meta.cjsSource,import.meta.url);export default value;\n",
         js_string(name)
     );
     for (i, key) in names.into_iter().enumerate() {
@@ -487,6 +532,14 @@ pub(super) fn install_file_meta<'js>(
     module: &Module<'js>,
     name: &str,
 ) -> Result<()> {
+    if !Path::new(name).is_absolute()
+        && has_url_scheme(name)
+        && (!name.starts_with("file:") || crate::node_url::to_file_path(name).is_err())
+    {
+        let meta = module.meta()?;
+        meta.set("main", false)?;
+        return meta.set("url", name);
+    }
     let local;
     let (url, name) = if name.starts_with("file:") {
         local = crate::node_url::to_file_path(name)

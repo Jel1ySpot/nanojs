@@ -128,6 +128,10 @@ pub(super) fn export_names(
             if !visited.insert(path.clone()) {
                 continue;
             }
+            if let Some(exports) = super::packages::exports(ctx, &path) {
+                names.extend(exports);
+                continue;
+            }
             if let Some(check) = crate::native::hook(ctx, "moduleRead")? {
                 check.call::<_, ()>((path.as_str(),))?;
             }
@@ -217,6 +221,21 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
             Function::new(ctx.clone(), packages::cjs_read)?,
         )?;
     }
+    #[cfg(all(feature = "node", feature = "async-io"))]
+    hooks.set(
+        "loaderNext",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx, kind: String, name: String, context: String| {
+                let kind = match kind.as_str() {
+                    "resolve" => "resolve",
+                    "load" => "load",
+                    _ => return Err(Error::Unknown),
+                };
+                super::loader_thread::call(&ctx, kind, &name, &context)
+            },
+        )?,
+    )?;
     #[cfg(all(feature = "node", feature = "async-io"))]
     hooks.set(
         "registerLoader",

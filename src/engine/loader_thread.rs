@@ -28,8 +28,15 @@ impl Drop for LoaderThread {
     }
 }
 impl LoaderThread {
-    pub(super) fn start(options: &Startup, program: String) -> Result<Self, EngineError> {
+    pub(super) fn start(
+        ctx: &Ctx,
+        options: &Startup,
+        program: String,
+    ) -> Result<Self, EngineError> {
         let mut startup = options.clone();
+        let packages = ctx
+            .userdata::<super::packages::Packages>()
+            .map(|v| (*v).clone());
         let names = std::mem::take(&mut startup.loaders);
         startup.require.clear();
         startup.import.clear();
@@ -43,7 +50,7 @@ impl LoaderThread {
             .name("nanojs-loader".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                if let Err(error) = serve(program, startup, names, rx, &ready) {
+                if let Err(error) = serve(program, startup, packages, names, rx, &ready) {
                     let _ = ready.send(Err(error));
                 }
             })
@@ -100,6 +107,7 @@ pub(super) fn call(
 fn serve(
     program: String,
     startup: Startup,
+    packages: Option<super::packages::Packages>,
     names: Vec<String>,
     requests: Receiver<Request>,
     ready: &Sender<Result<(), EngineError>>,
@@ -115,6 +123,9 @@ fn serve(
         String::new(),
     )?
     .with_userdata(startup)?;
+    if let Some(packages) = packages {
+        engine = engine.with_userdata(packages)?;
+    }
     let shared = engine.shared.as_ref().unwrap();
     let context = engine.context.take().unwrap();
     let result = context.with(|ctx| {
@@ -190,7 +201,7 @@ pub(super) fn register(ctx: Ctx<'_>, url: String, data: String) -> rquickjs::Res
         return Err(Exception::throw_type(&ctx, "Recursive loader registration"));
     }
     if shared.loader.get().is_none() {
-        let thread = LoaderThread::start(&options, shared.argv[0].clone())
+        let thread = LoaderThread::start(&ctx, &options, shared.argv[0].clone())
             .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
         shared
             .loader

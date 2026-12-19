@@ -17,6 +17,8 @@ function load(url) {
     if (url.startsWith("node:")) return { format: "builtin" };
     if (!url.startsWith("file:")) return { format: "module" };
     const filename = urls.fileURLToPath(url);
+    const kind = cjsHooks.packageKind?.(filename);
+    if (kind != null) return { format: ["module", "commonjs", "json"][kind] };
     const source = getBuiltin("fs").readFileSync(filename);
     const format = filename.endsWith(".json")
         ? "json"
@@ -30,9 +32,10 @@ function load(url) {
         source,
     };
 }
-function contextFor(type, base) {
-    const context = { conditions: importConditions.slice(), importAttributes: {} };
-    if (type === "resolve")
+function contextFor(type, serialized) {
+    const { base, ...extra } = JSON.parse(serialized);
+    const context = { conditions: importConditions.slice(), ...extra };
+    if (type === "resolve" && base)
         context.parentURL = path.isAbsolute(base) ? urls.pathToFileURL(base).href : base;
     return context;
 }
@@ -53,12 +56,13 @@ function encode(type, result) {
             );
         return result.url;
     }
-    if (result?.source == null) return;
+    if (result?.format === "builtin" || (result?.source == null && !result?.format)) return;
     if (!["module", "commonjs", "json"].includes(result.format))
         throw codedError(
             "ERR_UNKNOWN_MODULE_FORMAT",
             "Unsupported loader format: " + result.format
         );
+    if (result.source == null) return result.format;
     const source =
         typeof result.source === "string"
             ? result.source
@@ -67,11 +71,39 @@ function encode(type, result) {
 }
 
 export function installSync(resolveHooks, loadHooks) {
+    // A require() hook can turn a CommonJS file into ESM. Supply that
+    // one result to the synchronous import without running its hooks twice.
+    let pending;
+    cjsHooks.requireTransformed = (filename, result) => {
+        const previous = pending;
+        pending = { filename, url: urls.pathToFileURL(filename).href, result };
+        try {
+            return cjsHooks.requireEsm(filename);
+        } finally {
+            pending = previous;
+        }
+    };
     runtime.setHook("esmHooks", (type, name, base) => {
+        if (
+            pending &&
+            type === "resolve" &&
+            name === pending.filename &&
+            JSON.parse(base).base === ""
+        )
+            return pending.url;
+        if (pending && type === "load" && name === pending.url) return encode(type, pending.result);
         const hooks = type === "resolve" ? resolveHooks : loadHooks;
-        if (!hooks.length) return;
+        if (!hooks.length) return cjsHooks.loaderNext?.(type, name, base);
         function next(i, input, ctx) {
-            if (i < 0) return (type === "resolve" ? resolve : load)(input, ctx);
+            if (i < 0) {
+                const encoded = cjsHooks.loaderNext?.(type, input, JSON.stringify(ctx));
+                if (encoded == null) return (type === "resolve" ? resolve : load)(input, ctx);
+                if (type === "resolve") return { url: encoded };
+                const split = encoded.indexOf("\n");
+                return split < 0
+                    ? { format: encoded }
+                    : { format: encoded.slice(0, split), source: encoded.slice(split + 1) };
+            }
             let called = false;
             const result = hooks[i][type](input, ctx, (value, extra) => {
                 called = true;

@@ -528,6 +528,31 @@ pub(super) fn manifest(ctx: Ctx, base: String, key: String) -> Option<String> {
         .map(|_| package.filename("package.json"))
 }
 
+// Keep the full URL as the QuickJS module ID. Only archive lookup and
+// debug information use the underlying path.
+fn archive_path(id: &str) -> std::borrow::Cow<'_, str> {
+    #[cfg(feature = "node")]
+    if id.starts_with("file:") {
+        if let Ok(path) = crate::node_url::to_file_path(id) {
+            return path.to_string_lossy().into_owned().into();
+        }
+    }
+    id.into()
+}
+
+#[cfg(feature = "node")]
+pub(super) fn exports(ctx: &Ctx, path: &str) -> Option<Vec<String>> {
+    let packages = ctx.userdata::<Packages>()?;
+    let (file, _) = packages.get(path)?;
+    Some(
+        file.names
+            .split(',')
+            .filter(|s| file.kind == 1 && !s.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 // Called synchronously by Module::from_load_fn with the validated archive path.
 unsafe extern "C" fn read_module(
     raw: *mut qjs::JSContext,
@@ -535,8 +560,9 @@ unsafe extern "C" fn read_module(
 ) -> *mut qjs::JSModuleDef {
     let ctx = Ctx::from_raw(std::ptr::NonNull::new_unchecked(raw));
     let pkgs = ctx.userdata::<Packages>().unwrap();
-    let (_, bytes) = pkgs.get(CStr::from_ptr(name).to_str().unwrap()).unwrap();
-    let debug = CString::new(pkgs.debug_name(CStr::from_ptr(name).to_str().unwrap())).unwrap();
+    let path = archive_path(CStr::from_ptr(name).to_str().unwrap());
+    let (_, bytes) = pkgs.get(&path).unwrap();
+    let debug = CString::new(pkgs.debug_name(&path)).unwrap();
     let v = njs_read_entry(raw, bytes.as_ptr(), bytes.len() as _, name, debug.as_ptr());
     if qjs::JS_VALUE_GET_TAG(v) != qjs::JS_TAG_MODULE {
         if !qjs::JS_IsException(v) {
@@ -561,7 +587,8 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
     let Some(pkgs) = ctx.userdata::<Packages>() else {
         return Ok(None);
     };
-    let Some((file, data)) = pkgs.get(name) else {
+    let path = archive_path(name);
+    let Some((file, data)) = pkgs.get(&path) else {
         return Ok(None);
     };
     let kind = file.kind;
@@ -571,7 +598,7 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
         1 => Module::declare(
             ctx.clone(),
             name,
-            super::loader::cjs_facade(name, file.names.split(',').filter(|s| !s.is_empty())),
+            super::loader::cjs_facade(&path, file.names.split(',').filter(|s| !s.is_empty())),
         )?,
         2 => {
             let json = std::str::from_utf8(data)
@@ -585,7 +612,7 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
                 ),
             )?
         }
-        3 => return load_error(ctx, name, data),
+        3 => return load_error(ctx, &path, data),
         _ => return Err(Exception::throw_message(ctx, "asset is not a module")),
     };
     if kind != 0 {
@@ -596,7 +623,7 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
                 debug: *const std::ffi::c_char,
             ) -> i32;
         }
-        let debug = CString::new(pkgs.debug_name(name))?;
+        let debug = CString::new(pkgs.debug_name(&path))?;
         let physical = CString::new(name)?;
         // SAFETY: the facade was declared above and both strings outlive the call.
         if unsafe {
@@ -609,7 +636,7 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Module<'js>
     let meta = module.meta()?;
     #[cfg(feature = "node")]
     super::loader::install_file_meta(ctx, &module, name)?;
-    let root = pkgs.owner(Path::new(name)).unwrap().root.clone();
+    let root = pkgs.owner(Path::new(path.as_ref())).unwrap().root.clone();
     meta.set(
         "asset",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>, path: String| {

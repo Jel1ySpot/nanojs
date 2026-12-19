@@ -14,7 +14,7 @@
 - `isBuiltin(moduleName: string): boolean`
 - `syncBuiltinESMExports(): void`
 - `registerHooks(options: RegisterHooksOptions): { deregister(): void }`（同步 CJS 和 ESM resolve/load 钩子）
-- 搭配 `async-io`，`--loader=MODULE`（別名 `--experimental-loader`）會在獨立的 QuickJS 執行緒中執行 ESM 的 `initialize`、`resolve` 和檔案 `load` 掛鉤。解析掛鉤可回傳檔案 URL，載入掛鉤可提供 JavaScript 模組原始碼。掛鉤依註冊的相反順序執行，必須呼叫下一個掛鉤或設定 `shortCircuit: true`。
+- 启用 `async-io` 后，`--loader=MODULE`（别名 `--experimental-loader`）在独立的 QuickJS 线程中运行 ESM 钩子，并共享包归档。先运行同步钩子，再运行异步钩子，每组均按注册顺序逆序执行。钩子接收导入属性，须调用下一个钩子或设置 `shortCircuit: true`。加载钩子可为自定义 URL 提供源码或覆盖文件格式。
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
 - `findSourceMap(path, error?)`
 - `getSourceMapsSupport()`、`setSourceMapsSupport(enabled, options?)`。在載入 CommonJS 或 ES 模組前啟用來源對映，JavaScript 堆疊就會顯示原始檔案位置。

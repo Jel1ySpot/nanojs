@@ -731,3 +731,120 @@ if((await import('demo')).answer!==42)throw Error('bad module');
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn hook_formats_and_cjs_detection() {
+    let dir = TempDir::new("hook-formats");
+    dir.write(
+        "arrow.js",
+        "module.exports=async()=>await Promise.resolve(17)",
+    );
+    dir.write("sloppy.js", "var await=8; module.exports=await+1");
+    dir.write(
+        "dead.cjs",
+        "if(false)module.exports=require('#missing');exports.ok=1;",
+    );
+    dir.write("forced.cjs", "export default 12;");
+    dir.write("replace.cjs", "throw Error('original')");
+    dir.write("plain.mjs", "export default 77");
+    dir.write("format.txt", "exports.n=42");
+    dir.write("package.json", r##"{"imports":{"#ext":"outer"}}"##);
+    dir.write("node_modules/outer/index.js", "module.exports=42;");
+    dir.write("nested/node_modules/outer/index.js", "module.exports=12;");
+    dir.write("nested/test.cjs", "module.exports=require('#ext');");
+    let file=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+import {registerHooks,createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
+const require=createRequire(import.meta.url);
+assert.equal(await require('./arrow.js')(),17);
+assert.equal((await import('./sloppy.js')).default,9);
+assert.equal((await import('./dead.cjs')).ok,1);
+assert.equal(require('./nested/test.cjs'),42);
+const order=[];
+const a=registerHooks({resolve(s,c,next){order.push('a');return next(s)},load(u,c,next){
+ if(u.endsWith('/replace.cjs'))return {format:'module',shortCircuit:true,source:'export const answer=42'};
+ if(u.endsWith('/forced.cjs'))return {format:'module',shortCircuit:true};
+ if(u.endsWith('/format.txt'))return {format:'commonjs',shortCircuit:true};
+ if(u.startsWith('virtual:'))return {format:'commonjs',shortCircuit:true,source:'exports.n=99'};
+ if(u.includes('virtual.cjs?'))return {format:'commonjs',shortCircuit:true,source:'exports.n='+u.split('?')[1]};
+ return next(u);
+}});
+const b=registerHooks({resolve(s,c,next){order.push('b');return next(s)}});
+assert.equal(require('./replace.cjs').answer,42);
+assert.deepEqual(order,['b','a']);
+assert.equal(require('./forced.cjs').default,12);
+assert.equal(require('./plain.mjs').default,77);
+assert.equal((await import('./format.txt')).n,42);
+assert.equal((await import('virtual:item')).n,99);
+for(const n of [1,2])assert.equal((await import('./virtual.cjs?'+n)).n,n);
+const absolute=require.resolve('./plain.mjs');
+assert.equal(import.meta.resolve(absolute+'?a#b'),pathToFileURL(absolute).href+'?a#b');
+b.deregister();a.deregister();
+"#);
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn nested_loader_chains_and_attributes() {
+    let dir = TempDir::new("nested-loaders");
+    dir.write("loader.mjs",r#"
+export function resolve(s,c,next){
+ if(s==='target' && c.importAttributes.type==='json' && c.conditions.includes('outer'))return {url:'virtual:json',shortCircuit:true};
+ return next(s)
+}
+export function load(u,c,next){
+ if(u==='virtual:json' && c.importAttributes.type==='json')return {format:'json',source:'{"ok":23}',shortCircuit:true};
+ return next(u);
+}"#);
+    let file = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {register,registerHooks} from 'node:module';
+let calls=0;
+for(const data of [NaN,{toJSON(){calls++;return 1}},{get x(){calls++;return 2}}]){
+ assert.throws(()=>register('./loader.mjs',import.meta.url,{data}),{code:'ERR_NANOJS_UNSUPPORTED'});
+}
+assert.equal(calls,0);
+register('./loader.mjs',import.meta.url);
+registerHooks({
+ resolve(s,c,next){return next(s,{conditions:[...c.conditions,'outer']})},
+ load(u,c,next){const result=next(u);assert.equal(result.format,'json');return result}
+});
+assert.equal((await import('target',{with:{type:'json'}})).default.ok,23);
+"#,
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn optional_reexports_respect_permissions_without_link_failure() {
+    let dir = TempDir::new("optional-reexports");
+    dir.write("private.cjs", "exports.secret=1;");
+    let wrapper = dir.write(
+        "wrapper.cjs",
+        "if(false)module.exports=require('./private.cjs');exports.answer=42;",
+    );
+    let file = dir.write(
+        "entry.mjs",
+        r#"
+import {answer} from './wrapper.cjs';
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+assert.equal(answer,42);
+assert.throws(()=>createRequire(import.meta.url)('./private.cjs'),{code:'ERR_ACCESS_DENIED'});
+"#,
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--permission")
+        .arg(format!("--allow-fs-read={}", wrapper.display()))
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+}

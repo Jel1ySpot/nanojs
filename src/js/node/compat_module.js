@@ -353,8 +353,7 @@ const moduleConstants = Object.freeze(
 );
 
 // ---------------------------------------------------------------------------
-// Synchronous loader hooks. The CommonJS loader consults these bridges; the
-// built-in ESM loader does not run them.
+// Synchronous loader hooks run newest first for both CommonJS and ESM.
 // ---------------------------------------------------------------------------
 
 const resolveHooks = [];
@@ -460,19 +459,19 @@ cjsHooks.resolve = function cjsResolveHook(specifier, fromDirectory, parentFilen
     }
 
     function run(index, currentSpecifier, currentContext) {
-        if (index >= resolveHooks.length) {
+        if (index < 0) {
             return nextResolve(currentSpecifier, currentContext);
         }
         const hook = resolveHooks[index];
         return ensureHookSync(
             hook.resolve(currentSpecifier, currentContext, (nextSpecifier, nextContext) =>
-                run(index + 1, nextSpecifier, nextContext || currentContext)
+                run(index - 1, nextSpecifier, nextContext || currentContext)
             ),
             "resolve"
         );
     }
 
-    const result = run(0, specifier, context);
+    const result = run(resolveHooks.length - 1, specifier, context);
     if (result === undefined || result === null) return undefined;
     if (typeof result !== "object" || typeof result.url !== "string") {
         throw moduleError(
@@ -493,35 +492,36 @@ cjsHooks.load = function cjsLoadHook(filename) {
         importAttributes: null,
     };
 
+    let fallback;
     function nextLoad(_currentUrl, currentContext) {
-        return {
+        return (fallback = {
             format: currentContext && currentContext.format ? currentContext.format : format,
             source: null,
             shortCircuit: true,
-        };
+        });
     }
 
     function run(index, currentUrl, currentContext) {
-        if (index >= loadHooks.length) {
+        if (index < 0) {
             return nextLoad(currentUrl, currentContext);
         }
         const hook = loadHooks[index];
         return ensureHookSync(
             hook.load(currentUrl, currentContext, (nextUrl, nextContext) =>
-                run(index + 1, nextUrl, nextContext || currentContext)
+                run(index - 1, nextUrl, nextContext || currentContext)
             ),
             "load"
         );
     }
 
-    const result = run(0, url, context);
+    const result = run(loadHooks.length - 1, url, context);
     if (result === undefined || result === null) return undefined;
     if (typeof result !== "object") {
         throw moduleError("ERR_INVALID_RETURN_VALUE", 'The "load" hook must return an object');
     }
-    if (result.source === undefined || result.source === null) return undefined;
+    if (result === fallback && result.source == null && result.format === format) return;
     return {
-        source: String(result.source),
+        source: result.source == null ? undefined : String(result.source),
         format: typeof result.format === "string" ? result.format : undefined,
     };
 };
@@ -537,17 +537,37 @@ function register(specifier, parentURL, options) {
         throw moduleError("ERR_NANOJS_UNSUPPORTED", "Loader transfer lists are unavailable");
     const parent = parentURL ?? pathToFileHref(path.join(currentDirectory(), "[loader]"));
     const href = runtime.load("node/module/loader.js").resolveURL(specifier, parent);
-    const payload = JSON.stringify({ data: options?.data }, (_, value) => {
+    const data = options?.data;
+    const active = new Set();
+    function validate(value) {
         if (
-            ["symbol", "function", "bigint"].includes(typeof value) ||
-            (value &&
-                typeof value === "object" &&
-                !Array.isArray(value) &&
-                ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
+            value === null ||
+            typeof value === "boolean" ||
+            typeof value === "string" ||
+            Number.isFinite(value)
         )
+            return;
+        const invalid = () => {
             throw moduleError("ERR_NANOJS_UNSUPPORTED", "Loader data requires JSON values");
-        return value;
-    });
+        };
+        if (
+            typeof value !== "object" ||
+            active.has(value) ||
+            ![null, Array.isArray(value) ? Array.prototype : Object.prototype].includes(
+                Object.getPrototypeOf(value)
+            )
+        )
+            invalid();
+        active.add(value);
+        for (const key of Reflect.ownKeys(value)) {
+            const property = Object.getOwnPropertyDescriptor(value, key);
+            if (typeof key === "symbol" || !("value" in property)) invalid();
+            validate(property.value);
+        }
+        active.delete(value);
+    }
+    if (data !== undefined) validate(data);
+    const payload = JSON.stringify({ data });
     cjsHooks.registerLoader(href, payload);
 }
 
@@ -1150,10 +1170,27 @@ runtime.setHook("cjsReexport", (base, id) => {
     if (Module.isBuiltin(id)) return;
     let target;
     try {
-        target = resolveRequest(id, path.dirname(base));
+        target = cjsHooks.packageResolve?.(base, id) ?? resolveRequest(id, path.dirname(base));
+        if (
+            cjsHooks.packageKind?.(target) == null &&
+            processObject.permission &&
+            !processObject.permission.has("fs.read", target)
+        )
+            return;
     } catch (error) {
         // Optional imports in dead branches need not exist at link time.
-        if (error.code === "MODULE_NOT_FOUND") return;
+        if (
+            [
+                "MODULE_NOT_FOUND",
+                "ERR_MODULE_NOT_FOUND",
+                "ERR_PACKAGE_IMPORT_NOT_DEFINED",
+                "ERR_PACKAGE_PATH_NOT_EXPORTED",
+                "ERR_ACCESS_DENIED",
+                "EACCES",
+                "EPERM",
+            ].includes(error.code)
+        )
+            return;
         throw error;
     }
     if (path.isAbsolute(target) && /\.(c?js)$/.test(target)) return target;

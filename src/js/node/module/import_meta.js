@@ -15,13 +15,16 @@ runtime.setHook("runModule", function runModule(meta, evaluate) {
 export function resolveURL(specifier, parent) {
     const text = String(specifier);
     if (isBuiltin(text)) return text.startsWith("node:") ? text : "node:" + text;
-    if (path.sep === "\\" && path.isAbsolute(text) && !text.startsWith("/"))
-        return url.pathToFileURL(text).href;
+    if (path.isAbsolute(text) && (!parent || (path.sep === "\\" && !text.startsWith("/")))) {
+        const i = text.search(/[?#]/);
+        if (i < 0) return url.pathToFileURL(text).href;
+        return new url.URL(url.pathToFileURL(text.slice(0, i)).href + text.slice(i)).href;
+    }
     if (
         /^(?:\.{1,2}(?:\/|$)|\/|[a-z][a-z0-9+.-]*:)/i.test(text) ||
         (path.sep === "\\" && /^\.{1,2}\\/.test(text))
     )
-        return new url.URL(text, parent).href;
+        return new url.URL(text, parent || undefined).href;
     const filename = url.fileURLToPath(parent);
     const resolved =
         cjsHooks.packageResolve?.(filename, text, true) ??

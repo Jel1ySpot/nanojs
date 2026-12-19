@@ -75,19 +75,28 @@ fn extensionless_script(m: &Manifest, name: &str, bytes: &[u8]) -> bool {
     if Path::new(name).extension().is_some() {
         return false;
     }
-    fn points_to(value: &serde_json::Value, name: &str) -> bool {
+    fn points_to(key: &str, value: &serde_json::Value, name: &str) -> bool {
         use serde_json::Value;
         match value {
-            Value::String(s) => s.strip_prefix("./") == Some(name),
-            Value::Array(items) => items.iter().any(|v| points_to(v, name)),
-            Value::Object(map) => map.values().any(|v| points_to(v, name)),
+            Value::String(s) => s.strip_prefix("./").is_some_and(|path| {
+                path == name || nanojs_package_json::pattern_key(key, path, name).is_some()
+            }),
+            Value::Array(items) => items.iter().any(|v| points_to(key, v, name)),
+            Value::Object(map) => map.iter().any(|(k, v)| {
+                let pattern = if k.starts_with(['.', '#']) {
+                    k.as_str()
+                } else {
+                    key
+                };
+                points_to(pattern, v, name)
+            }),
             _ => false,
         }
     }
     let matches = |path: &String| path.trim_start_matches("./") == name;
     if m.main.as_ref().is_some_and(matches)
-        || m.exports.as_ref().is_some_and(|v| points_to(v, name))
-        || points_to(&m.imports, name)
+        || m.exports.as_ref().is_some_and(|v| points_to(".", v, name))
+        || points_to("", &m.imports, name)
         || match &m.bin {
             Some(Bin::Path(path)) => matches(path),
             Some(Bin::Commands(cmds)) => cmds.values().any(matches),
@@ -232,12 +241,12 @@ fn package_type(files: &Files, name: &str) -> Result<Option<nanojs_package_json:
 fn extensionless_entries_and_assets() {
     let m: Manifest = serde_json::from_value(serde_json::json!({
         "main":"./entry",
-        "exports":{".":{"import":"./module","require":"./entry"},"./*":"./*"},
+        "exports":{".":{"import":"./module","require":"./entry"},"./*":"./bin/*"},
         "imports":{"#alias":"./helper"},
         "bin":{"tool":"bin/tool"}
     }))
     .unwrap();
-    for name in ["entry", "module", "helper", "bin/tool"] {
+    for name in ["entry", "module", "helper", "bin/tool", "bin/other"] {
         assert!(extensionless_script(&m, name, b""));
     }
     assert!(extensionless_script(&m, "cli", b"#!/usr/bin/env node\n"));

@@ -16,33 +16,25 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
-fn local_targets(m: &crate::model::Manifest, request: &str) -> Result<BTreeSet<String>> {
-    use nanojs_package_json::{resolve_exports, resolve_imports, Error, Target};
-    let mut targets = BTreeSet::new();
-    for mode in ["require", "import"] {
-        let conditions = ["node", "node-addons", "module-sync", mode];
-        let resolved = if request.starts_with('#') {
-            resolve_imports(&m.imports, request, &conditions)
-        } else if let (Some(name), Some(exports)) = (&m.name, &m.exports) {
-            let Some(rest) = request
-                .strip_prefix(name)
-                .filter(|s| s.is_empty() || s.starts_with('/'))
-            else {
-                continue;
-            };
-            resolve_exports(exports, &format!(".{rest}"), &conditions).map(Target::Local)
-        } else {
-            continue;
-        };
-        match resolved {
-            Ok(Target::Local(path)) => {
-                targets.insert(path);
-            }
-            Ok(Target::External(_)) | Err(Error::Undefined | Error::NotExported) => {}
-            Err(e) => return Err(e.into()),
+fn local_targets(m: &crate::model::Manifest, request: &str) -> Result<Vec<String>> {
+    if request.starts_with('#') {
+        return Ok(nanojs_package_json::local_targets(
+            &m.imports, request, true,
+        )?);
+    }
+    if let (Some(name), Some(exports)) = (&m.name, &m.exports) {
+        if let Some(rest) = request
+            .strip_prefix(name)
+            .filter(|s| s.is_empty() || s.starts_with('/'))
+        {
+            return Ok(nanojs_package_json::local_targets(
+                exports,
+                &format!(".{rest}"),
+                false,
+            )?);
         }
     }
-    Ok(targets)
+    Ok(Vec::new())
 }
 
 pub fn build(
@@ -68,6 +60,7 @@ pub fn build(
                 .args([
                     "--bundle",
                     "--packages=external",
+                    "--external:#*",
                     "--format=esm",
                     "--target=es2022",
                     "--platform=node",

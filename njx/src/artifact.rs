@@ -56,7 +56,7 @@ pub fn compile(
         deps,
         compiler.fp,
         toolchain::ESBUILD,
-        11, // Legacy entry routes, wildcard indexes and npm asset classification.
+        12, // Compile extensionless wildcard targets.
     ))?);
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);

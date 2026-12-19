@@ -1,3 +1,4 @@
+import { proxyFor, proxySocket } from "./proxy.js";
 import { openSocket } from "./connection.js";
 import { getBuiltin } from "../../registry.js";
 import { codedError } from "../errors.js";
@@ -112,12 +113,15 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                     const timeout = () => {
                         if (!created._httpMessage) created.destroy();
                     };
+                    const free = () => this._release(created, key, options);
                     const remove = () => {
+                        created.off("free", free);
                         created.off("timeout", timeout);
                         created.off("close", remove);
                         created.off("agentRemove", remove);
                         this.removeSocket(created, { name: key });
                     };
+                    created.on("free", free);
                     created.once("agentRemove", remove);
                     created.once("close", remove);
                     created.on("timeout", timeout);
@@ -142,42 +146,24 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
             this._acquire(next);
         }
 
-        _release(req, reusable) {
-            const socket = req.socket;
-            const key = req._agentKey;
+        _release(socket, key, options) {
             const list = this.sockets[key];
-            if (!list?.includes(socket)) return;
+            if (!list?.includes(socket) || socket._httpMessage) return;
             if (
-                req._releasing &&
-                req.shouldKeepAlive &&
-                (!reusable || socket.destroyed || !this.keepAlive)
-            )
-                this.emit("free", socket, req._target);
-            if (
-                reusable &&
                 !socket.destroyed &&
-                (this.freeSockets[key]?.length || 0) < this.maxFreeSockets &&
-                (this.requests[key]?.length || (this.keepAlive && this.keepSocketAlive(socket)))
+                (this.requests[key]?.length ||
+                    (this.keepAlive &&
+                        (this.freeSockets[key]?.length || 0) < this.maxFreeSockets &&
+                        this.keepSocketAlive(socket)))
             ) {
                 list.splice(list.indexOf(socket), 1);
                 if (!list.length) delete this.sockets[key];
                 socket._httpIdle = true;
                 socket.once("error", destroyIdleSocket);
                 (this.freeSockets[key] ??= []).push(socket);
-                if (this.keepAlive) this.emit("free", socket, req._target);
+                this.emit("free", socket, options);
                 this._dequeue(this.requests[key] ? key : Object.keys(this.requests)[0]);
-            } else {
-                this.removeSocket(socket, { name: key });
-                // A completed response can precede the transport's asynchronous final write.
-                if (
-                    req._completed &&
-                    socket.writableEnded &&
-                    !socket.writableFinished &&
-                    !socket.destroyed
-                )
-                    socket.once("finish", () => socket.destroy());
-                else socket.destroy();
-            }
+            } else socket.destroy();
         }
 
         getName(options = {}) {
@@ -197,13 +183,17 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
         }
 
         createSocket(req, options, callback) {
+            if (options._proxy) return proxySocket(this, req, options, callback);
             openSocket(this.createConnection.bind(this), options, callback);
         }
         addRequest(req, options, port, localAddress) {
             if (typeof options === "string") options = { host: options, port, localAddress };
             if (req.socket) return;
             req._options ??= options ?? {};
-            req._agentKey ??= this._key(req._options);
+            const proxy = proxyFor(this.options.proxyEnv, req, req._options);
+            req._options._proxy = proxy;
+            req._agentKey = this._key(req._options);
+            if (proxy) req._agentKey += ":proxy:" + proxy.host + ":" + proxy.port + ":" + proxy.tls;
             this._acquire(req);
         }
 
@@ -240,6 +230,10 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
             req.reusedSocket = true;
         }
         destroy() {
+            const pending = this.requests;
+            this.requests = Object.create(null);
+            for (const queue of Object.values(pending))
+                for (const req of queue) req.destroy(codedError("ECONNRESET", "socket hang up"));
             for (const list of [this.sockets, this.freeSockets]) {
                 for (const name of Object.keys(list)) {
                     for (const socket of list[name]) {

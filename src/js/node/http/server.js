@@ -48,6 +48,7 @@ function dispatch(server, request, response) {
 export function accept(socket) {
     const server = this;
     const pending = [];
+    let handoff;
     let headerTimer,
         requestTimer,
         count = 0,
@@ -140,7 +141,7 @@ export function accept(socket) {
                     0,
                     socket._httpQueuedBytes - pending[0].response.outputSize
                 );
-                if (socket._httpQueuedBytes < socket.writableHighWaterMark)
+                if (!handoff && socket._httpQueuedBytes < socket.writableHighWaterMark)
                     process.nextTick(() => socket.parser?.resume());
             }
             process.nextTick(() => response._emitClose());
@@ -152,6 +153,7 @@ export function accept(socket) {
                 socket.end();
             else if (pending.length && !socket.writableEnded && !socket.destroyed)
                 pending[0].response.assignSocket(socket);
+            else if (handoff) handoff();
             else idle();
         });
         pending.push({ request, response });
@@ -182,29 +184,40 @@ export function accept(socket) {
             server.maxHeadersCount
         );
         if (info.upgrade && (info.method === "CONNECT" || server.shouldUpgradeCallback(request))) {
-            const head = parser.detach();
-            clear();
-            server._httpSockets.delete(socket);
-            if (socket._serverClose) {
-                socket.off("close", socket._serverClose);
-                socket._serverClose = null;
-                server._connections.delete(socket);
-            }
-            socket.off("error", error);
-            socket.off("timeout", timeout);
-            socket.off("close", close);
-            socket.setTimeout?.(0);
-            request.upgrade = true;
-            request.complete = true;
-            if (
-                !server.emit(
-                    info.method === "CONNECT" ? "connect" : "upgrade",
-                    request,
-                    socket,
-                    head
+            const upgrade = () => {
+                const head = parser.detach();
+                clear();
+                server._httpSockets.delete(socket);
+                if (socket._serverClose) {
+                    socket.off("close", socket._serverClose);
+                    socket._serverClose = null;
+                    server._connections.delete(socket);
+                }
+                socket.off("error", error);
+                socket.off("timeout", timeout);
+                socket.off("close", close);
+                socket.setTimeout?.(0);
+                request.upgrade = true;
+                request.complete = true;
+                if (
+                    !server.emit(
+                        info.method === "CONNECT" ? "connect" : "upgrade",
+                        request,
+                        socket,
+                        head
+                    )
                 )
-            )
-                socket.destroy();
+                    socket.destroy();
+            };
+            if (pending.length) {
+                parser.paused = true;
+                socket.pause();
+                handoff = () => {
+                    handoff = undefined;
+                    upgrade();
+                    if (socket.listenerCount("data")) socket.resume();
+                };
+            } else upgrade();
             return request;
         }
         if (

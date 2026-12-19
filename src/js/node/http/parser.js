@@ -277,13 +277,13 @@ export class Parser {
             }
             this.state = info.chunked ? "size" : "body";
             this.remaining = info.remaining;
-            this.incoming = this.owner.headers(info, this);
             if (info.invalidTransfer)
                 throw failure(
                     "INVALID_TRANSFER_ENCODING",
                     "Invalid \u0060Transfer-Encoding\u0060 header value"
                 );
-            if (this.state === "detached") return false;
+            this.incoming = this.owner.headers(info, this);
+            if (this.state === "detached" || this.paused) return false;
             if (this.state === "body" && !this.remaining) return this.finish();
             return true;
         }

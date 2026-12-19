@@ -207,22 +207,33 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
             if (this.agent?.options?.timeout && this._timeoutMs == null)
                 this._timeoutMs = this.agent.options.timeout;
             this._options = connectOptions;
-            this._agentKey = this.agent?._key?.(connectOptions);
+            connectOptions.secureEndpoint = secure;
             this._perRequestCheck = !!options.checkServerIdentity;
             subscribed("http.client.request.created")?.publish({ request: this });
             if (this._destroyed) return;
-            if (this.hasHeader("expect")) this.flushHeaders();
             if (this._customConnection)
                 openSocket(this._customConnection, connectOptions, (error, socket) =>
                     this.onSocket(socket, error)
                 );
             else this.agent.addRequest(this, connectOptions);
+            if (this.hasHeader("expect")) this.flushHeaders();
         }
 
         write(chunk, encoding, callback) {
             if (typeof encoding === "function") {
                 callback = encoding;
                 encoding = undefined;
+            }
+            if (this.destroyed) {
+                if (typeof callback === "function")
+                    process.nextTick(
+                        callback,
+                        codedError(
+                            "ERR_STREAM_DESTROYED",
+                            "Cannot call write after a stream was destroyed"
+                        )
+                    );
+                return false;
             }
             if (this._ended) {
                 throw codedError("ERR_STREAM_WRITE_AFTER_END", "write after end");
@@ -390,18 +401,17 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
             return this;
         }
 
-        setNoDelay(noDelay) {
-            if (this.socket && typeof this.socket.setNoDelay === "function") {
-                this.socket.setNoDelay(noDelay === undefined ? true : noDelay);
-            }
+        _socketOption(method, ...args) {
+            const apply = (socket) => socket[method]?.(...args);
+            if (this.socket) apply(this.socket);
+            else if (!this.destroyed) this.once("socket", apply);
             return this;
         }
-
+        setNoDelay(noDelay = true) {
+            return this._socketOption("setNoDelay", noDelay);
+        }
         setSocketKeepAlive(enable, initialDelay) {
-            if (this.socket && typeof this.socket.setKeepAlive === "function") {
-                this.socket.setKeepAlive(Boolean(enable), initialDelay || 0);
-            }
-            return this;
+            return this._socketOption("setKeepAlive", Boolean(enable), initialDelay || 0);
         }
 
         _cleanup() {
@@ -506,8 +516,15 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
                 !this._destroyError?.cause
             )
                 reusable = true;
-            if (this._agent?._release) this._agent._release(this, reusable);
-            else if (!reusable) socket.destroy();
+            if (reusable && this.agent) socket.emit("free");
+            else if (
+                this._completed &&
+                socket.writableEnded &&
+                !socket.writableFinished &&
+                !socket.destroyed
+            )
+                socket.once("finish", () => socket.destroy());
+            else socket.destroy();
         }
         _send(callback) {
             try {

@@ -103,7 +103,6 @@ export function bindRequest(req, socket) {
         req.shouldKeepAlive = keep = info.keepAlive && req.shouldKeepAlive;
         incoming.once("end", () => {
             req._completed = true;
-            req._releasing = true;
             req._destroyed = true;
             socket.off("timeout", timeout);
             process.nextTick(() => {
@@ -116,7 +115,6 @@ export function bindRequest(req, socket) {
                         req.writableFinished &&
                         !parser.buffer.length
                 );
-                if (keep) socket.emit("free");
                 req._emitClose();
             });
         });

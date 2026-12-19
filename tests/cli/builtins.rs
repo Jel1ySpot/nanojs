@@ -672,3 +672,83 @@ for (const id of ["agent","client","incoming","outgoing","server"]) {
     let output = run(&entry);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[cfg(feature = "async-io")]
+#[test]
+fn http_agent_contract_and_invalid_transfer() {
+    let dir = TempDir::new("http-agent-contract");
+    let entry=dir.write("entry.mjs",r#"
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import Stream from 'node:stream';
+import {once} from 'node:events';
+let count=0;
+const server=http.createServer((req,res)=>{count++;assert(res instanceof Stream);res.end('ok')});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const opts={host:'127.0.0.1',port:server.address().port};
+const optsSeen=[];
+let freed=0;
+const agent={keepAlive:true,addRequest(req,opts){
+ const socket=net.connect(opts);
+ for(const key of ['setNoDelay','setKeepAlive']) {
+   const original=socket[key];
+   socket[key]=function(...args){optsSeen.push(key);return original.apply(this,args)};
+ }
+ socket.once('free',()=>{freed++;socket.destroy()});
+ process.nextTick(()=>req.onSocket(socket));
+}};
+const req=http.get({...opts,agent},res=>res.resume());
+assert(req instanceof Stream);
+req.setNoDelay().setSocketKeepAlive(true,1);
+await once(req,'close');
+assert.equal(freed,1);
+assert(optsSeen.includes('setNoDelay')&&optsSeen.includes('setKeepAlive'));
+await new Promise(resolve=>{assert.equal(req.write('late',e=>{assert.equal(e.code,'ERR_STREAM_DESTROYED');resolve()}),false)});
+const raw=net.connect(opts);raw.resume();
+raw.write('POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: gzip\r\n\r\n');
+await once(raw,'close');
+assert.equal(count,1);
+const pool=new http.Agent({maxSockets:1});
+const a=http.get({...opts,agent:pool});a.on('error',()=>{});
+const b=http.get({...opts,agent:pool});const failed=once(b,'error');
+pool.destroy();assert.equal((await failed)[0].code,'ECONNRESET');
+assert.deepEqual(Object.keys(pool.requests),[]);
+server.close();
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
+fn http_proxy_and_ordered_upgrade() {
+    let dir = TempDir::new("http-proxy");
+    let entry=dir.write("entry.mjs",r#"
+import http from 'node:http';
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+let seen;
+const proxy=http.createServer((req,res)=>{seen=req.url;res.end('ok')});
+proxy.listen(0,'127.0.0.1');await once(proxy,'listening');
+const old=http.globalAgent;
+const restore=http.setGlobalProxyFromEnv({HTTP_PROXY:'http://127.0.0.1:'+proxy.address().port});
+const req=http.get('http://example.invalid/path?q=1',res=>res.resume());
+await once(req,'close');
+assert.equal(seen,'http://example.invalid:80/path?q=1');
+http.globalAgent.destroy();restore();assert.equal(http.globalAgent,old);
+proxy.close();
+const server=http.createServer((req,res)=>setImmediate(()=>res.end('first')));
+server.on('upgrade',(req,socket,head)=>socket.end('second:'+head.toString()));
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const client=net.connect(server.address().port,'127.0.0.1');
+let data='';client.on('data',b=>data+=b);
+client.write('GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: demo\r\n\r\nextra');
+await once(client,'end');
+assert(data.includes('first') && data.endsWith('second:extra'),data);
+server.close();
+"#);
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

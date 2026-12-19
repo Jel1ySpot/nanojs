@@ -30,7 +30,7 @@ export function toBuffer(chunk, encoding) {
     throw invalidArgType("chunk", ["string", "Buffer", "Uint8Array"], chunk);
 }
 
-export class OutgoingMessage extends EventEmitter {
+export class OutgoingMessage extends Stream {
     constructor() {
         super();
         this._headers = new Map();

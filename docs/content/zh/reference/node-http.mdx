@@ -68,3 +68,5 @@ HTTP/1.1 分塊傳輸可在 `end()` 前逐塊讀取本文，並於讀取結束�
 明文 HTTP 支持通过 `connect` 事件接管 `CONNECT` 隧道。服务端的 `shouldUpgradeCallback(request)` 可决定升级请求是否进入 `upgrade` 事件。普通请求的标头数量超过正数 `server.maxHeadersCount` 时，明文服务端通过 `clientError` 报告 `HPE_HEADER_OVERFLOW`。未注册监听器时返回 431。
 
 别名 `_http_agent`、`_http_client`、`_http_incoming`、`_http_outgoing` 和 `_http_server` 与 `http` 共享构造函数。代理模块共享 `globalAgent` 访问器，入站消息模块提供 `readStart` 和 `readStop`。
+
+代理通过套接字的 `free` 事件回收连接，销毁时取消排队的请求。`http.setGlobalProxyFromEnv(env)` 替换 HTTP 和 HTTPS 全局代理并返回恢复函数。`Agent({ proxyEnv })` 接受 HTTP(S) 代理 URL，小写变量优先。`NO_PROXY` 支持主机名、后缀、可选端口和 `*`。HTTPS 目标使用 CONNECT。fetch 使用独立的传输层。

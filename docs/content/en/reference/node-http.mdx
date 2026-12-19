@@ -68,3 +68,5 @@ HTTP/1.1 chunked transfers deliver body chunks before `end()` and expose trailer
 Plain HTTP hands off `CONNECT` tunnels through the `connect` event. The server option `shouldUpgradeCallback(request)` selects which upgrade requests go to the `upgrade` event. Exceeding a positive `server.maxHeadersCount` on a plain HTTP server reports `HPE_HEADER_OVERFLOW` through `clientError` and defaults to a 431 response when no listener is registered.
 
 The `_http_agent`, `_http_client`, `_http_incoming`, `_http_outgoing` and `_http_server` aliases share constructors with `http`. The agent alias shares its live `globalAgent` accessor. The incoming alias includes `readStart` and `readStop`.
+
+Agents return reusable sockets through the socket’s `free` event and cancel queued requests on destruction. `http.setGlobalProxyFromEnv(env)` replaces the HTTP and HTTPS global agents and returns a restore function. `Agent({ proxyEnv })` accepts HTTP(S) proxy URLs, with lowercase variables taking precedence. `NO_PROXY` supports hostnames, suffixes, optional ports and `*`. HTTPS destinations use CONNECT. The separate fetch client keeps its own transport.

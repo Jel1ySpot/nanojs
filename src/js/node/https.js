@@ -47,6 +47,8 @@ httpsAgentPrototype.createConnection = function createConnection(...args) {
     if (options.path === undefined && options.socketPath) options.path = options.socketPath;
     if (key && options.session === undefined) options.session = this._getSession(key);
     const socket = tls.connect(options);
+    const callback = args.at(-1);
+    if (typeof callback === "function") socket.once("secureConnect", callback);
     if (key) {
         socket.on("session", (s) => this._cacheSession(key, s));
         socket.once("close", (failed) => {

@@ -5,6 +5,7 @@ import { getBuiltin } from "../registry.js";
 
 const { URL } = urlClasses;
 
+import { subscribed } from "./diagnostics.js";
 import sqlite from "njs:native/sqlite";
 
 if (
@@ -159,15 +160,24 @@ function copyColumn(column) {
     return output;
 }
 
+function queryPublisher(database) {
+    const channel = subscribed("sqlite.db.query");
+    if (channel) return (sql, duration) => channel.publish({ sql, duration, database });
+}
+
 class StatementIterator extends Iterator {
     #read;
+    #handle;
+    #finish;
     #rows;
     #index = 0;
 
-    constructor(read, token) {
+    constructor(handle, read, finish, token) {
         if (token !== statementToken)
             throw nodeError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor", TypeError);
         super();
+        this.#handle = handle;
+        this.#finish = finish;
         this.#read = read;
     }
     next() {
@@ -180,7 +190,10 @@ class StatementIterator extends Iterator {
         return this.return();
     }
     return() {
-        this.#read = this.#rows = undefined;
+        this.#handle?.checkIdle();
+        const finish = this.#finish;
+        this.#handle = this.#read = this.#rows = this.#finish = undefined;
+        finish?.();
         return { __proto__: null, done: true, value: null };
     }
 }
@@ -213,7 +226,7 @@ class StatementSync {
 
     setAllowUnknownNamedParameters(value) {
         this[statementState].checkIdle();
-        if (typeof value !== "boolean") type("allowUnknownNamedParameters", "a boolean");
+        if (typeof value !== "boolean") type("enabled", "a boolean");
         this[statementState].setAllowUnknownNamedParameters(value);
     }
 
@@ -235,15 +248,19 @@ class StatementSync {
 
     get(...args) {
         this.#iteration = undefined;
-        return copyRow(this[statementState].get(...parameters(args)));
+        return copyRow(
+            this[statementState].get(queryPublisher(this.#database), ...parameters(args))
+        );
     }
     all(...args) {
         this.#iteration = undefined;
-        return this[statementState].all(false, ...parameters(args)).map(copyRow);
+        return this[statementState]
+            .all(queryPublisher(this.#database), false, ...parameters(args))
+            .map(copyRow);
     }
     run(...args) {
         this.#iteration = undefined;
-        return this[statementState].run(...parameters(args));
+        return this[statementState].run(queryPublisher(this.#database), ...parameters(args));
     }
     columns() {
         return this[statementState].columns().map(copyColumn);
@@ -253,12 +270,31 @@ class StatementSync {
         const handle = this[statementState];
         handle.bindIteration(...parameters(args));
         const iteration = (this.#iteration = {});
-        return new StatementIterator((rows) => {
-            handle.checkIdle();
-            if (this.#iteration !== iteration)
-                throw nodeError("ERR_INVALID_STATE", "iterator was invalidated");
-            return rows ?? handle.all(true).map(copyRow);
-        }, statementToken);
+        // The native read materializes the rows. Hold its profile until the
+        // caller exhausts or returns the iterator, never publish from GC.
+        let profile;
+        return new StatementIterator(
+            handle,
+            (rows) => {
+                handle.checkIdle();
+                if (this.#iteration !== iteration)
+                    throw nodeError("ERR_INVALID_STATE", "iterator was invalidated");
+                if (rows) return rows;
+                const capture = subscribed("sqlite.db.query")
+                    ? (sql, duration) => {
+                          profile = { sql, duration };
+                      }
+                    : undefined;
+                return handle.all(capture, true).map(copyRow);
+            },
+            () => {
+                if (this.#iteration !== iteration) return;
+                this.#iteration = undefined;
+                const publish = profile && queryPublisher(this.#database);
+                handle.finishIteration(publish && (() => publish(profile.sql, profile.duration)));
+            },
+            statementToken
+        );
     }
 }
 
@@ -474,7 +510,7 @@ class DatabaseSync {
     exec(sql) {
         this[databaseState].checkAccess();
         string("sql", sql);
-        return this[databaseState].exec(sql);
+        return this[databaseState].exec(sql, queryPublisher(this));
     }
 
     prepare(sql, options) {

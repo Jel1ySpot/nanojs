@@ -97,7 +97,7 @@ UDP sockets support IPv4, IPv6, multicast and connected sends. Source-specific m
 
 <NodeSuite name="diagnostics_channel" lang={props.lang} />
 
-Supports named channels and tracing. Built-in publishers cover module loads, HTTP, sockets, workers and child processes. SQLite queries currently emit no `sqlite.db.query` events.
+Supports named channels and tracing. Built-in publishers cover module loads, HTTP, sockets, workers and child processes. SQLite publishes `sqlite.db.query` with the database, expanded SQL and SQLite’s estimated duration in nanoseconds.
 
 ### [`node:dns`](../../reference/node-dns/)
 

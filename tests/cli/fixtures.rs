@@ -186,6 +186,67 @@ db.function('nested',()=>{assert.throws(()=>stmt.close(),{code:'ERR_INVALID_STAT
 
 #[cfg(feature = "node")]
 #[test]
+fn sqlite_query_diagnostics() {
+    run_node_fixture(
+        "sqlite-profile",
+        r#"
+import {DatabaseSync,constants} from 'node:sqlite';
+import {channel} from 'node:diagnostics_channel';
+import assert from 'node:assert/strict';
+const db=new DatabaseSync(':memory:');
+const events=[];
+const ch=channel('sqlite.db.query');
+const record=event=>events.push(event);
+ch.subscribe(record);
+db.exec('create table t(x);insert into t values (0)');
+const stmt=db.prepare('insert into t values (?)');
+const probe=()=>{
+    assert.throws(()=>stmt[Symbol.dispose](),{code:'ERR_INVALID_STATE'});
+    assert.throws(()=>db.close(),{code:'ERR_INVALID_STATE'});
+};
+ch.subscribe(probe);
+stmt.run(4);
+ch.unsubscribe(probe);
+ch.unsubscribe(record);
+assert.equal(events.length,3);
+assert.equal(events[2].database,db);
+assert.equal(events[2].sql,'insert into t values (4.0)');
+assert(events[2].duration>=0);
+assert.throws(()=>stmt.setAllowUnknownNamedParameters(),{code:'ERR_INVALID_ARG_TYPE', message:/"enabled"/});
+ch.subscribe(record);
+const observed=db.prepare('select * from t').iterate();
+observed.next();
+assert.equal(events.length,3);
+observed.return();
+assert.equal(events.length,4);
+ch.unsubscribe(record);
+const iter=db.prepare('select * from t').iterate();
+let checked=false;
+db.setAuthorizer(()=>{
+    if (!checked) {
+        checked=true;
+        stmt.close();
+        assert.throws(()=>iter.return(),{code:'ERR_INVALID_STATE'});
+    }
+    return constants.SQLITE_OK;
+});
+db.exec('select 42');
+assert(checked);
+iter.return();
+assert.equal(events.length,4);
+const original=Error('udf failure');
+db.setAuthorizer(null);
+db.function('fail',()=>{throw original});
+ch.subscribe(record);
+assert.throws(()=>db.prepare('select fail()').get(),err=>err===original);
+ch.unsubscribe(record);
+db.close();
+"#,
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn sqlite_iterator_ownership_and_bindings() {
     let dir = TempDir::new("sqlite-iteration");
     let entry = dir.write(

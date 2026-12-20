@@ -30,6 +30,8 @@ Read and write SQLite limits through `db.limits`. Assign `Infinity` to restore t
 - Serialization & sessions: `serialize(dbName?): Uint8Array`, `deserialize(buffer, options?)`, `createSession(options?): Session`, `applyChangeset(changeset, options?): boolean`
 - Extensions & hooks: `function(name, options?, fn)`, `aggregate(name, options)`, `setAuthorizer(cb)`, `enableDefensive(active)`, `enableLoadExtension(allow)`, `loadExtension(path, entryPoint?)`
 
+The `sqlite.db.query` diagnostics channel reports `database`, `sql` and `duration` in nanoseconds for each profiled statement. SQL includes bound values when expansion succeeds, so treat these events as sensitive.
+
 ### `StatementSync`
 
 `prepare` accepts `allowBareNamedParameters`, `allowUnknownNamedParameters`, `readBigInts`, and `returnArrays` to override the database defaults.

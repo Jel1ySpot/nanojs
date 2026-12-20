@@ -114,6 +114,16 @@ impl StatementSync {
         Ok(())
     }
 
+    #[qjs(rename = "finishIteration")]
+    fn finish_iteration<'js>(&self, ctx: Ctx<'js>, publish: Option<Function<'js>>) -> Result<()> {
+        let _busy = self.step(&ctx)?;
+        self.pending.take();
+        if let Some(publish) = publish {
+            publish.call::<_, ()>(())?;
+        }
+        Ok(())
+    }
+
     #[qjs(rename = "setAllowBareNamedParameters")]
     fn set_allow_bare_named_parameters(&self, value: bool) {
         self.allow_bare.set(value);
@@ -137,7 +147,9 @@ impl StatementSync {
     #[qjs(rename = "close")]
     fn close<'js>(&self, ctx: Ctx<'js>) -> Result<()> {
         self.check_idle(&ctx)?;
-        drop(self.statement_connection(&ctx)?);
+        if self.closed.get() || self.generation != self.db.generation.get() {
+            return Err(js_state(&ctx, "statement has been finalized"));
+        }
         self.pending.take();
         self.expanded.take();
         self.closed.set(true);
@@ -155,88 +167,97 @@ impl StatementSync {
     fn get<'js>(
         &self,
         ctx: Ctx<'js>,
+        publish: Option<Function<'js>>,
         args: rquickjs::function::Rest<Value<'js>>,
     ) -> Result<Value<'js>> {
         let _busy = self.step(&ctx)?;
-        let connection = self.statement_connection(&ctx)?;
-        let mut statement = connection
-            .prepare_cached(&self.sql)
-            .map_err(|error| sqlite_error(&ctx, error))?;
-        self.bind(&ctx, &mut statement, &args.0, false)?;
-        let mut rows = statement.raw_query();
-        let Some(row) = rows.next().map_err(|error| sqlite_error(&ctx, error))? else {
-            return Ok(Value::new_undefined(ctx));
-        };
-        row_to_value(&ctx, row, self.read_bigints.get(), self.return_arrays.get())
+        self.db.profiled(&ctx, publish, || {
+            let connection = self.statement_connection(&ctx)?;
+            let mut statement = connection
+                .prepare_cached(&self.sql)
+                .map_err(|error| sqlite_error(&ctx, error))?;
+            self.bind(&ctx, &mut statement, &args.0, false)?;
+            let mut rows = statement.raw_query();
+            let Some(row) = rows.next().map_err(|error| sqlite_error(&ctx, error))? else {
+                return Ok(Value::new_undefined(ctx.clone()));
+            };
+            row_to_value(&ctx, row, self.read_bigints.get(), self.return_arrays.get())
+        })
     }
 
     #[qjs(rename = "all")]
     fn all<'js>(
         &self,
         ctx: Ctx<'js>,
+        publish: Option<Function<'js>>,
         resume: bool,
         args: rquickjs::function::Rest<Value<'js>>,
     ) -> Result<Array<'js>> {
         let _busy = self.step(&ctx)?;
-        let connection = self.statement_connection(&ctx)?;
-        let mut statement = connection
-            .prepare_cached(&self.sql)
-            .map_err(|error| sqlite_error(&ctx, error))?;
-        self.bind(&ctx, &mut statement, &args.0, resume)?;
-        let mut rows = statement.raw_query();
-        let output = Array::new(ctx.clone())?;
-        let mut index = 0usize;
-        while let Some(row) = rows.next().map_err(|error| sqlite_error(&ctx, error))? {
-            output.set(
-                index,
-                row_to_value(&ctx, row, self.read_bigints.get(), self.return_arrays.get())?,
-            )?;
-            index += 1;
-        }
-        Ok(output)
+        self.db.profiled(&ctx, publish, || {
+            let connection = self.statement_connection(&ctx)?;
+            let mut statement = connection
+                .prepare_cached(&self.sql)
+                .map_err(|error| sqlite_error(&ctx, error))?;
+            self.bind(&ctx, &mut statement, &args.0, resume)?;
+            let mut rows = statement.raw_query();
+            let output = Array::new(ctx.clone())?;
+            let mut index = 0usize;
+            while let Some(row) = rows.next().map_err(|error| sqlite_error(&ctx, error))? {
+                output.set(
+                    index,
+                    row_to_value(&ctx, row, self.read_bigints.get(), self.return_arrays.get())?,
+                )?;
+                index += 1;
+            }
+            Ok(output)
+        })
     }
 
     #[qjs(rename = "run")]
     fn run<'js>(
         &self,
         ctx: Ctx<'js>,
+        publish: Option<Function<'js>>,
         args: rquickjs::function::Rest<Value<'js>>,
     ) -> Result<Object<'js>> {
         let _busy = self.step(&ctx)?;
-        let connection = self.statement_connection(&ctx)?;
-        let mut statement = connection
-            .prepare_cached(&self.sql)
-            .map_err(|error| sqlite_error(&ctx, error))?;
-        self.bind(&ctx, &mut statement, &args.0, false)?;
-        // Step the statement exactly once to completion and drain any
-        // returned rows. `raw_execute` reports `ExecuteReturnedResults` after
-        // stepping once for `INSERT ... RETURNING`; re-stepping the reset
-        // statement would execute the DML a second time. A single raw_query
-        // path handles both plain DML and row-returning DML, after which
-        // SQLite's connection-level change counter is the value Node reports.
-        // For row-returning SELECT it retains the previous DML count, so a
-        // fresh database reports zero and a SELECT after INSERT reports the
-        // INSERT's changes.
-        {
-            let mut rows = statement.raw_query();
-            while rows
-                .next()
-                .map_err(|error| sqlite_error(&ctx, error))?
-                .is_some()
-            {}
-        }
-        let changes = connection.changes();
-        let last_insert_rowid = connection.last_insert_rowid();
-        let output = Object::new(ctx.clone())?;
-        output.set(
-            "changes",
-            integer_value(&ctx, changes as i64, self.read_bigints.get())?,
-        )?;
-        output.set(
-            "lastInsertRowid",
-            integer_value(&ctx, last_insert_rowid, self.read_bigints.get())?,
-        )?;
-        Ok(output)
+        self.db.profiled(&ctx, publish, || {
+            let connection = self.statement_connection(&ctx)?;
+            let mut statement = connection
+                .prepare_cached(&self.sql)
+                .map_err(|error| sqlite_error(&ctx, error))?;
+            self.bind(&ctx, &mut statement, &args.0, false)?;
+            // Step the statement exactly once to completion and drain any
+            // returned rows. `raw_execute` reports `ExecuteReturnedResults` after
+            // stepping once for `INSERT ... RETURNING`; re-stepping the reset
+            // statement would execute the DML a second time. A single raw_query
+            // path handles both plain DML and row-returning DML, after which
+            // SQLite's connection-level change counter is the value Node reports.
+            // For row-returning SELECT it retains the previous DML count, so a
+            // fresh database reports zero and a SELECT after INSERT reports the
+            // INSERT's changes.
+            {
+                let mut rows = statement.raw_query();
+                while rows
+                    .next()
+                    .map_err(|error| sqlite_error(&ctx, error))?
+                    .is_some()
+                {}
+            }
+            let changes = connection.changes();
+            let last_insert_rowid = connection.last_insert_rowid();
+            let output = Object::new(ctx.clone())?;
+            output.set(
+                "changes",
+                integer_value(&ctx, changes as i64, self.read_bigints.get())?,
+            )?;
+            output.set(
+                "lastInsertRowid",
+                integer_value(&ctx, last_insert_rowid, self.read_bigints.get())?,
+            )?;
+            Ok(output)
+        })
     }
 
     #[qjs(rename = "columns")]

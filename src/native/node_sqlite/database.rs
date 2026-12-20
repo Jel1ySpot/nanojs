@@ -193,15 +193,22 @@ impl DatabaseSync {
     }
 
     #[qjs(rename = "exec")]
-    fn exec<'js>(&self, ctx: Ctx<'js>, sql: std::string::String) -> Result<()> {
+    fn exec<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        sql: std::string::String,
+        publish: Option<Function<'js>>,
+    ) -> Result<()> {
         let _busy = self.inner.enter(&ctx)?;
-        let connection = self.inner.connection(&ctx)?;
-        finish_operation(
-            &ctx,
-            connection
-                .execute_batch(&sql)
-                .map_err(|error| sqlite_error(&ctx, error)),
-        )
+        self.inner.profiled(&ctx, publish, || {
+            let connection = self.inner.connection(&ctx)?;
+            finish_operation(
+                &ctx,
+                connection
+                    .execute_batch(&sql)
+                    .map_err(|error| sqlite_error(&ctx, error)),
+            )
+        })
     }
 
     #[qjs(rename = "prepare")]

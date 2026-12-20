@@ -30,6 +30,8 @@ db.close();
 - 序列化与会话：`serialize(dbName?): Uint8Array`、`deserialize(buffer, options?)`、`createSession(options?): Session`、`applyChangeset(changeset, options?): boolean`
 - 扩展与自定义函数：`function(name, options?, fn)`、`aggregate(name, options)`、`setAuthorizer(cb)`、`enableDefensive(active)`、`enableLoadExtension(allow)`、`loadExtension(path, entryPoint?)`
 
+`sqlite.db.query` 诊断通道为每条受监测的语句发布 `database`、`sql` 和以纳秒计的 `duration`。展开成功时 SQL 包含绑定值，处理事件时请注意敏感数据。
+
 ### `StatementSync`
 
 `prepare` 可用 `allowBareNamedParameters`、`allowUnknownNamedParameters`、`readBigInts` 和 `returnArrays` 覆寫資料庫預設值。

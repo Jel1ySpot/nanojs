@@ -156,7 +156,7 @@ zlib-rs = { version = "=0.6.8", optional = true, features = ["__internal-api"] }
 brotlic = { version = "0.8.4", optional = true }
 brotlic-sys = { version = "0.2.5", optional = true }
 zstd = { version = "0.14.4", default-features = false, features = ["zstdmt"], optional = true }
-rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache", "column_decltype", "column_metadata", "functions", "hooks", "load_extension", "serialize", "session", "window"], optional = true }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["backup", "bundled", "cache", "column_decltype", "column_metadata", "functions", "hooks", "load_extension", "serialize", "session", "trace", "window"], optional = true }
 dunce = "1.0.5"
 
 [dev-dependencies]

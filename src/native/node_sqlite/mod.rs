@@ -85,6 +85,63 @@ struct DbInner {
 }
 
 impl DbInner {
+    // The SQLite profiler runs inside sqlite3_step/reset. Copy its payload
+    // there and enter JS only after SQLite returns, with busy guards intact.
+    fn profiled<T>(
+        &self,
+        ctx: &Ctx,
+        publish: Option<Function>,
+        run: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        use rquickjs::{CatchResultExt, ThrowResultExt};
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        use std::sync::{Arc, Mutex};
+
+        let Some(publish) = publish else { return run() };
+        if self.busy.get() > 1 {
+            // A nested query uses the profiler already on this connection.
+            return run();
+        }
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let output = events.clone();
+        {
+            let mut slot = self.connection.borrow_mut();
+            let Some(connection) = slot.as_mut() else {
+                drop(slot);
+                return run();
+            };
+            connection
+                .trace_v2(
+                    TraceEventCodes::SQLITE_TRACE_PROFILE,
+                    Some(move |event: TraceEvent<'_>| {
+                        if let TraceEvent::Profile(statement, duration) = event {
+                            let sql = statement
+                                .expanded_sql()
+                                .unwrap_or_else(|| statement.sql().into_owned());
+                            output
+                                .lock()
+                                .unwrap()
+                                .push((sql, duration.as_nanos() as f64));
+                        }
+                    }),
+                )
+                .map_err(|error| sqlite_error(ctx, error))?;
+        }
+        // Park any exception while diagnostics subscribers re-enter JS.
+        let result = run().catch(ctx);
+        self.connection
+            .borrow_mut()
+            .as_mut()
+            .expect("busy connection")
+            .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+            .map_err(|error| sqlite_error(ctx, error))?;
+        let events = std::mem::take(&mut *events.lock().unwrap());
+        for event in events {
+            publish.call::<_, ()>(event)?;
+        }
+        result.throw(ctx)
+    }
+
     fn check(&self, ctx: &Ctx) -> Result<()> {
         if self.authorizing.get() {
             return Err(js_state(

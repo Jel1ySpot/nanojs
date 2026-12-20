@@ -97,7 +97,7 @@ UDP 套接字支持 IPv4、IPv6、组播和连接后发送。指定来源的组�
 
 <NodeSuite name="diagnostics_channel" lang={props.lang} />
 
-支持命名通道和调用追踪。模块加载、HTTP、套接字、工作线程和子进程都有内置事件。SQLite 查询目前不会发布 `sqlite.db.query` 事件。
+支持命名通道和调用追踪。模块加载、HTTP、套接字、工作线程和子进程都有内置事件。SQLite 通过 `sqlite.db.query` 发布数据库实例、展开后的 SQL 和 SQLite 估算的耗时（纳秒）。
 
 ### [`node:dns`](../../reference/node-dns/)
 

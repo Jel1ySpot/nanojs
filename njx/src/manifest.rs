@@ -44,7 +44,6 @@ fn npm(bytes: &[u8]) -> Result<Manifest> {
                 | "files"
                 | "bundledDependencies"
                 | "bin"
-                | "imports"
                 | "exports"
                 | "os"
                 | "cpu"
@@ -64,6 +63,7 @@ fn npm(bytes: &[u8]) -> Result<Manifest> {
         Err(anyhow::Error::from(err))
     })?;
     m.main = package.main;
+    m.imports = package.imports.unwrap_or_default();
     m.package_type = package.package_type;
     if let serde_json::Value::Object(scripts) = package.scripts {
         m.scripts = scripts
@@ -618,6 +618,21 @@ foo={{gh="Owner/Repo",version="^1"}}"#
             m.fingerprint,
             hash(r#"{"dependencies":{"z":{"path":"./z"}},"nano":true,"schema":1}"#)
         );
+    }
+
+    #[test]
+    fn npm_imports_only_archive_private_keys() {
+        let m = npm(
+            br##"{"imports":{"fs":{"bare":"./empty.js","default":"fs"},"#local":"./local.js"}}"##,
+        )
+        .unwrap();
+        let ids =
+            std::collections::BTreeMap::from([("empty.js".into(), 0), ("local.js".into(), 1)]);
+        for mode in ["import", "require"] {
+            let routes = crate::exports::exports(&m, &ids, mode).unwrap();
+            assert_eq!(routes["#local"], 1);
+            assert!(!routes.contains_key("fs"));
+        }
     }
 
     #[test]

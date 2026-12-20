@@ -100,8 +100,13 @@ impl PackageJson {
         let obj = value.as_object().ok_or(Error::Config)?;
         let string = |k: &str| value[k].as_str().map(str::to_owned);
         let exports = obj.get("exports");
-        let imports = obj.get("imports");
-        validate(exports, imports)?;
+        let mut imports = obj.get("imports").cloned();
+        // Other runtimes also use this field for bare specifiers. Only private
+        // keys participate in Node resolution, including wildcard matching.
+        if let Some(Value::Object(map)) = &mut imports {
+            map.retain(|key, _| key.starts_with('#'));
+        }
+        validate(exports, imports.as_ref())?;
         // Workspace declarations are optional package-manager metadata.
         let ws = &value["workspaces"];
         let workspaces = ws
@@ -124,7 +129,7 @@ impl PackageJson {
                 _ => None,
             },
             exports: exports.cloned(),
-            imports: imports.cloned(),
+            imports,
             workspaces,
             scripts: value["scripts"].clone(),
             bin: value["bin"].clone(),
@@ -374,6 +379,27 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn npm_imports_only_resolve_private_keys() {
+        let value = json!({"imports": {
+            "fs": {"bare": "./empty.js", "default": "fs"},
+            "*": "./other.js",
+            "#local": "./local.js"
+        }});
+        let package = PackageJson::from_value(&value).unwrap();
+        let imports = package.imports.unwrap();
+        assert_eq!(
+            resolve_imports(&imports, "#local", &[]),
+            Ok(Target::Local("local.js".into()))
+        );
+        assert_eq!(
+            resolve_imports(&imports, "#unknown", &[]),
+            Err(Error::Undefined)
+        );
+        assert_eq!(resolve_imports(&imports, "fs", &[]), Err(Error::Specifier));
+        assert_eq!(validate(None, value.get("imports")), Err(Error::Config));
+    }
+
     #[test]
     fn optional_workspace_metadata() {
         for ws in [Value::Null, json!({"nohoist":["**/a"]})] {

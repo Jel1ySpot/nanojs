@@ -79,7 +79,7 @@ pub(super) fn node_options(
                 .split_once('=')
                 .map(|(_, v)| v)
                 .or_else(|| tokens.next().map(String::as_str));
-            if value.is_none_or(|v| v.is_empty() || v.starts_with('-')) {
+            if value.is_none_or(|v| v.is_empty() || (!token.contains('=') && v.starts_with('-'))) {
                 return Err(format!("missing value for {name} in NODE_OPTIONS"));
             }
         }

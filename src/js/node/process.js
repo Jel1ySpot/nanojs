@@ -7,6 +7,7 @@ import { enhanceError } from "./fatal_error.js";
 import { invalidArgType, invalidArgValue, codedError } from "./errors.js";
 import {
     validateString,
+    validateFunction,
     validateInteger,
     validateNumber,
     validateObject,
@@ -402,7 +403,7 @@ process.abort = () => {
 };
 
 process._rawDebug = function _rawDebug(...args) {
-    process.stderr.write(args.map(String).join(" ") + "\n");
+    nativeProcess.stderrWrite(getBuiltin("util").format(...args) + "\n");
 };
 process.getActiveResourcesInfo = function getActiveResourcesInfo() {
     const result = Array(fsWatch?.activeCount() ?? 0).fill("FSEventWrap");
@@ -415,6 +416,7 @@ process.getActiveResourcesInfo = function getActiveResourcesInfo() {
     return result;
 };
 process._linkedBinding = function _linkedBinding(name) {
+    checkPermission("addon", name);
     const error = new Error("No such binding was linked: " + String(name));
     error.code = "ERR_INVALID_MODULE";
     throw error;
@@ -650,49 +652,59 @@ function freezeConfig(value) {
 freezeConfig(process.config);
 process.allowedNodeEnvironmentFlags = new Set(runtime.environmentFlags);
 
-const finalizationRegistry =
-    typeof FinalizationRegistry === "function"
-        ? new FinalizationRegistry(({ ref, callback }) => {
-              try {
-                  callback(ref);
-              } catch (error) {
-                  process.nextTick(() => {
-                      throw error;
-                  });
-              }
-          })
-        : null;
-const finalizationTargets = new WeakMap();
-const beforeExitFinalizers = new Set();
+function createFinalizers(event) {
+    const entries = new Set();
+
+    function remove(entry) {
+        if (!entries.delete(entry)) return;
+        registry.unregister(entry);
+        if (!entries.size) process.off(event, run);
+    }
+
+    const registry = new FinalizationRegistry(remove);
+    function run() {
+        for (const entry of [...entries]) {
+            if (!entries.has(entry)) continue;
+            const ref = entry.ref.deref();
+            remove(entry);
+            if (ref !== undefined) {
+                const { callback } = entry;
+                callback(ref, event);
+            }
+        }
+    }
+
+    return {
+        add(ref, callback) {
+            validateObject(ref, "ref", { allowFunction: true });
+            validateFunction(callback, "callback");
+            const entry = { ref: new WeakRef(ref), callback };
+            registry.register(ref, entry, entry);
+            if (!entries.size) process.on(event, run);
+            entries.add(entry);
+            return () => remove(entry);
+        },
+        unregister(ref) {
+            for (const entry of entries) {
+                if (entry.ref.deref() === ref) remove(entry);
+            }
+        },
+    };
+}
+
+const exitFinalizers = createFinalizers("exit");
+const beforeExitFinalizers = createFinalizers("beforeExit");
 process.finalization = {
-    register(target, ref, callback) {
-        if ((typeof target !== "object" && typeof target !== "function") || target === null) {
-            throw new TypeError("The 'target' argument must be an object");
-        }
-        if (typeof callback !== "function") {
-            throw new TypeError("The 'callback' argument must be a function");
-        }
-        if (finalizationRegistry === null) return;
-        finalizationTargets.set(target, true);
-        finalizationRegistry.register(target, { ref, callback }, target);
+    register(ref, callback) {
+        return exitFinalizers.add(ref, callback);
     },
-    registerBeforeExit(target, ref, callback) {
-        if ((typeof target !== "object" && typeof target !== "function") || target === null) {
-            throw new TypeError("The 'target' argument must be an object");
-        }
-        if (typeof callback !== "function") {
-            throw new TypeError("The 'callback' argument must be a function");
-        }
-        beforeExitFinalizers.add({ target, ref, callback });
+    registerBeforeExit(ref, callback) {
+        return beforeExitFinalizers.add(ref, callback);
     },
-    unregister(target) {
-        if ((typeof target !== "object" && typeof target !== "function") || target === null) {
-            throw new TypeError("The 'target' argument must be an object");
-        }
-        const existed = finalizationTargets.has(target);
-        if (existed) finalizationTargets.delete(target);
-        if (finalizationRegistry === null) return existed;
-        return finalizationRegistry.unregister(target) || existed;
+    unregister(ref) {
+        validateObject(ref, "ref", { allowFunction: true });
+        exitFinalizers.unregister(ref);
+        beforeExitFinalizers.unregister(ref);
     },
 };
 
@@ -933,13 +945,6 @@ process.exit = function exit(code) {
                 process.stderr.write(String((error && error.stack) || error) + "\n");
             } catch (_) {
                 // stderr may already be gone; exit still proceeds.
-            }
-        }
-        for (const { ref, callback } of beforeExitFinalizers) {
-            try {
-                callback(ref);
-            } catch (_) {
-                // Finalizers must not prevent the process from exiting.
             }
         }
     }

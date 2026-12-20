@@ -75,6 +75,8 @@ interface CpuUsage {
 - `stdin`, `stdout`, `stderr` (TTY streams when `async-io` is enabled)
 - `debugPort: number`, `sourceMapsEnabled: boolean`, `features: object`, `config: object`, `allowedNodeEnvironmentFlags: Set<string>`, `finalization: object`, `report: object`, `moduleLoadList: string[]`
 
+`process.finalization.register(ref, callback)` and `registerBeforeExit(ref, callback)` call `callback(ref, event)` once on `exit` or `beforeExit` if the object is still alive. The returned function cancels that registration. `unregister(ref)` cancels both kinds for the object.
+
 With the permission model disabled, `process.binding(name)` lazily exposes three cached objects. `constants` groups the OS, filesystem, crypto and zlib tables. `buffer` exposes `kMaxLength` and `kStringMaxLength`. `uv` exposes `UV_*` error numbers, `errname(code)` and `getErrorMap()`. Other names throw. The permission model rejects all calls with `ERR_ACCESS_DENIED`.
 
 Windows console handlers dispatch `SIGINT`, `SIGBREAK` and `SIGHUP` through the event loop. The host limits shutdown time on console close. Negative PIDs target only live detached child groups created by this runtime. A nonzero signal sent to another Windows process requests termination.

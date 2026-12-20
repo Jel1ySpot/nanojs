@@ -709,6 +709,10 @@ fn create_worker<'js>(
     }
     let mut snapshots = 0;
     if let Some(flags) = flags {
+        let mut flags = flags;
+        if let Some(end) = flags.iter().position(|flag| flag == "--") {
+            flags.truncate(end);
+        }
         startup.require.clear();
         startup.import.clear();
         startup.frozen_intrinsics = false;

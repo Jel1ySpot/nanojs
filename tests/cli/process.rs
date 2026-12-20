@@ -587,3 +587,81 @@ fn std_process_exit_code_matches_unset_defaults() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "std-process-exit-code-ok");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn process_compat_finalization_and_raw_debug() {
+    let dir = TempDir::new("finalization");
+    let file = dir.write(
+        "main.cjs",
+        r#"
+const assert = require("node:assert/strict");
+const f = process.finalization;
+const ref = globalThis.resource = {};
+assert.throws(() => f.register(undefined), {code:"ERR_INVALID_ARG_TYPE"});
+const cancel = f.register(ref, () => console.log("cancelled"));
+cancel();
+cancel();
+const other = {};
+f.register(other, () => console.log("removed"));
+f.registerBeforeExit(other, () => console.log("removed"));
+f.unregister(other);
+function report(object, event) {
+    assert.equal(object, ref);
+    console.log(event);
+}
+f.register(ref, report);
+f.registerBeforeExit(ref, report);
+const tick = process.nextTick, write = process.stderr.write;
+process.nextTick = process.stderr.write = () => { throw Error("intercepted"); };
+process._rawDebug("hello %s", "world");
+process.nextTick = tick;
+process.stderr.write = write;
+"#,
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "hello world\n");
+    assert_eq!(stdout(&out), "beforeExit\nexit\n");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn process_compat_permission_and_option_values() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .env("NODE_OPTIONS", "--title=--permission")
+        .args([
+            "-e",
+            "if(process.permission) throw Error('title became a flag')",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args([
+            "--permission",
+            "-e",
+            r#"require("assert").throws(() => process._linkedBinding("missing"),
+            {code:"ERR_ACCESS_DENIED",permission:"Addon",resource:"missing"})"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn process_compat_worker_argv_terminator() {
+    let dir = TempDir::new("worker-argv");
+    let out = run(&dir.write(
+        "main.cjs",
+        r#"
+const { Worker } = require("node:worker_threads");
+new Worker("console.log(JSON.stringify(process.execArgv))", {
+    eval:true, execArgv:["--pending-deprecation","--","--ignored"]
+});
+"#,
+    ));
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "[\"--pending-deprecation\"]\n");
+}

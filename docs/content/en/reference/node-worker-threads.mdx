@@ -50,6 +50,8 @@ With `eval: true`, module syntax selects ESM unless `execArgv` specifies `--inpu
 
 Each worker reads package conditions, warning flags, exit tracing and source map settings from its own `NODE_OPTIONS` snapshot at creation. Changes to the parent environment affect workers created afterward. An explicit `execArgv` replaces the inherited command-line options independently.
 
+In Worker `execArgv`, `--` ends option parsing. The worker omits the terminator and following arguments from `process.execArgv`.
+
 Workers close raw file descriptors they open on exit. Set `trackUnmanagedFds: false` to keep them open for the parent to close.
 
 Use `worker.performance.eventLoopUtilization()` for live loop timing. `worker.cpuUsage()`, `worker.getHeapStatistics()` and `worker.getHeapSnapshot()` run on the worker thread when it services the event loop. Heap data describes QuickJS. Requests reject with `ERR_WORKER_NOT_RUNNING` after exit.

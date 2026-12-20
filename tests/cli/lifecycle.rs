@@ -272,3 +272,36 @@ if (cluster.isPrimary) {
     let out = run(&entry);
     assert!(out.status.success(), "{} {}", stdout(&out), stderr(&out));
 }
+
+#[test]
+fn http2_closed_transport_releases_session_listeners() {
+    let dir = TempDir::new("http2-detach");
+    let out = run(&dir.write(
+        "detach.cjs",
+        r#"
+const http2 = require("node:http2");
+const net = require("node:net");
+const assert = require("node:assert/strict");
+const server = http2.createServer();
+server.on("session", session => session.destroy());
+let transport;
+function userDrain() {}
+server.on("connection", socket => {
+    transport = socket;
+    socket.on("drain", userDrain);
+});
+server.listen(0, "127.0.0.1", () => {
+    const client = net.connect(server.address().port, "127.0.0.1");
+    client.on("error", e => { if (e.code !== "ECONNRESET") throw e; });
+    client.resume();
+    client.on("close", () => server.close(() => {
+        assert.deepEqual(transport.listeners("drain"), [userDrain]);
+        assert.equal(transport.listenerCount("data"), 0);
+        console.log("detached");
+    }));
+});
+"#,
+    ));
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "detached");
+}

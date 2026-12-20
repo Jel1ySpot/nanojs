@@ -68,9 +68,8 @@ function attach(session, socket, options) {
     if (socket.encrypted) session._origins = new Set(["https://" + session.authority]);
     session.settings(options.settings ?? {});
     socket.setNoDelay?.();
-    socket.on("error", (err) => session._transportError(err));
-    socket.once("close", () => session._finalizeClose());
-    socket.once("end", () => {
+    const onError = (err) => session._transportError(err);
+    const onEnd = () => {
         if (!session.destroyed) {
             if (session._ending) {
                 session.destroy();
@@ -79,15 +78,15 @@ function attach(session, socket, options) {
             session._peerEnded = true;
             session._schedule();
         }
-    });
-    socket.on("data", (chunk) => {
+    };
+    const onData = (chunk) => {
         if (!socket._handle && !session.connecting) session._exchange(chunk);
         else nextTick(() => session._exchange(chunk));
-    });
-    socket.on("drain", () => {
+    };
+    const onDrain = () => {
         session._blocked = false;
         session._schedule();
-    });
+    };
     const ready = () => {
         if (session.destroyed) return;
         session[kConnecting] = false;
@@ -95,7 +94,21 @@ function attach(session, socket, options) {
         session.emit("connect", session, socket);
         session._schedule();
     };
-    if (session.connecting) socket.once(socket.encrypted ? "secureConnect" : "connect", ready);
+    const connected = socket.encrypted ? "secureConnect" : "connect";
+    socket.on("error", onError);
+    socket.once("close", () => {
+        // Users may keep a closed transport alive after the session ends.
+        socket.off("error", onError);
+        socket.off("end", onEnd);
+        socket.off("data", onData);
+        socket.off("drain", onDrain);
+        socket.off(connected, ready);
+        session._finalizeClose();
+    });
+    socket.once("end", onEnd);
+    socket.on("data", onData);
+    socket.on("drain", onDrain);
+    if (session.connecting) socket.once(connected, ready);
     else nextTick(ready);
     return session;
 }

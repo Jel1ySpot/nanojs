@@ -442,3 +442,34 @@ assert.throws(() => AbortSignal.timeout(-1), {code:"ERR_OUT_OF_RANGE"});
     ));
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[cfg(all(feature = "winter-tc", feature = "node"))]
+#[test]
+fn abort_composite_keeps_observed_timeouts_alive() {
+    let dir = TempDir::new("abort-timeout");
+    let file = dir.write(
+        "main.mjs",
+        r#"
+import assert from "node:assert/strict";
+import { once } from "node:events";
+const other = new AbortController();
+const composite = AbortSignal.any([other.signal, AbortSignal.any([AbortSignal.timeout(5)])]);
+const guard = setTimeout(() => assert.fail("timeout signal was lost"), 5000);
+const event = once(composite, "abort");
+gc();
+await event;
+clearTimeout(guard);
+const reason = composite.reason;
+assert.equal(reason.name, "TimeoutError");
+assert.equal(reason.code, 23);
+other.abort("later");
+assert.equal(composite.reason, reason);
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--expose-gc")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}

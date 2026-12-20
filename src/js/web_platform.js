@@ -264,19 +264,20 @@ function expireSignal(timer) {
     const target = timer.ref.deref();
     if (target) signalAbort(target, timeoutError());
 }
-const subscriptions = new FinalizationRegistry((links) => {
-    for (const { source, listener } of links) {
-        dependents.get(source.deref())?.delete(listener.deref());
-    }
-});
 const dependents = new WeakMap();
+function unsubscribe({ sources, listener }) {
+    const entry = listener.deref();
+    if (!entry) return;
+    for (const source of sources) dependents.get(source.deref())?.delete(entry);
+}
+const subscriptions = new FinalizationRegistry(unsubscribe);
 let signalAbort;
 
 class AbortSignal extends EventTarget {
     #aborted = false;
     #reason;
     #onabort = null;
-    #sources;
+    #subscription;
     #timer;
     #timeouts;
 
@@ -343,7 +344,8 @@ class AbortSignal extends EventTarget {
         if (this.#aborted) return;
         const active = this.__listeners.has("abort") ? this : undefined;
         if (this.#timer) this.#timer.active = active;
-        for (const link of this.#sources ?? []) link.listener.active = active;
+        const listener = this.#subscription?.listener.deref();
+        if (listener) listener.active = active;
     }
 
     addEventListener(...args) {
@@ -367,11 +369,11 @@ class AbortSignal extends EventTarget {
             if (!(signal instanceof AbortSignal) || !(#aborted in signal))
                 throw invalid("signals[" + index + "] is not of type AbortSignal.");
             if (signal.#aborted) aborted ??= signal;
-            else if (signal.#sources) {
+            else if (signal.#subscription) {
                 // Subscribe to the original sources. An intermediate composite
                 // may be collected as soon as this call returns.
-                for (const link of signal.#sources) {
-                    const source = link.source.deref();
+                for (const ref of signal.#subscription.sources) {
+                    const source = ref.deref();
                     if (source) sources.add(source);
                 }
             } else sources.add(signal);
@@ -379,21 +381,20 @@ class AbortSignal extends EventTarget {
         }
         if (aborted) return AbortSignal.abort(aborted.#reason);
         const result = new AbortSignal(constructSignal);
-        const links = (result.#sources = []);
+        const listener = { ref: new WeakRef(result) };
+        const refs = [];
         for (const source of sources) {
             let list = dependents.get(source);
             if (!list) dependents.set(source, (list = new Set()));
-            const listener = { ref: new WeakRef(result) };
             list.add(listener);
             if (source.#timer) (result.#timeouts ??= []).push(source);
-            links.push({ source: new WeakRef(source), listener });
+            refs.push(new WeakRef(source));
         }
-        if (links.length)
-            subscriptions.register(
-                result,
-                links.map(({ source, listener }) => ({ source, listener: new WeakRef(listener) })),
-                result
-            );
+        // Keep only weak edges in the registry. The registration itself is
+        // the removal token so it survives collection of the composite.
+        const subscription = { sources: refs, listener: new WeakRef(listener) };
+        result.#subscription = subscription;
+        if (refs.length) subscriptions.register(result, subscription, subscription);
         return result;
     }
 
@@ -414,11 +415,10 @@ class AbortSignal extends EventTarget {
                     timers.unregister(target.#timer);
                     target.#timer = undefined;
                 }
-                if (target.#sources) {
-                    subscriptions.unregister(target);
-                    for (const { source, listener } of target.#sources)
-                        dependents.get(source.deref())?.delete(listener);
-                    target.#sources = target.#timeouts = undefined;
+                if (target.#subscription) {
+                    subscriptions.unregister(target.#subscription);
+                    unsubscribe(target.#subscription);
+                    target.#subscription = target.#timeouts = undefined;
                 }
             }
             for (const target of queue) {

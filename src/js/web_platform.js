@@ -1,3 +1,5 @@
+import { validateUint32 } from "./validators.js";
+import { codedError } from "./errors.js";
 import runtime from "njs:native/runtime";
 import { defineGlobal, lazyGlobal } from "./globals.js";
 import { TextDecoder, TextEncoder } from "./text_encoding.js";
@@ -11,6 +13,7 @@ const CAPTURING_PHASE = 1;
 const AT_TARGET = 2;
 const BUBBLING_PHASE = 3;
 
+const trustedEvents = new WeakSet();
 class Event {
     constructor(type, init = {}) {
         if (arguments.length === 0) throw new TypeError("Event type is required");
@@ -57,7 +60,7 @@ class Event {
         return this._canceled;
     }
     get isTrusted() {
-        return false;
+        return trustedEvents.has(this);
     }
     get timeStamp() {
         return this._timeStamp;
@@ -254,97 +257,203 @@ function timeoutError(message = "The operation was aborted due to timeout") {
     return new DOMException(message, "TimeoutError");
 }
 
+const constructSignal = Symbol();
+const inspect = Symbol.for("nodejs.util.inspect.custom");
+const timers = new FinalizationRegistry((timer) => clearTimeout(timer));
+function expireSignal(timer) {
+    const target = timer.ref.deref();
+    if (target) signalAbort(target, timeoutError());
+}
+const subscriptions = new FinalizationRegistry((links) => {
+    for (const { source, listener } of links) {
+        dependents.get(source.deref())?.delete(listener.deref());
+    }
+});
 const dependents = new WeakMap();
+let signalAbort;
+
 class AbortSignal extends EventTarget {
-    constructor() {
+    #aborted = false;
+    #reason;
+    #onabort = null;
+    #sources;
+    #timer;
+    #timeouts;
+
+    constructor(key) {
+        if (key !== constructSignal)
+            throw codedError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor", TypeError);
         super();
-        this._aborted = false;
-        this._reason = undefined;
-        this._onabort = null;
     }
 
     get aborted() {
-        return this._aborted;
+        return this.#aborted;
     }
 
     get reason() {
-        return this._reason;
+        return this.#reason;
     }
 
     get onabort() {
-        return this._onabort;
+        return this.#onabort;
+    }
+
+    #handleAbort(event) {
+        this.#onabort?.(event);
     }
 
     set onabort(handler) {
-        if (this._onabort) this.removeEventListener("abort", this._onabort);
-        this._onabort = typeof handler === "function" ? handler : null;
-        if (this._onabort) this.addEventListener("abort", this._onabort);
+        const wasSet = this.#onabort !== null;
+        this.#onabort = typeof handler === "function" ? handler : null;
+        if (!wasSet && this.#onabort) this.addEventListener("abort", this.#handleAbort);
+        if (wasSet && !this.#onabort) this.removeEventListener("abort", this.#handleAbort);
     }
 
     throwIfAborted() {
-        if (this._aborted) throw this._reason;
+        if (this.#aborted) throw this.#reason;
+    }
+
+    [inspect](depth) {
+        if (depth !== null && depth < 0) return "[AbortSignal]";
+        if (depth === 0) return "AbortSignal [Object]";
+        return "AbortSignal { aborted: " + this.#aborted + " }";
     }
 
     static abort(reason) {
-        const controller = new AbortController();
-        controller.abort(reason === undefined ? abortError() : reason);
-        return controller.signal;
+        const signal = new AbortSignal(constructSignal);
+        signal.#aborted = true;
+        signal.#reason = reason === undefined ? abortError() : reason;
+        return signal;
     }
 
     static timeout(milliseconds) {
-        const controller = new AbortController();
-        const delay = Number(milliseconds);
-        setTimeout(() => controller.abort(timeoutError()), delay)?.unref?.();
-        return controller.signal;
+        validateUint32(milliseconds, "delay");
+        const signal = new AbortSignal(constructSignal);
+        const timer = { ref: new WeakRef(signal) };
+        signal.#timer = timer;
+        const handle = setTimeout(expireSignal, milliseconds, timer);
+        handle?.unref?.();
+        timers.register(signal, handle, timer);
+        return signal;
+    }
+
+    // A timer or a source should retain a dependent only while there is
+    // an abort listener to notify.
+    #updateRetention() {
+        if (this.#aborted) return;
+        const active = this.__listeners.has("abort") ? this : undefined;
+        if (this.#timer) this.#timer.active = active;
+        for (const link of this.#sources ?? []) link.listener.active = active;
+    }
+
+    addEventListener(...args) {
+        super.addEventListener(...args);
+        this.#updateRetention();
+    }
+
+    removeEventListener(...args) {
+        super.removeEventListener(...args);
+        this.#updateRetention();
     }
 
     static any(signals) {
-        const invalid = (message) =>
-            Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_TYPE" });
+        const invalid = (message) => codedError("ERR_INVALID_ARG_TYPE", message, TypeError);
         if (typeof signals?.[Symbol.iterator] !== "function")
             throw invalid("signals cannot be converted to sequence.");
         const sources = new Set();
         let index = 0;
+        let aborted;
         for (const signal of signals) {
-            if (!(signal instanceof AbortSignal))
+            if (!(signal instanceof AbortSignal) || !(#aborted in signal))
                 throw invalid("signals[" + index + "] is not of type AbortSignal.");
-            sources.add(signal);
+            if (signal.#aborted) aborted ??= signal;
+            else if (signal.#sources) {
+                // Subscribe to the original sources. An intermediate composite
+                // may be collected as soon as this call returns.
+                for (const link of signal.#sources) {
+                    const source = link.source.deref();
+                    if (source) sources.add(source);
+                }
+            } else sources.add(signal);
             index++;
         }
-        for (const signal of sources) if (signal.aborted) return AbortSignal.abort(signal.reason);
-        const result = new AbortSignal();
-        for (const signal of sources) {
-            let list = dependents.get(signal);
-            if (!list) dependents.set(signal, (list = []));
-            list.push(new WeakRef(result));
+        if (aborted) return AbortSignal.abort(aborted.#reason);
+        const result = new AbortSignal(constructSignal);
+        const links = (result.#sources = []);
+        for (const source of sources) {
+            let list = dependents.get(source);
+            if (!list) dependents.set(source, (list = new Set()));
+            const listener = { ref: new WeakRef(result) };
+            list.add(listener);
+            if (source.#timer) (result.#timeouts ??= []).push(source);
+            links.push({ source: new WeakRef(source), listener });
         }
+        if (links.length)
+            subscriptions.register(
+                result,
+                links.map(({ source, listener }) => ({ source, listener: new WeakRef(listener) })),
+                result
+            );
         return result;
+    }
+
+    static {
+        signalAbort = (signal, reason) => {
+            if (signal.#aborted) return;
+            if (reason === undefined) reason = abortError();
+            const queue = [signal];
+            for (const listener of dependents.get(signal) ?? []) {
+                const target = listener.ref.deref();
+                if (target && !target.#aborted) queue.push(target);
+            }
+            dependents.delete(signal);
+            for (const target of queue) {
+                target.#aborted = true;
+                target.#reason = reason;
+                if (target.#timer) {
+                    timers.unregister(target.#timer);
+                    target.#timer = undefined;
+                }
+                if (target.#sources) {
+                    subscriptions.unregister(target);
+                    for (const { source, listener } of target.#sources)
+                        dependents.get(source.deref())?.delete(listener);
+                    target.#sources = target.#timeouts = undefined;
+                }
+            }
+            for (const target of queue) {
+                const event = new Event("abort");
+                trustedEvents.add(event);
+                target.dispatchEvent(event);
+            }
+        };
     }
 }
 
 class AbortController {
-    constructor() {
-        this.signal = new AbortSignal();
+    #signal = new AbortSignal(constructSignal);
+
+    get signal() {
+        return this.#signal;
     }
 
     abort(reason) {
-        if (this.signal._aborted) return;
-        this.signal._aborted = true;
-        this.signal._reason = reason === undefined ? abortError() : reason;
-        const queue = [this.signal];
-        for (const source of queue) {
-            for (const ref of dependents.get(source) ?? []) {
-                const target = ref.deref();
-                if (!target || target.aborted) continue;
-                target._aborted = true;
-                target._reason = this.signal.reason;
-                queue.push(target);
-            }
-            dependents.delete(source);
-        }
-        for (const target of queue) target.dispatchEvent(new Event("abort"));
+        signalAbort(this.#signal, reason);
+    }
+
+    [inspect](depth) {
+        if (depth !== null && depth < 0) return "AbortController {}";
+        if (depth === 0) return "AbortController [Object]";
+        const signal = this.#signal[inspect](depth === null ? null : depth === 1 ? -1 : depth - 1);
+        return "AbortController { signal: " + signal + " }";
     }
 }
+
+for (const ctor of [AbortController, AbortSignal])
+    Object.defineProperty(ctor.prototype, Symbol.toStringTag, {
+        value: ctor.name,
+        configurable: true,
+    });
 
 export default Object.freeze({
     Event,

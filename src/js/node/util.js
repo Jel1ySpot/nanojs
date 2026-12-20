@@ -1069,6 +1069,10 @@ function transferableAbortController() {
     return controller;
 }
 
+const abortedResources = new FinalizationRegistry(({ signal, listener }) => {
+    signal.deref()?.removeEventListener("abort", listener);
+});
+
 async function aborted(signal, resource) {
     if (!isAbortSignal(signal)) {
         const error = new TypeError('The "signal" argument must be an instance of AbortSignal');
@@ -1082,7 +1086,12 @@ async function aborted(signal, resource) {
     }
     if (signal.aborted) return undefined;
     return new Promise((resolve) => {
-        signal.addEventListener("abort", () => resolve(undefined), { once: true });
+        const listener = () => {
+            abortedResources.unregister(listener);
+            resolve(undefined);
+        };
+        abortedResources.register(resource, { signal: new WeakRef(signal), listener }, listener);
+        signal.addEventListener("abort", listener, { once: true });
     });
 }
 

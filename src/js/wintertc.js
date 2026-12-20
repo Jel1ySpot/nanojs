@@ -765,7 +765,7 @@ class Request {
                 ? (original?.method ?? "GET")
                 : String(init.method).toUpperCase();
         this.headers = new Headers(init.headers === undefined ? original?.headers : init.headers);
-        this.signal = init.signal || original?.signal || new AbortSignal();
+        this.signal = init.signal || original?.signal || new webPlatform.AbortController().signal;
         this.redirect = init.redirect ?? original?.redirect ?? "follow";
         const inheritBody =
             original &&

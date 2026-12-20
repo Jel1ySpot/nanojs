@@ -773,11 +773,13 @@ fn execution_status(
 ) -> Result<i32, String> {
     match result {
         Ok(outcome) => Ok(outcome.exit_code),
-        Err(error) if error.is_diagnostic() => {
-            eprintln!("{error}");
-            Ok(1)
-        }
-        Err(error) => Err(error.to_string()),
+        Err(error) => match error.diagnostic_status() {
+            Some(status) => {
+                eprintln!("{error}");
+                Ok(status)
+            }
+            None => Err(error.to_string()),
+        },
     }
 }
 

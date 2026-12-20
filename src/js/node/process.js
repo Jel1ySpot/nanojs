@@ -959,6 +959,7 @@ process.reallyExit = function reallyExit(code) {
 };
 // The native event loop asks these hooks to deliver Node's process
 // lifecycle and rejection events on the JS-owning thread.
+runtime.setHook("pendingAwaitStatus", () => njs.process.exitCode ?? 13);
 runtime.setHook("processEvent", function emitProcessEvent(name, arg) {
     if (name === "exit") {
         if (exiting) return;

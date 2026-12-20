@@ -603,7 +603,7 @@ fn pending_without_work(_ctx: &Ctx, shared: &Shared) -> Result<i32, EngineError>
     if crate::native::node_worker_threads::is_worker(_ctx) {
         return Ok(13);
     }
-    Err(EngineError::new(format!(
+    Err(EngineError::pending_await(_ctx,format!(
         "top-level await is still pending, but no timers, I/O operations, or Promise jobs remain (entry: {})",
         shared.entry_display
     )))

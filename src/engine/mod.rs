@@ -109,26 +109,44 @@ pub struct RunOutcome {
 #[derive(Debug)]
 pub struct EngineError {
     message: String,
-    diagnostic: bool,
+    diagnostic_status: Option<i32>,
 }
 
 impl EngineError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
-            diagnostic: false,
+            diagnostic_status: None,
         }
     }
 
     fn diagnostic(message: String) -> Self {
         Self {
             message,
-            diagnostic: true,
+            diagnostic_status: Some(1),
         }
     }
 
     pub fn is_diagnostic(&self) -> bool {
-        self.diagnostic
+        self.diagnostic_status.is_some()
+    }
+
+    pub fn diagnostic_status(&self) -> Option<i32> {
+        self.diagnostic_status
+    }
+
+    fn pending_await(_ctx: &Ctx, message: impl Into<String>) -> Self {
+        let mut error = Self::new(message);
+        #[cfg(feature = "node")]
+        {
+            let status = crate::native::hook(_ctx, "pendingAwaitStatus")
+                .and_then(|hook| hook.map(|get| get.call::<_, i32>(())).transpose());
+            match status {
+                Ok(code) => error.diagnostic_status = Some(code.unwrap_or(13)),
+                Err(err) => return caught(_ctx, err),
+            }
+        }
+        error
     }
 
     pub fn message(&self) -> &str {
@@ -714,7 +732,8 @@ fn run_without_event_loop(
         }
         return match state {
             jobs::EntryCheckpoint::Exited => Ok(shared.exit_code.get()),
-            jobs::EntryCheckpoint::Pending => Err(EngineError::new(
+            jobs::EntryCheckpoint::Pending => Err(EngineError::pending_await(
+                ctx,
                 "top-level await is still pending and this build has no async event loop",
             )),
             jobs::EntryCheckpoint::Resolved => {

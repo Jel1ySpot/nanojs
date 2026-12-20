@@ -295,3 +295,20 @@ catch (e) {
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn pending_top_level_await_respects_explicit_exit_code() {
+    let dir = TempDir::new("pending-status");
+    for (source, status) in [
+        ("", 13),
+        ("process.exitCode=0;", 0),
+        ("process.exitCode=42;", 42),
+    ] {
+        let file = dir.write(
+            "pending.mjs",
+            &format!("{source}await new Promise(()=>{{}});"),
+        );
+        assert_eq!(run(&file).status.code(), Some(status));
+    }
+}

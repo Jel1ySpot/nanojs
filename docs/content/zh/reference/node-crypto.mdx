@@ -52,6 +52,8 @@
 
 ## 类与接口
 
+`Hmac(algorithm, key, options?)` 可省略 `new`。哈希与 HMAC 对象在完成摘要计算前将编码参数转换为字符串。若转换抛出异常，可以重新调用 `digest()`。
+
 - **`Hash`**、**`Hmac`**（继承 `Transform`）：`update(data, encoding?)`、`digest(encoding?)`；`Hash.copy(options?)`
 - **`Cipheriv`**、**`Decipheriv`**（继承 `Transform`）：`update`、`final`、`setAAD`、`getAuthTag`、`setAuthTag`
 - **`KeyObject`**：`type`（`"secret" | "public" | "private"`）、`asymmetricKeyType`、`asymmetricKeyDetails`、`symmetricKeySize`、`export(options?)`、`equals(other)`、`toCryptoKey(algorithm, extractable, keyUsages)`、静态 `KeyObject.from(cryptoKey)`

@@ -133,7 +133,8 @@ function randomInt(min, max, callback) {
         done = high;
         high = undefined;
     }
-    if (high === undefined) {
+    const implicitMin = high === undefined;
+    if (implicitMin) {
         high = low;
         low = 0;
     }
@@ -144,10 +145,10 @@ function randomInt(min, max, callback) {
         throw invalidArgType("max", "a safe integer", high);
     }
     if (high <= low) {
-        throw outOfRange("max", "> min", high);
+        throw outOfRange("max", `greater than the value of "min" (${low})`, high);
     }
     if (high - low > 281474976710655) {
-        throw outOfRange("max - min", "<= 281474976710655", high - low);
+        throw outOfRange(implicitMin ? "max" : "max - min", "<= 281474976710655", high - low);
     }
     if (done === undefined || done === null) {
         return native.randomInt(low, high);

@@ -2171,3 +2171,51 @@ for(const second of [false,true]){
     let out = run(&entry);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn crypto_digest_coercion_and_ranges() {
+    run_node_fixture(
+        "digest-coercion",
+        r#"
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+const hmac = crypto.Hmac('sha256', 'Node');
+assert.ok(hmac instanceof crypto.Hmac);
+assert.equal(hmac.constructor, crypto.Hmac);
+for (const [hash, reference] of [
+    [hmac, crypto.createHmac('sha256', 'Node')],
+    [crypto.createHash('sha256'), crypto.createHash('sha256')]
+]) {
+    const boom = new Error('boom');
+    hash.update('a');
+    assert.throws(() => hash.digest({toString(){throw boom}}), err => err === boom);
+    let calls = 0;
+    const result = hash.update('b').digest({toString(){calls++;return 'hex'}});
+    assert.equal(calls, 1);
+    assert.equal(result, reference.update('ab').digest('hex'));
+}
+for (const args of [[0], [-3, -4]]) {
+    assert.throws(() => crypto.randomInt(...args), err =>
+        err.code === 'ERR_OUT_OF_RANGE' &&
+        err.message.includes('greater than the value of "min" (' + args[0] + ')'));
+}
+"#,
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn assert_tracker_validates_expected_count() {
+    run_node_fixture(
+        "tracker-count",
+        r#"
+import assert from 'node:assert/strict';
+const tracker = new assert.CallTracker();
+for (const count of ['1', null, 1n])
+    assert.throws(() => tracker.calls(() => {}, count), {code:'ERR_INVALID_ARG_TYPE'});
+for (const count of [0, 1.5, 2 ** 32])
+    assert.throws(() => tracker.calls(() => {}, count), {code:'ERR_OUT_OF_RANGE'});
+"#,
+    );
+}

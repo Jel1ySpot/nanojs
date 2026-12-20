@@ -1,3 +1,4 @@
+import { callableConstructor } from "../compat_helpers.js";
 import { codedError, invalidArgType, invalidArgValue } from "../errors.js";
 import { validateObject, validateString, validateUint32 } from "../validators.js";
 import native from "njs:native/crypto";
@@ -55,8 +56,9 @@ class HashBase extends Transform {
     }
     digest(encoding) {
         if (this._finalized) throw finalizedError();
+        const label = `${encoding}`;
         this._finalized = true;
-        return output(this._result ?? toBuffer(this._handle.digest()), encoding);
+        return output(this._result ?? toBuffer(this._handle.digest()), label);
     }
     _transform(chunk, encoding, done) {
         try {
@@ -203,4 +205,5 @@ function timingSafeEqual(left, right) {
     return native.timingSafeEqual(leftBytes, rightBytes);
 }
 
-export { createHash, Hash, Hmac, createHmac, hash, getHashes, timingSafeEqual };
+const publicHmac = callableConstructor(Hmac);
+export { createHash, Hash, publicHmac as Hmac, createHmac, hash, getHashes, timingSafeEqual };

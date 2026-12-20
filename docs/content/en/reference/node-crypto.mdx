@@ -52,6 +52,8 @@ Cryptographic primitives backed by `ring` and `OpenSSL`. Import via `node:crypto
 
 ## Classes & Interfaces
 
+`Hmac(algorithm, key, options?)` also works without `new`. Both hash and HMAC objects convert the digest encoding to a string before finalizing. If conversion throws, you can retry the digest.
+
 - **`Hash`**, **`Hmac`** (extend `Transform`): `update(data, encoding?)`, `digest(encoding?)`; `Hash.copy(options?)`
 - **`Cipheriv`**, **`Decipheriv`** (extend `Transform`): `update`, `final`, `setAAD`, `getAuthTag`, `setAuthTag`
 - **`KeyObject`**: `type` (`"secret" | "public" | "private"`), `asymmetricKeyType`, `asymmetricKeyDetails`, `symmetricKeySize`, `export(options?)`, `equals(other)`, `toCryptoKey(algorithm, extractable, keyUsages)`, static `KeyObject.from(cryptoKey)`

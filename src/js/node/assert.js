@@ -1,5 +1,5 @@
 import { codedError, missingArgs } from "./errors.js";
-import { validateOneOf } from "./validators.js";
+import { validateOneOf, validateUint32 } from "./validators.js";
 import { internal } from "./util.js";
 import { AssertionError, expression, failure, settings } from "./assert/assertion_error.js";
 import {
@@ -185,14 +185,7 @@ class CallTracker {
         } else if (fn === undefined) {
             fn = function () {};
         }
-        if (!Number.isInteger(expected) || expected < 1 || expected > 0xffffffff) {
-            throw codedError(
-                "ERR_OUT_OF_RANGE",
-                'The value of "expected" is out of range. It must be >= 1 && <= 4294967295. Received ' +
-                    String(expected),
-                RangeError
-            );
-        }
+        validateUint32(expected, "expected", true);
         const context = {
             expected,
             name: fn.name || "calls",

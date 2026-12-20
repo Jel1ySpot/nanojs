@@ -64,8 +64,9 @@ export function isValidSyntax(code) {
 export function evaluate(code, context, filename, callback) {
     const asyncExpression = /\bawait\b/.test(code) && !/\basync\b/.test(code);
     let result;
+    let script;
     try {
-        const script = compile(
+        script = compile(
             code,
             {
                 filename,
@@ -79,7 +80,9 @@ export function evaluate(code, context, filename, callback) {
             ? script.runInThisContext(options)
             : script.runInContext(context, options);
     } catch (error) {
+        // Only the outer script can be continued by typing another line.
         if (
+            !script &&
             error?.name === "SyntaxError" &&
             (/[({[]\s*$/.test(code) ||
                 (this._buffer && error.message === "unexpected token in expression: ''") ||

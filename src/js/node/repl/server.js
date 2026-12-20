@@ -40,7 +40,8 @@ export class REPLServer extends Interface {
         if (options.breakEvalOnSigint && options.eval)
             throw codedError(
                 "ERR_INVALID_REPL_EVAL_CONFIG",
-                'Cannot specify both "breakEvalOnSigint" and "eval" for REPL'
+                'Cannot specify both "breakEvalOnSigint" and "eval" for REPL',
+                TypeError
             );
         const input = options.input ?? options.stream ?? process.stdin;
         const output = options.output ?? options.stream ?? process.stdout;

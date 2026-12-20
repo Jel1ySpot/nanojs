@@ -202,6 +202,12 @@ const {PassThrough}=require('node:stream');
 const assert=require('node:assert/strict');
 const output=new PassThrough();
 const r=require('node:repl').start({input:new PassThrough(),output,prompt:'',terminal:false});
+assert.throws(()=>require('node:repl').start({eval(){},breakEvalOnSigint:true}),
+    {name:'TypeError',code:'ERR_INVALID_REPL_EVAL_CONFIG'});
+r.write('eval("function unfinished() {")\n');
+assert.match(output.read().toString(),/Uncaught SyntaxError/);
+r.write('1+1\n');
+assert.equal(output.read().toString(),'2\n');
 assert.notEqual(r.context.console,console);
 r.complete('Inspec',(err,[matches])=>{assert.ifError(err);assert.deepEqual(matches,['inspector'])});
 assert.equal(r.context.inspector,require('node:inspector'));

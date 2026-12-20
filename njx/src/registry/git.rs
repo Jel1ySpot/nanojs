@@ -196,7 +196,7 @@ pub(super) fn check_notice(
             &doc,
             &Version::parse(old.version.as_deref().context("missing locked version")?)?,
         )? {
-            eprintln!("warning: {} was retracted", old.id)
+            g.progress.warn(format_args!("{} was retracted", old.id))
         }
     }
 
@@ -272,7 +272,7 @@ pub(super) fn fetch(
             if prior.is_none() {
                 continue;
             }
-            eprintln!("warning: {source}@{v} was retracted");
+            g.progress.warn(format_args!("{source}@{v} was retracted"));
         }
         let signed = required
             || release["provenance"] == true

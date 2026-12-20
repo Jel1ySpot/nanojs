@@ -1,6 +1,7 @@
 //! Materialize a resolved graph into NJC files and per-project runtime indexes.
 use crate::compiler::Compiler;
 use crate::model::Manifest;
+use crate::progress::Progress;
 use crate::project::Project;
 use crate::resolve::Resolution;
 use crate::util::atomic;
@@ -31,7 +32,12 @@ fn translate(edges: &Map, files: &Map) -> Map {
 }
 
 impl Graph {
-    pub fn install(project: Project, compiler: Compiler, resolved: Resolution) -> Result<Self> {
+    pub fn install(
+        project: Project,
+        compiler: Compiler,
+        resolved: Resolution,
+        progress: &mut Progress,
+    ) -> Result<Self> {
         let Project {
             dir,
             workspace,
@@ -51,11 +57,13 @@ impl Graph {
             .iter()
             .map(|p| (p.id.clone(), format!("src:{}", p.hash)))
             .collect();
+        progress.start_install(resolved.packages.len());
         for p in &resolved.packages {
             let deps = translate(&p.deps, &files);
-            let (file, record) = artifact::compile(&compiler, &cache, &dir, p, &deps)?;
+            let (file, record) = artifact::compile(&compiler, &cache, &dir, p, &deps, progress)?;
             index.packages.insert(file.clone(), record);
             files.insert(p.id.clone(), file);
+            progress.installed();
         }
         let routes = resolved
             .packages

@@ -17,6 +17,7 @@ mod lockfile;
 mod manifest;
 mod model;
 mod pack;
+mod progress;
 mod project;
 mod provenance;
 mod registry;

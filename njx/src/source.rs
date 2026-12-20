@@ -110,6 +110,7 @@ impl<'a> Sources<'a> {
         );
         let remote = local.is_none();
         let (path, id, mut meta) = if let Some(path) = local {
+            g.progress.package("Resolving", name);
             ensure!(
                 replacement.is_some() || !dir.starts_with(g.cache.join("src")),
                 "remote path dependency"
@@ -142,10 +143,12 @@ impl<'a> Sources<'a> {
                     (!optional || supports_optional(&pkg.dir, &pkg.manifest)?).then(|| pkg.clone())
                 );
             }
+            g.progress.package("Resolving", &source);
             match registry::fetch(g, &source, &range, tag, constraints) {
                 Ok(pkg) => pkg,
                 Err(e) if optional && !g.frozen && e.is::<registry::Unavailable>() => {
-                    eprintln!("warning: skipping optional {name}: {e}");
+                    g.progress
+                        .warn(format_args!("skipping optional {name}: {e}"));
                     return Ok(None);
                 }
                 Err(e) => return Err(e),
@@ -155,6 +158,8 @@ impl<'a> Sources<'a> {
             return Ok(None);
         }
 
+        g.progress
+            .package("Verifying", if remote { &id } else { name });
         let expected = g
             .previous
             .package

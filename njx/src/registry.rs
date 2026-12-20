@@ -1,6 +1,7 @@
 //! Validate locked sources and coordinate registry downloads and integrity checks.
 use crate::cache;
 use crate::compiler::Compiler;
+use crate::progress::Progress;
 use crate::provenance;
 use crate::spec::valid_npm;
 use crate::util::{hash, hex, safe};
@@ -22,6 +23,7 @@ mod jsr;
 mod npm;
 
 pub struct Registry<'a> {
+    pub progress: &'a Progress,
     pub cache: &'a Path,
     pub compiler: &'a Compiler,
     pub security: &'a Security,
@@ -182,6 +184,7 @@ pub fn fetch(
         prior,
         dest: tmp.path(),
     };
+    g.progress.package("Fetching", source);
     let ver = match scheme {
         "npm" => npm::fetch(g, &request, peers, &mut meta)?,
         "git" => git::fetch(g, &request, tag, &mut meta)?,

@@ -3,6 +3,7 @@ use crate::{
     archive,
     compiler::Compiler,
     files,
+    progress::Progress,
     resolve::ResolvedPackage,
     toolchain,
     util::{atomic, hash, hex},
@@ -18,10 +19,22 @@ pub fn compile(
     dir: &Path,
     package: &ResolvedPackage,
     deps: &Map,
+    progress: &mut Progress,
 ) -> Result<(String, Package)> {
     let id = &package.id;
     let src = package.source.src.as_str();
     let child = &package.source.manifest;
+    let name = if id.starts_with("path:") {
+        child
+            .package
+            .name
+            .as_ref()
+            .or(child.name.as_ref())
+            .unwrap_or(&package.meta.source)
+    } else {
+        id
+    };
+    progress.package("Installing", name);
     let instance = (package.hash != src).then_some(&package.hash);
     let dest = cache_dir.join("src").join(&src[..16]);
     let files = files::files(&dest)?;
@@ -61,6 +74,7 @@ pub fn compile(
     let file = format!("{key}.njc");
     let cache = cache_dir.join("njc").join(hex(&compiler.fp)).join(&file);
     if !cache.exists() {
+        progress.compiling(name);
         atomic(&cache, &compiler.assemble(id, &dest, child, &files, deps)?)?;
         #[cfg(not(windows))]
         crate::cache::protect(&cache)?;

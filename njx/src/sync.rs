@@ -1,7 +1,7 @@
 //! Coordinate tool selection, dependency solving and installation.
 use crate::{
-    cli::SyncOptions, compiler::Compiler, graph::Graph, lockfile, project::Project,
-    registry::Registry, resolve, source::Sources, toolchain, version,
+    cli::SyncOptions, compiler::Compiler, graph::Graph, lockfile, progress::Progress,
+    project::Project, registry::Registry, resolve, source::Sources, toolchain, version,
 };
 use anyhow::{ensure, Result};
 
@@ -30,8 +30,10 @@ pub fn prepare(
     if options.no_cooldown {
         security.cooldown = Some("0h".into());
     }
+    let mut progress = Progress::default();
     for _ in 0..32 {
         let registry = Registry {
+            progress: &progress,
             cache: &project.cache,
             compiler: &compiler,
             security: &security,
@@ -48,10 +50,11 @@ pub fn prepare(
         }
         ensure!(!frozen || lock == previous, "frozen lock mismatch");
         let path = project.lock.clone().filter(|_| !project.read_only);
-        let graph = Graph::install(project, compiler, resolved)?;
+        let graph = Graph::install(project, compiler, resolved, &mut progress)?;
         if !frozen {
             lockfile::save(path.as_deref(), &lock)?;
         }
+        progress.finish();
         return Ok(graph);
     }
     anyhow::bail!("inconsistent version selection")

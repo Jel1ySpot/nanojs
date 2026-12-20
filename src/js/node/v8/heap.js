@@ -288,14 +288,14 @@ export function getHeapSnapshot(options = {}) {
         buffer += text;
     }
 
-    function flushChunk() {
+    function flushChunk(readAll) {
         if (buffer.length < SNAPSHOT_CHUNK) return true;
         const chunk = buffer;
         buffer = "";
-        return stream.push(chunk);
+        return stream.push(chunk) || readAll;
     }
 
-    function pump() {
+    function pump(readAll = false) {
         if (finished) return;
         try {
             for (;;) {
@@ -326,7 +326,7 @@ export function getHeapSnapshot(options = {}) {
                             nodeOrdinal += 1;
                         }
                         nodeOffset += batch.length;
-                        if (!flushChunk()) return;
+                        if (!flushChunk(readAll)) return;
                         continue;
                     }
                     append('],"edges":[');
@@ -343,7 +343,7 @@ export function getHeapSnapshot(options = {}) {
                         emitted += 1;
                     }
                     if (emitted > 0) {
-                        if (!flushChunk()) return;
+                        if (!flushChunk(readAll)) return;
                         continue;
                     }
                     if (edgeOffset < edgeCount) {
@@ -371,7 +371,7 @@ export function getHeapSnapshot(options = {}) {
                             edgeOrdinal += 1;
                         }
                         edgeOffset += batch.length;
-                        if (!flushChunk()) return;
+                        if (!flushChunk(readAll)) return;
                         continue;
                     }
                     append('],"strings":[');
@@ -388,7 +388,7 @@ export function getHeapSnapshot(options = {}) {
                             stringOffset += 1;
                         }
                         append(text);
-                        if (!flushChunk()) return;
+                        if (!flushChunk(readAll)) return;
                         continue;
                     }
                     append(
@@ -426,7 +426,15 @@ export function getHeapSnapshot(options = {}) {
         }
     }
 
-    stream = new Readable({
+    class SnapshotStream extends Readable {
+        read(size) {
+            // A synchronous, unbounded pull requests the whole remaining graph.
+            // Sized reads and flowing consumers still respect backpressure.
+            if (size === undefined && !this.readableFlowing && !this.destroyed) pump(true);
+            return super.read(size);
+        }
+    }
+    stream = new SnapshotStream({
         read() {
             pump();
         },

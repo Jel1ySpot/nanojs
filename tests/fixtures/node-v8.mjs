@@ -155,6 +155,13 @@ assert.ok(spaces.some((space) => space.space_name === "objects"));
 assert.ok(!spaces.some((space) => space.space_name === "new_space"));
 assert.ok(!spaces.some((space) => space.space_name === "old_space"));
 
+const paused = v8.getHeapSnapshot();
+paused.pause();
+const graph = JSON.parse(paused.read());
+assert.equal(graph.nodes.length, graph.snapshot.node_count * graph.snapshot.meta.node_fields.length);
+assert.equal(graph.edges.length, graph.snapshot.edge_count * graph.snapshot.meta.edge_fields.length);
+assert.equal(paused.read(), null);
+
 const snapshot = v8.getHeapSnapshot();
 const chunks = [];
 await new Promise((resolve, reject) => {

@@ -432,3 +432,37 @@ for(const sync of [true,false]){
 "#,
     );
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn fs_glob_segments_and_stats() {
+    let dir = TempDir::new("fs-glob");
+    dir.write("root/a/c.txt", "");
+    dir.write("root/b/deep/gcg.txt", "");
+    dir.write("root/b/deep/x.txt", "");
+    dir.write("root/.hidden/g.txt", "");
+    let entry = dir.write("entry.cjs", r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const cwd = path.join(__dirname, 'root');
+assert.equal(Object.getPrototypeOf(fs.constants), null);
+const receiver = {};
+assert.equal(fs.Stats.call(receiver, 1, fs.constants.S_IFREG), undefined);
+assert.equal(receiver.dev, 1);
+assert.equal(fs.Stats(2), undefined);
+assert.equal(fs.dev, 2);
+assert.ok(fs.statSync(cwd) instanceof fs.Stats);
+assert.ok(new fs.Stats(1, fs.constants.S_IFREG).isFile());
+const glob = pattern => fs.globSync(pattern, {cwd}).map(p => p.split(path.sep).join('/')).sort();
+assert.deepEqual(glob('**'), ['.', 'a', 'a/c.txt', 'b', 'b/deep', 'b/deep/gcg.txt', 'b/deep/x.txt']);
+assert.deepEqual(glob('{a,b,a}/**/**/+(c|g).txt'), ['a/c.txt', 'b/deep/gcg.txt']);
+assert.deepEqual(glob('b/../a/*.txt'), ['a/c.txt']);
+assert.deepEqual(glob('../root/a/*.txt'), ['../root/a/c.txt']);
+assert.deepEqual(glob('missing/../a/*.txt'), []);
+assert.deepEqual(glob('**/'), ['.', 'a', 'b', 'b/deep']);
+assert.deepEqual(fs.globSync('**/+(c|g).txt', {cwd, withFileTypes:true}).map(e=>e.name).sort(), ['c.txt','gcg.txt']);
+"#);
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

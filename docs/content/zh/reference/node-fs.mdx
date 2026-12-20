@@ -21,6 +21,10 @@ Windows 支持 `file`、`dir` 和 `junction` 链接。创建符号链接所需�
 - **流**：`createReadStream`、`createWriteStream`
 - **监听**：`watch`（Linux 和 Windows，支持 `recursive`、`encoding`、`signal`、`close`/`ref`/`unref`）、`watchFile`、`unwatchFile`
 
+`fs.constants` 的原型为 `null`。调用 `Stats` 时指定接收对象会初始化该对象的字段。使用 `new fs.Stats(...)` 创建实例。
+
+`globSync`、`glob` 和 `fs.promises.glob` 支持递归匹配 `**`、父目录 `..`、花括号展开和扩展通配符。例如，`{a,b}/**/+(c|g).txt` 可匹配 `a/c.txt` 和 `b/sub/gcg.txt`。重复匹配的路径只返回一次。
+
 `watch` 和 `fs.promises.watch` 的 `ignore` 可指定 glob、正規表示式、判斷函式或混合陣列。`readdir` 和 `opendir` 支援 `{ recursive: true }`。`Dir` 會依序處理非同步讀取與關閉；若同時呼叫同步方法，會擲出 `ERR_DIR_CONCURRENT_OPERATION`。
 
 ### 类与接口

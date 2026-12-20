@@ -24,70 +24,71 @@ const S_IFCHR = 0o020000;
 const S_IFIFO = 0o010000;
 const S_IFSOCK = 0o140000;
 
-class Stats {
-    constructor(data, options) {
-        if (typeof data === "number") {
-            const [
-                dev,
-                mode,
-                nlink,
-                uid,
-                gid,
-                rdev,
-                blksize,
-                ino,
-                size,
-                blocks,
-                atimeMs,
-                mtimeMs,
-                ctimeMs,
-                birthtimeMs,
-            ] = arguments;
-            data = {
-                dev,
-                mode,
-                nlink,
-                uid,
-                gid,
-                rdev,
-                blksize,
-                ino,
-                size,
-                blocks,
-                atimeMs,
-                mtimeMs,
-                ctimeMs,
-                birthtimeMs,
-            };
-        }
-        this.dev = data.dev;
-        this.ino = data.ino;
-        this.mode = data.mode;
-        this.nlink = data.nlink;
-        this.uid = data.uid;
-        this.gid = data.gid;
-        this.rdev = data.rdev;
-        this.size = data.size;
-        this.blksize = data.blksize;
-        this.blocks = data.blocks;
-        this.atimeMs = data.atimeMs;
-        this.mtimeMs = data.mtimeMs;
-        this.ctimeMs = data.ctimeMs;
-        this.birthtimeMs = data.birthtimeMs;
-        this.atime = new Date(Math.round(data.atimeMs));
-        this.mtime = new Date(Math.round(data.mtimeMs));
-        this.ctime = new Date(Math.round(data.ctimeMs));
-        this.birthtime = new Date(Math.round(data.birthtimeMs));
-        if (options?.bigint) {
-            for (const key of Object.keys(this)) {
-                if (typeof this[key] !== "number") continue;
-                if (key.endsWith("Ms"))
-                    this[key.slice(0, -2) + "Ns"] =
-                        data[key.slice(0, -2) + "Ns"] ?? BigInt(Math.trunc(this[key] * 1e6));
-                this[key] = BigInt(Math.trunc(this[key]));
-            }
+function Stats(data, options) {
+    if (data == null || typeof data !== "object") {
+        const [
+            dev,
+            mode,
+            nlink,
+            uid,
+            gid,
+            rdev,
+            blksize,
+            ino,
+            size,
+            blocks,
+            atimeMs,
+            mtimeMs,
+            ctimeMs,
+            birthtimeMs,
+        ] = arguments;
+        data = {
+            dev,
+            mode,
+            nlink,
+            uid,
+            gid,
+            rdev,
+            blksize,
+            ino,
+            size,
+            blocks,
+            atimeMs,
+            mtimeMs,
+            ctimeMs,
+            birthtimeMs,
+        };
+    }
+    this.dev = data.dev;
+    this.ino = data.ino;
+    this.mode = data.mode;
+    this.nlink = data.nlink;
+    this.uid = data.uid;
+    this.gid = data.gid;
+    this.rdev = data.rdev;
+    this.size = data.size;
+    this.blksize = data.blksize;
+    this.blocks = data.blocks;
+    this.atimeMs = data.atimeMs;
+    this.mtimeMs = data.mtimeMs;
+    this.ctimeMs = data.ctimeMs;
+    this.birthtimeMs = data.birthtimeMs;
+    this.atime = new Date(Math.round(data.atimeMs));
+    this.mtime = new Date(Math.round(data.mtimeMs));
+    this.ctime = new Date(Math.round(data.ctimeMs));
+    this.birthtime = new Date(Math.round(data.birthtimeMs));
+    if (options?.bigint) {
+        for (const key of Object.keys(this)) {
+            if (typeof this[key] !== "number") continue;
+            if (key.endsWith("Ms"))
+                this[key.slice(0, -2) + "Ns"] =
+                    data[key.slice(0, -2) + "Ns"] ?? BigInt(Math.trunc(this[key] * 1e6));
+            this[key] = BigInt(Math.trunc(this[key]));
         }
     }
+}
+
+class StatsMethods {
     isFile() {
         return (Number(this.mode) & S_IFMT) === S_IFREG;
     }
@@ -111,12 +112,15 @@ class Stats {
     }
 }
 
+Stats.prototype = StatsMethods.prototype;
+Stats.prototype.constructor = Stats;
+
 // Numeric flags must agree with the masks accepted by the descriptor layer.
 const nativeOpenFlags =
     nativeFs._nativeOpenFlags && typeof nativeFs._nativeOpenFlags === "object"
         ? nativeFs._nativeOpenFlags
         : null;
-const constants = {
+const constants = Object.assign(Object.create(null), {
     ...platformConstants.fs,
     F_OK: 0,
     R_OK: 4,
@@ -184,7 +188,7 @@ const constants = {
     COPYFILE_EXCL: 1,
     COPYFILE_FICLONE: 2,
     COPYFILE_FICLONE_FORCE: 4,
-};
+});
 function toUnixTimestamp(time) {
     if (time instanceof Date) return time.getTime() / 1000;
     if (typeof time === "string" && time.trim()) time = Number(time);

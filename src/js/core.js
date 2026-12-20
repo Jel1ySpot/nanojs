@@ -603,7 +603,7 @@ const posixPath = {
 };
 posixPath._makeLong = posixPath.toNamespacedPath;
 posixPath.posix = posixPath;
-export { posixPath, matchesGlobPath };
+export { posixPath, matchesGlobPath, expandGlobBraces, globSegmentMatches, hostGlobNocase };
 export let path = posixPath;
 export function installWin32Path(win32) {
     posixPath.win32 = win32;

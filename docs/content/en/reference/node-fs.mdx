@@ -21,6 +21,10 @@ Import via `node:fs` or `fs`.
 - **Streams**: `createReadStream`, `createWriteStream`
 - **Watching**: `watch` (Linux and Windows, supports `recursive`, `encoding`, `signal`, `close`/`ref`/`unref`), `watchFile`, `unwatchFile`
 
+`fs.constants` has a null prototype. Calling `Stats` with an explicit receiver initializes its fields. Use `new fs.Stats(...)` to create an instance.
+
+`globSync`, `glob` and `fs.promises.glob` support recursive `**`, parent directories (`..`), brace alternatives and extended patterns. For example, `{a,b}/**/+(c|g).txt` finds `a/c.txt` and `b/sub/gcg.txt`. Overlapping matches appear once.
+
 `watch` and `fs.promises.watch` accept `ignore` as a glob, regular expression, predicate, or array of these. `readdir` and `opendir` accept `{ recursive: true }`. `Dir` serializes asynchronous reads and closes; synchronous operations during an asynchronous request throw `ERR_DIR_CONCURRENT_OPERATION`.
 
 ### Classes & Interfaces

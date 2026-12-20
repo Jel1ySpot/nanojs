@@ -371,21 +371,22 @@ class Session {
     }
 }
 
+function databasePath(path) {
+    if (path instanceof Uint8Array) path = codec.decodeBytes(path, "utf8");
+    else if (path && typeof path === "object" && typeof path.href === "string") {
+        const url = new URL(path.href);
+        if (url.protocol !== "file:")
+            throw nodeError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file:", TypeError);
+        path = url.search ? url.href : getBuiltin("url").fileURLToPath(url);
+    }
+    if (typeof path !== "string" || path.includes("\0"))
+        type("path", "a string, Uint8Array, or URL without null bytes");
+    return path;
+}
+
 class DatabaseSync {
     constructor(path, options = {}) {
-        if (path instanceof Uint8Array) path = codec.decodeBytes(path, "utf8");
-        else if (path && typeof path === "object" && typeof path.href === "string") {
-            const url = new URL(path.href);
-            if (url.protocol !== "file:")
-                throw nodeError(
-                    "ERR_INVALID_URL_SCHEME",
-                    "The URL must be of scheme file:",
-                    TypeError
-                );
-            path = url.search ? url.href : getBuiltin("url").fileURLToPath(url);
-        }
-        if (typeof path !== "string" || path.includes("\0"))
-            type("path", "a string, Uint8Array, or URL without null bytes");
+        path = databasePath(path);
         object("options", options);
         options = { ...options };
         booleans(options, [
@@ -597,40 +598,31 @@ if (typeof Symbol.dispose === "symbol") {
     });
 }
 
-function normalizeBackupPath(path) {
-    if (typeof path === "string") return path;
-    if (path !== null && typeof path === "object") {
-        if (path instanceof URL) return getBuiltin("node:url").fileURLToPath(path);
-        if (ArrayBuffer.isView(path)) {
-            const bytes = new Uint8Array(path.buffer, path.byteOffset, path.byteLength);
-            return codec.decodeBytes(bytes, "utf8");
-        }
-    }
-    throw nodeError(
-        "ERR_INVALID_ARG_TYPE",
-        'The "path" argument must be a string, Buffer, or URL.',
-        TypeError
-    );
-}
-
 function backup(sourceDb, path) {
-    const options = arguments.length > 2 ? arguments[2] : undefined;
-    return new Promise((resolve) => {
-        const database = sourceDb && sourceDb[databaseState];
-        if (!database) {
-            throw nodeError(
-                "ERR_INVALID_ARG_TYPE",
-                'The "sourceDb" argument must be a DatabaseSync instance.',
-                TypeError
-            );
-        }
-        const target = normalizeBackupPath(path);
-        resolve(
-            options === undefined
-                ? nativeBackup(database, target)
-                : nativeBackup(database, target, options)
+    object("sourceDb", sourceDb);
+    const target = databasePath(path);
+    const database = sourceDb[databaseState];
+    if (!database) type("sourceDb", "a DatabaseSync instance");
+    database.checkAccess();
+    const options = arguments.length > 2 ? arguments[2] : {};
+    object("options", options);
+    const { source = "main", target: destination = "main", rate = 100, progress } = options;
+    string("options.source", source);
+    string("options.target", destination);
+    if (!Number.isInteger(rate) || rate < -2147483648 || rate > 2147483647)
+        type("options.rate", "an integer");
+    if (rate <= 0)
+        throw nodeError(
+            "ERR_OUT_OF_RANGE",
+            'The "options.rate" argument must be a positive integer.',
+            RangeError
         );
-    });
+    if (progress !== undefined && typeof progress !== "function")
+        type("options.progress", "a function");
+    if (target !== ":memory:") checkPermission("fs.write", target);
+    return Promise.resolve().then(() =>
+        nativeBackup(database, target, source, destination, rate, progress)
+    );
 }
 
 // The native SQLite namespace has a distinct, anonymous constructor.

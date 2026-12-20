@@ -89,7 +89,7 @@ const pages = await backup(db, "backup.db", { rate: 100 });
 console.log(pages);
 ```
 
-- Destination accepts a path string, `Buffer`, or `file:` URL. Options: `source`, `target`, `rate` (default `100` pages/step), and `progress({ remainingPages, totalPages })`.
+- Invalid arguments and a closed source throw synchronously. Copy errors reject the promise. The destination accepts a path string, `Uint8Array`, or `file:` URL. Options: `source`, `target`, `rate` (default `100` pages/step), and `progress({ remainingPages, totalPages })`.
 - The copy runs synchronously and locks the source connection against reentry, so avoid running huge backups inside latency-sensitive handlers.
 - Use `db.serialize(dbName)` to snapshot a database to a `Uint8Array`, and `db.deserialize(buffer, { dbName })` to load a writable in-memory copy.
 

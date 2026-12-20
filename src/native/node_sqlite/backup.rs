@@ -3,34 +3,25 @@ pub(super) fn backup_to_path<'js>(
     ctx: Ctx<'js>,
     source: Class<'js, DatabaseSync>,
     path: std::string::String,
-    options: Opt<Object<'js>>,
+    source_name: String,
+    target_name: String,
+    rate: i32,
+    progress: Option<Function<'js>>,
 ) -> Result<f64> {
     let source_inner = source.borrow().inner.clone();
     let _busy = source_inner.enter(&ctx)?;
-    let source_name =
-        option_string(&ctx, options.0.as_ref(), "source")?.unwrap_or_else(|| "main".into());
-    let target_name =
-        option_string(&ctx, options.0.as_ref(), "target")?.unwrap_or_else(|| "main".into());
-    let progress = match options.0.as_ref() {
-        Some(options) => options.get::<_, Option<Function>>("progress")?,
-        None => None,
-    };
-    let mut rate = 100_i64;
-    if let Some(options) = options.0.as_ref() {
-        if let Ok(Some(value)) = options.get::<_, Option<f64>>("rate") {
-            if !value.is_finite() || value <= 0.0 {
-                return Err(js_error_with_code(
-                    &ctx,
-                    "ERR_INVALID_ARG_VALUE",
-                    "The option 'rate' must be a positive integer",
-                    None,
-                ));
-            }
-            rate = value as i64;
-        }
-    }
     let connection = source_inner.connection(&ctx)?;
-    let mut destination = Connection::open(&path).map_err(|error| sqlite_error(&ctx, error))?;
+    let mut destination = Connection::open(&path).map_err(|error| {
+        // rusqlite appends the destination path to SQLITE_CANTOPEN.
+        if let Some(code) = error
+            .sqlite_error()
+            .filter(|e| e.code == ffi::ErrorCode::CannotOpen)
+        {
+            let message = unsafe { CStr::from_ptr(ffi::sqlite3_errstr(code.extended_code)) };
+            return raw_sqlite_error(&ctx, code.extended_code, &message.to_string_lossy());
+        }
+        sqlite_error(&ctx, error)
+    })?;
     let backup = Backup::new_with_names(
         &connection,
         source_name.as_str(),
@@ -40,10 +31,10 @@ pub(super) fn backup_to_path<'js>(
     .map_err(|error| sqlite_error(&ctx, error))?;
     let total_pages = loop {
         let step = backup
-            .step(rate as c_int)
+            .step(rate)
             .map_err(|error| sqlite_error(&ctx, error))?;
         let progress_state = backup.progress();
-        if let Some(callback) = progress.as_ref() {
+        if let (StepResult::More, Some(callback)) = (&step, progress.as_ref()) {
             let object = Object::new(ctx.clone())?;
             object.set("remainingPages", progress_state.remaining)?;
             object.set("totalPages", progress_state.pagecount)?;

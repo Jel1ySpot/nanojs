@@ -22,7 +22,7 @@ db.close();
 
 ### `DatabaseSync`
 
-透過 `db.limits` 讀寫 SQLite 限制。指定 `Infinity` 可恢復編譯時的上限。`--no-experimental-sqlite` 會停用此模組。
+透過 `db.limits` 讀寫 SQLite 限制。指定 `Infinity` 可恢復編譯時的上限。SQLite 預設啟用。`--experimental-sqlite` 和 `--no-experimental-sqlite` 以最後一個選項為準。
 
 - `new DatabaseSync(location: string | Buffer | URL, options?: DatabaseSyncOptions)`（传入 `":memory:"` 创建内存库）
 - 属性：`isOpen: boolean`、`isTransaction: boolean`

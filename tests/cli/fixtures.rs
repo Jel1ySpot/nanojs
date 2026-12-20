@@ -186,6 +186,36 @@ db.function('nested',()=>{assert.throws(()=>stmt.close(),{code:'ERR_INVALID_STAT
 
 #[cfg(feature = "node")]
 #[test]
+fn sqlite_backup_validation_and_flags() {
+    let dir = TempDir::new("backup-options");
+    let entry = dir.write("backup.mjs", r#"
+import assert from 'node:assert/strict';
+import {backup,DatabaseSync} from 'node:sqlite';
+const db=new DatabaseSync(':memory:');
+assert.throws(()=>backup(),{code:'ERR_INVALID_ARG_TYPE',message:'The "sourceDb" argument must be an object.'});
+assert.throws(()=>backup(db,Buffer.from([0])),{code:'ERR_INVALID_ARG_TYPE'});
+assert.throws(()=>backup(db,':memory:',{rate:0}),{code:'ERR_OUT_OF_RANGE'});
+assert.throws(()=>backup(db,':memory:',{rate:1.5}),{code:'ERR_INVALID_ARG_TYPE'});
+db.exec('create table t(x)');
+let calls=0;
+await backup(db,':memory:',{progress(){calls++}});
+assert.equal(calls,0);
+const failed=backup(db,':memory:',{source:'unknown'});
+await assert.rejects(failed,{code:'ERR_SQLITE_ERROR'});
+await assert.rejects(backup(db,new URL('./missing/file.db',import.meta.url)),{code:'ERR_SQLITE_ERROR',message:'unable to open database file'});
+db.close();
+assert.throws(()=>backup(db,':memory:'),{code:'ERR_INVALID_STATE'});
+"#);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args(["--no-experimental-sqlite", "--experimental-sqlite"])
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn node_fixture_sqlite() {
     run_node_fixture("node-sqlite", include_str!("../fixtures/node-sqlite.mjs"));
 }

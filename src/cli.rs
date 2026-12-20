@@ -325,8 +325,13 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long)]
     pub experimental_stream_iter: bool,
+    /// Enable the built-in SQLite module (enabled by default).
     #[cfg(feature = "node")]
-    #[arg(long)]
+    #[arg(long, overrides_with = "no_experimental_sqlite")]
+    pub experimental_sqlite: bool,
+    /// Disable the built-in SQLite module.
+    #[cfg(feature = "node")]
+    #[arg(long, overrides_with = "experimental_sqlite")]
     pub no_experimental_sqlite: bool,
     /// Enable the Web Storage globals.
     #[cfg(feature = "node")]

@@ -89,7 +89,7 @@ const pages = await backup(db, "backup.db", { rate: 100 });
 console.log(pages);
 ```
 
-- 目标可以是路径字符串、`Buffer` 或 `file:` URL。选项包括 `source`、`target`、`rate`（默认每步 100 页）和 `progress({ remainingPages, totalPages })`。
+- 参数无效或源数据库已关闭时同步抛错。复制失败时 Promise 会被拒绝。目标可以是路径字符串、`Uint8Array` 或 `file:` URL。选项包括 `source`、`target`、`rate`（默认每步 100 页）和 `progress({ remainingPages, totalPages })`。
 - 复制同步执行，期间源连接禁止重入。避免在对延迟敏感的处理函数中执行大型备份。
 - 用 `db.serialize(dbName)` 将数据库快照写入 `Uint8Array`，再用 `db.deserialize(buffer, { dbName })` 加载为可写的内存副本。
 

@@ -22,7 +22,7 @@ db.close();
 
 ### `DatabaseSync`
 
-Read and write SQLite limits through `db.limits`. Assign `Infinity` to restore the compiled maximum. `--no-experimental-sqlite` disables the module.
+Read and write SQLite limits through `db.limits`. Assign `Infinity` to restore the compiled maximum. SQLite is enabled by default. The last of `--experimental-sqlite` and `--no-experimental-sqlite` takes precedence.
 
 - `new DatabaseSync(location: string | Buffer | URL, options?: DatabaseSyncOptions)` (`":memory:"` for in-memory)
 - Properties: `isOpen: boolean`, `isTransaction: boolean`

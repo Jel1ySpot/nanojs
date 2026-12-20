@@ -10,7 +10,7 @@ The bridge supports references, wrapping, finalizers, promises, typed arrays and
 
 `--force-node-api-uncaught-exceptions-policy` routes exceptions from legacy thread-safe callbacks to `uncaughtException`. The negative form restores legacy warning behavior. `--report-on-fatalerror` enables diagnostic files for native addon fatal errors. JavaScript-owned system metadata is captured at addon load so a failing foreign thread can write a report without entering QuickJS. Reports can contain environment variables.
 
-`process.release.name` is `"nanojs"`. `process.versions.node` reports the compatibility target. `getActiveResourcesInfo()` lists referenced timers, sockets, file watchers and pending file opens.
+`process.release.name` is `"node"` and `process.release.lts` is `"Krypton"`. `process.versions.node` reports the compatibility target. `getActiveResourcesInfo()` lists referenced timers, sockets, file watchers and pending file opens.
 
 Native Node addons are unavailable. Both `process.versions.modules` and `process.config.variables.node_module_version` are absent.
 
@@ -49,7 +49,8 @@ interface ProcessVersions {
 }
 
 interface ProcessRelease {
-  readonly name: "nanojs";
+  readonly name: "node";
+  readonly lts: "Krypton";
   [key: string]: string | undefined;
 }
 

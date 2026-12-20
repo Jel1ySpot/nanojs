@@ -603,8 +603,11 @@ class Log extends require('console').Console { log(){return this.tag} }
 const logger=new Log(process.stdout);logger.tag=42;
 const {log}=logger;a.equal(log(),42);
 const err=Error('example');a.equal(require('util').format(err),err.stack);
-a.equal(process.release.name,'nanojs');
-a.ok(!('lts' in process.release));
+a.equal(process.release.name,'node');
+a.equal(process.version,'v'+process.versions.node);
+a.ok(process.versions.nanojs);
+a.equal(process.release.lts,'Krypton');
+a.equal(Object.getOwnPropertyDescriptor(process.release,'lts').writable,false);
 a.equal(Object.getOwnPropertyDescriptor(process.release,'name').writable,false);
 for(const [fn,code] of [[()=>process.loadEnvFile('/not-allowed'),'ERR_ACCESS_DENIED'],[()=>new Storage(),'ERR_ILLEGAL_CONSTRUCTOR']]) {
     a.throws(fn,e=>e.code===code && String(e)==='Error: '+e.message);

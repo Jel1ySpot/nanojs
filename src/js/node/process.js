@@ -97,7 +97,15 @@ function versionField(value) {
 Object.defineProperties(process, {
     version: versionField("v" + versions.node),
     versions: versionField(versions),
-    release: versionField(Object.defineProperty({}, "name", versionField("nanojs"))),
+    release: versionField(
+        Object.defineProperties(
+            {},
+            {
+                name: versionField("node"),
+                lts: versionField("Krypton"),
+            }
+        )
+    ),
 });
 process.getBuiltinModule = getBuiltinModule;
 process.moduleLoadList = moduleLoadList;

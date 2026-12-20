@@ -10,7 +10,7 @@
 
 `--force-node-api-uncaught-exceptions-policy` 将旧版线程安全回调抛出的异常交给 `uncaughtException`。对应的否定形式恢复旧版警告行为。`--report-on-fatalerror` 启用原生扩展致命错误诊断文件。加载扩展时会记录由 JavaScript 管理的系统信息，原生线程出错时即可独立写出报告。报告可能包含环境变量。
 
-`process.release.name` 为 `"nanojs"`。`process.versions.node` 表示兼容目标。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
+`process.release.name` 为 `"node"`，`process.release.lts` 为 `"Krypton"`。`process.versions.node` 表示兼容目标。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
 
 目前不支持 Node 原生扩展，`process.versions.modules` 和 `process.config.variables.node_module_version` 均未定义。
 
@@ -49,7 +49,8 @@ interface ProcessVersions {
 }
 
 interface ProcessRelease {
-  readonly name: "nanojs";
+  readonly name: "node";
+  readonly lts: "Krypton";
   [key: string]: string | undefined;
 }
 

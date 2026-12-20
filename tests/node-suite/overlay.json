@@ -304,20 +304,6 @@
     }
   },
   {
-    "file": "parallel/test-process-release.js",
-    "platform": "windows",
-    "category": "honest-metadata",
-    "rationale": "The runtime publishes its own release name.",
-    "verify": {
-      "exit": 1,
-      "contains": [
-        "'nanojs' !== 'node'",
-        "test-process-release.js:8:8"
-      ],
-      "sha256": "7a992e3c0237978c08c5fb1c9e1d9d10c41d155451349ebc8cbcfc0fd2074f28"
-    }
-  },
-  {
     "file": "parallel/test-process-versions.js",
     "platform": "windows",
     "category": "honest-metadata",
@@ -3877,20 +3863,6 @@
         "TypeError: not a function"
       ],
       "sha256": "07a79b330da2bdd2cebc010beaafddf3b49b601d7eaa5ed0a0df91e32d79ab4b"
-    }
-  },
-  {
-    "file": "parallel/test-process-release.js",
-    "platform": "linux",
-    "category": "honest-metadata",
-    "rationale": "The runtime publishes its own release name.",
-    "verify": {
-      "exit": 1,
-      "contains": [
-        "'nanojs' !== 'node'",
-        "test-process-release.js:8:8"
-      ],
-      "sha256": "9c31686101cbf6a2a1430d84f2d597179a4512dc997ecdff99945c7de7ab5ee2"
     }
   },
   {

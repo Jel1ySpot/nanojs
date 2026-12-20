@@ -13,7 +13,7 @@ unsafe extern "C" {
     );
     fn SSL_renegotiate(ssl: *mut ffi::SSL) -> i32;
     fn SSL_get0_group_name(ssl: *mut ffi::SSL) -> *const std::ffi::c_char;
-    fn SSL_set_options(ssl: *mut ffi::SSL, options: u64) -> u64;
+    pub(super) fn SSL_set_options(ssl: *mut ffi::SSL, options: u64) -> u64;
     fn SSL_get_shared_sigalgs(
         ssl: *mut ffi::SSL,
         index: i32,
@@ -186,7 +186,7 @@ impl Wire {
     ) -> Result<()> {
         let mut queue = self.queue.lock().unwrap();
         if let Some(c) = context {
-            queue.context = Some(c.try_borrow()?.inner.clone());
+            queue.context = Some(c.try_borrow()?.clone());
         }
         if let Some(data) = response.0 {
             queue.ocsp = Some(bytes(&ctx, &data)?.to_vec());

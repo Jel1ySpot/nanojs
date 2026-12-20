@@ -10,7 +10,7 @@
 - `createServer(options: TlsServerOptions, secureConnectionListener?): Server`
 - `createSecureContext(options?): SecureContext`
 - `getCiphers(): string[]`
-- `getCertificateCompressionAlgorithms()` 列出所链接的 OpenSSL 支持的 TLS 1.3 证书压缩算法。可通过安全上下文的 `certificateCompression` 数组设置优先顺序。未启用压缩的构建返回空列表，指定不可用算法会抛出 `ERR_NANOJS_UNSUPPORTED`。
+- `getCertificateCompressionAlgorithms()` 列出所链接的 OpenSSL 支持的 TLS 1.3 证书压缩算法。使用 OpenSSL 3.2 及以上版本时，两端可通过 `certificateCompression` 数组设置优先顺序。服务端在创建安全上下文时预压缩证书链，包括由 SNI 选中的上下文。TLS 记录压缩保持关闭。未启用压缩的构建返回空列表，指定不可用算法会抛出 `ERR_NANOJS_UNSUPPORTED`。
 - `getCACertificates(type?: "default" | "system" | "bundled" | "extra"): string[]`
 - `setDefaultCACertificates(certs: string[]): void`
 - `convertALPNProtocols(protocols, out)`

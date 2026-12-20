@@ -14,7 +14,10 @@ unsafe extern "C" {
     fn SSL_CTX_set_timeout(ctx: *mut ffi::SSL_CTX, timeout: std::ffi::c_long) -> std::ffi::c_long;
 }
 #[rquickjs::class]
+#[derive(Clone)]
 pub(super) struct Context {
+    #[cfg(nanojs_cert_comp)]
+    pub compression: Vec<i32>,
     pub inner: SslContext,
 }
 native_state!(Context);
@@ -77,7 +80,6 @@ fn create<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Class<'js, Context
     let fail = |e| ssl_error(&ctx, &e);
     let mut ssl = SslContextBuilder::new(SslMethod::tls()).map_err(fail)?;
     let compression: Vec<String> = options.get("certificateCompression")?;
-    configure_compression(&ctx, &mut ssl, &compression)?;
     let min: String = options.get("minVersion")?;
     let max: String = options.get("maxVersion")?;
     ssl.set_min_proto_version(Some(version(&min)))
@@ -187,7 +189,30 @@ fn create<'js>(ctx: Ctx<'js>, options: Object<'js>) -> Result<Class<'js, Context
     }
     ssl.set_session_cache_mode(SslSessionCacheMode::BOTH | SslSessionCacheMode::NO_INTERNAL_STORE);
     handshake::configure(&mut ssl).map_err(fail)?;
-    Class::instance(ctx, Context { inner: ssl.build() })
+    let _ids = configure_compression(&ctx, &mut ssl, &compression)?;
+    #[cfg(nanojs_cert_comp)]
+    if !_ids.is_empty() && !certs.is_empty() {
+        unsafe extern "C" {
+            fn SSL_CTX_compress_certs(ctx: *mut ffi::SSL_CTX, alg: i32) -> i32;
+        }
+        // Preferences alone only negotiate reception. Cache the finished
+        // credential chains for all configured algorithms before SSL_new.
+        if unsafe { SSL_CTX_compress_certs(ssl.as_ptr(), 0) } != 1 {
+            let errors = openssl::error::ErrorStack::get();
+            // OpenSSL also returns zero when compression saves no space.
+            if !errors.errors().is_empty() {
+                return Err(fail(errors));
+            }
+        }
+    }
+    Class::instance(
+        ctx,
+        Context {
+            inner: ssl.build(),
+            #[cfg(nanojs_cert_comp)]
+            compression: _ids,
+        },
+    )
 }
 unsafe extern "C" {
     fn SSL_CTX_get_ciphers(ctx: *const ffi::SSL_CTX) -> *const ffi::OPENSSL_STACK;
@@ -245,20 +270,51 @@ fn compression_algorithms(ctx: Ctx<'_>) -> Result<Vec<String>> {
         .collect())
 }
 
-fn configure_compression(ctx: &Ctx, ssl: &mut SslContextBuilder, names: &[String]) -> Result<()> {
+#[cfg(nanojs_cert_comp)]
+const NO_CERT_COMPRESSION: u64 = (1u64 << 32) | (1u64 << 33);
+
+#[cfg(nanojs_cert_comp)]
+pub(super) fn select_compression(
+    ssl: &mut openssl::ssl::SslRef,
+    ids: &mut [i32],
+) -> std::result::Result<(), openssl::error::ErrorStack> {
+    unsafe extern "C" {
+        fn SSL_clear_options(ssl: *mut ffi::SSL, options: u64) -> u64;
+        fn SSL_set1_cert_comp_preference(ssl: *mut ffi::SSL, algs: *mut i32, len: usize) -> i32;
+    }
+    // SSL_set_SSL_CTX changes credentials but leaves per-connection
+    // options and the list copied at SSL_new in place.
+    unsafe {
+        if ids.is_empty() {
+            super::wire::SSL_set_options(ssl.as_ptr(), NO_CERT_COMPRESSION);
+        } else {
+            SSL_clear_options(ssl.as_ptr(), NO_CERT_COMPRESSION);
+            if SSL_set1_cert_comp_preference(ssl.as_ptr(), ids.as_mut_ptr(), ids.len()) != 1 {
+                return Err(openssl::error::ErrorStack::get());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn configure_compression(
+    ctx: &Ctx,
+    ssl: &mut SslContextBuilder,
+    names: &[String],
+) -> Result<Vec<i32>> {
     #[cfg(nanojs_cert_comp)]
     {
         // These SSL options control certificate compression independently
         // of the TLS record compression option.
-        let disabled = SslOptions::from_bits_retain((1u64 << 32) | (1u64 << 33));
+        let disabled = SslOptions::from_bits_retain(NO_CERT_COMPRESSION);
         if names.is_empty() {
             ssl.set_options(disabled);
-            return Ok(());
+        } else {
+            ssl.clear_options(disabled);
         }
-        ssl.clear_options(disabled);
     }
     if names.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut ids = Vec::new();
     for name in names {
@@ -282,7 +338,7 @@ fn configure_compression(ctx: &Ctx, ssl: &mut SslContextBuilder, names: &[String
             "Cannot configure certificate compression",
         ));
     }
-    Ok(())
+    Ok(ids)
 }
 
 pub(super) fn install(tls: &Object) -> Result<()> {

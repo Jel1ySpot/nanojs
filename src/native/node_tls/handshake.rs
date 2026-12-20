@@ -1,7 +1,7 @@
 use foreign_types::ForeignTypeRef;
 use openssl::{
     ex_data::Index,
-    ssl::{AlpnError, ClientHelloResponse, Ssl, SslContext, SslContextBuilder, SslRef, SslSession},
+    ssl::{AlpnError, ClientHelloResponse, Ssl, SslContextBuilder, SslRef, SslSession},
 };
 use openssl_sys as ffi;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -42,7 +42,7 @@ pub(super) struct Events {
     pub new_session: bool,
     pub custom_ticket: bool,
     pub resume: Option<SslSession>,
-    pub context: Option<SslContext>,
+    pub context: Option<super::context::Context>,
     pub alpn: Vec<Vec<u8>>,
     pub sessions: Vec<SslSession>,
     pub logs: Option<Vec<String>>,
@@ -194,9 +194,12 @@ pub(super) fn configure(builder: &mut SslContextBuilder) -> Result<(), openssl::
             return Ok(ClientHelloResponse::RETRY);
         }
         events.last_handshake = Some(std::time::Instant::now());
-        if let Some(context) = events.context.take() {
+        if let Some(selected) = events.context.take() {
+            let context = selected.inner;
             if context.certificate().is_some() {
                 ssl.set_ssl_context(&context)?;
+                #[cfg(nanojs_cert_comp)]
+                super::context::select_compression(ssl, &mut { selected.compression })?;
             }
             // SSL_set1_verify_cert_store retains its own reference to the selected store.
             if unsafe {

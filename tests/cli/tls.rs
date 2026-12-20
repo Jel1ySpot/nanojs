@@ -398,6 +398,61 @@ for (const version of ['TLSv1.2','TLSv1.3']) {
 }
 
 #[test]
+fn tls_certificate_compression_on_wire() {
+    let dir = TempDir::new("tls-compressed");
+    dir.write(
+        "localhost.key",
+        include_str!("../fixtures/tls/localhost.key"),
+    );
+    dir.write(
+        "localhost.pem",
+        include_str!("../fixtures/tls/localhost.pem"),
+    );
+    let entry=dir.write("compression.mjs",r#"
+import tls from 'node:tls';
+import net from 'node:net';
+import {readFileSync} from 'node:fs';
+import {once} from 'node:events';
+import assert from 'node:assert/strict';
+const key=readFileSync('./localhost.key');
+const leaf=readFileSync('./localhost.pem');
+const cert=Buffer.concat(Array(20).fill(leaf));
+async function measure(algorithm,sni=false) {
+    const options={key,cert,certificateCompression:algorithm?[algorithm]:[]};
+    const server=tls.createServer(sni?{key,cert:leaf,SNICallback(_,cb){cb(null,tls.createSecureContext(options))}}:options);
+    server.listen(0,'127.0.0.1');await once(server,'listening');
+    let bytes=0;
+    const proxy=net.createServer(socket=>{
+        const upstream=net.connect(server.address().port,'127.0.0.1');
+        upstream.on('data',chunk=>bytes+=chunk.length);
+        socket.pipe(upstream).pipe(socket);
+    });
+    proxy.listen(0,'127.0.0.1');await once(proxy,'listening');
+    const client=tls.connect({host:'127.0.0.1',port:proxy.address().port,servername:'localhost',minVersion:'TLSv1.3',rejectUnauthorized:false,certificateCompression:options.certificateCompression});
+    await once(client,'secureConnect');
+    client.end();
+    await once(client,'close');
+    proxy.close();server.close();
+    return bytes;
+}
+const algorithms=tls.getCertificateCompressionAlgorithms();
+if (algorithms.length) {
+    const baseline=await measure();
+    for (const alg of algorithms) {
+        assert(await measure(alg) < baseline / 2);
+        assert(await measure(alg,true) < baseline / 2);
+    }
+}
+"#);
+    let out = Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .current_dir(dir.path())
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
 fn tls_certificate_compression_discovery() {
     run_node_fixture(
         "certificate compression",

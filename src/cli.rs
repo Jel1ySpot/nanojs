@@ -205,6 +205,10 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(long)]
     pub trace_sync_io: bool,
+    /// Clear unsafe Buffer allocations before returning them.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    pub zero_fill_buffers: bool,
     /// Check that ArrayBuffer allocations balance at runtime shutdown.
     #[cfg(feature = "node")]
     #[arg(long)]
@@ -553,6 +557,7 @@ impl Startup {
                 no_warnings: self.no_warnings,
                 pending_deprecation: self.pending_deprecation,
                 trace_sync_io: self.trace_sync_io,
+                zero_fill_buffers: self.zero_fill_buffers,
                 debug_arraybuffer_allocations: self.debug_arraybuffer_allocations,
                 enable_source_maps: self.enable_source_maps,
                 abort_on_uncaught_exception: self.abort_on_uncaught_exception,

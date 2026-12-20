@@ -31,6 +31,7 @@ pub const ALLOWED: &[&str] = &[
     "--no-extra-info-on-fatal-exception",
     "--no-warnings",
     "--pending-deprecation",
+    "--zero-fill-buffers",
     "--permission",
     "--permission-audit",
     "--preserve-symlinks",
@@ -82,5 +83,6 @@ pub const WORKER_DIAGNOSTICS: &[&str] = &[
     "--trace-warnings",
     "--no-warnings",
     "--pending-deprecation",
+    "--zero-fill-buffers",
     "--enable-source-maps",
 ];

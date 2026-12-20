@@ -321,6 +321,10 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                         .to_owned(),
                     );
                 }
+                if options.diagnostics.zero_fill_buffers {
+                    obj.set("zeroFillBuffers", true)?;
+                    flags.push("--zero-fill-buffers".to_owned());
+                }
                 if options.diagnostics.debug_arraybuffer_allocations {
                     flags.push("--debug-arraybuffer-allocations".to_owned());
                 }
@@ -792,20 +796,32 @@ pub fn utf8_decode<'js>(
     fatal: bool,
     ignore_bom: bool,
 ) -> Result<String> {
-    let bytes = copy_typed_bytes(&data);
-    let bytes = if !ignore_bom && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        &bytes[3..]
+    // Borrow only while decoding. No JS runs until the borrow ends.
+    let bytes = unsafe { data.as_bytes() }.unwrap_or_default();
+    let bytes = if ignore_bom {
+        bytes
     } else {
-        &bytes[..]
+        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)
     };
-    match String::from_utf8(bytes.to_vec()) {
-        Ok(text) => Ok(text),
-        Err(error) if fatal => Err(Exception::throw_type(
-            &ctx,
-            &format!("The encoded data was not valid UTF-8: {error}"),
-        )),
-        Err(error) => Ok(String::from_utf8_lossy(error.as_bytes()).into_owned()),
+    let mut text = String::new();
+    let allocation_error = |_| Exception::throw_range(&ctx, "String allocation failed");
+    text.try_reserve_exact(bytes.len())
+        .map_err(allocation_error)?;
+    for chunk in bytes.utf8_chunks() {
+        let invalid = !chunk.invalid().is_empty();
+        if fatal && invalid {
+            return Err(Exception::throw_type(
+                &ctx,
+                "The encoded data was not valid UTF-8",
+            ));
+        }
+        let replacement = if invalid { "\u{fffd}" } else { "" };
+        text.try_reserve(chunk.valid().len() + replacement.len())
+            .map_err(allocation_error)?;
+        text.push_str(chunk.valid());
+        text.push_str(replacement);
     }
+    Ok(text)
 }
 
 #[rquickjs::function]

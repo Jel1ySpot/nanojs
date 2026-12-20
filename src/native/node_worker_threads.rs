@@ -671,6 +671,7 @@ fn create_worker<'js>(
         startup.diagnostics.trace_exit = explicit("--trace-exit");
         startup.diagnostics.trace_warnings = explicit("--trace-warnings");
         startup.diagnostics.no_warnings = explicit("--no-warnings");
+        startup.diagnostics.zero_fill_buffers = explicit("--zero-fill-buffers");
         startup.diagnostics.pending_deprecation = explicit("--pending-deprecation");
         startup.diagnostics.enable_source_maps = explicit("--enable-source-maps");
     }
@@ -695,6 +696,7 @@ fn create_worker<'js>(
                 "--trace-exit" => startup.diagnostics.trace_exit = true,
                 "--trace-warnings" => startup.diagnostics.trace_warnings = true,
                 "--no-warnings" => startup.diagnostics.no_warnings = true,
+                "--zero-fill-buffers" => startup.diagnostics.zero_fill_buffers = true,
                 "--pending-deprecation" => startup.diagnostics.pending_deprecation = true,
                 "--enable-source-maps" => startup.diagnostics.enable_source_maps = true,
                 _ => {
@@ -739,6 +741,7 @@ fn create_worker<'js>(
                     entry = PathBuf::from("[worker eval]")
                 }
                 "--no-warnings" => startup.diagnostics.no_warnings = true,
+                "--zero-fill-buffers" => startup.diagnostics.zero_fill_buffers = true,
                 "--pending-deprecation" => startup.diagnostics.pending_deprecation = true,
                 "--trace-warnings" => startup.diagnostics.trace_warnings = true,
                 "--trace-exit" => startup.diagnostics.trace_exit = true,

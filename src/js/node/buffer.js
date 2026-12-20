@@ -1,9 +1,10 @@
 import { registerViewFactory } from "../streams/views.js";
 import { callableConstructor } from "./compat_helpers.js";
+import { isArrayBuffer, isSharedArrayBuffer } from "../brands.js";
 import codec from "../codec.js";
 import { Blob, File, resolveObjectURL } from "../blob.js";
 import { codedError, invalidArgType, outOfRange } from "./errors.js";
-import { validateInteger, validateString, validateArray } from "./validators.js";
+import { validateInteger, validateNumber, validateString, validateArray } from "./validators.js";
 import { markedUntransferable } from "../clone_state.js";
 import bridge from "njs:native/registry";
 import stack from "njs:native/stack";
@@ -13,6 +14,7 @@ import { installNumericMethods } from "./buffer/rw.js";
 import { indexOf, lastIndexOf, includes } from "./buffer/search.js";
 
 const maxLength = 0x7fffffff;
+const maxStringLength = 0x1fffffe8;
 const typedLength = Object.getOwnPropertyDescriptor(
     Object.getPrototypeOf(Uint8Array.prototype),
     "length"
@@ -33,21 +35,7 @@ function allocate(size) {
     return output;
 }
 function isBacking(value) {
-    if (!value || typeof value !== "object") return false;
-    if (
-        !(value instanceof ArrayBuffer) &&
-        !(typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)
-    )
-        return false;
-    try {
-        const proto =
-            value instanceof ArrayBuffer ? ArrayBuffer.prototype : SharedArrayBuffer.prototype;
-        Object.getOwnPropertyDescriptor(proto, "byteLength").get.call(value);
-        return true;
-    } catch (error) {
-        if (error instanceof TypeError) return false;
-        throw error;
-    }
+    return isArrayBuffer(value) || isSharedArrayBuffer(value);
 }
 function validateBytes(value, name) {
     if (!(value instanceof Uint8Array)) throw invalidArgType(name, ["Buffer", "Uint8Array"], value);
@@ -67,13 +55,7 @@ class Buffer extends Uint8Array {
         if (typeof value === "number") {
             if (typeof encodingOrOffset === "string")
                 throw invalidArgType("string", "string", value);
-            if (value > maxLength)
-                throw codedError(
-                    "ERR_MEMORY_ALLOCATION_FAILED",
-                    "Array buffer allocation failed",
-                    RangeError
-                );
-            super(value);
+            super(checkSize(value, "size"));
         } else if (isBacking(value)) {
             const start = Number(encodingOrOffset) || 0;
             if (start > value.byteLength) throw bufferOutOfBounds("offset");
@@ -196,7 +178,7 @@ class Buffer extends Uint8Array {
         start = Math.max(0, Math.trunc(start) || 0);
         end = Math.min(this.length, Math.trunc(end) || 0);
         if (end <= start) return "";
-        return codec.decodeBytes(this, String(encoding), start, end);
+        return decodeBuffer(this.subarray(start, end), String(encoding));
     }
     toJSON() {
         return { type: "Buffer", data: Array.from(this) };
@@ -294,12 +276,7 @@ for (const target of [Buffer, Buffer.prototype]) {
 const MAX_SAFE = 9007199254740991;
 
 function checkSize(size, name) {
-    if (typeof size !== "number") {
-        throw invalidArgType(name, "of type number", size);
-    }
-    if (!Number.isFinite(size) || size < 0 || size > MAX_SAFE) {
-        throw outOfRange(name, ">= 0 && <= 9007199254740991", size);
-    }
+    validateNumber(size, name, 0, maxLength);
     return Math.trunc(size);
 }
 
@@ -328,7 +305,10 @@ Buffer.alloc = function alloc(size, fill, encoding) {
 };
 
 Buffer.allocUnsafe = function allocUnsafe(size) {
-    return allocate(checkSize(size, "size"));
+    const buffer = allocate(checkSize(size, "size"));
+    // A previous view can expose and modify unused bytes in the same pool.
+    if (runtime.zeroFillBuffers) Uint8Array.prototype.fill.call(buffer, 0);
+    return buffer;
 };
 
 Buffer.allocUnsafeSlow = function allocUnsafeSlow(size) {
@@ -338,7 +318,7 @@ Buffer.allocUnsafeSlow = function allocUnsafeSlow(size) {
 function SlowBuffer(size) {
     const numeric = Number(size);
     const length = Number.isFinite(numeric) ? Math.max(0, Math.trunc(numeric)) : 0;
-    return Buffer.allocUnsafe(length);
+    return Buffer.allocUnsafeSlow(length);
 }
 SlowBuffer.prototype = Buffer.prototype;
 
@@ -410,13 +390,26 @@ function bufferOutOfBounds(name) {
     return error;
 }
 
+export function decodeBuffer(bytes, encoding) {
+    // Hex expands the most, producing two code units per byte.
+    if (
+        bytes.length > maxStringLength / 2 &&
+        Buffer.stringLength(bytes, encoding) > maxStringLength
+    )
+        throw codedError(
+            "ERR_STRING_TOO_LONG",
+            "Cannot create a string longer than 0x" + maxStringLength.toString(16) + " characters"
+        );
+    return codec.decodeBytes(bytes, encoding);
+}
+
 function encodingSlice(buffer, encoding, start, end) {
     const first = start === undefined ? 0 : toIndex(start);
     const last = end === undefined ? buffer.length : toIndex(end);
     if (first > buffer.length) throw indexOutOfRange();
     if (last > buffer.length) throw indexOutOfRange();
     if (last <= first) return "";
-    return codec.decodeBytes(buffer, encoding, first, last);
+    return decodeBuffer(buffer.subarray(first, last), encoding);
 }
 
 function encodingWrite(buffer, string, offset, length, encoding) {
@@ -474,8 +467,7 @@ for (const name of Object.keys(WRITE_ENCODINGS)) {
 }
 
 Buffer.prototype.inspect = function inspect() {
-    const configured = Number(bufferModule.INSPECT_MAX_BYTES);
-    const limit = Number.isFinite(configured) && configured >= 0 ? Math.trunc(configured) : 50;
+    const limit = Math.trunc(inspectMaxBytes);
     const shown = Math.min(this.length, limit);
     let output = "<" + this.constructor.name + " ";
     for (let index = 0; index < shown; index += 1) {
@@ -872,7 +864,7 @@ function transcode(source, fromEnc, toEnc) {
 }
 
 let inspectMaxBytes = 50;
-const constants = { MAX_LENGTH: maxLength, MAX_STRING_LENGTH: 0x1fffffe8 };
+const constants = { MAX_LENGTH: maxLength, MAX_STRING_LENGTH: maxStringLength };
 let warned = false;
 function warnConstructor() {
     if (warned) return;
@@ -902,7 +894,7 @@ const bufferModule = {
         return inspectMaxBytes;
     },
     set INSPECT_MAX_BYTES(value) {
-        validateInteger(value, "INSPECT_MAX_BYTES", 0);
+        validateNumber(value, "INSPECT_MAX_BYTES", 0);
         inspectMaxBytes = value;
     },
     kMaxLength: constants.MAX_LENGTH,

@@ -36,6 +36,7 @@ pub struct Diagnostics {
     pub no_warnings: bool,
     pub pending_deprecation: bool,
     pub trace_sync_io: bool,
+    pub zero_fill_buffers: bool,
     pub debug_arraybuffer_allocations: bool,
     pub enable_source_maps: bool,
     pub abort_on_uncaught_exception: bool,

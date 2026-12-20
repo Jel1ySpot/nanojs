@@ -1,6 +1,6 @@
 import codec from "../codec.js";
-import { Buffer } from "./buffer.js";
-import { invalidThis, codedError } from "./errors.js";
+import { Buffer, decodeBuffer } from "./buffer.js";
+import { invalidThis } from "./errors.js";
 import { validateBuffer } from "./validators.js";
 
 function trailingUtf8Bytes(bytes) {
@@ -53,11 +53,6 @@ class DecoderMethods {
         if (typeof buffer === "string") return buffer;
         validateBuffer(buffer, "buf");
         const bytes = codec.asUint8Array(buffer);
-        if (bytes.length > 0x1fffffe8 && Buffer.stringLength(bytes, this.encoding) > 0x1fffffe8)
-            throw codedError(
-                "ERR_STRING_TOO_LONG",
-                "Cannot create a string longer than 0x1fffffe8 characters"
-            );
         return this._decode(bytes);
     }
 
@@ -87,13 +82,13 @@ class DecoderMethods {
                 const cut = trailingUtf8Bytes(combined);
                 if (cut === 0) {
                     this._pending = null;
-                    return codec.decodeBytes(combined, "utf8");
+                    return decodeBuffer(combined, "utf8");
                 }
                 const prefixLength = combined.length - cut;
                 this._pending = Uint8Array.prototype.slice.call(combined, prefixLength);
                 return prefixLength === 0
                     ? ""
-                    : codec.decodeBytes(combined.subarray(0, prefixLength), "utf8");
+                    : decodeBuffer(combined.subarray(0, prefixLength), "utf8");
             }
             case "utf16le": {
                 const combined = concat(this._pending, bytes);
@@ -108,7 +103,7 @@ class DecoderMethods {
                     even === combined.length
                         ? null
                         : Uint8Array.prototype.slice.call(combined, even);
-                return even === 0 ? "" : codec.decodeBytes(combined.subarray(0, even), "utf16le");
+                return even === 0 ? "" : decodeBuffer(combined.subarray(0, even), "utf16le");
             }
             case "base64":
             case "base64url": {
@@ -120,11 +115,11 @@ class DecoderMethods {
                         : Uint8Array.prototype.slice.call(combined, usable);
                 return usable === 0
                     ? ""
-                    : codec.decodeBytes(combined.subarray(0, usable), this.encoding);
+                    : decodeBuffer(combined.subarray(0, usable), this.encoding);
             }
             default:
                 this._pending = null;
-                return codec.decodeBytes(bytes, this.encoding);
+                return decodeBuffer(bytes, this.encoding);
         }
     }
 
@@ -133,12 +128,12 @@ class DecoderMethods {
         if (!pending || pending.length === 0) return "";
         switch (this.encoding) {
             case "utf8":
-                return codec.decodeBytes(pending, "utf8");
+                return decodeBuffer(pending, "utf8");
             case "utf16le":
-                return codec.decodeBytes(pending, "utf16le");
+                return decodeBuffer(pending, "utf16le");
             case "base64":
             case "base64url":
-                return codec.decodeBytes(pending, this.encoding);
+                return decodeBuffer(pending, this.encoding);
             default:
                 return "";
         }

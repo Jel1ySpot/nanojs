@@ -1445,6 +1445,57 @@ if (process.argv[2] !== 'dependencies') {
 
 #[cfg(feature = "node")]
 #[test]
+fn buffer_allocation_and_inspection() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args(["--zero-fill-buffers", "-e", r#"
+const assert = require('node:assert/strict');
+const b = require('node:buffer');
+assert.ok(process.execArgv.includes('--zero-fill-buffers'));
+const first = Buffer.allocUnsafe(8);
+new Uint8Array(first.buffer).fill(255, first.byteOffset + first.length);
+assert.equal(Buffer.allocUnsafe(8).readUInt32LE(), 0);
+assert.equal(b.SlowBuffer(4).buffer.byteLength, 4);
+for (const size of [-Buffer.poolSize, NaN, b.constants.MAX_LENGTH + 1]) {
+    for (const make of [Buffer, Buffer.alloc, Buffer.allocUnsafe, Buffer.allocUnsafeSlow])
+        assert.throws(() => make(size), {name:'RangeError', code:'ERR_OUT_OF_RANGE'});
+}
+const ab = require('node:vm').runInNewContext('new ArrayBuffer(7)');
+assert.equal(Buffer.byteLength(ab), 7);
+assert.equal(Buffer.from(ab).buffer, ab);
+assert.throws(() => Buffer.byteLength(Object.create(ArrayBuffer.prototype)), {code:'ERR_INVALID_ARG_TYPE'});
+b.INSPECT_MAX_BYTES = Infinity;
+assert.ok(!Buffer.alloc(51).inspect().includes('...'));
+assert.throws(() => { b.INSPECT_MAX_BYTES = -1; }, {code:'ERR_OUT_OF_RANGE'});
+assert.throws(() => { b.INSPECT_MAX_BYTES = NaN; }, {code:'ERR_OUT_OF_RANGE'});
+assert.equal(Buffer.from([0xff, 97, 0xe2, 0x82]).toString(), '�a�');
+"#])
+        .output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
+#[ignore = "requires a 512 MiB backing store"]
+fn buffer_string_limits() {
+    run_node_fixture(
+        "buffer-string-limits",
+        r#"
+import assert from 'node:assert/strict';
+import {constants} from 'node:buffer';
+import {StringDecoder} from 'node:string_decoder';
+const bytes = Buffer.alloc(constants.MAX_STRING_LENGTH + 1);
+for (const enc of ['utf8', 'hex', 'latin1', 'base64', 'base64url']) {
+    assert.throws(() => bytes.toString(enc), {code:'ERR_STRING_TOO_LONG'});
+    assert.throws(() => new StringDecoder(enc).end(bytes), {code:'ERR_STRING_TOO_LONG'});
+}
+assert.throws(() => bytes.utf8Slice(), {code:'ERR_STRING_TOO_LONG'});
+assert.equal(bytes.toString('hex', 1, 3), '0000');
+"#,
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn buffer_ranges_and_incremental_decoding() {
     let dir = TempDir::new("buffer-ranges");
     let entry = dir.write(

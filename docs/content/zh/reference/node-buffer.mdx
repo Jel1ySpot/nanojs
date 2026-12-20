@@ -4,6 +4,8 @@
 
 可通过 `node:buffer` 或 `buffer` 导入，`Buffer` 同时挂载在全局。`Buffer()` 和 `new Buffer()` 共用一次 `DEP0005` 警告。来自 `node_modules` 目录的脚本默认不触发警告，后续应用代码仍会收到该警告。使用 `--pending-deprecation` 或 `NODE_PENDING_DEPRECATION=1` 可让依赖中的调用也触发该警告。
 
+Buffer 大小范围为零到 `constants.MAX_LENGTH`，越界时抛出 `ERR_OUT_OF_RANGE`。切片解码结果超过 `constants.MAX_STRING_LENGTH` 个 UTF-16 码元时抛出 `ERR_STRING_TOO_LONG`。使用 `--zero-fill-buffers` 可将非安全分配的缓冲区清零，包括之前通过共享内存池视图可写的字节。
+
 ## 函数
 
 - `atob(data: string): string`
@@ -16,7 +18,7 @@
 ## 类与接口
 
 - **`Buffer`**（继承 `Uint8Array`）：静态方法 `from`、`of`、`alloc`、`allocUnsafe`、`allocUnsafeSlow`、`byteLength`、`stringLength`、`concat`、`copyBytesFrom`、`isBuffer`、`isEncoding`、`compare`、`poolSize`；原型方法 `toString`、`write`、`slice`、`subarray`、`copy`、`equals`、`compare`、`fill`、`indexOf`、`lastIndexOf`、`includes`、`swap16`/`swap32`/`swap64` 以及整数/浮点/BigInt 读写（`BE`/`LE`）。`Buffer.stringLength(view, encoding)` 計算解碼後的 UTF-16 單元數。小型緩衝區可共用不可移轉的記憶體。`Buffer.from(view)` 複製索引元素；若要共用位元組，請用 `Buffer.from(view.buffer, view.byteOffset, view.byteLength)`。
-- **`SlowBuffer`**
+- **`SlowBuffer`** 通过 `Buffer.allocUnsafeSlow()` 分配独立的底层存储。
 - **`Blob`**、**`File`**：启用 `winter-tc` 时与全局共享引用
 
 ## 类型与变量
@@ -26,6 +28,6 @@ type TranscodeEncoding = "ascii" | "utf8" | "utf16le" | "ucs2" | "latin1" | "bin
 ```
 
 - `constants: { MAX_LENGTH: number; MAX_STRING_LENGTH: number }`
-- `INSPECT_MAX_BYTES: number`
+- `INSPECT_MAX_BYTES: number` 接受非负数。设置为 `Infinity` 可显示所有字节。
 - `kMaxLength: number`
 - `kStringMaxLength: number`

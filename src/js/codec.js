@@ -127,10 +127,7 @@ function encodeString(text, encoding) {
 
 function decodeBytes(bytes, encoding, start, end) {
     const normalized = normalizeEncoding(encoding);
-    const view = bytes.subarray(
-        start === undefined ? 0 : start,
-        end === undefined ? bytes.length : end
-    );
+    const view = start === undefined && end === undefined ? bytes : bytes.subarray(start, end);
     switch (normalized) {
         case "utf8":
             return utf8.decode(view, false, true);

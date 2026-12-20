@@ -13,6 +13,7 @@ import tls, {
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import net from "node:net";
+import { duplexPair } from "node:stream";
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -301,6 +302,29 @@ async function echoServerTest() {
     client.destroy();
     await closeOnce(client);
     await close(server);
+}
+
+async function closeNotifyBrokenPipeTest() {
+    const [raw, peer] = duplexPair();
+    const server = createServer({ cert, key }, socket => socket.end("bye"));
+    server.emit("connection", peer);
+    const client = connect({ socket: raw, rejectUnauthorized: false });
+    let received = "";
+    let attempted = false;
+    client.on("data", chunk => {
+        received += chunk;
+        // The peer has sent its final application record. Fail the
+        // reciprocal close_notify on the underlying transport.
+        raw._write = (data, encoding, callback) => {
+            attempted = true;
+            callback(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+        };
+    });
+    client.on("end", () => client.destroy());
+    await eventOnce(client, "close");
+    assertEqual(received, "bye", "peer data before shutdown");
+    assert(attempted, "TLS attempted the reciprocal shutdown write");
+    server.close();
 }
 
 async function halfCloseTest() {
@@ -594,6 +618,7 @@ helperTests();
 contextTests();
 await echoServerTest();
 await halfCloseTest();
+await closeNotifyBrokenPipeTest();
 await versionsAndContextTest();
 await trustFailureTests();
 await handshakeFailureTest();

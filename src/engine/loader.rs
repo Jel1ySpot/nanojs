@@ -530,6 +530,7 @@ impl Loader for NanoLoader {
             Some("module") => Some("mjs"),
             Some("commonjs") => Some("cjs"),
             Some("json") => Some("json"),
+            None if cfg!(feature = "node") && id.starts_with("data:") => Some("mjs"),
             None => path.extension().and_then(|e| e.to_str()),
             _ => return Err(Error::new_loading(id)),
         };

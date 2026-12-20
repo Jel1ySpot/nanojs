@@ -46,7 +46,7 @@ interface WorkerOptions {
 
 Worker 啟動資料、連接埠與跨執行緒訊息會保留物件圖和固定長度的共用記憶體。使用 `transferList` 可移轉閒置的檔案控制代碼、陣列緩衝區和連接埠。廣播也會保留物件圖和共用記憶體。
 
-傳入 JavaScript `data:` URL 物件即可執行 ES 模組。設定 `stdin` 可透過管線輸入資料。設定 `stdout` 或 `stderr` 可直接讀取該串流，停止轉送至父執行緒。輸出送達後才會觸發結束事件。傳入 `SHARE_ENV` 可與父執行緒共用環境變數，其餘環境則使用副本。Worker 的 `execArgv` 接受預載模組、警告控制、原始碼對應與憑證來源選項，包括 `--use-system-ca` 和 `--no-use-system-ca`。
+使用 `eval: true` 時，模組語法會選用 ESM，`execArgv` 中的 `--input-type` 可明確指定格式。傳入 JavaScript `data:` URL 物件即可執行 ES 模組。設定 `stdin` 可透過管線輸入資料。設定 `stdout` 或 `stderr` 可直接讀取該串流，停止轉送至父執行緒。輸出送達後才會觸發結束事件。傳入 `SHARE_ENV` 可與父執行緒共用環境變數，其餘環境則使用副本。Worker 的 `execArgv` 接受預載模組、警告控制、原始碼對應與憑證來源選項，包括 `--use-system-ca` 和 `--no-use-system-ca`。
 
 每个 Worker 创建时从自己的 `NODE_OPTIONS` 环境快照读取包条件、警告选项、退出跟踪和源码映射设置。父线程运行期间修改环境会影响之后创建的 Worker。显式提供 `execArgv` 可单独替换继承的命令行参数。
 

@@ -617,7 +617,12 @@ fn create_worker<'js>(
     let (mut entry, source) = if let Some(code) = module_source {
         (PathBuf::from("[worker data].mjs"), Some(code))
     } else if eval == Some(true) {
-        (PathBuf::from("[worker eval]"), Some(filename))
+        let entry = if crate::cjs_exports::scan(&filename).module_syntax {
+            "[worker eval].mjs"
+        } else {
+            "[worker eval]"
+        };
+        (PathBuf::from(entry), Some(filename))
     } else {
         (resolve_worker_path(&ctx, &filename)?, None)
     };

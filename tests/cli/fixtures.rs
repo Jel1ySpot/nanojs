@@ -627,6 +627,11 @@ assert.equal(thrown.message,'worker error');
 const done=new Worker("const __filename='local';require('worker_threads').parentPort.once('message',()=>process.exit(9));",{eval:true});
 done.postMessage('go');
 assert.deepEqual(await once(done,'exit'),[9]);
+const source = "import 'node:internal/freelist'";
+for (const execArgv of [[], ['--input-type=module']]) {
+    await assert.rejects(once(new Worker(source,{eval:true,execArgv}), 'exit'), {code:'ERR_UNKNOWN_BUILTIN_MODULE'});
+}
+await assert.rejects(once(new Worker(source,{eval:true,execArgv:['--input-type=commonjs']}), 'exit'), SyntaxError);
 const esm = new Worker(new URL('data:text/javascript,await Promise.resolve()'));
 assert.deepEqual(await once(esm,'exit'),[0]);
 "#,

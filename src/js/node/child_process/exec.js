@@ -1,3 +1,4 @@
+import { getBuiltin } from "../../registry.js";
 import { shellCommand } from "./shell.js";
 import { spawn } from "./spawn.js";
 import {
@@ -56,7 +57,7 @@ function runExec(file, args, options, callback, cmd = [file, ...args].join(" "))
             stderr = output("stderr");
         if (!failure && (code !== 0 || signal))
             failure = Object.assign(new Error("Command failed: " + cmd + "\n" + stderr), {
-                code,
+                code: code < 0 ? getBuiltin("util").getSystemErrorName(code) : code,
                 signal,
                 killed: child.killed,
             });

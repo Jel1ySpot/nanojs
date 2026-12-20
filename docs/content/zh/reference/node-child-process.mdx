@@ -14,6 +14,8 @@
 
 ## 类与接口
 
+使用 `shell: true` 时，`spawnfile` 指向 shell，`spawnargs` 包含 shell 的命令参数。退出码为负数时，`exec` 和 `execFile` 将 `error.code` 设为当前平台上 `util.getSystemErrorName(code)` 的返回值。正数退出码保持为数字。
+
 `spawnSync`、`execFileSync` 和 `execSync` 預設以 Buffer 輸出，指定編碼即可取得字串。`exec` 和 `execFile` 預設使用 UTF-8。透過 `promisify` 呼叫可取得 `.child`，完成時回傳 `{ stdout, stderr }`。`timeout` 和 `signal` 使用 `killSignal`（預設 `SIGTERM`），中止錯誤保留原因。
 
 - **`ChildProcess`**（继承 `EventEmitter`）：`pid`、`stdin`、`stdout`、`stderr`、`stdio`、`connected`、`killed`、`exitCode`、`signalCode`、`spawnargs`、`spawnfile`、`kill(signal?)`、`send(message, socket?, options?, callback?)`、`disconnect()`、`ref()`、`unref()`

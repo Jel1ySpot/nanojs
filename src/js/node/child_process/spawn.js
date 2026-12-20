@@ -133,7 +133,7 @@ class ChildProcess extends EventEmitter {
             config.env = env;
         }
         const [spawnFile, spawnArgs] = spawnCommand(file, argv, config);
-        spawnInternal(spawnFile, spawnArgs, config, false, file, [file, ...argv], this);
+        spawnInternal(spawnFile, spawnArgs, config, false, this);
     }
 
     send(message, sendHandle, options, callback) {
@@ -346,7 +346,8 @@ function startParentIpc(child) {
     pump();
 }
 
-function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, existing) {
+function spawnInternal(spawnFile, spawnArgs, config, ipc, existing) {
+    const spawnargs = [config.argv0 ?? spawnFile, ...spawnArgs];
     checkPermission("child", spawnFile);
     const cwd = normalizeCwd(config.cwd);
     const env = normalizeEnv(config.env);
@@ -407,7 +408,7 @@ function spawnInternal(spawnFile, spawnArgs, config, ipc, spawnfile, spawnargs, 
         options: { ...config, file: spawnFile, args: spawnargs, cwd, envPairs: env, stdio },
     });
     const status = native.spawn(spawnOptions);
-    child.spawnfile = spawnfile;
+    child.spawnfile = spawnFile;
     child.spawnargs = spawnargs;
     child._stdoutDone = stdio[1] !== "pipe";
     child._stderrDone = stdio[2] !== "pipe";
@@ -541,7 +542,7 @@ function spawn(command, args, options) {
 
     const [spawnFile, spawnArgs] = spawnCommand(file, argv, config);
 
-    return spawnInternal(spawnFile, spawnArgs, config, false, file, [file, ...argv]);
+    return spawnInternal(spawnFile, spawnArgs, config, false);
 }
 
 function normalizeForkStdio(config) {
@@ -614,14 +615,7 @@ function fork(modulePath, args, options) {
             : normalizeCommand(config.execPath);
     const stdio = normalizeForkStdio(config);
 
-    return spawnInternal(
-        executable,
-        [...execArgv, resolved, ...argv],
-        { ...config, stdio },
-        true,
-        executable,
-        [executable, ...execArgv, resolved, ...argv]
-    );
+    return spawnInternal(executable, [...execArgv, resolved, ...argv], { ...config, stdio }, true);
 }
 
 // Node exports this internal helper for the child side of `fork`. nanojs

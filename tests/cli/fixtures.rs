@@ -2219,3 +2219,32 @@ for (const count of [0, 1.5, 2 ** 32])
 "#,
     );
 }
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn child_shell_metadata_and_negative_exit_codes() {
+    run_node_fixture(
+        "shell-metadata",
+        r#"
+import assert from 'node:assert/strict';
+import {execFile,spawn} from 'node:child_process';
+import {getSystemErrorName} from 'node:util';
+import {once} from 'node:events';
+const shell = process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : '/bin/sh';
+const child = spawn('does-not-exist', {shell:true, stdio:'ignore'});
+assert.equal(child.spawnfile, shell);
+assert.equal(child.spawnargs[0], shell);
+assert.ok(child.spawnargs.at(-1).includes('does-not-exist'));
+const [status] = await once(child, 'close');
+assert.notEqual(status, 0);
+for (const code of [-1, 3]) {
+    const error = await new Promise(resolve => {
+        const processChild = execFile(process.execPath, ['-e', '0'], resolve);
+        processChild.emit('close', code, null);
+    });
+    assert.equal(error.code, code < 0 ? getSystemErrorName(code) : code);
+    if (process.platform === 'linux' && code === -1) assert.equal(error.code, 'EPERM');
+}
+"#,
+    );
+}

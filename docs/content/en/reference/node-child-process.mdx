@@ -12,6 +12,8 @@ Import via `node:child_process` or `child_process`. Requires `node` + `async-io`
 - `execFileSync(file, args?, options?): Buffer | string`
 - `fork(modulePath, args?, options?): ChildProcess` — `options.execArgv` passes runtime arguments before the module path. (supports JSON or advanced IPC)
 
+With `shell: true`, `spawnfile` names the shell and `spawnargs` includes its command arguments. For negative exit codes, `exec` and `execFile` set `error.code` to the platform-specific result of `util.getSystemErrorName(code)`. Positive exit codes remain numbers.
+
 `spawnSync`, `execFileSync` and `execSync` return output as buffers by default. Select an encoding for strings. `exec` and `execFile` default to UTF-8. Their promisified versions expose `.child` and resolve to `{ stdout, stderr }`. `timeout` and `signal` use `killSignal` (default `SIGTERM`); abort errors preserve the cause.
 
 ## Classes & Interfaces

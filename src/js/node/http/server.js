@@ -106,10 +106,16 @@ export function accept(socket) {
         if (!server.emit("timeout", socket) && !requestHandled && !responseHandled)
             socket.destroy();
     };
+    const releaseParser = () => {
+        const parser = socket.parser;
+        if (!parser) return;
+        parser.detach();
+        parser.free();
+    };
     const close = () => {
         clear();
         server._httpSockets.delete(socket);
-        socket.parser?.free?.();
+        releaseParser();
         if (draining && !draining.complete && !draining.destroyed)
             draining.destroy(codedError("ECONNRESET", "aborted"));
         for (const { request, response } of pending) {
@@ -161,14 +167,17 @@ export function accept(socket) {
                     draining._dump();
                     process.nextTick(() => socket.parser?.resume());
                 } else {
-                    parser?.free();
+                    releaseParser();
                 }
                 handoff = undefined;
                 socket.resume();
                 socket.end(() => {
                     if (socket.destroyed) return;
                     if (server._closing) socket.destroy();
-                    else socket.setTimeout(server.keepAliveTimeout || 5000, () => socket.destroy());
+                    else
+                        socket.setTimeout?.(server.keepAliveTimeout || 5000, () =>
+                            socket.destroy()
+                        );
                 });
             } else if (pending.length && !socket.writableEnded && !socket.destroyed)
                 pending[0].response.assignSocket(socket);
@@ -195,7 +204,7 @@ export function accept(socket) {
     };
     const headers = (info, parser) => {
         if (socket.writableEnded) {
-            parser.free();
+            releaseParser();
             socket.resume();
             return null;
         }
@@ -207,7 +216,11 @@ export function accept(socket) {
             server.joinDuplicateHeaders,
             server.maxHeadersCount
         );
-        if (info.upgrade && (info.method === "CONNECT" || server.shouldUpgradeCallback(request))) {
+        if (
+            !info.invalidTransfer &&
+            info.upgrade &&
+            (info.method === "CONNECT" || server.shouldUpgradeCallback(request))
+        ) {
             const upgrade = () => {
                 const deferred = parser.state === "handoff";
                 const head = parser.detach();
@@ -235,7 +248,9 @@ export function accept(socket) {
                 )
                     socket.destroy();
             };
-            if (pending.length) {
+            // Queued responses cannot drain behind an unfinished head.
+            // The upgrade handler may itself be responsible for ending it.
+            if (pending.length && !(socket._httpQueuedBytes && !pending[0].response.finished)) {
                 parser.state = "handoff";
                 parser.paused = true;
                 socket.pause();
@@ -258,6 +273,7 @@ export function accept(socket) {
             request.destroy();
         }
         const response = new server._ServerResponse(request, {
+            httpValidation: server.httpValidation,
             rejectNonStandardBodyWrites: server.rejectNonStandardBodyWrites,
         });
         response._unique = server._unique;
@@ -288,7 +304,7 @@ export function accept(socket) {
         clear();
         if (socket.writableEnded || draining) {
             draining = undefined;
-            socket.parser?.free();
+            releaseParser();
             socket.resume();
             return;
         }
@@ -318,7 +334,7 @@ export function serverClass(secure, ServerResponse) {
             }
             options ??= {};
             validateObject(options, "options");
-            validateParserOptions(options);
+            const validation = validateParserOptions(options);
             const setup = { ...options, allowHalfOpen: true, noDelay: options.noDelay ?? true };
             if (secure && !setup.ALPNProtocols && !setup.ALPNCallback)
                 setup.ALPNProtocols = ["http/1.1"];
@@ -341,6 +357,7 @@ export function serverClass(secure, ServerResponse) {
             this.requireHostHeader = options.requireHostHeader ?? true;
             this.rejectNonStandardBodyWrites = !!options.rejectNonStandardBodyWrites;
             this.joinDuplicateHeaders = options.joinDuplicateHeaders;
+            this.httpValidation = validation;
             this.insecureHTTPParser = options.insecureHTTPParser;
             this.maxHeaderSize = options.maxHeaderSize;
             this.shouldUpgradeCallback =

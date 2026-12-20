@@ -15,7 +15,7 @@ import {
 } from "./http/headers.js";
 import { callableConstructor } from "./compat_helpers.js";
 import { setGlobalProxyFromEnv } from "./http/proxy.js";
-import { codedError } from "./errors.js";
+import { validateInteger } from "./validators.js";
 export function createHttpModule(config) {
     const secure = config.secure;
     if (!secure && process.env.NODE_DEBUG?.split(",").some((n) => n.toLowerCase() === "http"))
@@ -43,15 +43,8 @@ export function createHttpModule(config) {
     const _connectionListener = accept;
 
     function setMaxIdleHTTPParsers(value) {
-        const number = Number(value);
-        if (!Number.isInteger(number) || number < 1) {
-            throw codedError(
-                "ERR_OUT_OF_RANGE",
-                'The value of "value" is out of range. It must be >= 1',
-                RangeError
-            );
-        }
-        resizePool(number);
+        validateInteger(value, "value", 1);
+        resizePool(value);
     }
 
     const moduleExports = secure

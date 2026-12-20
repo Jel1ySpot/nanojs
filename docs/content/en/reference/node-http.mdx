@@ -44,6 +44,7 @@ interface RequestOptions {
   joinDuplicateHeaders?: boolean;
   maxHeaderSize?: number;
   insecureHTTPParser?: boolean;
+  httpValidation?: "strict" | "relaxed" | "insecure";
   setDefaultHeaders?: boolean;
   setHost?: boolean;
   uniqueHeaders?: string[];
@@ -53,6 +54,8 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 ```
+
+Clients and servers accept one of `httpValidation` and `insecureHTTPParser`. The default `"strict"` mode validates header values. `"relaxed"` permits additional control characters in header values while preserving framing checks. `"insecure"` is equivalent to `insecureHTTPParser: true` and also permits legacy parsing such as folded headers. Outgoing values always reject NUL, CR, and LF.
 
 ## Variables
 

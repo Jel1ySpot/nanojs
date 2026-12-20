@@ -49,6 +49,7 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
                 callback: listener,
             } = normalizeRequestArgs(url, input, callback, protocolName, globalAgent().defaultPort);
             if (typeof listener === "function") this.once("response", listener);
+            this._relaxedHeaders = options.httpValidation !== "strict";
             this.joinDuplicateHeaders = options.joinDuplicateHeaders;
             this.maxHeadersCount = null;
             this._unique = uniqueHeaders(options.uniqueHeaders);
@@ -116,8 +117,16 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
                     validateHeaderName(name);
                     const items = Array.isArray(value) ? value : [value];
                     if (name.toLowerCase() === "cookie")
-                        this._rawHeaders.push([name, headerText(name, items.join("; "))]);
-                    else for (const v of items) this._rawHeaders.push([name, headerText(name, v)]);
+                        this._rawHeaders.push([
+                            name,
+                            headerText(name, items.join("; "), this._relaxedHeaders),
+                        ]);
+                    else
+                        for (const v of items)
+                            this._rawHeaders.push([
+                                name,
+                                headerText(name, v, this._relaxedHeaders),
+                            ]);
                 }
             }
             if (
@@ -466,7 +475,9 @@ export function clientClass({ protocol: protocolName, secure, defaultPort }, Age
         }
 
         _collectHeaders() {
-            const pairs = this._rawHeaders?.slice() ?? headerPairs(this._headers, this._unique);
+            const pairs =
+                this._rawHeaders?.slice() ??
+                headerPairs(this._headers, this._unique, this._relaxedHeaders);
             const has = (name) =>
                 this._rawHeaders
                     ? this._rawHeaders.some(([field]) => field.toLowerCase() === name)

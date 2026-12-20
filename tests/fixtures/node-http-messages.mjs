@@ -3,6 +3,68 @@ import { transferableAbortController } from 'node:util';
 import { once, listenerCount } from 'node:events';
 import assert from 'node:assert/strict';
 
+import { duplexPair } from 'node:stream';
+import { _checkInvalidHeaderChar } from 'node:_http_common';
+
+assert.throws(() => http.setMaxIdleHTTPParsers(Symbol()), { code: 'ERR_INVALID_ARG_TYPE' });
+assert.equal(_checkInvalidHeaderChar('\x01', true), false);
+assert.equal(_checkInvalidHeaderChar('\x00', true), true);
+assert.equal(_checkInvalidHeaderChar('\x01'), true);
+{
+    const [client, peer] = duplexPair();
+    let releases = 0;
+    const local = http.createServer({ httpValidation: 'relaxed' }, (req, res) => {
+        assert.equal(req.headers.test, 'a\x01b');
+        req.socket.parser.free = () => releases++;
+        assert.throws(() => res.setHeader('bad', '\r\n'), { code: 'ERR_INVALID_CHAR' });
+        res.end('ok');
+    });
+    local.emit('connection', peer);
+    const closed = once(peer, 'close');
+    const request = http.get({
+        createConnection: () => client, insecureHTTPParser: true,
+        headers: { Test: 'a\x01b', Connection: 'close' }
+    }, res => res.resume());
+    await Promise.all([closed, once(request, 'close')]);
+    assert.equal(releases, 1);
+}
+{
+    const [client, peer] = duplexPair();
+    const seen = [];
+    const local = http.createServer((req, res) => {
+        seen.push(req.method);
+        req.on('data', () => assert.fail('invalid transfer delivered a body'));
+        req.on('end', () => assert.fail('invalid transfer ended normally'));
+    });
+    local.emit('connection', peer);
+    let response = '';
+    client.on('data', chunk => response += chunk);
+    client.write('POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunkedchunked\r\n\r\n1\r\nA\r\n0\r\n\r\n');
+    await once(client, 'end');
+    assert.deepEqual(seen, ['POST']);
+    assert.match(response, /^HTTP\/1\.1 400 /);
+}
+{
+    const [client, peer] = duplexPair();
+    const waiting = [];
+    const local = http.createServer((req, res) => {
+        waiting.push(res);
+        if (waiting.length === 2) res.write('second');
+    });
+    local.on('upgrade', (req, socket, head) => {
+        assert.equal(head.toString(), 'head');
+        waiting[1].end(() => socket.end());
+        waiting[0].end('first');
+    });
+    local.emit('connection', peer);
+    const get = 'GET / HTTP/1.1\r\nHost: x\r\n';
+    client.write(get + '\r\n' + get + '\r\n' + get + 'Connection: upgrade\r\nUpgrade: demo\r\n\r\nhead');
+    let text = '';
+    client.on('data', data => text += data);
+    await once(client, 'end');
+    assert.match(text, /first[\s\S]*second/);
+    client.destroy();
+}
 const interrupted = new http.IncomingMessage(null);
 interrupted.destroy();
 assert.equal(interrupted.signal.aborted, true);

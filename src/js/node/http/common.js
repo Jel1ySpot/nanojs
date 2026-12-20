@@ -2,7 +2,7 @@ import runtime from "njs:native/runtime";
 import { Buffer } from "../buffer.js";
 import { codedError } from "../errors.js";
 import { initResource, runResource, destroyResource } from "../async_context.js";
-import { TOKEN, INVALID_HEADER_CHARS } from "./headers.js";
+import { TOKEN, checkInvalidHeaderChar } from "./headers.js";
 import { methodCodes } from "./constants.js";
 import { IncomingMessage, normalizeIncomingHeaders } from "./incoming.js";
 import { Parser, maxIdle, resizePool } from "./parser.js";
@@ -75,7 +75,12 @@ class HTTPParser {
         this.#parser = Parser.acquire(null, this, response ? "GET" : null, {
             maxHeaderSize,
             insecureHTTPParser: !!(flags & HTTPParser.kLenientHeaders),
-            httpValidation: flags & HTTPParser.kLenientHeaderValueRelaxed ? "relaxed" : "strict",
+            httpValidation:
+                flags & HTTPParser.kLenientHeaders
+                    ? "insecure"
+                    : flags & HTTPParser.kLenientHeaderValueRelaxed
+                      ? "relaxed"
+                      : "strict",
         });
     }
     start() {
@@ -299,7 +304,7 @@ function freeParser(parser, request, socket) {
     if (socket) socket.parser = null;
 }
 export default {
-    _checkInvalidHeaderChar: (value) => INVALID_HEADER_CHARS.test(value),
+    _checkInvalidHeaderChar: checkInvalidHeaderChar,
     _checkIsHttpToken: (value) => TOKEN.test(value),
     chunkExpression: /(?:^|\W)chunked(?:$|\W)/i,
     continueExpression: /(?:^|\W)100-continue(?:$|\W)/i,

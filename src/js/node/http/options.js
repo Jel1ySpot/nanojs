@@ -1,7 +1,8 @@
 import { getBuiltin } from "../../registry.js";
 import native from "njs:native/http";
-import { codedError, invalidArgType, outOfRange } from "../errors.js";
-import { validateBoolean, validateInteger, validateString } from "../validators.js";
+import runtime from "njs:native/runtime";
+import { codedError, invalidArgType, invalidArgValue, outOfRange } from "../errors.js";
+import { validateBoolean, validateInteger, validateOneOf, validateString } from "../validators.js";
 import { validateHeaderName } from "./headers.js";
 
 export function validateClientTimeout(value, name = "msecs") {
@@ -23,6 +24,21 @@ export function validateParserOptions(options) {
         validateInteger(options.maxHeaderSize, "maxHeaderSize", 0);
     for (const key of ["insecureHTTPParser", "joinDuplicateHeaders"])
         if (options[key] !== undefined) validateBoolean(options[key], "options." + key);
+    if (options.httpValidation !== undefined) {
+        validateOneOf(options.httpValidation, "options.httpValidation", [
+            "strict",
+            "relaxed",
+            "insecure",
+        ]);
+        if (options.insecureHTTPParser !== undefined)
+            throw invalidArgValue(
+                "options.httpValidation",
+                options.httpValidation,
+                "cannot be combined with insecureHTTPParser"
+            );
+        return options.httpValidation;
+    }
+    return (options.insecureHTTPParser ?? runtime.insecureHTTPParser) ? "insecure" : "strict";
 }
 function parse(value) {
     try {
@@ -70,7 +86,7 @@ export function normalizeRequestArgs(url, options, callback, protocolName, defau
     }
 
     options = { __proto__: null, ...options };
-    validateParserOptions(options);
+    options.httpValidation = validateParserOptions(options);
     for (const key of ["host", "hostname"])
         if (options[key] != null && typeof options[key] !== "string")
             throw invalidArgType("options." + key, ["string", "undefined", "null"], options[key]);

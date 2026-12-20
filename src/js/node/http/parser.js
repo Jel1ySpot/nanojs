@@ -1,6 +1,6 @@
 import { Buffer } from "../buffer.js";
 import { codedError } from "../errors.js";
-import { TOKEN, INVALID_HEADER_CHARS, RELAXED_INVALID_CHARS } from "./headers.js";
+import { TOKEN, checkInvalidHeaderChar } from "./headers.js";
 import { normalizeIncomingHeaders } from "./incoming.js";
 import runtime from "njs:native/runtime";
 
@@ -26,7 +26,7 @@ function fields(lines, loose, relaxed) {
         if (colon <= 0 || !TOKEN.test(line.slice(0, colon)))
             throw failure("INVALID_HEADER_TOKEN", "Invalid header token");
         const value = line.slice(colon + 1).replace(/^[ \t]+|[ \t]+$/g, "");
-        if (!loose && (relaxed ? RELAXED_INVALID_CHARS : INVALID_HEADER_CHARS).test(value))
+        if (checkInvalidHeaderChar(value, relaxed || loose))
             throw failure("INVALID_HEADER_TOKEN", "Invalid header value char");
         pairs.push([line.slice(0, colon), value]);
     }
@@ -99,7 +99,11 @@ function parseHead(text, method, loose, relaxed) {
         .split(",")
         .map((v) => v.trim());
     info.invalidTransfer = !method && codings && codings.at(-1) !== "chunked";
-    if (codings && codings.slice(0, -1).includes("chunked"))
+    if (
+        codings &&
+        codings.slice(0, -1).includes("chunked") &&
+        !(loose && codings.at(-1) === "chunked")
+    )
         throw failure("INVALID_TRANSFER_ENCODING", "Invalid `Transfer-Encoding` header value");
     const noBody =
         method &&
@@ -136,7 +140,7 @@ export class Parser {
         this.owner = owner;
         this.method = method;
         this.limit = options.maxHeaderSize || maxHeaderSize;
-        this.loose = options.insecureHTTPParser ?? runtime.insecureHTTPParser;
+        this.loose = options.httpValidation === "insecure";
         this.relaxed = options.httpValidation === "relaxed";
         this.state = "head";
         this.buffer = empty;
@@ -277,12 +281,12 @@ export class Parser {
             }
             this.state = info.chunked ? "size" : "body";
             this.remaining = info.remaining;
+            this.incoming = this.owner.headers(info, this);
             if (info.invalidTransfer)
                 throw failure(
                     "INVALID_TRANSFER_ENCODING",
                     "Invalid \u0060Transfer-Encoding\u0060 header value"
                 );
-            this.incoming = this.owner.headers(info, this);
             if (this.state === "detached" || this.state === "handoff") return false;
             if (this.state === "body" && !this.remaining) return this.finish();
             return true;

@@ -15,6 +15,8 @@ export class ServerResponse extends OutgoingMessage {
         this.statusMessage = undefined;
 
         this.req = req;
+        this._relaxedHeaders =
+            options?.httpValidation === "relaxed" || options?.httpValidation === "insecure";
         this._rejectBody = !!options?.rejectNonStandardBodyWrites;
         this._header = null;
         this.sendDate = true;
@@ -88,7 +90,7 @@ export class ServerResponse extends OutgoingMessage {
         const lines = ["HTTP/1.1 " + status + " " + (STATUS_CODES[status] || "unknown")];
         for (const [name, value] of entries(headers || {})) {
             validateHeaderName(name);
-            lines.push(name + ": " + headerText(name, value));
+            lines.push(name + ": " + headerText(name, value, this._relaxedHeaders));
         }
         this._writeHeadBytes(lines.join("\r\n") + "\r\n\r\n");
         if (typeof callback === "function") process.nextTick(callback);
@@ -192,7 +194,7 @@ export class ServerResponse extends OutgoingMessage {
 
     _serializeHeader() {
         const lines = ["HTTP/1.1 " + this.statusCode + " " + this.statusMessage];
-        for (const [name, value] of headerPairs(this._headers, this._unique))
+        for (const [name, value] of headerPairs(this._headers, this._unique, this._relaxedHeaders))
             lines.push(name + ": " + value);
         if (this.sendDate && !this.hasHeader("date"))
             lines.push("Date: " + new Date().toUTCString());

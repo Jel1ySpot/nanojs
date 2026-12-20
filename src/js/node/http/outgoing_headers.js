@@ -1,6 +1,6 @@
 import { validateString } from "../validators.js";
 import { codedError } from "../errors.js";
-import { validateHeaderName, validateHeaderValue } from "./headers.js";
+import { validateHeaderName, validateOutgoingValue } from "./headers.js";
 export function entries(headers) {
     if (!Array.isArray(headers)) return Object.entries(headers);
     if (Array.isArray(headers[0])) return headers;
@@ -46,9 +46,9 @@ export const outgoingHeaders = {
                     TypeError
                 );
             }
-            for (const item of value) validateHeaderValue(name, item);
+            for (const item of value) validateOutgoingValue(name, item, this._relaxedHeaders);
         } else {
-            validateHeaderValue(name, value);
+            validateOutgoingValue(name, value, this._relaxedHeaders);
         }
         const lower = name.toLowerCase();
         this._headers.set(lower, {
@@ -69,7 +69,7 @@ export const outgoingHeaders = {
                 TypeError
             );
         }
-        for (const item of values) validateHeaderValue(name, item);
+        for (const item of values) validateOutgoingValue(name, item, this._relaxedHeaders);
         const lower = name.toLowerCase();
         const existing = this._headers.get(lower);
         const encoded = values;
@@ -138,17 +138,17 @@ export const outgoingHeaders = {
     },
 };
 
-export function headerText(name, value) {
+export function headerText(name, value, relaxed) {
     const text = value === undefined ? undefined : String(value);
-    validateHeaderValue(name, text);
+    validateOutgoingValue(name, text, relaxed);
     return text;
 }
 
-export function headerPairs(headers, unique) {
+export function headerPairs(headers, unique, relaxed) {
     const pairs = [];
     for (const { name, value } of headers.values()) {
         const values = (Array.isArray(value) ? value : [value]).map((item) =>
-            headerText(name, item)
+            headerText(name, item, relaxed)
         );
         const key = name.toLowerCase();
         if ((key === "cookie" && !headers.get(key).separate) || unique?.has(key))

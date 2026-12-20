@@ -48,14 +48,22 @@ export function isValidHeaderValue(value, options = undefined) {
     return value !== undefined && typeof value !== "symbol" && !invalid.test(value);
 }
 
+export function checkInvalidHeaderChar(value, relaxed = false) {
+    return (relaxed ? RELAXED_INVALID_CHARS : INVALID_HEADER_CHARS).test(value);
+}
+
 export function validateHeaderValue(name, value) {
+    validateOutgoingValue(name, value, false);
+}
+
+export function validateOutgoingValue(name, value, relaxed) {
     if (value === undefined)
         throw codedError(
             "ERR_HTTP_INVALID_HEADER_VALUE",
             'Invalid value "undefined" for header "' + name + '"',
             TypeError
         );
-    if (INVALID_HEADER_CHARS.test(value))
+    if (checkInvalidHeaderChar(value, relaxed))
         throw codedError(
             "ERR_INVALID_CHAR",
             'Invalid character in header content ["' + name + '"]',

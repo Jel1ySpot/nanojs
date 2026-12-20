@@ -44,6 +44,7 @@ interface RequestOptions {
   joinDuplicateHeaders?: boolean;
   maxHeaderSize?: number;
   insecureHTTPParser?: boolean;
+  httpValidation?: "strict" | "relaxed" | "insecure";
   setDefaultHeaders?: boolean;
   setHost?: boolean;
   uniqueHeaders?: string[];
@@ -53,6 +54,8 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 ```
+
+客户端和服务器可选用 `httpValidation` 或 `insecureHTTPParser`，两者互斥。默认的 `"strict"` 模式严格校验头字段值。`"relaxed"` 允许值中包含更多控制字符，同时保留消息分帧检查。`"insecure"` 等同于 `insecureHTTPParser: true`，还允许解析折行头字段等旧式格式。发送的头字段值始终拒绝 NUL、CR 和 LF。
 
 ## 变量
 

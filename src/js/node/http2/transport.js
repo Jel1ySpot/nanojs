@@ -28,7 +28,9 @@ function* segments(bytes) {
 }
 export function send(socket, output) {
     const bytes = Buffer.from(output.buffer, output.byteOffset, output.byteLength);
-    if (socket._handle) return socket.write(bytes);
+    // Keep a backpressured batch in one write. Splitting it across a JS
+    // Duplex would start more writes after the peer reset the stream.
+    if (socket._handle || bytes.length >= socket.writableHighWaterMark) return socket.write(bytes);
     let ready = true;
     for (const chunk of segments(bytes)) if (!socket.write(chunk)) ready = false;
     return ready;

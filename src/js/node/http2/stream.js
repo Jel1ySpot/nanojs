@@ -77,7 +77,7 @@ class Http2Stream extends Duplex {
         return this[kProtocolClosed] || this[kResetSent] || super.closed;
     }
     get state() {
-        return native._state(this.session[kId], this.id);
+        return this.session ? native._state(this.session[kId], this.id) : {};
     }
     get bufferSize() {
         return this.writableLength;
@@ -165,9 +165,10 @@ class Http2Stream extends Duplex {
                 stats.bytesWritten += bytes.length;
             }
             this._sentEnd = last;
-            this.session._queued += bytes.length;
+            const session = this.session;
+            session._queued += bytes.length;
             this[kWriteCallback] = (error) => {
-                this.session._queued -= bytes.length;
+                session._queued -= bytes.length;
                 callback(error);
             };
             this.session._schedule();
@@ -201,6 +202,7 @@ class Http2Stream extends Duplex {
         return result;
     }
     _final(callback) {
+        if (this[kProtocolClosed]) return callback();
         if (
             this[kServer] &&
             this.readableFlowing === null &&
@@ -352,7 +354,8 @@ class Http2Stream extends Duplex {
     }
 
     priority() {
-        return undefined;
+        if (this.destroyed || this[kProtocolClosed])
+            throw codedError("ERR_HTTP2_INVALID_STREAM", "The stream has been destroyed");
     }
 }
 
@@ -383,8 +386,6 @@ class ServerHttp2Stream extends Http2Stream {
             options = {};
         }
         validateFunction(callback, "callback");
-        if (this.destroyed || this[kProtocolClosed])
-            throw codedError("ERR_HTTP2_INVALID_STREAM", "The stream is closed");
         if (this.id % 2 === 0)
             throw codedError(
                 "ERR_HTTP2_NESTED_PUSH",
@@ -534,6 +535,8 @@ class ServerHttp2Stream extends Http2Stream {
     }
 
     respond(headers, options) {
+        if (this.destroyed || this[kProtocolClosed])
+            throw codedError("ERR_HTTP2_INVALID_STREAM", "The stream has been destroyed");
         if (!this[kServer]) {
             throw codedError(
                 "ERR_HTTP2_INVALID_SESSION",

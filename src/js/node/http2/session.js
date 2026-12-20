@@ -172,9 +172,22 @@ class Http2Session extends EventEmitter {
     }
     _exchange(input) {
         if (this.destroyed || this._ending || this._transport.destroyed) return;
+        // A Duplex can have received EOF before its 'end' event runs. Once
+        // idle, don't start a GOAWAY write that has no reader to complete it.
+        if (
+            !input &&
+            this[kClosing] &&
+            !this[kStreams].size &&
+            this._transport._readableState?.ended &&
+            !this._transport.readableLength &&
+            !this._transport.writableLength
+        )
+            return this.destroy();
         let result;
         try {
-            result = native._exchange(this[kId], input, !this._blocked);
+            // Dispatch incoming HEADERS and resets before WINDOW_UPDATE can
+            // flush existing streams and block the transport on a large write.
+            result = native._exchange(this[kId], input, !input && !this._blocked);
         } catch (err) {
             this.destroy(err);
             return;
@@ -213,6 +226,10 @@ class Http2Session extends EventEmitter {
                 runResource(active?._resource, this._dispatch, this, [event]);
             }
         if (this.destroyed || this._blocked || this._ending) return;
+        if (input) {
+            this._schedule();
+            return;
+        }
         if (
             this._peerEnded ||
             (result.closed && !this._goawaySent) ||
@@ -535,6 +552,7 @@ class Http2Session extends EventEmitter {
         this[kDestroyed] = true;
         this._destroyCode = code;
         this._failure = error;
+        this._destroyStreams();
         const socket = this._transport;
         if (
             code &&
@@ -547,6 +565,10 @@ class Http2Session extends EventEmitter {
             const { output } = native._exchange(this[kId], undefined, true);
             if (output) socket.end(output, () => socket.destroy());
             else socket.destroy();
+        } else if (!error && !this.connecting && socket.writable && !socket.writableLength) {
+            // Finish an idle transport's write half so a Duplex peer can
+            // acknowledge EOF. A blocked write must still be cancelled.
+            socket.end(() => socket.destroy());
         } else socket.destroy();
         nextTick(() => this._finalizeClose());
     }
@@ -590,6 +612,7 @@ class Http2Session extends EventEmitter {
     _finalizeClose() {
         if (this[kDisposed]) return;
         this[kDisposed] = true;
+        const transportClosedFirst = !this.destroyed;
         this[kClosed] = this[kClosing];
         this[kDestroyed] = true;
         this[kConnecting] = false;
@@ -602,18 +625,24 @@ class Http2Session extends EventEmitter {
             nextTick(() =>
                 item.callback(codedError("ERR_HTTP2_PING_CANCEL", "HTTP2 ping cancelled"))
             );
-        for (const item of this._settingsQueue.splice(0))
-            if (item.callback)
-                nextTick(() =>
-                    item.callback(
-                        codedError("ERR_HTTP2_SETTINGS_CANCEL", "HTTP2 settings cancelled")
-                    )
-                );
+        if (transportClosedFirst) this._destroyStreams();
+        nextTick(() => {
+            if (this._failure) this.emit("error", this._failure);
+            this.emit("close");
+        });
+    }
+    _destroyStreams() {
+        // SETTINGS callbacks acknowledge a peer ACK. Pings have a separate
+        // cancellation contract handled when the transport closes.
+        this._settingsQueue.length = 0;
         const error = this._failure;
         if (error && this._unread) for (const stream of this._unread) stream.destroy(error);
         for (const stream of this[kStreams].values()) {
             stream[kProtocolClosed] = true;
-            if (stream.destroyed) continue;
+            if (stream.destroyed) {
+                stream.session = undefined;
+                continue;
+            }
             stream.rstCode = this._destroyCode ?? constants.NGHTTP2_CANCEL;
             stream._abortUnfinished();
             if (stream.pending) {
@@ -625,15 +654,15 @@ class Http2Session extends EventEmitter {
                 if (error) cancel.cause = error;
                 stream.destroy(cancel);
             } else {
-                if (!error) this._endStream(stream);
+                if (!error) {
+                    this._endStream(stream);
+                    if (!stream.writableEnded) stream.end();
+                }
                 stream.destroy(error);
             }
+            stream.session = undefined;
         }
         this[kStreams].clear();
-        nextTick(() => {
-            if (error) this.emit("error", error);
-            this.emit("close");
-        });
     }
     ref() {
         this._transport.ref?.();

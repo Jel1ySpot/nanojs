@@ -1,5 +1,7 @@
 import { fileURLToPath } from 'node:url';
-import { openSync, closeSync, fstatSync } from 'node:fs';
+import { openSync, closeSync, fstatSync, writeFileSync, unlinkSync } from 'node:fs';
+import { duplexPair } from 'node:stream';
+import { setImmediate as immediate } from 'node:timers/promises';
 import h from 'node:http2';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
@@ -97,6 +99,57 @@ assert(fstatSync(fd).isFile());
 closeSync(fd);
 client.close();
 files.close();
+// Reset a file response while the transport still owns its write callback.
+const source = path + '.bin';
+writeFileSync(source, Buffer.alloc(256 * 1024), { flag: 'wx' });
+for (const useFD of [false, true]) {
+    const [a, b] = duplexPair();
+    const original = b._write;
+    let outstanding = 0;
+    let release;
+    let reset = false;
+    b._write = function (chunk, enc, callback) {
+        outstanding++;
+        original.call(this, chunk, enc, async err => {
+            outstanding--;
+            await immediate();
+            if (reset) release = callback;
+            else callback(err);
+        });
+    };
+    const descriptor = useFD ? openSync(source, 'r') : undefined;
+    const local = h.createServer();
+    const closed = new Promise((resolve, reject) => local.once('stream', stream => {
+        stream.once('close', resolve);
+        stream.once('error', reject);
+        if (useFD) stream.respondWithFD(descriptor);
+        else stream.respondWithFile(source);
+    }));
+    local.emit('connection', b);
+    const conn = h.connect('http://localhost', {
+        createConnection: () => a,
+        settings: { initialWindowSize: 256 * 1024 }
+    });
+    conn.on('connect', () => conn.setLocalWindowSize(256 * 1024));
+    const req = conn.request();
+    req.once('data', () => {
+        reset = true;
+        req.close(h.constants.NGHTTP2_CANCEL);
+    });
+    req.resume();
+    await closed;
+    await immediate();
+    assert.equal(typeof release, 'function');
+    reset = false;
+    release();
+    await immediate();
+    conn.destroy();
+    local.close();
+    await immediate();
+    assert.equal(outstanding, 0);
+    if (useFD) closeSync(descriptor);
+}
+unlinkSync(source);
 const limited = h.createServer({ maxHeaderListPairs: 4 });
 limited.on('stream', () => assert.fail('oversized header list was accepted'));
 limited.listen(0, '127.0.0.1');
@@ -108,4 +161,26 @@ assert.equal(error.code, 'ERR_HTTP2_STREAM_ERROR');
 assert.equal(rejected.rstCode, h.constants.NGHTTP2_ENHANCE_YOUR_CALM);
 limitedClient.close();
 limited.close();
+{
+    const local = h.createServer();
+    let detached = false;
+    local.once('stream', stream => {
+        const session = stream.session;
+        session.settings(undefined, () => assert.fail('unacknowledged settings'));
+        session.destroy();
+        assert.equal(stream.session, undefined);
+        assert.deepEqual(stream.state, {});
+        assert.throws(() => stream.respond(), { code: 'ERR_HTTP2_INVALID_STREAM' });
+        detached = true;
+    });
+    const [a, b] = duplexPair();
+    local.emit('connection', b);
+    const conn = h.connect('http://localhost', { createConnection: () => a });
+    const request = conn.request();
+    request.resume();
+    await once(request, 'close');
+    assert(detached);
+    conn.destroy();
+    local.close();
+}
 process.stdout.write('node-http2-controls-ok\n');

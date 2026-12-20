@@ -1,6 +1,33 @@
 use super::common::*;
 
 #[test]
+fn immediate_batch_resumes_after_throw() {
+    run_node_fixture(
+        "resume-immediates",
+        r#"
+import assert from 'node:assert/strict';
+const order = [];
+process.on('uncaughtException', e => {
+    order.push(e.message);
+    clearImmediate(cancelled);
+});
+setImmediate(() => {
+    process.nextTick(() => order.push('tick'));
+    queueMicrotask(() => order.push('micro'));
+    setImmediate(() => {
+        assert.deepEqual(order, ['first','second','resumed','tick','micro','last']);
+    });
+    throw Error('first');
+});
+const cancelled = setImmediate(() => order.push('cancelled'));
+setImmediate(() => { throw Error('second'); });
+setImmediate(() => order.push('resumed'));
+setImmediate(() => order.push('last'));
+"#,
+    );
+}
+
+#[test]
 #[cfg(target_os = "linux")]
 fn abstract_unix_http_round_trip() {
     run_node_fixture(

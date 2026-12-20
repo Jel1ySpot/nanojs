@@ -44,3 +44,5 @@ interface TimerOptions {
 
 - `promises: typeof import("node:timers/promises")`（位于 `node:timers`）
 - `scheduler: { wait(delay?: number, options?: TimerOptions): Promise<void>; yield(): Promise<void> }`（位于 `node:timers/promises`）
+
+例外經處理後，當批下一個待執行的 immediate 會先執行，接著才處理 nextTick 與微任務。新排入的 immediate 留待下一輪。

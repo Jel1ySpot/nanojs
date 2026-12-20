@@ -8,7 +8,8 @@
 //! 3. Run the immediates that were queued at the start of this check phase,
 //!    ordered by creation id.
 //! 4. Dispatch socket close callbacks, then fire timers whose deadline has elapsed, ordered by `(deadline, id)`.
-//! 5. Drain jobs after every JS callback before dispatching the next callback.
+//! 5. Drain jobs after successful callbacks. A handled immediate exception
+//!    resumes the original batch before its next checkpoint.
 //! 6. Wait for one I/O completion or the nearest timer with
 //!    `async_io::block_on`.
 //!
@@ -608,6 +609,62 @@ fn pending_without_work(_ctx: &Ctx, shared: &Shared) -> Result<i32, EngineError>
     )))
 }
 
+/// Keep pending records in the live map so exception handlers and ticks can
+/// still cancel them. The cutoff never includes work scheduled during resume.
+struct ImmediateBatch {
+    cutoff: u64,
+}
+
+enum BatchResult {
+    Complete,
+    Exited,
+    Threw(rquickjs::Error),
+}
+
+impl ImmediateBatch {
+    fn resume(
+        &self,
+        ctx: &Ctx,
+        shared: &Shared,
+        entry: &Promise,
+    ) -> Result<BatchResult, EngineError> {
+        // Each invocation starts with a callback, including after a handled
+        // exception. Checkpoint between successful callbacks and at the end,
+        // even if an exception handler cancelled the rest of the batch.
+        let mut first = true;
+        loop {
+            let timer = {
+                let mut state = shared.event_loop.borrow_mut();
+                let timer = state.take_next_immediate(self.cutoff);
+                if timer.is_some() {
+                    state.events_processed = state.events_processed.saturating_add(1);
+                }
+                timer
+            };
+            let Some(timer) = timer else {
+                if first && matches!(checkpoint(ctx, shared, entry)?, EntryCheckpoint::Exited) {
+                    return Ok(BatchResult::Exited);
+                }
+                return Ok(BatchResult::Complete);
+            };
+            first = false;
+            {
+                let callback = timer.callback.restore(ctx).map_err(js_error)?;
+                if let Err(error) = callback.call::<_, ()>(()) {
+                    return Ok(if shared.exiting.get() {
+                        BatchResult::Exited
+                    } else {
+                        BatchResult::Threw(error)
+                    });
+                }
+            }
+            if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
+                return Ok(BatchResult::Exited);
+            }
+        }
+    }
+}
+
 /// Drive the module promise to completion, then drain timers and I/O until
 /// the loop is quiescent. Returns the process exit code.
 pub(crate) fn run(ctx: &Ctx, shared: &Rc<Shared>, entry: &Promise) -> Result<i32, EngineError> {
@@ -675,34 +732,19 @@ pub(super) fn drive(
                 }
             }
 
-            // Phase 3: the check phase. Immediates run before timers and are
-            // dispatched in creation order.
-            let immediate_cutoff = shared.event_loop.borrow().last_immediate_id();
-            if let Some(cutoff) = immediate_cutoff {
+            let cutoff = shared.event_loop.borrow().last_immediate_id();
+            if let Some(cutoff) = cutoff {
+                let batch = ImmediateBatch { cutoff };
                 loop {
-                    let timer = {
-                        let mut event_loop = shared.event_loop.borrow_mut();
-                        event_loop.take_next_immediate(cutoff)
-                    };
-                    let Some(timer) = timer else {
-                        break;
-                    };
-                    {
-                        let mut event_loop = shared.event_loop.borrow_mut();
-                        event_loop.events_processed = event_loop.events_processed.saturating_add(1);
-                    }
-                    let callback = timer.callback.restore(ctx).map_err(js_error)?;
-                    match callback.call::<_, ()>(()) {
-                        Ok(()) => {}
-                        Err(error) => {
+                    match batch.resume(ctx, shared, entry)? {
+                        BatchResult::Complete => break,
+                        BatchResult::Exited => return Ok(shared.exit_code.get()),
+                        BatchResult::Threw(error) => {
+                            super::jobs::uncaught(ctx, error)?;
                             if shared.exiting.get() {
                                 return Ok(shared.exit_code.get());
                             }
-                            super::jobs::uncaught(ctx, error)?;
                         }
-                    }
-                    if let EntryCheckpoint::Exited = checkpoint(ctx, shared, entry)? {
-                        return Ok(shared.exit_code.get());
                     }
                 }
             }

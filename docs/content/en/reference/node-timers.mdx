@@ -44,3 +44,5 @@ interface TimerOptions {
 
 - `promises: typeof import("node:timers/promises")` (on `node:timers`)
 - `scheduler: { wait(delay?: number, options?: TimerOptions): Promise<void>; yield(): Promise<void> }` (on `node:timers/promises`)
+
+After a handled exception, the next pending immediate in the current batch runs before the next tick and microtask checkpoint. Newly scheduled immediates wait for the next turn.

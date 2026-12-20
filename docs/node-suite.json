@@ -1358,22 +1358,6 @@
       }
     },
     {
-      "file": "parallel/test-error-reporting.js",
-      "platform": "linux",
-      "category": "upstream-assumption",
-      "rationale": "The thrown object is printed with the nanojs exception footer.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "throws_error7.js:1",
-          "{ toString: [Function: toString] }",
-          "nanojs v<nanojs-version>\\n",
-          "Node\\.js \\S+"
-        ],
-        "sha256": "88f3d3697174d2a43eeb4c3d5e4623ce53d124999655cca53b0f4362bb48a1ba"
-      }
-    },
-    {
       "file": "parallel/test-experimental-shared-value-conveyor.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -1824,24 +1808,6 @@
           "false !== true"
         ],
         "sha256": "297b51b1b1c9e9cf902529927a29679b50369e222d60af04de288f9a7b96a5b3"
-      }
-    },
-    {
-      "file": "parallel/test-inspect-support-for-node_options.js",
-      "platform": "linux",
-      "category": "engine-difference",
-      "rationale": "Both cluster workers reject the V8 inspector flag in NODE_OPTIONS. Their stderr lines can interleave.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "For NODE_OPTIONS \"--inspect\", failed to start cluster",
-          "false !== true",
-          "--inspect is not allowed in NODE_OPTIONS"
-        ],
-        "sha256": [
-          "44f5da9841baa7544bec231adaf9006cd6df36906c2750cbfade0fb1f6cbeb1b",
-          "dad1f4a384c26a0cc18f9c4c89c0d0be7be364332501943a2c7b1a89bc6b0ab9"
-        ]
       }
     },
     {
@@ -4937,6 +4903,20 @@
       }
     },
     {
+      "file": "sequential/test-deprecation-flags.js",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "The probe needs Node's legacy deprecation suppression mode. nanojs rejects --no-deprecation before the child can perform the check.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "<binary>: bad option: --no-deprecation",
+          "test/fixtures/deprecated.js"
+        ],
+        "sha256": "5955f48a429a7bd17e591d1ea06b13dfa7a61b093950ef2aa6c890aed36085f4"
+      }
+    },
+    {
       "file": "sequential/test-diagnostic-dir-cpu-prof.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -4979,6 +4959,20 @@
       }
     },
     {
+      "file": "sequential/test-runner-run-inspect.mjs",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "The runner launches its inspector fixture with --expose-internals. CLI validation stops the child before it can announce a debug port.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "9 !== 0",
+          "spawnRunner (file://<cwd>/test/sequential/test-runner-run-inspect"
+        ],
+        "sha256": "87dabd21135bbe11f5c168a34ed04c97401f7f0d40dc68ff370e9743d71e2a2a"
+      }
+    },
+    {
       "file": "sequential/test-watch-mode-restart-esm-loading-error.mjs",
       "platform": "linux",
       "category": "engine-difference",
@@ -5011,9 +5005,9 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3718,
-      "failed": 571,
-      "skipped": 335,
+      "passed": 3724,
+      "failed": 569,
+      "skipped": 331,
       "overlay": 286,
       "rate": "86.7%"
     },
@@ -5043,11 +5037,11 @@
     },
     {
       "name": "child_process",
-      "passed": 106,
-      "failed": 13,
+      "passed": 107,
+      "failed": 12,
       "skipped": 2,
       "overlay": 0,
-      "rate": "89.1%"
+      "rate": "89.9%"
     },
     {
       "name": "cluster",
@@ -5083,11 +5077,11 @@
     },
     {
       "name": "dgram",
-      "passed": 71,
+      "passed": 72,
       "failed": 12,
-      "skipped": 1,
+      "skipped": 0,
       "overlay": 0,
-      "rate": "85.5%"
+      "rate": "85.7%"
     },
     {
       "name": "diagnostics_channel",
@@ -5131,9 +5125,9 @@
     },
     {
       "name": "http",
-      "passed": 403,
+      "passed": 404,
       "failed": 18,
-      "skipped": 1,
+      "skipped": 0,
       "overlay": 3,
       "rate": "95.7%"
     },
@@ -5156,10 +5150,10 @@
     {
       "name": "inspector",
       "passed": 7,
-      "failed": 40,
-      "skipped": 3,
+      "failed": 41,
+      "skipped": 2,
       "overlay": 111,
-      "rate": "14.9%"
+      "rate": "14.6%"
     },
     {
       "name": "module",
@@ -5171,11 +5165,11 @@
     },
     {
       "name": "net",
-      "passed": 168,
-      "failed": 9,
+      "passed": 169,
+      "failed": 8,
       "skipped": 0,
       "overlay": 0,
-      "rate": "94.9%"
+      "rate": "95.5%"
     },
     {
       "name": "os",
@@ -5187,11 +5181,11 @@
     },
     {
       "name": "other",
-      "passed": 274,
-      "failed": 130,
+      "passed": 273,
+      "failed": 132,
       "skipped": 12,
-      "overlay": 75,
-      "rate": "67.8%"
+      "overlay": 74,
+      "rate": "67.4%"
     },
     {
       "name": "path",
@@ -5211,11 +5205,11 @@
     },
     {
       "name": "process",
-      "passed": 154,
-      "failed": 13,
+      "passed": 156,
+      "failed": 11,
       "skipped": 6,
       "overlay": 10,
-      "rate": "92.2%"
+      "rate": "93.4%"
     },
     {
       "name": "querystring",
@@ -5251,11 +5245,11 @@
     },
     {
       "name": "sqlite",
-      "passed": 17,
-      "failed": 3,
+      "passed": 18,
+      "failed": 2,
       "skipped": 0,
       "overlay": 0,
-      "rate": "85.0%"
+      "rate": "90.0%"
     },
     {
       "name": "stream",
@@ -5276,10 +5270,10 @@
     {
       "name": "test",
       "passed": 66,
-      "failed": 18,
+      "failed": 17,
       "skipped": 0,
-      "overlay": 2,
-      "rate": "78.6%"
+      "overlay": 3,
+      "rate": "79.5%"
     },
     {
       "name": "timers",
@@ -5292,10 +5286,10 @@
     {
       "name": "tls",
       "passed": 219,
-      "failed": 13,
-      "skipped": 15,
+      "failed": 14,
+      "skipped": 14,
       "overlay": 1,
-      "rate": "94.4%"
+      "rate": "94.0%"
     },
     {
       "name": "trace_events",

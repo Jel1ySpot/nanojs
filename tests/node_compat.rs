@@ -19,12 +19,22 @@ const SUPPORT: &[&str] = &[
     "test/common/package.json",
     "test/common/index.js",
     "test/common/index.mjs",
+    "test/common/child_process.js",
     "test/common/fixtures.js",
+    "test/common/gc.js",
     "test/common/tmpdir.js",
     "test/fixtures/a.js",
+    "test/fixtures/deep-exit.js",
     "test/fixtures/es-modules/test-esm-comma,.mjs",
     "test/fixtures/es-modules/test-esm-ok.mjs",
     "test/fixtures/path-resolve.js",
+    "test/fixtures/process/before-exit.mjs",
+    "test/fixtures/process/close.mjs",
+    "test/fixtures/process/different-registry-per-thread.mjs",
+    "test/fixtures/process/finalization-cleanup.mjs",
+    "test/fixtures/process/gc-not-close.mjs",
+    "test/fixtures/process/unregister-function.mjs",
+    "test/fixtures/process/unregister.mjs",
 ];
 
 // Extract once, then copy only the inputs needed by each test. Keeping the
@@ -137,11 +147,16 @@ node_tests! {
     test_esm_encoded_path => "test/es-module/test-esm-encoded-path.mjs",
     test_esm_path_posix => "test/es-module/test-esm-path-posix.mjs",
     test_esm_path_win32 => "test/es-module/test-esm-path-win32.mjs",
+    test_aborted_util => "test/parallel/test-aborted-util.js",
+    test_abortsignal_any_source_gc => "test/parallel/test-abortsignal-any-source-gc.mjs",
     test_child_process_env => "test/parallel/test-child-process-env.js",
     test_child_process_spawn_args => "test/parallel/test-child-process-spawn-args.mjs",
     test_child_process_spawnsync_args => "test/parallel/test-child-process-spawnsync-args.js",
     test_child_process_spawnsync_env => "test/parallel/test-child-process-spawnsync-env.js",
     test_child_process_spawnsync_maxbuf => "test/parallel/test-child-process-spawnsync-maxbuf.js",
+    // The upstream common.mustNotCall helper requires util.getCallSites.
+    #[cfg(feature = "debug")]
+    test_diagnostics_channel_web_locks => "test/parallel/test-diagnostics-channel-web-locks.js",
     #[cfg(target_os = "linux")]
     test_fs_mkdir_mode_mask => "test/parallel/test-fs-mkdir-mode-mask.js",
     #[cfg(target_os = "linux")]
@@ -178,10 +193,15 @@ node_tests! {
     #[cfg(windows)]
     test_process_env_windows_error_reset => "test/parallel/test-process-env-windows-error-reset.js",
     test_process_env => "test/parallel/test-process-env.js",
+    test_process_exec_argv => "test/parallel/test-process-exec-argv.js",
+    test_process_finalization => "test/parallel/test-process-finalization.mjs",
+    test_source_map_invalid_url => "test/parallel/test-source-map-invalid-url.js",
     test_stream_set_default_hwm => "test/parallel/test-stream-set-default-hwm.js",
+    test_trace_exit_stack_limit => "test/parallel/test-trace-exit-stack-limit.js",
     test_url_fileurltopath => "test/parallel/test-url-fileurltopath.js",
     test_url_invalid_file_url_path_input => "test/parallel/test-url-invalid-file-url-path-input.js",
     test_url_pathtofileurl => "test/parallel/test-url-pathtofileurl.js",
+    test_web_locks => "test/parallel/test-web-locks.js",
 }
 
 fn full_suite(python: &str) {

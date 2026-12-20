@@ -109,7 +109,9 @@ cargo test --locked --features full --test node_compat test_path
 cargo test --locked --features full --test node_compat -- --list
 ```
 
-`tests/node_compat.rs` 中的用例清单覆盖路径、文件 URL、模块加载、文件读写、环境变量、子进程、系统常量和流，包括 Windows 盘符与设备路径和 Linux 目录创建错误。执行器会校验归档的 SHA-256，并解压上游原版用例、辅助脚本和测试数据。每个忽略的用例都注明了原因。可执行 `cargo test --locked --features full --test node_compat test_fs_mkdir -- --exact` 单独运行一个文件系统用例。
+`tests/node_compat.rs` 中的用例清单覆盖路径、文件 URL、模块加载、文件读写、环境变量、子进程、系统常量和流，包括 Windows 盘符与设备路径和 Linux 目录创建错误。测试还会检查中止信号的生命周期、Web Locks、进程终结回调、Worker 启动参数、无效的源码映射 URL 和退出时的栈帧数量限制。
+
+执行器会校验归档的 SHA-256，并解压上游原版用例、辅助脚本和测试数据。每个忽略的用例都注明了原因。可执行 `cargo test --locked --features full --test node_compat test_fs_mkdir -- --exact` 单独运行一个文件系统用例。
 
 ### Windows 全量测试
 

@@ -297,7 +297,7 @@ server.listen(0, "127.0.0.1", () => {
     client.on("close", () => server.close(() => {
         assert.deepEqual(transport.listeners("drain"), [userDrain]);
         assert.equal(transport.listenerCount("data"), 0);
-        console.log("detached");
+        require("node:console").log("detached");
     }));
 });
 "#,
@@ -324,7 +324,6 @@ const holders = [0,1].map(() => assert.rejects(
 await locks.request("shared", {steal:true}, () => {});
 await Promise.all(holders);
 assert.equal((await locks.query()).held.length, 0);
-console.log("node-ok");
 "#,
     );
 }

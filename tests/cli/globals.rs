@@ -412,8 +412,10 @@ fn abort_signals_preserve_identity_and_reason() {
         "abort.cjs",
         r#"
 const assert = require("node:assert/strict");
-const { inspect } = require("node:util");
-const c = new AbortController();
+const { inspect, transferableAbortController } = require("node:util");
+const c = transferableAbortController();
+const AbortController = c.constructor;
+const AbortSignal = c.signal.constructor;
 const signal = AbortSignal.any([AbortSignal.any([c.signal])]);
 assert.throws(() => new AbortSignal(), {code:"ERR_ILLEGAL_CONSTRUCTOR"});
 assert.throws(() => AbortController.prototype.abort.call({}), TypeError);
@@ -424,13 +426,15 @@ assert.equal(inspect(c,{depth:1}), "AbortController { signal: [AbortSignal] }");
 assert.equal(inspect(c,{depth:null}), "AbortController { signal: AbortSignal { aborted: false } }");
 const reason = {};
 const events = [];
-function record(e) { events.push([e.isTrusted,signal.aborted,this === c.signal]); }
+function record(e) {
+    assert.equal(new e.constructor("abort").isTrusted, false);
+    events.push([e.isTrusted,signal.aborted,this === c.signal]);
+}
 c.signal.onabort = record;
 c.signal.addEventListener("abort",record);
 c.abort(reason);
 c.abort();
 assert.deepEqual(events,[[true,true,true],[true,true,true]]);
-assert.equal(new Event("abort").isTrusted,false);
 assert.equal(signal.reason,reason);
 assert.throws(() => signal.throwIfAborted(), e=>e===reason);
 assert.throws(() => AbortSignal.timeout(-1), {code:"ERR_OUT_OF_RANGE"});

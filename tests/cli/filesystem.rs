@@ -474,7 +474,7 @@ fn watch_mode_reloads_env_without_recursing() {
     dir.write("vars.env", "FROM_FILE=first\nINHERITED=ignored");
     dir.write(
         "app.cjs",
-        "console.log(process.env.FROM_FILE,process.env.INHERITED,process.env.NODE_OPTIONS)",
+        "require('node:console').log(process.env.FROM_FILE,process.env.INHERITED,process.env.NODE_OPTIONS)",
     );
     let entry = dir.write(
         "check.mjs",

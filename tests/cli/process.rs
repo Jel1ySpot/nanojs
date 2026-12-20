@@ -596,6 +596,7 @@ fn process_compat_finalization_and_raw_debug() {
         "main.cjs",
         r#"
 const assert = require("node:assert/strict");
+const console = require("node:console");
 const f = process.finalization;
 const ref = globalThis.resource = {};
 assert.throws(() => f.register(undefined), {code:"ERR_INVALID_ARG_TYPE"});
@@ -657,7 +658,7 @@ fn process_compat_worker_argv_terminator() {
         "main.cjs",
         r#"
 const { Worker } = require("node:worker_threads");
-new Worker("console.log(JSON.stringify(process.execArgv))", {
+new Worker("require('node:console').log(JSON.stringify(process.execArgv))", {
     eval:true, execArgv:["--pending-deprecation","--","--ignored"]
 });
 "#,

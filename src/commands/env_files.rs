@@ -1,9 +1,9 @@
 use clap::ArgMatches;
 use std::{collections::BTreeMap, env, fs, io};
 
-pub(super) fn load(matches: &ArgMatches) -> Result<Vec<String>, String> {
+pub(super) fn load(matches: &ArgMatches) -> Result<(Vec<String>, Vec<String>), String> {
     if matches.subcommand_name() == Some("compile") {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let args = matches.subcommand_matches("run").unwrap_or(matches);
     let mut files = Vec::new();
@@ -38,15 +38,17 @@ pub(super) fn load(matches: &ArgMatches) -> Result<Vec<String>, String> {
         }
     }
     // Apply only after merging, so inherited values win over every file.
+    let mut inserted = Vec::new();
     for (key, value) in values {
         if key.contains('\0') || value.contains('\0') {
             return Err("environment variables cannot contain NUL".into());
         }
         if env::var_os(&key).is_none() {
-            env::set_var(key, value);
+            env::set_var(&key, value);
+            inserted.push(key);
         }
     }
-    Ok(flags)
+    Ok((flags, inserted))
 }
 
 pub(super) fn node_options(
@@ -69,6 +71,9 @@ pub(super) fn node_options(
         let canonical = match name {
             "-r" => "--require",
             "--expose_gc" => "--expose-gc",
+            "--watch_path" => "--watch-path",
+            "--watch_kill_signal" => "--watch-kill-signal",
+            "--watch_preserve_output" => "--watch-preserve-output",
             name => name,
         };
         if !node_options::ALLOWED.contains(&canonical) {

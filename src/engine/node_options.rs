@@ -52,6 +52,14 @@ pub const ALLOWED: &[&str] = &[
     "--trace-uncaught",
     "--trace-warnings",
     "--use-largepages",
+    #[cfg(all(feature = "async-io", any(windows, target_os = "linux")))]
+    "--watch",
+    #[cfg(all(feature = "async-io", any(windows, target_os = "linux")))]
+    "--watch-path",
+    #[cfg(all(feature = "async-io", any(windows, target_os = "linux")))]
+    "--watch-kill-signal",
+    #[cfg(all(feature = "async-io", any(windows, target_os = "linux")))]
+    "--watch-preserve-output",
 ];
 
 pub fn split(input: &str) -> Result<Vec<String>, String> {

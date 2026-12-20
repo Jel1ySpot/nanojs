@@ -5,7 +5,8 @@ const { inspect } = require("node:util");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const [config, ...argv] = process.argv.slice(1);
-const { entry, paths, signal, tests, setup } = JSON.parse(config);
+const { entry, command, paths, signal, tests, setup, preserve, nodeOptions, envFiles, envKeys } =
+    JSON.parse(config);
 if (!Object.hasOwn(require("node:os").constants.signals, signal.toUpperCase())) {
     process.stderr.write(`TypeError [ERR_UNKNOWN_SIGNAL]: Unknown signal: ${signal}\n`);
     process.exit(1);
@@ -24,10 +25,11 @@ function changed(file) {
         if (stopping) return;
         restarting = true;
         try {
+            if (!preserve) console.clear();
             if (!tests) console.log("Change detected in " + inspect(file));
             await stopChild();
             if (!stopping) {
-                if (!tests) console.log("Restarting " + inspect(entry));
+                if (!tests) console.log("Restarting " + inspect(command));
                 launch();
             }
         } finally {
@@ -62,6 +64,9 @@ async function stopChild() {
 }
 function launch() {
     const env = { ...process.env };
+    // Only inherited variables may override the freshly parsed environment files.
+    for (const key of envKeys) delete env[key];
+    if (nodeOptions !== null) env.NODE_OPTIONS = nodeOptions;
     if (!paths.length) env.WATCH_REPORT_DEPENDENCIES = "1";
     const current = (child = spawn(process.execPath, argv, {
         env,
@@ -81,7 +86,7 @@ function launch() {
             console.log(
                 (code === 0 ? "Completed" : "Failed") +
                     " running " +
-                    inspect(entry) +
+                    inspect(command) +
                     ". Waiting for file changes before restarting..."
             );
     });
@@ -108,6 +113,9 @@ async function start() {
         for (const file of paths) observe(file, true);
     } else if (tests) observe(process.cwd(), true);
     else observe(entry);
+    for (const file of envFiles) {
+        if (fs.existsSync(path.dirname(path.resolve(file)))) observe(file);
+    }
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
     if (process.connected) {

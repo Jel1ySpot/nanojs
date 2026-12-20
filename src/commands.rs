@@ -266,7 +266,7 @@ pub fn run() -> Result<i32, String> {
         }
     };
     #[cfg(feature = "node")]
-    let env_flags = match env_files::load(&matches) {
+    let (env_flags, env_file_keys) = match env_files::load(&matches) {
         Ok(flags) => flags,
         Err(message) => {
             option_error!("{program}: {message}");
@@ -312,6 +312,7 @@ pub fn run() -> Result<i32, String> {
             _ => &mut cli.run,
         };
         run.startup.env_flags = env_flags;
+        run.startup.env_file_keys = env_file_keys;
         run.startup.explicit_diagnostics = explicit_diagnostics;
         run.startup.separate_env_conditions(env_conditions);
         if let Some(source) = run.eval.last().or_else(|| run.print.last()) {

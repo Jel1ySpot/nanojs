@@ -466,3 +466,42 @@ assert.deepEqual(fs.globSync('**/+(c|g).txt', {cwd, withFileTypes:true}).map(e=>
     let output = run(&entry);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[cfg(all(feature = "node", feature = "async-io", target_os = "linux"))]
+#[test]
+fn watch_mode_reloads_env_without_recursing() {
+    let dir = TempDir::new("watch-env");
+    dir.write("vars.env", "FROM_FILE=first\nINHERITED=ignored");
+    dir.write(
+        "app.cjs",
+        "console.log(process.env.FROM_FILE,process.env.INHERITED,process.env.NODE_OPTIONS)",
+    );
+    let entry = dir.write(
+        "check.mjs",
+        r#"
+import {spawn} from "node:child_process";
+import {writeFileSync} from "node:fs";
+import {once} from "node:events";
+import assert from "node:assert/strict";
+const child=spawn(process.execPath,["--env-file=vars.env","app.cjs"],{
+    cwd:import.meta.dirname,
+    env:{...process.env,INHERITED:"kept",NODE_OPTIONS:"--watch --no-warnings"}
+});
+let log="", changed=false;
+const guard=setTimeout(()=>child.kill(),5000);
+child.stdout.on("data",data=>{
+    log+=data;
+    if(!changed&&log.includes("Completed running")){
+        changed=true;
+        writeFileSync(import.meta.dirname+"/vars.env","FROM_FILE=second");
+    }
+    if(log.includes("second kept")) child.kill();
+});
+await once(child,"close");
+clearTimeout(guard);
+assert.match(log,/first kept --no-warnings\n[\s\S]*second kept --no-warnings\n/);
+"#,
+    );
+    let out = run(&entry);
+    assert!(out.status.success(), "{}", stderr(&out));
+}

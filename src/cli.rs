@@ -119,22 +119,43 @@ pub struct Startup {
     #[arg(long, help_heading = "Testing", allow_negative_numbers = true)]
     pub test_random_seed: Option<i64>,
     #[cfg(feature = "node")]
-    #[arg(long,overrides_with="watch",conflicts_with_all=["eval","print","interactive","check"])]
+    #[arg(
+        long, action = ArgAction::Set, num_args = 0..=1,
+        default_missing_value = "true", default_value_t = false, require_equals = true,
+        overrides_with = "watch", conflicts_with_all = ["eval", "print", "interactive", "check"]
+    )]
     pub watch: bool,
     #[cfg(all(
         feature = "node",
         feature = "async-io",
         any(windows, target_os = "linux")
     ))]
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, alias = "watch_path", value_name = "PATH")]
     pub watch_path: Vec<String>,
     #[cfg(all(
         feature = "node",
         feature = "async-io",
         any(windows, target_os = "linux")
     ))]
-    #[arg(long, default_value = "SIGTERM")]
+    #[arg(
+        long,
+        alias = "watch_kill_signal",
+        default_value = "SIGTERM",
+        overrides_with = "watch_kill_signal"
+    )]
     pub watch_kill_signal: String,
+    /// Keep terminal output across watch restarts.
+    #[cfg(all(
+        feature = "node",
+        feature = "async-io",
+        any(windows, target_os = "linux")
+    ))]
+    #[arg(
+        long, alias = "watch_preserve_output", action = ArgAction::Set, num_args = 0..=1,
+        default_missing_value = "true", default_value_t = false, require_equals = true,
+        overrides_with = "watch_preserve_output"
+    )]
+    pub watch_preserve_output: bool,
     #[cfg(feature = "node")]
     #[arg(long, help_heading = "Testing", value_name = "FILE")]
     pub test_rerun_failures: Option<String>,
@@ -486,6 +507,9 @@ pub struct Startup {
     #[cfg(feature = "node")]
     #[arg(skip)]
     pub env_flags: Vec<String>,
+    #[cfg(feature = "node")]
+    #[arg(skip)]
+    pub env_file_keys: Vec<String>,
     /// Disable eval and Function constructors in the main realm.
     #[cfg(feature = "node")]
     #[arg(long)]

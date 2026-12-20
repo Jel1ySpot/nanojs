@@ -146,6 +146,11 @@ Combine features according to their actual dependencies. Make shared private pri
 - Preserve the existing order of `nextTick`, QuickJS jobs, ready I/O, immediates, and timers. Keep microtask checkpoints at ESM entry and after each JS callback. A pending Promise or a handle marked with `unref()` must never keep the process alive on its own.
 - When changing file handles, sockets, timers, or child processes, cover success, failure, cancellation, closure, `ref()`, `unref()`, and process exit. Prefer temporary files, loopback networking, and local child processes.
 
+## Incremental commits
+
+- Split multi-step work into focused, independently reviewable changes. Verify and commit each completed step before starting the next.
+- Keep each commit buildable and include regression tests with the behavior they cover. Review the staged diff and leave unrelated changes untouched.
+
 ## Formatting
 
 - After changing runtime code, run `./scripts/format.sh` from the repository root to apply formatting. Run `./scripts/format.sh --check` before committing to check formatting without writing changes. Use `nix develop path:./nix` to access the tools.

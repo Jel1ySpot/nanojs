@@ -193,3 +193,49 @@ if (new Error().stack !== "custom format" || calls !== 1) throw 4;
         "{log}"
     );
 }
+
+#[test]
+fn trace_exit_counts_the_exit_frame() {
+    use super::common::stderr;
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .args([
+            "--trace-exit",
+            "--stack-trace-limit=3",
+            "-e",
+            "function recurse(n) { if (n) recurse(n-1); else process.exit(); } recurse(5)",
+        ])
+        .output()
+        .unwrap();
+    let trace = stderr(&output);
+    assert!(output.status.success(), "{trace}");
+    assert_eq!(trace.matches("at recurse").count(), 2, "{trace}");
+    assert!(trace.contains("at exit "), "{trace}");
+}
+
+#[test]
+fn data_modules_never_resolve_relative_source_maps_against_cwd() {
+    use super::common::{stderr, TempDir};
+    let dir = TempDir::new("data-source-map");
+    #[cfg(unix)]
+    dir.write(
+        "data:text/nearby.map",
+        r#"{"version":3,"sources":["local.js"],"names":[],"mappings":"AAAA"}"#,
+    );
+    let file=dir.write("entry.mjs",r#"
+import {findSourceMap} from "node:module";
+import assert from "node:assert/strict";
+for (const target of ["nearby.map","unknown:bad","file://invalid:/x","data:application/json,%","data:application/json;base64,@@"]) {
+    const id = "data:text/javascript;base64," +
+        Buffer.from("//# sourceMappingURL="+target).toString("base64url");
+    await import(id);
+    assert.equal(findSourceMap(id), undefined);
+}
+"#);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .current_dir(dir.path())
+        .arg("--enable-source-maps")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}

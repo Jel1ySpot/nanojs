@@ -127,9 +127,10 @@ fn source_position<'js>(ctx: Ctx<'js>) -> rquickjs::Result<Option<Object<'js>>> 
 #[rquickjs::function]
 fn current_trace<'js>(
     ctx: Ctx<'js>,
-    skip: rquickjs::function::Opt<Function<'js>>,
+    skip: rquickjs::function::Opt<Option<Function<'js>>>,
+    internal: rquickjs::function::Opt<bool>,
 ) -> rquickjs::Result<String> {
-    trace(&ctx, skip.0.as_ref(), false)
+    trace(&ctx, skip.0.flatten().as_ref(), internal.0.unwrap_or(false))
 }
 
 pub(crate) fn trace<'js>(

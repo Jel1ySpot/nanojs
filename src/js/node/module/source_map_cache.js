@@ -18,7 +18,7 @@ let support;
 
 function sourceKey(filename) {
     if (!filename || typeof filename !== "string" || filename.startsWith("node:")) return;
-    return /^(?:file:|[a-z][\w+.-]*:\/\/)/i.test(filename)
+    return /^(?:file:|data:|[a-z][\w+.-]*:\/\/)/i.test(filename)
         ? url.URL.parse(filename)?.href
         : url.pathToFileURL(filename).href;
 }
@@ -52,7 +52,7 @@ function readMetadata(name, limit) {
 
 function parseMap(target, base, source) {
     let text;
-    if (target.startsWith("data:")) {
+    if (/^data:/i.test(target)) {
         const index = target.indexOf(",");
         if (index < 0 || target.length > 2 * maxMapBytes) return;
         const format = target.slice(0, index).toLowerCase();
@@ -62,10 +62,12 @@ function parseMap(target, base, source) {
             ? codec.decodeBytes(codec.base64ToBytes(content), "utf8")
             : decodeURIComponent(content);
     } else {
-        const file = new url.URL(target, base);
-        if (file.protocol !== "file:") return;
+        const file = url.URL.parse(target, base);
+        if (file?.protocol !== "file:") return;
+        const name = url.fileURLToPath(file);
+        if (/[\x00-\x1f\x7f]/.test(name)) return;
         base = file.href;
-        text = readMetadata(url.fileURLToPath(file), maxMapBytes);
+        text = readMetadata(name, maxMapBytes);
     }
     if (!text || text.length > maxMapBytes) return;
     const payload = JSON.parse(text);

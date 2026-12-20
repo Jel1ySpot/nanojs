@@ -930,7 +930,7 @@ process.exit = function exit(code) {
                 ") WARNING: Exited the environment with code " +
                 (code ?? process.exitCode ?? 0) +
                 "\n" +
-                nativeStackTrace.trace()
+                nativeStackTrace.trace(undefined, true)
         );
     if (arguments.length !== 0) {
         process.exitCode = code;

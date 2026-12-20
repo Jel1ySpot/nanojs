@@ -106,6 +106,10 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                     ...req._options,
                     _agentKey: req._perRequestCheck ? undefined : key,
                 };
+                if (this.keepAlive) {
+                    options.keepAlive = true;
+                    options.keepAliveInitialDelay = this.keepAliveMsecs;
+                }
                 let settled = false;
                 const complete = (err, created) => {
                     if (settled) return;
@@ -191,7 +195,10 @@ export function createAgentClass({ agentBase: AgentBase, defaultPort, protocol: 
                 )
                     socket.destroy();
                 this._dequeue(this.requests[key] ? key : Object.keys(this.requests)[0]);
-            } else socket.destroy();
+            } else {
+                socket.destroy();
+                this.emit("free", socket, options);
+            }
         }
 
         getName(options = {}) {

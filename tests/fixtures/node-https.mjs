@@ -420,6 +420,31 @@ if (typeof AbortController === "function") {
     agent.destroy();
 }
 
+{
+    const agent = new https.Agent({ keepAlive: false });
+    const req = get(origin + "/echo", { ca, agent }, (res) => res.resume());
+    await new Promise((resolve, reject) => {
+        req.once("error", reject);
+        req.once("close", resolve);
+    });
+    equal(Object.keys(agent.sockets).length, 0, "closed TLS socket removed before request close");
+    equal(agent.totalSocketCount, 0, "closed TLS socket released");
+}
+
+{
+    const socketPath = process.platform === "win32"
+        ? "\\\\.\\pipe\\nanojs-https-" + process.pid
+        : process.argv[3] + ".sock";
+    const local = createServer({ cert, key }, (req, res) => res.end("bye"));
+    await new Promise((resolve, reject) => {
+        local.once("error", reject);
+        local.listen(socketPath, resolve);
+    });
+    const { body } = await done(get({ socketPath, agent: false, rejectUnauthorized: false }));
+    equal(body.toString(), "bye", "TLS response over local socket");
+    await close(local);
+}
+
 // Destroying the server response before end resets the TLS client.
 {
     const requestObject = get(origin + "/destroy-response", { ca });

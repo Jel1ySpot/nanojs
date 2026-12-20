@@ -50,7 +50,9 @@ export function bindRequest(req, socket) {
     const end = () => {
         if (!req.res && !req.destroyed) error(codedError("ECONNRESET", "socket hang up"));
     };
+    let socketClosed = false;
     const close = () => {
+        socketClosed = true;
         if (req._destroyError) req._emitError(req._destroyError);
         if (req.res && !req.res.complete) req.res.destroy(codedError("ECONNRESET", "aborted"));
         if (!req.res) end();
@@ -106,16 +108,19 @@ export function bindRequest(req, socket) {
             req._destroyed = true;
             socket.off("timeout", timeout);
             process.nextTick(() => {
-                req._releaseSlot(
+                const reusable =
                     keep &&
-                        !req.aborted &&
-                        !socket.readableEnded &&
-                        !socket.writableEnded &&
-                        !socket.writableLength &&
-                        req.writableFinished &&
-                        !parser.buffer.length
-                );
-                req._emitClose();
+                    !req.aborted &&
+                    !socket.readableEnded &&
+                    !socket.writableEnded &&
+                    !socket.writableLength &&
+                    req.writableFinished &&
+                    !parser.buffer.length;
+                // For non-persistent requests the agent removes the socket on
+                // close. Keep request observers behind that cleanup.
+                if (!keep && !socketClosed) socket.once("close", () => req._emitClose());
+                req._releaseSlot(reusable);
+                if (keep || socketClosed) req._emitClose();
             });
         });
         incoming.once("close", () => {
@@ -175,8 +180,6 @@ export function bindRequest(req, socket) {
             socket._writableState.highWaterMark = socket._readableState.highWaterMark =
                 req._highWaterMark;
         }
-        req.emit("socket", socket);
-        if (req.destroyed || socket.destroyed) return;
         const parser = Parser.acquire(
             socket,
             {
@@ -193,6 +196,8 @@ export function bindRequest(req, socket) {
             req._options
         );
         req.parser = parser;
+        req.emit("socket", socket);
+        if (req.destroyed || socket.destroyed) return;
         socket.resume();
         req._ready = true;
         sendPending(req);

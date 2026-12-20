@@ -132,9 +132,8 @@ class TLSSocket extends Socket {
             if (!this.destroyed) {
                 if (
                     err.code === "EPIPE" &&
-                    this._serverSide &&
-                    !this.bytesRead &&
-                    !this.bytesWritten
+                    ((this._serverSide && !this.bytesRead && !this.bytesWritten) ||
+                        this._replyingToShutdown)
                 )
                     this.destroy();
                 else this.destroy(err);
@@ -412,7 +411,10 @@ class TLSSocket extends Socket {
                 }
             }
         }
-        if (result.end) this._eof();
+        if (result.end) {
+            this._receivedShutdown = true;
+            this._eof();
+        }
         if (result.moreInput) {
             this._pendingRecords = true;
             if (!this._tlsPaused) process.nextTick(() => this._continueRecords());
@@ -583,6 +585,14 @@ class TLSSocket extends Socket {
         }
         this._flushWire(callback);
     }
+    _flushShutdown(callback) {
+        // A peer that sent close_notify may close its transport before our
+        // reply. Only this control write can complete after a broken pipe.
+        this._replyingToShutdown = this._receivedShutdown;
+        this._flushWire((err) => {
+            callback(this._replyingToShutdown && err?.code === "EPIPE" ? undefined : err);
+        });
+    }
     _njsDoFinal(callback) {
         if (!this._secureEstablished) {
             this._njsPendingFinal = callback;
@@ -594,10 +604,9 @@ class TLSSocket extends Socket {
             callback(e);
             return;
         }
-        this._flushWire((err) => {
+        this._flushShutdown((err) => {
             if (!err && this._parent?.writable) this._parent.end();
-            // After authenticated EOF the peer can close before our reciprocal close_notify.
-            callback(this._njsEOF && err?.code === "EPIPE" ? undefined : err);
+            callback(err);
         });
     }
     _njsDestroy(error, callback) {
@@ -668,7 +677,7 @@ class TLSSocket extends Socket {
                 finish();
                 return;
             }
-            this._flushWire(finish);
+            this._flushShutdown(finish);
         } else finish();
     }
     get bufferSize() {

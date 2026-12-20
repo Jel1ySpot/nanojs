@@ -181,6 +181,12 @@ const keepAliveOrigin = "http://127.0.0.1:" + keepAlivePort;
 
 {
     const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const connect = agent.createConnection;
+    agent.createConnection = function (options, callback) {
+        equal(options.keepAlive, true, "keep-alive enabled on connect");
+        equal(options.keepAliveInitialDelay, 1000, "keep-alive delay on connect");
+        return connect.call(this, options, callback);
+    };
     const results = [];
     for (let index = 0; index < 3; index += 1) {
         results.push(await getWithAgent(keepAliveOrigin, "/reuse", agent));
@@ -536,6 +542,29 @@ const serverPort = server.address().port;
 // A GET request with an Upgrade header keeps its normal request path when the
 // server has a request listener but no upgrade listener.
 check(seenUrls.includes("/raw"), "raw request should reach the handler");
+
+{
+    const local = http.createServer((req, res) => res.end("ok"));
+    await listenServer(local);
+    const agent = new http.Agent({ maxSockets: 1 });
+    let releases = 0;
+    agent.on("free", () => releases++);
+    const options = { host: "127.0.0.1", port: local.address().port, agent };
+    const request = (destroy) => new Promise((resolve, reject) => {
+        const req = http.get(options, (res) => {
+            if (destroy) res.on("end", () => req.socket.destroy());
+            res.resume();
+        });
+        req.on("socket", (socket) => equal(socket.listenerCount("end"), 2, "parser attached"));
+        req.once("error", reject);
+        req.once("close", () => resolve(req.socket));
+    });
+    const [first, second] = await Promise.all([request(true), request(false)]);
+    check(first !== second, "queued request gets a fresh socket");
+    equal(releases, 3, "two releases and a queued socket assignment");
+    agent.destroy();
+    await closeServer(local);
+}
 
 http.globalAgent.destroy();
 for (const socket of framingSockets) socket.destroy();

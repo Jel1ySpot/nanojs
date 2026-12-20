@@ -106,7 +106,8 @@ pub struct Startup {
     #[cfg(feature = "async-io")]
     pub internal_loader: bool,
     pub stream_iter: bool,
-    pub no_sqlite: bool,
+    /// Explicit SQLite selection. The default enables SQLite without an execArgv entry.
+    pub sqlite: Option<bool>,
     pub web_storage: bool,
     pub local_storage_file: Option<String>,
     pub vm_modules: bool,

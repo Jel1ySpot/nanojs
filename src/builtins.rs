@@ -14,7 +14,7 @@ pub(crate) fn catalog(ctx: &rquickjs::Ctx<'_>) -> impl Iterator<Item = &'static 
     #[cfg(feature = "node")]
     let (stream_iter, no_sqlite) = ctx
         .userdata::<crate::engine::Startup>()
-        .map(|options| (options.stream_iter, options.no_sqlite))
+        .map(|options| (options.stream_iter, options.sqlite == Some(false)))
         .unwrap_or_default();
     #[cfg(not(feature = "node"))]
     let (stream_iter, no_sqlite) = {

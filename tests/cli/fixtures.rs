@@ -308,6 +308,7 @@ fn sqlite_backup_validation_and_flags() {
     let entry = dir.write("backup.mjs", r#"
 import assert from 'node:assert/strict';
 import {backup,DatabaseSync} from 'node:sqlite';
+assert.deepEqual(process.execArgv.filter(arg=>arg.endsWith('experimental-sqlite')),['--experimental-sqlite']);
 const db=new DatabaseSync(':memory:');
 assert.throws(()=>backup(),{code:'ERR_INVALID_ARG_TYPE',message:'The "sourceDb" argument must be an object.'});
 assert.throws(()=>backup(db,Buffer.from([0])),{code:'ERR_INVALID_ARG_TYPE'});

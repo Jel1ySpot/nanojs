@@ -710,6 +710,7 @@ fn create_worker<'js>(
         startup.require.clear();
         startup.import.clear();
         startup.frozen_intrinsics = false;
+        startup.sqlite = None;
         startup.network.system_ca = None;
         startup.network.openssl_ca = false;
         startup.explicit_diagnostics.extend(
@@ -729,6 +730,8 @@ fn create_worker<'js>(
                             "ERR_WORKER_INVALID_EXEC_ARGV", "Near-limit snapshots require a worker heap limit and a non-negative count"))?;
                 }
                 "--frozen-intrinsics" => startup.frozen_intrinsics = true,
+                "--experimental-sqlite" => startup.sqlite = Some(true),
+                "--no-experimental-sqlite" => startup.sqlite = Some(false),
                 "--input-type=module" if eval == Some(true) => {
                     entry = PathBuf::from("[worker eval].mjs")
                 }

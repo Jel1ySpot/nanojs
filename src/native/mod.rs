@@ -406,14 +406,21 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
                 }
                 if options.web_storage {
                     flags.push("--experimental-webstorage".to_owned());
-                    obj.set("webStorage", !options.no_sqlite)?;
+                    obj.set("webStorage", options.sqlite != Some(false))?;
                     if let Some(path) = &options.local_storage_file {
                         flags.push(format!("--localstorage-file={path}"));
                         obj.set("localStorageFile", path.as_str())?;
                     }
                 }
-                if options.no_sqlite {
-                    flags.push("--no-experimental-sqlite".to_owned());
+                if let Some(enabled) = options.sqlite {
+                    flags.push(
+                        if enabled {
+                            "--experimental-sqlite"
+                        } else {
+                            "--no-experimental-sqlite"
+                        }
+                        .to_owned(),
+                    );
                 }
                 if options.stream_iter {
                     flags.push("--experimental-stream-iter".to_owned());

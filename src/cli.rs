@@ -687,7 +687,8 @@ impl Startup {
             #[cfg(feature = "winter-tc")]
             event_source: self.experimental_eventsource,
             stream_iter: self.experimental_stream_iter,
-            no_sqlite: self.no_experimental_sqlite,
+            sqlite: (self.experimental_sqlite || self.no_experimental_sqlite)
+                .then_some(self.experimental_sqlite),
             web_storage: self.experimental_webstorage,
             local_storage_file: self.localstorage_file.clone(),
             vm_modules: self.experimental_vm_modules,

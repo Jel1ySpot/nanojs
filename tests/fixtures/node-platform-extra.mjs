@@ -1,6 +1,8 @@
+import { throws } from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import * as osNamespace from "node:os";
+import path from "node:path";
 import processModule from "node:process";
 
 function assert(condition, message) {
@@ -13,11 +15,14 @@ function assertEqual(actual, expected, message) {
     }
 }
 
-const temp = fs.mkdtempSync(os.tmpdir() + "/njs-platform-");
+const windows = processModule.platform === "win32";
+// Windows stat maps the read-only attribute to permission bits.
+const tempMode = windows ? 0o666 : 0o700;
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "njs-platform-"));
 assert(fs.statSync(temp).isDirectory(), "mkdtempSync did not create a directory");
-assertEqual(fs.statSync(temp).mode & 0o777, 0o700, "mkdtempSync mode");
+assertEqual(fs.statSync(temp).mode & 0o777, tempMode, "mkdtempSync mode");
 
-const textPath = temp + "/text.txt";
+const textPath = path.join(temp, "text.txt");
 fs.writeFileSync(textPath, "hello world");
 assertEqual(fs.readFileSync(textPath, "utf8"), "hello world", "readFileSync");
 assert(fs.statSync(textPath).isFile(), "statSync isFile");
@@ -47,7 +52,7 @@ try {
 assertEqual(closedCode, "EBADF", "closed descriptor reports EBADF");
 
 fs.chmodSync(textPath, 0o600);
-assertEqual(fs.statSync(textPath).mode & 0o777, 0o600, "chmodSync");
+assertEqual(fs.statSync(textPath).mode & 0o777, windows ? 0o666 : 0o600, "chmodSync");
 fs.truncateSync(textPath, 2);
 assertEqual(fs.readFileSync(textPath, "utf8"), "HE", "truncateSync");
 
@@ -101,10 +106,11 @@ await writer.close();
 assertEqual(fs.readFileSync(textPath, "utf8"), "via-promises", "writeFile(FileHandle)");
 
 await fs.promises.chmod(textPath, 0o644);
-assertEqual(fs.statSync(textPath).mode & 0o777, 0o644, "promises.chmod");
+assertEqual(fs.statSync(textPath).mode & 0o777, windows ? 0o666 : 0o644, "promises.chmod");
 
-const asyncTemp = await fs.promises.mkdtemp(os.tmpdir() + "/njs-platform-async-");
+const asyncTemp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "njs-platform-async-"));
 assert(fs.statSync(asyncTemp).isDirectory(), "promises.mkdtemp");
+assertEqual(fs.statSync(asyncTemp).mode & 0o777, tempMode, "promises.mkdtemp mode");
 const asyncSymlink = asyncTemp + "/symlink";
 await fs.promises.symlink(textPath, asyncSymlink);
 assertEqual(await fs.promises.readlink(asyncSymlink), textPath, "promises.symlink/readlink");
@@ -197,14 +203,21 @@ assertEqual(typeof p.memoryUsage.rss(), "number", "process.memoryUsage.rss");
 const firstCpu = p.cpuUsage();
 const secondCpu = p.cpuUsage(firstCpu);
 assert(secondCpu.user >= 0 && secondCpu.system >= 0, "process.cpuUsage delta");
-assertEqual(p.kill(p.pid, "SIGCONT"), true, "process.kill(self, 0/SIGCONT)");
 assertEqual(p.kill(p.pid, 0), true, "process.kill(self, 0)");
-assertEqual(typeof p.uid, "number", "process.uid");
-assertEqual(typeof p.gid, "number", "process.gid");
-assertEqual(p.getuid(), p.uid, "process.getuid");
-assertEqual(p.geteuid(), p.euid, "process.geteuid");
-assertEqual(p.getgid(), p.gid, "process.getgid");
-assertEqual(p.getegid(), p.egid, "process.getegid");
+if (windows) {
+    throws(() => p.kill(p.pid, "SIGCONT"), { code: "ERR_UNKNOWN_SIGNAL" });
+    for (const key of ["uid", "gid", "euid", "egid", "getuid", "getgid", "geteuid", "getegid"]) {
+        assert(!(key in p), "unexpected process." + key);
+    }
+} else {
+    assertEqual(p.kill(p.pid, "SIGCONT"), true, "process.kill(self, SIGCONT)");
+    assertEqual(typeof p.uid, "number", "process.uid");
+    assertEqual(typeof p.gid, "number", "process.gid");
+    assertEqual(p.getuid(), p.uid, "process.getuid");
+    assertEqual(p.geteuid(), p.euid, "process.geteuid");
+    assertEqual(p.getgid(), p.gid, "process.getgid");
+    assertEqual(p.getegid(), p.egid, "process.getegid");
+}
 
 let events = 0;
 const listener = () => { events += 1; };
@@ -233,8 +246,14 @@ assert(typeof user.username === "string" && typeof user.homedir === "string", "o
 assert(os.getPriority() >= -20 && os.getPriority() <= 19, "os.getPriority");
 assertEqual(os.constants.signals.SIGTERM, 15, "os.constants.signals");
 assertEqual(os.constants.UV_UDP_REUSEADDR, 4, "os.constants.UV_UDP_REUSEADDR");
-assertEqual(os.constants.signals.SIGIOT, os.constants.signals.SIGABRT, "os.constants SIGIOT");
-assertEqual(os.constants.signals.SIGPOLL, os.constants.signals.SIGIO, "os.constants SIGPOLL");
+if (windows) {
+    for (const signal of ["SIGCONT", "SIGIOT", "SIGPOLL"]) {
+        assert(!(signal in os.constants.signals), "unexpected signal " + signal);
+    }
+} else {
+    assertEqual(os.constants.signals.SIGIOT, os.constants.signals.SIGABRT, "os.constants SIGIOT");
+    assertEqual(os.constants.signals.SIGPOLL, os.constants.signals.SIGIO, "os.constants SIGPOLL");
+}
 if (processModule.platform === "linux") {
     assertEqual(os.constants.dlopen.RTLD_LAZY, 1, "os.constants.dlopen");
     assertEqual(os.constants.dlopen.RTLD_NOW, 2, "os.constants.dlopen NOW");

@@ -404,11 +404,13 @@ class SQLTagStore {
 }
 
 class Session {
-    constructor(native, token) {
+    #database;
+    constructor(native, token, database) {
         if (token !== sessionToken) {
             throw new TypeError("Illegal constructor");
         }
         this[sessionState] = native;
+        this.#database = database;
     }
 
     changeset() {
@@ -421,6 +423,7 @@ class Session {
 
     close() {
         this[sessionState].close();
+        this.#database = undefined;
     }
 }
 
@@ -566,18 +569,25 @@ class DatabaseSync {
         return new SQLTagStore(this, maxSize);
     }
 
-    createSession(options) {
-        const native =
-            options === undefined
-                ? this[databaseState].createSession()
-                : this[databaseState].createSession(options);
-        return new Session(native, sessionToken);
+    createSession(options = {}) {
+        this[databaseState].checkAccess();
+        object("options", options);
+        const { db, table } = options;
+        if (db !== undefined) string("options.db", db);
+        if (table !== undefined) string("options.table", table);
+        return new Session(this[databaseState].createSession(db, table), sessionToken, this);
     }
 
-    applyChangeset(changeset, options) {
-        return options === undefined
-            ? this[databaseState].applyChangeset(changeset)
-            : this[databaseState].applyChangeset(changeset, options);
+    applyChangeset(changeset, options = {}) {
+        this[databaseState].checkAccess();
+        if (!(changeset instanceof Uint8Array)) type("changeset", "a Uint8Array");
+        object("options", options);
+        const { filter, onConflict } = options;
+        if (filter !== undefined && typeof filter !== "function")
+            type("options.filter", "a function");
+        if (onConflict !== undefined && typeof onConflict !== "function")
+            type("options.onConflict", "a function");
+        return this[databaseState].applyChangeset(changeset, filter, onConflict);
     }
 
     enableLoadExtension(allow) {
@@ -647,11 +657,7 @@ if (typeof Symbol.dispose === "symbol") {
     Object.defineProperty(Session.prototype, Symbol.dispose, {
         configurable: true,
         value() {
-            try {
-                this.close();
-            } catch (error) {
-                if (!error || error.code !== "ERR_INVALID_STATE") throw error;
-            }
+            this[sessionState].dispose();
         },
     });
     Object.defineProperty(DatabaseSync.prototype, Symbol.dispose, {

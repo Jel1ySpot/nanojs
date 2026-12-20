@@ -43,6 +43,8 @@ db.close();
 
 ### `Session`
 
+打开的会话会保留数据库引用。关闭数据库会使其所有会话失效，重新打开数据库后也一样。生成变更集或补丁集期间关闭会话会抛出 `ERR_INVALID_STATE`。调用 `applyChangeset()` 时传入 `Uint8Array`。冲突处理回调返回无效值会抛出 `ERR_SQLITE_ERROR`，SQLite 错误码为 21。
+
 - `changeset(): Uint8Array`
 - `patchset(): Uint8Array`
 - `close(): void`

@@ -43,6 +43,8 @@ Reusing a statement with `get`, `all`, `run` or `iterate` invalidates its unfini
 
 ### `Session`
 
+An open session retains its database. Closing the database invalidates all its sessions, including after reopening. Closing a session during changeset or patchset generation throws `ERR_INVALID_STATE`. Pass a `Uint8Array` to `applyChangeset()`. An invalid conflict resolution code raises `ERR_SQLITE_ERROR` with SQLite code 21.
+
 - `changeset(): Uint8Array`
 - `patchset(): Uint8Array`
 - `close(): void`

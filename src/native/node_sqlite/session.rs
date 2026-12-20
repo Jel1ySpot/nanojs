@@ -53,25 +53,17 @@ pub(super) unsafe extern "C" fn conflict_trampoline(
         let result: Value = function.call_arg(args)?;
         Ok(result)
     }) {
-        Ok(result) => match result.as_int() {
-            Some(ffi::SQLITE_CHANGESET_OMIT) => ffi::SQLITE_CHANGESET_OMIT,
-            Some(ffi::SQLITE_CHANGESET_REPLACE) => ffi::SQLITE_CHANGESET_REPLACE,
-            Some(ffi::SQLITE_CHANGESET_ABORT) => {
+        Ok(result) => match result.as_number() {
+            Some(n) if n == f64::from(ffi::SQLITE_CHANGESET_OMIT) => ffi::SQLITE_CHANGESET_OMIT,
+            Some(n) if n == f64::from(ffi::SQLITE_CHANGESET_REPLACE) => {
+                ffi::SQLITE_CHANGESET_REPLACE
+            }
+            Some(n) if n == f64::from(ffi::SQLITE_CHANGESET_ABORT) => {
                 callbacks.aborted = true;
                 ffi::SQLITE_CHANGESET_ABORT
             }
-            _ => {
-                callbacks.aborted = true;
-                let _ = on_conflict.invoke(|ctx, _| {
-                    store_pending_error(
-                        ctx,
-                        "ERR_INVALID_ARG_VALUE",
-                        "onConflict callback must return a valid conflict resolution code",
-                    );
-                    Ok(())
-                });
-                ffi::SQLITE_CHANGESET_ABORT
-            }
+            // An invalid callback result makes SQLite roll back with SQLITE_MISUSE.
+            _ => -1,
         },
         Err(error) => {
             on_conflict.report_error(error);
@@ -84,7 +76,7 @@ pub(super) unsafe extern "C" fn conflict_trampoline(
 pub(super) struct SessionInner {
     pub(super) db: Rc<DbInner>,
     pub(super) handle: Cell<*mut ffi::sqlite3_session>,
-    pub(super) closed: Cell<bool>,
+    pub(super) generating: Cell<bool>,
 }
 
 impl SessionInner {
@@ -138,8 +130,15 @@ impl SessionSync {
         if self.inner.db.connection.borrow().is_none() {
             return Err(js_state(&ctx, "database is not open"));
         }
-        if self.inner.closed.replace(true) {
+        if self.inner.handle.get().is_null() {
             return Err(js_state(&ctx, "session is not open"));
+        }
+        self.dispose(ctx)
+    }
+
+    fn dispose(&self, ctx: Ctx<'_>) -> Result<()> {
+        if self.inner.generating.get() {
+            return Err(js_state(&ctx, "session is currently in use"));
         }
         self.inner.delete_handle();
         Ok(())
@@ -150,9 +149,11 @@ impl SessionSync {
     fn generate<'js>(&self, ctx: &Ctx<'js>, patchset: bool) -> Result<TypedArray<'js, u8>> {
         let _busy = self.inner.db.enter(ctx)?;
         let connection = self.inner.db.connection(ctx)?;
-        if self.inner.closed.get() || self.inner.handle.get().is_null() {
+        if self.inner.handle.get().is_null() {
             return Err(js_state(ctx, "session is not open"));
         }
+        self.inner.generating.set(true);
+        let _active = Active(&self.inner.generating);
         let mut length: c_int = 0;
         let mut pointer: *mut c_void = ptr::null_mut();
         let code = unsafe {
@@ -177,6 +178,7 @@ impl SessionSync {
         if !pointer.is_null() {
             unsafe { ffi::sqlite3_free(pointer) };
         }
+        finish_operation(ctx, Ok(()))?;
         TypedArray::new(ctx.clone(), bytes)
     }
 }

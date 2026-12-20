@@ -186,6 +186,35 @@ db.function('nested',()=>{assert.throws(()=>stmt.close(),{code:'ERR_INVALID_STAT
 
 #[cfg(feature = "node")]
 #[test]
+fn sqlite_session_lifetime_and_conflicts() {
+    run_node_fixture(
+        "sqlite-session",
+        r#"
+import assert from 'node:assert/strict';
+import {DatabaseSync,constants} from 'node:sqlite';
+const db=new DatabaseSync(':memory:');
+assert.throws(()=>db.createSession({table:1}),{code:'ERR_INVALID_ARG_TYPE'});
+assert.throws(()=>db.applyChangeset(null),{code:'ERR_INVALID_ARG_TYPE'});
+db.exec('create table t(id integer primary key)');
+const session=db.createSession();
+db.exec('insert into t values(1)');
+db.setAuthorizer(()=>{session.close();return constants.SQLITE_OK;});
+assert.throws(()=>session.changeset(),{code:'ERR_INVALID_STATE',message:'session is currently in use'});
+db.setAuthorizer(null);
+const changes=session.changeset();
+assert.throws(()=>db.applyChangeset(changes,{onConflict:()=>-1}),{code:'ERR_SQLITE_ERROR',errcode:21});
+assert.equal(db.applyChangeset(changes,{onConflict:()=>constants.SQLITE_CHANGESET_OMIT}),true);
+db.close();
+db.open();
+assert.throws(()=>session.close(),{code:'ERR_INVALID_STATE'});
+session[Symbol.dispose]();
+db.close();
+"#,
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn sqlite_query_diagnostics() {
     run_node_fixture(
         "sqlite-profile",

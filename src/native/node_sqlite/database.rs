@@ -391,12 +391,11 @@ impl DatabaseSync {
     fn create_session<'js>(
         &self,
         ctx: Ctx<'js>,
-        options: Opt<Object<'js>>,
+        db_name: Option<String>,
+        table: Option<String>,
     ) -> Result<Class<'js, SessionSync>> {
         let _busy = self.inner.enter(&ctx)?;
-        let db_name =
-            option_string(&ctx, options.0.as_ref(), "db")?.unwrap_or_else(|| "main".into());
-        let table = option_string(&ctx, options.0.as_ref(), "table")?;
+        let db_name = db_name.unwrap_or_else(|| "main".into());
         let connection = self.inner.connection(&ctx)?;
         let db_name = CString::new(db_name).map_err(|_| {
             js_error_with_code(
@@ -406,17 +405,6 @@ impl DatabaseSync {
                 None,
             )
         })?;
-        let mut handle = ptr::null_mut();
-        let code = unsafe {
-            ffi::sqlite3session_create(connection.handle(), db_name.as_ptr(), &mut handle)
-        };
-        if code != ffi::SQLITE_OK {
-            return Err(raw_sqlite_error(
-                &ctx,
-                code,
-                &connection_message(&connection),
-            ));
-        }
         let table = match table {
             Some(table) => Some(CString::new(table).map_err(|_| {
                 js_error_with_code(
@@ -428,6 +416,17 @@ impl DatabaseSync {
             })?),
             None => None,
         };
+        let mut handle = ptr::null_mut();
+        let code = unsafe {
+            ffi::sqlite3session_create(connection.handle(), db_name.as_ptr(), &mut handle)
+        };
+        if code != ffi::SQLITE_OK {
+            return Err(raw_sqlite_error(
+                &ctx,
+                code,
+                &connection_message(&connection),
+            ));
+        }
         // `NULL` attaches every table, which is also Node's default.
         let code = unsafe {
             ffi::sqlite3session_attach(
@@ -446,29 +445,23 @@ impl DatabaseSync {
         let inner = Rc::new(SessionInner {
             db: self.inner.clone(),
             handle: Cell::new(handle),
-            closed: Cell::new(false),
+            generating: Cell::new(false),
         });
         self.inner.sessions.borrow_mut().push(Rc::downgrade(&inner));
         Class::instance(ctx, SessionSync { inner })
     }
 
     #[qjs(rename = "applyChangeset")]
-    fn apply_changeset<'js>(&self, ctx: Ctx<'js>, args: Rest<Value<'js>>) -> Result<bool> {
+    fn apply_changeset<'js>(
+        &self,
+        ctx: Ctx<'js>,
+        changeset: TypedArray<'js, u8>,
+        filter: Option<Function<'js>>,
+        on_conflict: Option<Function<'js>>,
+    ) -> Result<bool> {
         let _busy = self.inner.enter(&ctx)?;
-        let changeset = match args.0.first() {
-            Some(value) => value_bytes(&ctx, value)?,
-            None => {
-                return Err(js_error_with_code(
-                    &ctx,
-                    "ERR_INVALID_ARG_TYPE",
-                    "The \"changeset\" argument must be a Uint8Array",
-                    None,
-                ))
-            }
-        };
-        let options = args.0.get(1).and_then(Value::as_object);
-        let filter = optional_callback(&ctx, options, "filter")?;
-        let on_conflict = optional_callback(&ctx, options, "onConflict")?;
+        // Copy before SQLite can call JS and detach the original view.
+        let changeset = value_bytes(&ctx, changeset.as_value())?;
         let connection = self.inner.connection(&ctx)?;
         let mut callbacks = ApplyCallbacks {
             filter: filter.map(|function| JsCallable::new(&ctx, function)),
@@ -498,6 +491,10 @@ impl DatabaseSync {
                     &connection_message(&connection),
                 )),
             );
+        }
+        if code == ffi::SQLITE_MISUSE {
+            let message = unsafe { CStr::from_ptr(ffi::sqlite3_errstr(code)) };
+            return Err(raw_sqlite_error(&ctx, code, &message.to_string_lossy()));
         }
         if code == ffi::SQLITE_ABORT && callbacks.aborted {
             return Ok(false);

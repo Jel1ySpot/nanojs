@@ -319,49 +319,6 @@ fn finish_operation<'js, T>(ctx: &Ctx<'js>, result: Result<T>) -> Result<T> {
     result
 }
 
-fn option_string<'js>(
-    ctx: &Ctx<'js>,
-    options: Option<&Object<'js>>,
-    key: &str,
-) -> Result<Option<std::string::String>> {
-    let Some(options) = options else {
-        return Ok(None);
-    };
-    match options.get::<_, Option<rquickjs::String>>(key) {
-        Ok(Some(value)) => Ok(Some(value.to_string()?)),
-        Ok(None) => Ok(None),
-        Err(_) => Err(js_error_with_code(
-            ctx,
-            "ERR_INVALID_ARG_TYPE",
-            &format!("The option '{key}' must be a string"),
-            None,
-        )),
-    }
-}
-
-fn optional_callback<'js>(
-    ctx: &Ctx<'js>,
-    options: Option<&Object<'js>>,
-    key: &str,
-) -> Result<Option<Function<'js>>> {
-    let Some(options) = options else {
-        return Ok(None);
-    };
-    let value = options.get::<_, Value>(key)?;
-    if value.is_undefined() || value.is_null() {
-        return Ok(None);
-    }
-    match value.as_function() {
-        Some(function) => Ok(Some(function.clone())),
-        None => Err(js_error_with_code(
-            ctx,
-            "ERR_INVALID_ARG_TYPE",
-            &format!("The option '{key}' must be a function"),
-            None,
-        )),
-    }
-}
-
 fn connection_message(connection: &Connection) -> std::string::String {
     sqlite_message(unsafe { connection.handle() })
 }

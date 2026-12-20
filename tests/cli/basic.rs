@@ -257,6 +257,9 @@ fn js_entry_detects_commonjs_and_preserves_esm_overrides() {
         const assert = require("node:assert");
         assert.equal(__filename, process.argv[1]);
         assert.equal(require.main, module);
+        assert.equal(require.main.id, ".");
+        assert.equal(require.cache[__filename], module);
+        assert.equal(module.filename, __filename);
         if (module.exports === exports) return;
         throw Error("wrong exports");
     "#,

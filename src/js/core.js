@@ -956,6 +956,7 @@ function cjsExecuteEntry(source, filename) {
     }
     const module = cjsCache[filename] || cjsModuleRecord(filename, null, {}, false);
     cjsCache[filename] = module;
+    module.id = ".";
     cjsMain = module;
     return cjsEvaluate(module, source, null, true);
 }

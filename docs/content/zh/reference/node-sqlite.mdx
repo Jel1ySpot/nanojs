@@ -35,7 +35,9 @@ db.close();
 `prepare` 可用 `allowBareNamedParameters`、`allowUnknownNamedParameters`、`readBigInts` 和 `returnArrays` 覆寫資料庫預設值。
 
 - 执行：`run(...params): StatementResultingChanges`、`get(...params)`、`all(...params)`、`iterate(...params)`
-- 元数据与选项：`columns(): StatementColumnMetadata[]`、`sourceSQL`、`setReadBigInts(enabled)`、`setReturnArrays(enabled)`、`setAllowBareNamedParameters(enabled)`、`setAllowUnknownNamedParameters(enabled)`、`close()`
+- 元数据与选项：`columns(): StatementColumnMetadata[]`、`sourceSQL`、`expandedSQL`、`setReadBigInts(enabled)`、`setReturnArrays(enabled)`、`setAllowBareNamedParameters(enabled)`、`setAllowUnknownNamedParameters(enabled)`、`close()`
+
+再次调用同一语句的 `get`、`all`、`run` 或 `iterate` 会使尚未结束的迭代器失效。后续的 `next()` 会抛出 `ERR_INVALID_STATE`。
 
 ### `Session`
 

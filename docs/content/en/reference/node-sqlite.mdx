@@ -35,7 +35,9 @@ Read and write SQLite limits through `db.limits`. Assign `Infinity` to restore t
 `prepare` accepts `allowBareNamedParameters`, `allowUnknownNamedParameters`, `readBigInts`, and `returnArrays` to override the database defaults.
 
 - Execution: `run(...params): StatementResultingChanges`, `get(...params)`, `all(...params)`, `iterate(...params)`
-- Metadata & config: `columns(): StatementColumnMetadata[]`, `sourceSQL`, `setReadBigInts(enabled)`, `setReturnArrays(enabled)`, `setAllowBareNamedParameters(enabled)`, `setAllowUnknownNamedParameters(enabled)`, `close()`
+- Metadata & config: `columns(): StatementColumnMetadata[]`, `sourceSQL`, `expandedSQL`, `setReadBigInts(enabled)`, `setReturnArrays(enabled)`, `setAllowBareNamedParameters(enabled)`, `setAllowUnknownNamedParameters(enabled)`, `close()`
+
+Reusing a statement with `get`, `all`, `run` or `iterate` invalidates its unfinished iterator. A subsequent `next()` throws `ERR_INVALID_STATE`.
 
 ### `Session`
 

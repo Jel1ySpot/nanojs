@@ -212,15 +212,18 @@ impl DatabaseSync {
     ) -> Result<Class<'js, StatementSync>> {
         let _busy = self.inner.enter_statement(&ctx)?;
         let connection = self.inner.connection(&ctx)?;
-        drop(
-            connection
-                .prepare_cached(&sql)
-                .map_err(|err| sqlite_error(&ctx, err))?,
-        );
+        let statement = connection
+            .prepare_cached(&sql)
+            .map_err(|err| sqlite_error(&ctx, err))?;
+        let parameters = statement.parameter_count();
+        let expanded = RefCell::new(statement.expanded_sql());
         Class::instance(
             ctx,
             StatementSync {
                 db: self.inner.clone(),
+                parameters,
+                expanded,
+                pending: RefCell::new(None),
                 sql,
                 generation: self.inner.generation.get(),
                 executing: Cell::new(false),

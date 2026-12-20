@@ -223,9 +223,7 @@ HTTP/1.1 客户端和服务端支持流式传输、协议升级和长连接池�
 
 <NodeSuite name="sqlite" lang={props.lang} />
 
-`DatabaseSync` 支持预编译语句、会话和自定义函数。`iterate()` 首次读取时加载全部行，`backup()` 同步复制数据。给 `SELECT ? / 2` 绑定 `1` 可能因整数除法得到 `0`。
-
-暂缺 `expandedSQL` 和 `constants.SQLITE_DELETE`。如果授权回调只用 `action === constants.SQLITE_DELETE` 判断删除操作，删除请求会漏过这项检查。
+`DatabaseSync` 支持预编译语句、会话和自定义函数。`iterate()` 首次读取时加载全部行。`backup()` 同步检查参数，并在 Promise 任务中执行复制。
 
 ### [`node:stream`](../../reference/node-stream/)
 

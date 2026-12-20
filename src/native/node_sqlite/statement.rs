@@ -1,6 +1,6 @@
 use super::*;
 /// A single SQLite value ready for binding.
-enum BoundParam {
+pub(super) enum BoundParam {
     Null,
     Integer(i64),
     Real(f64),
@@ -27,6 +27,9 @@ pub(super) struct StatementSync {
     pub(super) executing: Cell<bool>,
     pub(super) db: Rc<DbInner>,
     pub(super) sql: std::string::String,
+    pub(super) expanded: RefCell<Option<String>>,
+    pub(super) parameters: usize,
+    pub(super) pending: RefCell<Option<Vec<Option<BoundParam>>>>,
     pub(super) allow_bare: Cell<bool>,
     pub(super) allow_unknown: Cell<bool>,
     pub(super) read_bigints: Cell<bool>,
@@ -83,8 +86,32 @@ impl StatementSync {
         Ok(())
     }
     #[qjs(get, rename = "sourceSQL")]
-    fn source_sql(&self) -> std::string::String {
-        self.sql.clone()
+    fn source_sql(&self, ctx: Ctx<'_>) -> Result<String> {
+        drop(self.statement_connection(&ctx)?);
+        Ok(self.sql.clone())
+    }
+
+    #[qjs(get, rename = "expandedSQL")]
+    fn expanded_sql(&self, ctx: Ctx<'_>) -> Result<Option<String>> {
+        drop(self.statement_connection(&ctx)?);
+        Ok(self.expanded.borrow().clone())
+    }
+
+    #[qjs(get, rename = "parameterCount")]
+    fn parameter_count(&self) -> usize {
+        self.parameters
+    }
+
+    #[qjs(rename = "bindIteration")]
+    fn bind_iteration<'js>(&self, ctx: Ctx<'js>, args: Rest<Value<'js>>) -> Result<()> {
+        let _busy = self.step(&ctx)?;
+        let connection = self.statement_connection(&ctx)?;
+        let mut statement = connection
+            .prepare_cached(&self.sql)
+            .map_err(|e| sqlite_error(&ctx, e))?;
+        let bound = self.bind(&ctx, &mut statement, &args.0, false)?;
+        self.pending.replace(Some(bound));
+        Ok(())
     }
 
     #[qjs(rename = "setAllowBareNamedParameters")]
@@ -110,8 +137,18 @@ impl StatementSync {
     #[qjs(rename = "close")]
     fn close<'js>(&self, ctx: Ctx<'js>) -> Result<()> {
         self.check_idle(&ctx)?;
+        drop(self.statement_connection(&ctx)?);
+        self.pending.take();
+        self.expanded.take();
         self.closed.set(true);
         Ok(())
+    }
+
+    fn dispose(&self, ctx: Ctx<'_>) -> Result<()> {
+        if self.closed.get() || self.db.generation.get() != self.generation {
+            return Ok(());
+        }
+        self.close(ctx)
     }
 
     #[qjs(rename = "get")]
@@ -125,13 +162,7 @@ impl StatementSync {
         let mut statement = connection
             .prepare_cached(&self.sql)
             .map_err(|error| sqlite_error(&ctx, error))?;
-        bind_parameters(
-            &ctx,
-            &mut statement,
-            &args.0,
-            self.allow_bare.get(),
-            self.allow_unknown.get(),
-        )?;
+        self.bind(&ctx, &mut statement, &args.0, false)?;
         let mut rows = statement.raw_query();
         let Some(row) = rows.next().map_err(|error| sqlite_error(&ctx, error))? else {
             return Ok(Value::new_undefined(ctx));
@@ -143,6 +174,7 @@ impl StatementSync {
     fn all<'js>(
         &self,
         ctx: Ctx<'js>,
+        resume: bool,
         args: rquickjs::function::Rest<Value<'js>>,
     ) -> Result<Array<'js>> {
         let _busy = self.step(&ctx)?;
@@ -150,13 +182,7 @@ impl StatementSync {
         let mut statement = connection
             .prepare_cached(&self.sql)
             .map_err(|error| sqlite_error(&ctx, error))?;
-        bind_parameters(
-            &ctx,
-            &mut statement,
-            &args.0,
-            self.allow_bare.get(),
-            self.allow_unknown.get(),
-        )?;
+        self.bind(&ctx, &mut statement, &args.0, resume)?;
         let mut rows = statement.raw_query();
         let output = Array::new(ctx.clone())?;
         let mut index = 0usize;
@@ -181,13 +207,7 @@ impl StatementSync {
         let mut statement = connection
             .prepare_cached(&self.sql)
             .map_err(|error| sqlite_error(&ctx, error))?;
-        bind_parameters(
-            &ctx,
-            &mut statement,
-            &args.0,
-            self.allow_bare.get(),
-            self.allow_unknown.get(),
-        )?;
+        self.bind(&ctx, &mut statement, &args.0, false)?;
         // Step the statement exactly once to completion and drain any
         // returned rows. `raw_execute` reports `ExecuteReturnedResults` after
         // stepping once for `INSERT ... RETURNING`; re-stepping the reset
@@ -288,7 +308,7 @@ fn bind_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, index: usize) -> Result<Bo
         } else {
             0
         })),
-        rquickjs::Type::Int => Ok(BoundParam::Integer(value.as_int().unwrap_or(0) as i64)),
+        rquickjs::Type::Int => Ok(BoundParam::Real(value.as_int().unwrap_or(0) as f64)),
         rquickjs::Type::Float => Ok(BoundParam::Real(value.as_float().unwrap_or(0.0))),
         rquickjs::Type::String => {
             let text = rquickjs::String::from_js(ctx, value)?.to_string()?;
@@ -351,13 +371,13 @@ fn is_positional(statement: &Statement<'_>, index: usize) -> bool {
     }
 }
 
-fn bind_parameters<'js>(
+fn collect_parameters<'js>(
     ctx: &Ctx<'js>,
     statement: &mut Statement<'_>,
     args: &[Value<'js>],
     allow_bare: bool,
     allow_unknown: bool,
-) -> Result<()> {
+) -> Result<Vec<Option<BoundParam>>> {
     let count = statement.parameter_count();
     let mut bound: Vec<Option<BoundParam>> = (0..count).map(|_| None).collect();
     let first_is_named = args.first().is_some_and(|value| {
@@ -401,20 +421,45 @@ fn bind_parameters<'js>(
                 ctx,
                 "ERR_SQLITE_ERROR",
                 "column index out of range",
-                None,
+                Some(ffi::SQLITE_RANGE),
             ));
         };
         bound[index] = Some(bind_value(ctx, argument.clone(), index + 1)?);
     }
 
-    for (index, parameter) in bound.into_iter().enumerate() {
-        if let Some(parameter) = parameter {
-            statement
-                .raw_bind_parameter(index + 1, &parameter)
-                .map_err(|error| sqlite_error(ctx, error))?;
+    Ok(bound)
+}
+
+impl StatementSync {
+    fn bind<'js>(
+        &self,
+        ctx: &Ctx<'js>,
+        statement: &mut Statement<'_>,
+        args: &[Value<'js>],
+        resume: bool,
+    ) -> Result<Vec<Option<BoundParam>>> {
+        let pending = self.pending.take();
+        let bound = if resume {
+            pending.ok_or_else(|| js_state(ctx, "iterator was invalidated"))?
+        } else {
+            collect_parameters(
+                ctx,
+                statement,
+                args,
+                self.allow_bare.get(),
+                self.allow_unknown.get(),
+            )?
+        };
+        for (index, parameter) in bound.iter().enumerate() {
+            if let Some(parameter) = parameter {
+                statement
+                    .raw_bind_parameter(index + 1, parameter)
+                    .map_err(|error| sqlite_error(ctx, error))?;
+            }
         }
+        self.expanded.replace(statement.expanded_sql());
+        Ok(bound)
     }
-    Ok(())
 }
 
 pub(super) fn integer_value<'js>(

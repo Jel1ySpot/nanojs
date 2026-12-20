@@ -159,12 +159,46 @@ function copyColumn(column) {
     return output;
 }
 
+class StatementIterator extends Iterator {
+    #read;
+    #rows;
+    #index = 0;
+
+    constructor(read, token) {
+        if (token !== statementToken)
+            throw nodeError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor", TypeError);
+        super();
+        this.#read = read;
+    }
+    next() {
+        if (this.#read) {
+            this.#rows = this.#read(this.#rows);
+            if (this.#index < this.#rows.length) {
+                return { __proto__: null, done: false, value: this.#rows[this.#index++] };
+            }
+        }
+        return this.return();
+    }
+    return() {
+        this.#read = this.#rows = undefined;
+        return { __proto__: null, done: true, value: null };
+    }
+}
+
 class StatementSync {
-    constructor(native, token) {
+    #iteration;
+    #database;
+
+    constructor(native, token, database) {
         if (token !== statementToken) {
-            throw new TypeError("Illegal constructor");
+            throw nodeError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor", TypeError);
         }
         this[statementState] = native;
+        this.#database = database;
+    }
+
+    get expandedSQL() {
+        return this[statementState].expandedSQL;
     }
 
     get sourceSQL() {
@@ -173,25 +207,25 @@ class StatementSync {
 
     setAllowBareNamedParameters(value) {
         this[statementState].checkIdle();
-        if (typeof value !== "boolean") type("enabled", "a boolean");
+        if (typeof value !== "boolean") type("allowBareNamedParameters", "a boolean");
         this[statementState].setAllowBareNamedParameters(value);
     }
 
     setAllowUnknownNamedParameters(value) {
         this[statementState].checkIdle();
-        if (typeof value !== "boolean") type("enabled", "a boolean");
+        if (typeof value !== "boolean") type("allowUnknownNamedParameters", "a boolean");
         this[statementState].setAllowUnknownNamedParameters(value);
     }
 
     setReadBigInts(value) {
         this[statementState].checkIdle();
-        if (typeof value !== "boolean") type("enabled", "a boolean");
+        if (typeof value !== "boolean") type("readBigInts", "a boolean");
         this[statementState].setReadBigInts(value);
     }
 
     setReturnArrays(value) {
         this[statementState].checkIdle();
-        if (typeof value !== "boolean") type("enabled", "a boolean");
+        if (typeof value !== "boolean") type("returnArrays", "a boolean");
         this[statementState].setReturnArrays(value);
     }
 
@@ -200,46 +234,31 @@ class StatementSync {
     }
 
     get(...args) {
+        this.#iteration = undefined;
         return copyRow(this[statementState].get(...parameters(args)));
     }
     all(...args) {
-        return this[statementState].all(...parameters(args)).map(copyRow);
+        this.#iteration = undefined;
+        return this[statementState].all(false, ...parameters(args)).map(copyRow);
     }
     run(...args) {
+        this.#iteration = undefined;
         return this[statementState].run(...parameters(args));
     }
     columns() {
         return this[statementState].columns().map(copyColumn);
     }
 
-    iterate(...parameters) {
-        const statement = this;
+    iterate(...args) {
         const handle = this[statementState];
-        handle.checkIdle();
-        let rows,
-            index = 0,
-            done = false;
-        return {
-            [Symbol.iterator]() {
-                return this;
-            },
-            next() {
-                if (!done) {
-                    handle.checkIdle();
-                    rows ??= statement.all(...parameters);
-                    if (index < rows.length) return { done: false, value: rows[index++] };
-                    done = true;
-                    rows = undefined;
-                }
-                return { done: true, value: undefined };
-            },
-            return() {
-                if (!done) handle.checkIdle();
-                done = true;
-                rows = undefined;
-                return { done: true, value: undefined };
-            },
-        };
+        handle.bindIteration(...parameters(args));
+        const iteration = (this.#iteration = {});
+        return new StatementIterator((rows) => {
+            handle.checkIdle();
+            if (this.#iteration !== iteration)
+                throw nodeError("ERR_INVALID_STATE", "iterator was invalidated");
+            return rows ?? handle.all(true).map(copyRow);
+        }, statementToken);
     }
 }
 
@@ -247,22 +266,26 @@ function tagStatement(store, strings, values) {
     const state = store[tagStoreState];
     const sql = templateSQL(strings, values);
     const cached = state.cache.get(sql);
+    const statement = cached ?? state.db.prepare(sql);
+    // Check every call, including cache hits where a literal ? can produce
+    // the same SQL text as a previous interpolation.
+    if (statement[statementState].parameterCount !== values.length)
+        throw nodeError(
+            "ERR_INVALID_ARG_VALUE",
+            "SQL parameters must be bound using template literal placeholders.",
+            TypeError
+        );
     if (cached !== undefined) {
         state.cache.delete(sql);
         state.cache.set(sql, cached);
         return [cached, values];
     }
-    const statement = state.db.prepare(sql);
     state.cache.set(sql, statement);
     if (state.cache.size > state.capacity) {
         const oldest = state.cache.keys().next().value;
         const evicted = state.cache.get(oldest);
         state.cache.delete(oldest);
-        try {
-            evicted.close();
-        } catch {
-            // The statement may already be finalized by a database close.
-        }
+        evicted[statementState].dispose();
     }
     return [statement, values];
 }
@@ -293,7 +316,7 @@ class SQLTagStore {
                     TypeError
                 );
             }
-            if (!Number.isInteger(maxSize) || maxSize <= 0) {
+            if (!Number.isInteger(maxSize) || maxSize <= 0 || maxSize > 0x7fffffff) {
                 throw nodeError(
                     "ERR_OUT_OF_RANGE",
                     'The "maxSize" argument must be a positive integer.',
@@ -339,13 +362,7 @@ class SQLTagStore {
 
     clear() {
         const state = this[tagStoreState];
-        for (const statement of state.cache.values()) {
-            try {
-                statement.close();
-            } catch {
-                // Ignore statements finalized by a database close.
-            }
-        }
+        for (const statement of state.cache.values()) statement[statementState].dispose();
         state.cache.clear();
     }
 }
@@ -384,7 +401,14 @@ function databasePath(path) {
     return path;
 }
 
+// SQLite roots the trampoline. Only the JS database owns the user callback,
+// so QuickJS can collect a callback that closes over a statement or tag store.
+function authorizerBridge(reference) {
+    return (...args) => reference.deref()(...args);
+}
+
 class DatabaseSync {
+    #authorizer;
     constructor(path, options = {}) {
         path = databasePath(path);
         object("options", options);
@@ -443,7 +467,8 @@ class DatabaseSync {
     }
 
     close() {
-        return this[databaseState].close();
+        this[databaseState].close();
+        this.#authorizer = undefined;
     }
 
     exec(sql) {
@@ -466,7 +491,7 @@ class DatabaseSync {
             ]);
             opts = { ...opts, ...options };
         }
-        const statement = new StatementSync(this[databaseState].prepare(sql), statementToken);
+        const statement = new StatementSync(this[databaseState].prepare(sql), statementToken, this);
         if (opts.readBigInts) statement.setReadBigInts(true);
         if (opts.returnArrays) statement.setReturnArrays(true);
         if (opts.allowBareNamedParameters === false) statement.setAllowBareNamedParameters(false);
@@ -564,7 +589,10 @@ class DatabaseSync {
     }
 
     setAuthorizer(callback) {
-        return this[databaseState].setAuthorizer(callback);
+        const bridge =
+            typeof callback === "function" ? authorizerBridge(new WeakRef(callback)) : callback;
+        this[databaseState].setAuthorizer(bridge);
+        this.#authorizer = callback;
     }
 
     location(dbName = "main") {
@@ -577,7 +605,7 @@ if (typeof Symbol.dispose === "symbol") {
     Object.defineProperty(StatementSync.prototype, Symbol.dispose, {
         configurable: true,
         value() {
-            this.close();
+            this[statementState].dispose();
         },
     });
     Object.defineProperty(Session.prototype, Symbol.dispose, {
@@ -593,7 +621,7 @@ if (typeof Symbol.dispose === "symbol") {
     Object.defineProperty(DatabaseSync.prototype, Symbol.dispose, {
         configurable: true,
         value() {
-            if (this[databaseState].isOpen) this[databaseState].close();
+            if (this[databaseState].isOpen) this.close();
         },
     });
 }

@@ -186,6 +186,62 @@ db.function('nested',()=>{assert.throws(()=>stmt.close(),{code:'ERR_INVALID_STAT
 
 #[cfg(feature = "node")]
 #[test]
+fn sqlite_iterator_ownership_and_bindings() {
+    let dir = TempDir::new("sqlite-iteration");
+    let entry = dir.write(
+        "iteration.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import {DatabaseSync,StatementSync,constants} from 'node:sqlite';
+assert.throws(()=>new StatementSync(),{code:'ERR_ILLEGAL_CONSTRUCTOR'});
+const db = new DatabaseSync(':memory:');
+const stmt=db.prepare('select ? as n');
+const first=stmt.iterate(3);
+assert(first instanceof Iterator);
+assert.equal(stmt.expandedSQL,'select 3.0 as n');
+assert.deepEqual(first.toArray().map(row=>row.n),[3]);
+const old=stmt.iterate(2);
+stmt.run(3);
+assert.throws(()=>old.next(),{code:'ERR_INVALID_STATE'});
+assert.throws(()=>stmt.get(1,2),{errcode:25,errstr:'column index out of range'});
+stmt.close();
+assert.throws(()=>stmt.expandedSQL,{code:'ERR_INVALID_STATE'});
+assert.throws(()=>stmt.close(),{code:'ERR_INVALID_STATE'});
+stmt[Symbol.dispose]();
+assert.throws(()=>db.createTagStore(2**31),{code:'ERR_OUT_OF_RANGE'});
+const sql=db.createTagStore();
+sql.run`create table t(x)`;
+const stale=sql.iterate`insert into t values (${1}) returning x`;
+sql.run`insert into t values (${2}) returning x`;
+assert.throws(()=>stale.next(),{code:'ERR_INVALID_STATE'});
+assert.throws(()=>sql.run`insert into t values (?) returning x`,{code:'ERR_INVALID_ARG_VALUE'});
+assert.equal(sql.get`select count(*) as n from t`.n,1);
+let authorized=false;
+db.setAuthorizer(()=>{authorized=true;return constants.SQLITE_OK});
+gc();
+db.exec('select 1');
+assert(authorized);
+function cycle() {
+    const store=new DatabaseSync(':memory:').createTagStore();
+    store.db.setAuthorizer(()=>store.db.isOpen ? constants.SQLITE_OK : constants.SQLITE_DENY);
+    return new WeakRef(store);
+}
+const ref=cycle();
+await new Promise(resolve=>process.nextTick(resolve));
+gc();
+assert.equal(ref.deref(),undefined);
+"#,
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--expose-gc")
+        .arg(entry)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn sqlite_backup_validation_and_flags() {
     let dir = TempDir::new("backup-options");
     let entry = dir.write("backup.mjs", r#"

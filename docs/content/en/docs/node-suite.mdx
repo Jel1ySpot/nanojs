@@ -223,9 +223,7 @@ Supports callbacks, `readline/promises`, completion and async iteration. Iterato
 
 <NodeSuite name="sqlite" lang={props.lang} />
 
-`DatabaseSync` supports prepared statements, sessions and user-defined functions. `iterate()` loads all rows on first use, and `backup()` copies synchronously. Binding `1` in `SELECT ? / 2` can return `0` through integer division.
-
-`expandedSQL` and `constants.SQLITE_DELETE` are missing. An authorizer that checks only `action === constants.SQLITE_DELETE` will miss deletions.
+`DatabaseSync` supports prepared statements, sessions and user-defined functions. `iterate()` loads all rows on first use. `backup()` validates arguments synchronously and performs the copy in a promise job.
 
 ### [`node:stream`](../../reference/node-stream/)
 

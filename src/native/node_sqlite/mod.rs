@@ -417,6 +417,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Object
     set_constant(&constants, "SQLITE_INSERT", ffi::SQLITE_INSERT)?;
     set_constant(&constants, "SQLITE_PRAGMA", ffi::SQLITE_PRAGMA)?;
     set_constant(&constants, "SQLITE_READ", ffi::SQLITE_READ)?;
+    set_constant(&constants, "SQLITE_DELETE", ffi::SQLITE_DELETE)?;
     set_constant(&constants, "SQLITE_SELECT", ffi::SQLITE_SELECT)?;
     set_constant(&constants, "SQLITE_TRANSACTION", ffi::SQLITE_TRANSACTION)?;
     set_constant(&constants, "SQLITE_UPDATE", ffi::SQLITE_UPDATE)?;

@@ -80,6 +80,8 @@ console.log(sql.get`SELECT count(*) AS n FROM starts WHERE service = ${service}`
 
 Supports `sql.get`, `sql.all`, `sql.iterate`, `sql.run`, `sql.size`, `sql.capacity`, `sql.db`, and `sql.clear()`.
 
+Use template expressions for every SQL parameter. The cache accepts capacities from 1 to 2,147,483,647.
+
 ## Backups & serialization
 
 ```js
@@ -121,4 +123,4 @@ SQLite errors include `code`, `errcode`, and `errstr`; user-defined function exc
 | `ERR_OUT_OF_RANGE` | Integer out of range |
 | `ERR_LOAD_SQLITE_EXTENSION` | Extension load failure |
 
-`StatementSync.expandedSQL` and lazy streaming cursors are not implemented. Building session support requires `libclang` (included in the Nix shell).
+Use `StatementSync.expandedSQL` to inspect bound values. JavaScript numbers bind as SQLite REAL and BigInts as INTEGER. Building session support requires `libclang` (included in the Nix shell).

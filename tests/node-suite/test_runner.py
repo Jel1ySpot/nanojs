@@ -213,6 +213,24 @@ class SuiteTests(unittest.TestCase):
                       raw.replace("node:819", "node:901"), raw + "extra diagnostic\n"):
             self.assertNotEqual(run.normalize_output(other, "/work", "/opt/njs"), expected)
 
+    def test_release_independent_diagnostics(self):
+        import run
+        template = ("Welcome to nanojs v{0}.\\n"
+                    "expected Node.js v24.24.0\n"
+                    "child: error\\\\n\\\\nnanojs v{1}\\\\n\nnanojs v{0}\n")
+        baseline = template.format("0.1.0", "0.1.0")
+        rule = dict(verify=dict(exit=1, contains=["Welcome to nanojs v<nanojs-version>."],
+                                sha256=hashlib.sha256(baseline.encode()).hexdigest()))
+        for version in (run.NANOJS_VERSION, "1.2.30-rc.1+build.42"):
+            with self.subTest(version=version), patch("run.NANOJS_VERSION", version):
+                output = template.format(version, version)
+                self.assertTrue(verify_overlay(rule, 1, output))
+                self.assertFalse(verify_overlay(rule, 1, output.replace("24.24.0", "24.24.1")))
+                self.assertFalse(verify_overlay(rule, 1, output + "extra\n"))
+                self.assertFalse(verify_overlay(rule, 1, template.format(version, "9.9.9")))
+        with patch("run.NANOJS_VERSION", "1.2.3"):
+            self.assertFalse(verify_overlay(rule, 1, template.format("1.2.3", "0.1.0")))
+
     def test_targeted_overlays(self):
         import run
         first = ('not ok 1 - same title\n  ---\n  message: "private flag"\n'

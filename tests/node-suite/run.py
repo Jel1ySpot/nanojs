@@ -12,12 +12,14 @@ import signal
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+NANOJS_VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 OUT = ROOT / "target/node-suite"
 WINDOWS = os.name == "nt"
 BINARY = ROOT / ("target/release/nanojs.exe" if WINDOWS else "target/release/nanojs")
@@ -169,11 +171,24 @@ def normalize_output(output, cwd, binary=None):
     return re.sub(r"((?:node|njs):internal/[\w./-]+\.js):\d+:\d+", r"\1", output)
 
 
+# Exception footers and REPL greetings can be quoted inside child output.
+VERSION_FIELD = re.compile(r"(?:\b|(?<=\\n))nanojs v([0-9][0-9A-Za-z.+-]*?)(?=\.?(?:\\+n|\n|\Z))")
+
+
+def digest(text):
+    # Keep the byte representation of the reviewed hashes across releases.
+    # Check every version first so a stale binary cannot match the baseline.
+    if any(m[1] != NANOJS_VERSION for m in VERSION_FIELD.finditer(text)):
+        return None
+    canonical = VERSION_FIELD.sub("nanojs v0.1.0", text)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def matches_output(rule, status, output):
     check = rule["verify"]
     return (status == check["exit"]
-            and all(s in output for s in check["contains"])
-            and hashlib.sha256(output.encode()).hexdigest() in output_digests(check["sha256"]))
+            and all(s.replace("<nanojs-version>", NANOJS_VERSION) in output for s in check["contains"])
+            and digest(output) in output_digests(check["sha256"]))
 
 
 def verify_overlay(rule, status, output):

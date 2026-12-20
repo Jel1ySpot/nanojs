@@ -218,7 +218,7 @@
       "contains": [
         "throws_error7.js:1",
         "{ toString: [Function: toString] }",
-        "nanojs v0.1.0\\n",
+        "nanojs v<nanojs-version>\\n",
         "Node\\.js \\S+"
       ],
       "sha256": [
@@ -235,7 +235,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "Welcome to nanojs v0.1.0.",
+        "Welcome to nanojs v<nanojs-version>.",
         "Welcome to Node.js v24.24.0.",
         "for more information.\\n> "
       ],
@@ -1856,7 +1856,7 @@
       "contains": [
         "throws_error7.js:1",
         "{ toString: [Function: toString] }",
-        "nanojs v0.1.0\\n",
+        "nanojs v<nanojs-version>\\n",
         "Node\\.js \\S+"
       ],
       "sha256": "88f3d3697174d2a43eeb4c3d5e4623ce53d124999655cca53b0f4362bb48a1ba"
@@ -1885,7 +1885,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "Welcome to nanojs v0.1.0.",
+        "Welcome to nanojs v<nanojs-version>.",
         "Welcome to Node.js v24.24.0.",
         "for more information.\\n> "
       ],
@@ -3024,7 +3024,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3043,7 +3043,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3080,7 +3080,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3099,7 +3099,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3118,7 +3118,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3137,7 +3137,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3156,7 +3156,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3175,7 +3175,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3194,7 +3194,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3213,7 +3213,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3232,7 +3232,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3251,7 +3251,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3270,7 +3270,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3289,7 +3289,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3308,7 +3308,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3327,7 +3327,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3346,7 +3346,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3367,7 +3367,7 @@
       "contains": [
         "at <project-root>/test/fixtures/errors/timeout_throw.js:27:3",
         "Timeout._onTimeout",
-        "nanojs v0.1.0"
+        "nanojs v<nanojs-version>"
       ],
       "sha256": "ae710c7321d2facc0971d021305f771d9aab451c036b2ccfe160c57fcc706d08"
     }
@@ -3384,7 +3384,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3405,7 +3405,7 @@
       "contains": [
         "new Promise (native)",
         "new Promise (<anonymous>)",
-        "nanojs v0.1.0"
+        "nanojs v<nanojs-version>"
       ],
       "sha256": "f0534b77dbf20aa04514a75702124fde67633edc842990d19d699d52ad556ee7"
     }
@@ -3441,7 +3441,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3460,7 +3460,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3479,7 +3479,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3498,7 +3498,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3517,7 +3517,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3536,7 +3536,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3555,7 +3555,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3574,7 +3574,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3593,7 +3593,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3612,7 +3612,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3631,7 +3631,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3652,7 +3652,7 @@
       "contains": [
         "SyntaxError: variable name expected",
         "SyntaxError: Unexpected number",
-        "nanojs v0.1.0"
+        "nanojs v<nanojs-version>"
       ],
       "sha256": "8dbd54abdf152408ee6b8696d82aa89ab9b49e59fe0411699eb15235b790e845"
     }
@@ -3669,7 +3669,7 @@
     "verify": {
       "exit": 1,
       "contains": [
-        "nanojs v0.1.0",
+        "nanojs v<nanojs-version>",
         "Node.js <node-version>",
         "assertSnapshot"
       ],
@@ -3690,7 +3690,7 @@
       "contains": [
         "SyntaxError: variable name expected",
         "SyntaxError: Unexpected number",
-        "nanojs v0.1.0"
+        "nanojs v<nanojs-version>"
       ],
       "sha256": "6d706209897f6cd55055e0f14f20f836efecd92d945d4a1b104af643f0917379"
     }

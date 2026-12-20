@@ -1,17 +1,12 @@
 """Audit individual Linux Node test cases separately from the file report."""
-import hashlib
 import json
 import re
 from collections import Counter
 
-from run import HERE, OUT, OVERLAYS, TAP_FOOTER, TAP_HEADER, TAP_POINT, tap_failures
+from run import HERE, OUT, OVERLAYS, TAP_FOOTER, TAP_HEADER, TAP_POINT, digest, tap_failures
 
 CATEGORIES = {"private API", "V8-specific", "legacy API"}
 OUTCOMES = ("passed", "failed", "ignored", "overlay", "skipped", "todo")
-
-
-def digest(text):
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def load_ignores(config):

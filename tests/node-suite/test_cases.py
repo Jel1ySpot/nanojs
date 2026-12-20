@@ -123,6 +123,17 @@ class CaseTests(unittest.TestCase):
         for output in ("unexpected\n", "exact\nmore\n", TAP):
             self.assertFalse(count(rule, output)[2])
 
+    def test_script_digest_tracks_the_build_version(self):
+        original = "private API\nnanojs v1.2.3\n"
+        with patch("run.NANOJS_VERSION", "1.2.3"):
+            rule = dict(file=FILE, category="private API", rationale="Private fixture",
+                        sha256=cases.digest(original))
+        with patch("run.NANOJS_VERSION", "1.2.4"):
+            updated = original.replace("1.2.3", "1.2.4")
+            self.assertEqual(count(rule, updated)[1]["ignored"], 1)
+            self.assertEqual(count(rule, original)[1]["failed"], 1)
+            self.assertEqual(count(rule, updated + "extra\n")[1]["failed"], 1)
+
     def test_reject_broad_overlapping_or_unsupported_rules(self):
         for rules in ([LAUNCH, LAUNCH], [LAUNCH, RULE], [RULE, RULE], [RULE, LAUNCH],
                       [dict(RULE, file="parallel/test-*.js")], [dict(RULE, category="timeout")],

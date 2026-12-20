@@ -65,6 +65,7 @@ class LockManager {
         }
         subscribed("locks.request.start")?.publish({ name, mode });
         let error, ticket, abort;
+        let granted = false;
         try {
             ticket = native.lockRequest(name, mode === "shared", ifAvailable, steal);
             if (!ticket) {
@@ -78,21 +79,21 @@ class LockManager {
                     throw signal?.reason ?? domError("AbortError", "The operation was aborted");
                 signal?.removeEventListener("abort", abort);
             }
-            const loss = ticket.loss.then((stolen) => {
-                if (stolen) throw domError("AbortError", "Lock was stolen");
-            });
-            const granted = Promise.resolve().then(() => {
+            granted = true;
+            const result = Promise.resolve().then(() => {
                 subscribed("locks.request.grant")?.publish({ name, mode });
                 return callback(new Lock(name, mode));
             });
-            return await Promise.race([granted, loss]);
+            return await Promise.race([result, ticket.loss]);
         } catch (caught) {
             error = caught;
             throw caught;
         } finally {
             if (abort) signal?.removeEventListener("abort", abort);
-            if (ticket) native.lockRelease(name, ticket.token);
+            const stolen = ticket && !native.lockRelease(name, ticket.token) && granted;
+            if (stolen) error = domError("AbortError", "The operation was aborted");
             subscribed("locks.request.end")?.publish({ name, mode, ifAvailable, steal, error });
+            if (stolen) throw error;
         }
     }
     async query() {

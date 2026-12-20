@@ -305,3 +305,26 @@ server.listen(0, "127.0.0.1", () => {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "detached");
 }
+
+#[test]
+fn stolen_locks_reject_before_callback_completion_can_win() {
+    run_node_fixture(
+        "lock-steal",
+        r#"
+import assert from "node:assert/strict";
+import {locks} from "node:worker_threads";
+const original = locks.request("race", async () => 1);
+const rejected = assert.rejects(original, {name: "AbortError"});
+assert.equal(await locks.request("race", {steal:true}, () => 2), 2);
+await rejected;
+const holders = [0,1].map(() => assert.rejects(
+    locks.request("shared", {mode:"shared"}, () => new Promise(()=>{})),
+    {name:"AbortError"}
+));
+await locks.request("shared", {steal:true}, () => {});
+await Promise.all(holders);
+assert.equal((await locks.query()).held.length, 0);
+console.log("node-ok");
+"#,
+    );
+}

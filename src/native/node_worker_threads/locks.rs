@@ -118,14 +118,19 @@ fn request<'js>(
 }
 
 #[rquickjs::function]
-fn release(ctx: Ctx<'_>, name: String, token: u64) {
+fn release(ctx: Ctx<'_>, name: String, token: u64) -> bool {
     let workers = state::<Workers>(&ctx);
     let mut table = workers.group().locks.lock().unwrap();
-    if let Some(queue) = table.0.get_mut(&name) {
-        if !queue.remove(|r| r.token != token) {
-            table.0.remove(&name);
-        }
+    let Some(queue) = table.0.get_mut(&name) else {
+        return false;
+    };
+    // A steal can precede delivery of its async notification. Check ownership
+    // and release under the same mutex before settling the holder's promise.
+    let held = queue.held.iter().any(|r| r.token == token);
+    if !queue.remove(|r| r.token != token) {
+        table.0.remove(&name);
     }
+    held
 }
 
 #[rquickjs::function]

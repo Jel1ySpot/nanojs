@@ -11,6 +11,8 @@ njx --help
 
 Use `njx <command> --help` for command-specific options. After the entry file or command name, `run`, `task` and `bin` forward arguments to the child process. For example, `njx run --help` shows njx help and `njx run app.mjs --help` passes `--help` to the script.
 
+When stderr supports terminal colors, `njx sync`, `njx run` and other commands that sync dependencies show the current package and operation. Once resolution finishes, the progress bar counts installed packages. The final line reports the package count, how many compiled archives were reused and elapsed time. Redirect stderr or set `NO_COLOR=1` or `TERM=dumb` to hide progress. Script output on stdout stays unchanged.
+
 For `njx build --profile`, set `NJX_NANOJS_SOURCE` to the root of a trusted nanojs checkout.
 
 To build both `nanojs` and `njx` from the repository root:

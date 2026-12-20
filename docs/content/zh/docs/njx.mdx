@@ -11,6 +11,8 @@ njx --help
 
 运行 `njx <command> --help` 查看子命令选项。`run`、`task` 和 `bin` 会将入口文件或命令名之后的参数传给子进程。例如，`njx run --help` 显示 njx 的帮助，`njx run app.mjs --help` 则将 `--help` 传给脚本。
 
+当标准错误连接到支持彩色输出的终端时，`njx sync`、`njx run` 等命令在同步依赖时会显示当前包名和操作。依赖解析完成后，进度条会显示已安装的包数和总数。同步成功后会汇总包数、复用的编译归档数和耗时。重定向标准错误，或设置 `NO_COLOR=1` 或 `TERM=dumb` 可隐藏进度。脚本的标准输出保持不变。
+
 使用 `njx build --profile` 时，请将 `NJX_NANOJS_SOURCE` 设为可信的 nanojs 源码仓库根目录。
 
 在仓库根目录执行以下命令可同时构建 `nanojs` 与 `njx`：

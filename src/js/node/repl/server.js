@@ -189,11 +189,11 @@ export class REPLServer extends Interface {
     _evaluate(line) {
         const code = this._buffer + line + "\n";
         this.lines.push(line);
-        this.eval(code, this.context, "REPL" + ++evaluationId, (error, value) => {
+        this.eval(code, this.context, "REPL" + ++evaluationId, (error, value, source) => {
             if (error instanceof Recoverable) this._buffer = code;
             else {
                 this.clearBufferedCommand();
-                if (error != null) this._showError(error, code);
+                if (error != null) this._showError(error, source);
                 else if (code.trim() && (!this.ignoreUndefined || value !== undefined)) {
                     this.last = value;
                     const text =

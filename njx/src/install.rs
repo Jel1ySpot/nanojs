@@ -27,9 +27,13 @@ pub fn install(package: &str, options: SyncOptions, prebuilt: bool, upgrade: boo
     fs::create_dir_all(&bin)?;
     let stage = tempfile::tempdir_in(&bin)?;
     stage_commands(package, options, prebuilt, upgrade, stage.path())?;
+    publish_commands(stage.path(), &bin, upgrade)
+}
+
+fn publish_commands(stage: &Path, bin: &Path, upgrade: bool) -> Result<()> {
     // Finish building and validating every command before replacing any of them.
     let mut commands = Vec::new();
-    for entry in fs::read_dir(stage.path())? {
+    for entry in fs::read_dir(stage)? {
         let entry = entry?;
         let dest = bin.join(entry.file_name());
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -38,17 +42,20 @@ pub fn install(package: &str, options: SyncOptions, prebuilt: bool, upgrade: boo
             !matches!(name.as_str(), "njx" | "njx.cmd" | "njx.exe"),
             "reserved njx launcher"
         );
-        if dest.try_exists()? {
-            ensure!(upgrade, "{} already exists", dest.display());
-            ensure!(
-                !dest.is_symlink()
-                    && dest.is_file()
-                    && !["nanojs", "esbuild", "tsgo"]
-                        .iter()
-                        .any(|tool| name == crate::toolchain::executable_name(tool)),
-                "refusing to replace {}",
-                dest.display()
-            );
+        match fs::symlink_metadata(&dest) {
+            Ok(metadata) => {
+                ensure!(upgrade, "{} already exists", dest.display());
+                ensure!(
+                    metadata.is_file()
+                        && !["nanojs", "esbuild", "tsgo"]
+                            .iter()
+                            .any(|tool| name == crate::toolchain::executable_name(tool)),
+                    "refusing to replace {}",
+                    dest.display()
+                );
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
         }
         commands.push((tempfile::TempPath::try_from_path(entry.path())?, dest));
     }
@@ -59,6 +66,30 @@ pub fn install(package: &str, options: SyncOptions, prebuilt: bool, upgrade: boo
             command.persist_noclobber(&dest)?;
         }
         println!("{}", dest.display());
+    }
+    Ok(())
+}
+
+#[test]
+fn dangling_command_is_never_replaced() -> Result<()> {
+    let bin = tempfile::tempdir()?;
+    let dest = bin.path().join("hello");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("missing", &dest)?;
+    #[cfg(windows)]
+    if let Err(err) = std::os::windows::fs::symlink_file("missing", &dest) {
+        if err.raw_os_error() == Some(1314) {
+            eprintln!("creating symlinks requires Windows Developer Mode or symlink privileges");
+            return Ok(());
+        }
+        return Err(err.into());
+    }
+    for (upgrade, message) in [(false, "already exists"), (true, "refusing to replace")] {
+        let stage = tempfile::tempdir_in(bin.path())?;
+        fs::write(stage.path().join("hello"), b"new")?;
+        let err = publish_commands(stage.path(), bin.path(), upgrade).unwrap_err();
+        assert!(err.to_string().contains(message), "{err}");
+        assert_eq!(fs::read_link(&dest)?, Path::new("missing"));
     }
     Ok(())
 }

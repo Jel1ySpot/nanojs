@@ -19,9 +19,11 @@ const SUPPORT: &[&str] = &[
     "test/common/package.json",
     "test/common/index.js",
     "test/common/index.mjs",
+    "test/common/arraystream.js",
     "test/common/child_process.js",
     "test/common/fixtures.js",
     "test/common/gc.js",
+    "test/common/repl.js",
     "test/common/tmpdir.js",
     "test/fixtures/a.js",
     "test/fixtures/deep-exit.js",
@@ -35,6 +37,7 @@ const SUPPORT: &[&str] = &[
     "test/fixtures/process/gc-not-close.mjs",
     "test/fixtures/process/unregister-function.mjs",
     "test/fixtures/process/unregister.mjs",
+    "test/fixtures/sqlite/backup-last-request.mjs",
 ];
 
 // Extract once, then copy only the inputs needed by each test. Keeping the
@@ -148,6 +151,9 @@ node_tests! {
     test_esm_path_posix => "test/es-module/test-esm-path-posix.mjs",
     test_esm_path_win32 => "test/es-module/test-esm-path-win32.mjs",
     test_aborted_util => "test/parallel/test-aborted-util.js",
+    // common.mustNotCall captures its call site with util.getCallSites.
+    #[cfg(feature = "debug")]
+    test_abortsignal_any => "test/parallel/test-abortsignal-any.mjs",
     test_abortsignal_any_source_gc => "test/parallel/test-abortsignal-any-source-gc.mjs",
     test_child_process_env => "test/parallel/test-child-process-env.js",
     test_child_process_spawn_args => "test/parallel/test-child-process-spawn-args.mjs",
@@ -195,7 +201,11 @@ node_tests! {
     test_process_env => "test/parallel/test-process-env.js",
     test_process_exec_argv => "test/parallel/test-process-exec-argv.js",
     test_process_finalization => "test/parallel/test-process-finalization.mjs",
+    test_repl_custom_eval => "test/parallel/test-repl-custom-eval.js",
     test_source_map_invalid_url => "test/parallel/test-source-map-invalid-url.js",
+    test_sqlite_backup => "test/parallel/test-sqlite-backup.mjs",
+    test_sqlite_statement_sync => "test/parallel/test-sqlite-statement-sync.js",
+    test_sqlite_udf_close => "test/parallel/test-sqlite-udf-close.js",
     test_stream_set_default_hwm => "test/parallel/test-stream-set-default-hwm.js",
     test_trace_exit_stack_limit => "test/parallel/test-trace-exit-stack-limit.js",
     test_url_fileurltopath => "test/parallel/test-url-fileurltopath.js",

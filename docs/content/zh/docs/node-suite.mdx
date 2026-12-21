@@ -225,6 +225,8 @@ HTTP/1.1 客户端和服务端支持流式传输、协议升级和长连接池�
 
 `DatabaseSync` 支持预编译语句、会话和自定义函数。`iterate()` 首次读取时加载全部行。`backup()` 同步检查参数，并在 Promise 任务中执行复制。
 
+Node.js 24.24.0 的测试要求 `sqlite.db.query` 订阅者关闭数据库或语句时抛出 `ERR_INVALID_STATE`。nanojs 在执行结束后发布事件，因此订阅者可以关闭数据库或语句，也可以再次查询。SQLite 用户自定义函数在执行期间仍受重入限制。
+
 ### [`node:stream`](../../reference/node-stream/)
 
 <NodeSuite name="stream" lang={props.lang} />

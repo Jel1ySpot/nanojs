@@ -225,6 +225,8 @@ Supports callbacks, `readline/promises`, completion and async iteration. Iterato
 
 `DatabaseSync` supports prepared statements, sessions and user-defined functions. `iterate()` loads all rows on first use. `backup()` validates arguments synchronously and performs the copy in a promise job.
 
+Node.js 24.24.0 expects `sqlite.db.query` subscribers to receive `ERR_INVALID_STATE` when closing the database or statement. nanojs publishes after execution, so subscribers can close either resource or run another query. The execution guards still apply inside SQLite user-defined functions.
+
 ### [`node:stream`](../../reference/node-stream/)
 
 <NodeSuite name="stream" lang={props.lang} />

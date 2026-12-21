@@ -103,7 +103,7 @@ cargo test --locked --features full --test node_compat test_path
 cargo test --locked --features full --test node_compat -- --list
 ```
 
-The case list in `tests/node_compat.rs` covers paths, file URLs, module loading, file I/O, environment variables, subprocesses, OS constants and streams. It includes Windows drive and device paths and Linux directory creation errors. It also checks abort signal lifetimes, Web Locks, process finalization, worker arguments, invalid source map URLs and exit stack limits.
+The case list in `tests/node_compat.rs` covers paths, file URLs, module loading, file I/O, environment variables, subprocesses, OS constants and streams. It includes Windows drive and device paths and Linux directory creation errors. It also checks abort signal composition and lifetimes, Web Locks, process finalization, worker arguments, custom REPL evaluators, invalid source map URLs and exit stack limits. SQLite cases cover backups, prepared statements and reentrant calls from user-defined functions.
 
 The runner verifies the archive SHA-256 and extracts the original tests, helpers and fixtures. Each ignored case includes a reason. To run one filesystem case, use `cargo test --locked --features full --test node_compat test_fs_mkdir -- --exact`.
 

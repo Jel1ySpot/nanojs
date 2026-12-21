@@ -19,6 +19,7 @@ pub fn execute(command: Cli) -> Result<()> {
     match command {
         Cli::Init => manifest::init(),
         Cli::Setup => setup::setup(),
+        Cli::Update => crate::update::run(),
         Cli::Task {
             invocation,
             list,

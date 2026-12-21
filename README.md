@@ -57,6 +57,8 @@ curl.exe -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/i
 
 Open a new terminal and run `njx --version`. Run `njx setup` to install the runtime, esbuild and tsgo, then follow the printed `PATH` instructions. See the [installation guide](https://jel1yspot.github.io/nanojs/docs/) for custom directories and manual installation.
 
+Run `njx update` to switch a script installation to the latest published build. Previous builds stay in `~/.njx/versions/`. If your copy predates this command, rerun the installer once.
+
 ### Other installation options
 
 Install the runtime and the package manager separately with [the native build prerequisites](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix). Default Linux and macOS builds require ICU4C 75+. Windows uses embedded ICU4X.

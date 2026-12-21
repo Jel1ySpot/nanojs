@@ -20,22 +20,31 @@ pub fn get(rel: &str, url: &str) -> Result<Vec<u8>> {
         } else {
             format!("{}/{rel}", proxy.trim_end_matches('/'))
         };
-        let result = output(Command::new("curl").args([
-            "-q",
-            "-gfsSL",
-            "--proto",
-            "=https,http",
-            "--max-time",
-            "90",
-            "--",
-            &url,
-        ]));
-        match result {
+        match download(&url, "=https,http") {
             Ok(data) => return Ok(data),
             Err(e) => last = Some(e),
         }
     }
     Err(last.context("empty NJX_PROXY")?)
+}
+
+// The self-update checksum and archive must come from the project over
+// HTTPS. Package mirrors are not a trust root for the updater.
+pub fn https(url: &str) -> Result<Vec<u8>> {
+    download(url, "=https")
+}
+
+fn download(url: &str, protocols: &str) -> Result<Vec<u8>> {
+    output(Command::new("curl").args([
+        "-q",
+        "-gfsSL",
+        "--proto",
+        protocols,
+        "--max-time",
+        "90",
+        "--",
+        url,
+    ]))
 }
 
 pub fn unpack(reader: impl Read, dest: &Path, npm: bool) -> Result<()> {

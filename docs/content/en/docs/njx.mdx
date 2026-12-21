@@ -2,14 +2,16 @@
 
 `njx` is the companion package manager, toolchain manager, and application builder for nanojs. It resolves locked dependencies from Git releases, npm, and JSR, compiles them into NJC v2 archives, and packages standalone executables.
 
-Install `njx` with Rust 1.89 or later and a C compiler:
+Use the [install script](../#install-njx) for a versioned installation. Run `njx update` to verify and activate the latest build. The command uses `curl` to fetch the release manifest, checksums and archive directly from GitHub, independently of `NJX_PROXY`. Both launchers continue to select the same build after `njx setup`.
+
+To install via Cargo, use Rust 1.89 or later and a C compiler.
 
 ```sh
 cargo install njx --locked
 njx --help
 ```
 
-Use `njx <command> --help` for command-specific options. After the entry file or command name, `run`, `task` and `bin` forward arguments to the child process. For example, `njx run --help` shows njx help and `njx run app.mjs --help` passes `--help` to the script.
+Use `njx <command> --help` for command-specific options. Commands and options take precedence over local filenames. To run a file named `update`, use `njx run ./update`. After the entry file or command name, `run`, `task` and `bin` forward arguments to the child process. For example, `njx run --help` shows njx help and `njx run app.mjs --help` passes `--help` to the script.
 
 When stderr supports terminal colors, `njx sync`, `njx run` and other commands that sync dependencies show the current package and operation. Once resolution finishes, the progress bar counts installed packages. The final line reports the package count, how many compiled archives were reused and elapsed time. Redirect stderr or set `NO_COLOR=1` or `TERM=dumb` to hide progress. Script output on stdout stays unchanged.
 

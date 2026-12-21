@@ -32,6 +32,12 @@ Each build lives in `$NJX_ROOT/versions/njx-alpha-<version>-<sha>/`. `NJX_ROOT` 
 
 On Unix the launcher links to `$NJX_ROOT/bin/njx`, a symlink to the active executable. On Windows the `njx.cmd` launchers read the release tag from `$NJX_ROOT/current`. Both directories select the same build after `njx setup`. Open a new terminal and run `njx --version` to check the installation.
 
+### Update njx
+
+Run `njx update` from either launcher. It reads the repository's latest `LATEST_VERSION` over HTTPS, verifies the release archive against `SHA256SUMS.txt`, checks the executable's version and switches the active build. The next invocation uses the new build. Earlier builds stay in `versions/`. A failed download or verification leaves the active build unchanged.
+
+The command recognizes new commits with the same version number and skips older versions. It uses the running installation's directory and leaves `PATH` and other tools unchanged. For older installations without this command, rerun the installer once. For Cargo or manual installations, repeat the corresponding installation procedure.
+
 ### Via Cargo
 
 Requires Rust 1.89 or later and a C compiler:

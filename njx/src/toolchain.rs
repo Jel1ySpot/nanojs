@@ -32,7 +32,7 @@ mod platform;
 pub(crate) use platform::executable_name;
 use platform::local;
 
-fn executable(path: &Path) -> Result<()> {
+pub(crate) fn executable(path: &Path) -> Result<()> {
     ensure!(path.is_file(), "missing tool {}", path.display());
     #[cfg(unix)]
     {
@@ -150,7 +150,7 @@ fn parse_tag(tag: &str) -> Result<(Version, &str)> {
     Ok((Version::parse(v)?, sha))
 }
 
-fn release_suffix() -> Result<String> {
+pub(crate) fn release_target() -> Result<&'static str> {
     let target = env!("NJX_TARGET");
     ensure!(
         matches!(
@@ -161,9 +161,13 @@ fn release_suffix() -> Result<String> {
                 | "x86_64-unknown-linux-gnu"
                 | "x86_64-pc-windows-msvc"
         ),
-        "no managed nanojs releases for {target}"
+        "no managed releases for {target}"
     );
-    Ok(format!("-{target}-release-full"))
+    Ok(target)
+}
+
+fn release_suffix() -> Result<String> {
+    Ok(format!("-{}-release-full", release_target()?))
 }
 
 fn select(range: &str) -> Result<String> {

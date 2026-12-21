@@ -2,6 +2,10 @@
 param([string]$Njx = "$PSScriptRoot\..\target\debug\njx.exe")
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path ([IO.Path]::GetTempPath()) ("njx install " + [guid]::NewGuid())
+$previous = @{}
+foreach ($key in 'NJX_ROOT', 'NJX_INSTALL_DIR', 'NJX_NO_MODIFY_PATH', 'FIXTURES', 'HTTPS_PROXY', 'NO_PROXY') {
+    $previous[$key] = [Environment]::GetEnvironmentVariable($key)
+}
 $env:NJX_ROOT = "$dir\tools"
 $env:NJX_INSTALL_DIR = "$dir\local bin"
 $env:NJX_NO_MODIFY_PATH = '1'
@@ -15,6 +19,23 @@ try {
     $installer = "$dir\scripts\install.ps1"
     [void][IO.Directory]::CreateDirectory("$dir\scripts")
     Copy-Item "$PSScriptRoot\..\scripts\install.ps1" $installer
+    # Rust spawns curl directly. Serve the same offline files to njx update.
+    @'
+use std::{env, fs::File, io};
+fn main() {
+    let args: Vec<_> = env::args().collect();
+    assert!(args.windows(2).any(|pair| pair == ["--proto", "=https"]));
+    let url = args.last().unwrap();
+    assert!(url.starts_with("https://"));
+    let path = std::path::PathBuf::from(env::var_os("FIXTURES").unwrap()).join(url.rsplit('/').next().unwrap());
+    io::copy(&mut File::open(path).unwrap(), &mut io::stdout()).unwrap();
+}
+'@ | rustc - -o "$dir\curl.exe"
+    if ($LASTEXITCODE) { throw 'could not build offline curl fixture' }
+    $env:FIXTURES = $dir
+    $env:HTTPS_PROXY = 'http://127.0.0.1:1'
+    $env:NO_PROXY = ''
+    $launcher = "$env:NJX_INSTALL_DIR\njx.cmd"
     foreach ($bin in "$env:NJX_ROOT\bin", $env:NJX_INSTALL_DIR) {
         [void][IO.Directory]::CreateDirectory($bin)
         Set-Content "$bin\njx.exe" 'legacy'
@@ -30,13 +51,23 @@ try {
         Set-Content "$dir\SHA256SUMS.txt" "bad  $name.tar.gz" -Encoding ASCII
         try { & $installer; throw 'accepted invalid hash' }
         catch { if ($_ -notmatch 'SHA-256 mismatch') { throw } }
-        if ($sha -eq 'bbbbbbb' -and (Get-Content "$env:NJX_ROOT\current") -ne "njx-alpha-$version-aaaaaaa") {
-            throw 'failed installation changed current'
+        if ($sha -eq 'bbbbbbb') {
+            & $launcher update 2>$null
+            if (!$LASTEXITCODE -or (Get-Content "$env:NJX_ROOT\current") -ne "njx-alpha-$version-aaaaaaa") {
+                throw 'failed update changed current'
+            }
         }
         $digest = (Get-FileHash -LiteralPath "$dir\$name.tar.gz").Hash
         Set-Content "$dir\SHA256SUMS.txt" "$digest  $name.tar.gz" -Encoding ASCII
+        if ($sha -eq 'bbbbbbb') {
+            & $launcher update
+            if ($LASTEXITCODE -or (Get-Content "$env:NJX_ROOT\current") -ne $tag) { throw 'update failed' }
+        } else {
+            & $installer
+        }
         & $installer
-        & $installer
+        # Windows searches the application directory before System32 and PATH.
+        Copy-Item "$dir\curl.exe" "$env:NJX_ROOT\versions\$tag\curl.exe"
         foreach ($bin in "$env:NJX_ROOT\bin", $env:NJX_INSTALL_DIR) {
             if (Test-Path "$bin\njx.exe") { throw 'stale executable' }
             if ((& "$bin\njx.cmd" --version) -ne "njx $version") { throw 'broken launcher' }
@@ -45,7 +76,29 @@ try {
         }
         if ((Get-Content "$env:NJX_ROOT\current") -ne $tag) { throw 'incorrect release' }
     }
+    Push-Location $dir
+    try {
+        Set-Content update 'throw new Error("unexpected script")'
+        if ((& $launcher update) -notmatch 'up to date' -or $LASTEXITCODE) { throw 'repeat update failed' }
+        # A valid archive checksum alone cannot authorize a mismatched binary.
+        $wrong = 'njx-alpha-99.0.0-bbbbbbb-x86_64-pc-windows-msvc-release'
+        [void][IO.Directory]::CreateDirectory("$dir\$wrong")
+        Copy-Item "$dir\$name\njx.exe" "$dir\$wrong\njx.exe"
+        tar.exe -czf "$wrong.tar.gz" "$wrong/njx.exe"
+        if ($LASTEXITCODE) { throw 'archive creation failed' }
+        $digest = (Get-FileHash -LiteralPath "$wrong.tar.gz").Hash
+        Set-Content LATEST_VERSION "njx=99.0.0`nnjx_sha=bbbbbbb" -Encoding ASCII
+        Set-Content SHA256SUMS.txt "$digest  $wrong.tar.gz" -Encoding ASCII
+        $result = & $launcher update 2>&1
+        if (!$LASTEXITCODE -or "$result" -notmatch 'unexpected njx version') { throw "wrong version check failed: $result" }
+        if ((Get-Content "$env:NJX_ROOT\current") -ne $tag) { throw 'selected mismatched release' }
+    } finally {
+        Pop-Location
+    }
     if (!(Test-Path "$env:NJX_ROOT\versions\njx-alpha-$version-aaaaaaa\njx.exe")) { throw 'lost previous release' }
 } finally {
+    foreach ($key in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $previous[$key])
+    }
     Remove-Item -LiteralPath $dir -Recurse -Force
 }

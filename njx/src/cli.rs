@@ -14,6 +14,8 @@ pub enum Cli {
     Init,
     /// Install local tool links and configure the shell PATH.
     Setup,
+    /// Update a script-installed njx to the latest published build.
+    Update,
     /// Add dependencies to the project manifest and synchronize.
     Add {
         #[arg(long, short = 'D')]
@@ -178,7 +180,13 @@ pub fn parse() -> Cli {
     // A shebang invokes njx with the script path as the first argument.
     match args.get(1) {
         None => args.push("--help".into()),
-        Some(file) if std::path::Path::new(file).is_file() => args.insert(1, "run".into()),
+        Some(file) if std::path::Path::new(file).is_file() => {
+            use clap::CommandFactory;
+            let name = file.to_string_lossy();
+            if !name.starts_with('-') && Cli::command().find_subcommand(name.as_ref()).is_none() {
+                args.insert(1, "run".into());
+            }
+        }
         _ => {}
     }
     Cli::parse_from(args)
@@ -195,6 +203,7 @@ mod tests {
         for args in [
             &["sync", "--unknown"][..],
             &["init", "extra"],
+            &["update", "extra"],
             &["build", "--profile", "unknown", "main.ts"],
             &["build", "main.ts", "-o"],
             &["toolchain", "install"],

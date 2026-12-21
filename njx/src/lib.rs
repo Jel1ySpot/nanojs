@@ -29,6 +29,7 @@ mod startup;
 mod sync;
 mod toolchain;
 mod transport;
+mod update;
 mod util;
 mod verification;
 mod version;

@@ -75,7 +75,7 @@ interface CpuUsage {
 - `stdin`、`stdout`、`stderr`（启用 `async-io` 时为 TTY 流）
 - `debugPort: number`、`sourceMapsEnabled: boolean`、`features: object`、`config: object`、`allowedNodeEnvironmentFlags: Set<string>`、`finalization: object`、`report: object`、`moduleLoadList: string[]`
 
-`process.finalization.register(ref, callback)` 和 `registerBeforeExit(ref, callback)` 分别在 `exit` 和 `beforeExit` 时对仍存活的对象调用一次 `callback(ref, event)`。返回的函数可取消本次注册，`unregister(ref)` 可取消该对象的两类注册。终结回调先于公开监听器执行，不计入 `listenerCount()`，也不受 `removeAllListeners()` 影响。
+`process.finalization.register(ref, callback)` 和 `registerBeforeExit(ref, callback)` 分别在 `exit` 和 `beforeExit` 时对仍存活的对象调用一次 `callback(ref, event)`。返回的函数可取消本次注册，`unregister(ref)` 可取消该对象的两类注册。进程先执行终结回调，再调用事件开始时已注册的公开监听器。终结回调中新增的监听器从下一次事件开始生效。终结回调不计入 `listenerCount()`，也不受 `removeAllListeners()` 影响。
 
 关闭权限模型时，`process.binding(name)` 按需加载并缓存三个对象。`constants` 包含 os、fs、crypto 和 zlib 的常量表，`buffer` 提供 `kMaxLength` 和 `kStringMaxLength`，`uv` 提供 `UV_*` 错误编号、`errname(code)` 和 `getErrorMap()`。其他名称会抛出异常。启用权限模型后，所有调用均抛出 `ERR_ACCESS_DENIED`。
 

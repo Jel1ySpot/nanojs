@@ -21,7 +21,7 @@ import { pendingFs, runInPromiseContext, runInExceptionContext } from "./async_c
 import fsWatch from "njs:native/fs_watch";
 import njs from "../std_api.js";
 import { getBuiltin, getBuiltinModule, isBuiltin, moduleLoadList } from "../registry.js";
-import EventEmitter, { domainState } from "./events.js";
+import EventEmitter, { domainState, invokeListeners } from "./events.js";
 
 const nativeProcess = native.process;
 if (runtime.stackTraceLimit !== undefined) Error.stackTraceLimit = runtime.stackTraceLimit;
@@ -963,14 +963,20 @@ process.reallyExit = function reallyExit(code) {
 // lifecycle and rejection events on the JS-owning thread.
 runtime.setHook("pendingAwaitStatus", () => njs.process.exitCode ?? 13);
 function emitProcessEvent(name, arg) {
+    let finalizers;
     if (name === "exit") {
         if (exiting) return;
         exiting = process._exiting = true;
-        exitFinalizers.run();
+        finalizers = exitFinalizers;
     } else if (name === "beforeExit") {
-        beforeExitFinalizers.run();
+        finalizers = beforeExitFinalizers;
     }
-    return process.emit(name, arg);
+    if (!finalizers?.pending) return process.emit(name, arg);
+    // Finalizers and public listeners belong to the same emission. Changes
+    // to the listener list during finalization apply to the next emission.
+    const listeners = process.rawListeners(name);
+    finalizers.run();
+    return invokeListeners(process, name, [arg], listeners);
 }
 runtime.setHook("processEvent", emitProcessEvent);
 const rejected = new WeakMap();

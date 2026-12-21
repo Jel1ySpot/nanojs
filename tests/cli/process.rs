@@ -632,6 +632,22 @@ delete Array.prototype[Symbol.iterator];
     assert_eq!(stderr(&out), "hello world\n");
     assert_eq!(stdout(&out), "beforeExit\nbeforeExit\nexit\nexit\n");
 
+    let file = dir.write(
+        "snapshot.cjs",
+        r#"
+globalThis.resource = {};
+process.finalization.registerBeforeExit(resource, () => {
+    process.removeAllListeners("beforeExit");
+    process.once("beforeExit", () => console.log("later"));
+    console.log("finalizer");
+});
+process.once("beforeExit", () => console.log("original"));
+"#,
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "finalizer\noriginal\n");
+
     for end in ["process.exit(1)", "throw Error('uncaught')"] {
         let file = dir.write(
             "exit.cjs",

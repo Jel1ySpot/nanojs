@@ -611,8 +611,14 @@ function report(object, event) {
     assert.equal(object, ref);
     console.log(event);
 }
-f.register(ref, report);
-f.registerBeforeExit(ref, report);
+for (const [method, event] of [["register", "exit"], ["registerBeforeExit", "beforeExit"]]) {
+    process.on(event, () => console.log("removed"));
+    f[method](ref, report);
+    assert.equal(process.listenerCount(event), 1);
+    process.removeAllListeners(event);
+    f[method](ref, report);
+    assert.equal(process.listenerCount(event), 0);
+}
 const tick = process.nextTick, write = process.stderr.write;
 process.nextTick = process.stderr.write = () => { throw Error("intercepted"); };
 process._rawDebug("hello %s", "world");
@@ -623,7 +629,24 @@ process.stderr.write = write;
     let out = run(&file);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stderr(&out), "hello world\n");
-    assert_eq!(stdout(&out), "beforeExit\nexit\n");
+    assert_eq!(stdout(&out), "beforeExit\nbeforeExit\nexit\nexit\n");
+
+    for end in ["process.exit(1)", "throw Error('uncaught')"] {
+        let file = dir.write(
+            "exit.cjs",
+            &format!(
+                r#"
+globalThis.resource = {{}};
+process.finalization.register(resource, (_, event) => console.log(event));
+process.removeAllListeners("exit");
+{end}
+"#
+            ),
+        );
+        let out = run(&file);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "exit\n");
+    }
 }
 
 #[cfg(feature = "node")]

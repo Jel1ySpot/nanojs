@@ -75,7 +75,7 @@ interface CpuUsage {
 - `stdin`, `stdout`, `stderr` (TTY streams when `async-io` is enabled)
 - `debugPort: number`, `sourceMapsEnabled: boolean`, `features: object`, `config: object`, `allowedNodeEnvironmentFlags: Set<string>`, `finalization: object`, `report: object`, `moduleLoadList: string[]`
 
-`process.finalization.register(ref, callback)` and `registerBeforeExit(ref, callback)` call `callback(ref, event)` once on `exit` or `beforeExit` if the object is still alive. The returned function cancels that registration. `unregister(ref)` cancels both kinds for the object.
+`process.finalization.register(ref, callback)` and `registerBeforeExit(ref, callback)` call `callback(ref, event)` once on `exit` or `beforeExit` if the object is still alive. The returned function cancels that registration. `unregister(ref)` cancels both kinds for the object. Finalizers run before public listeners. They are independent of `listenerCount()` and `removeAllListeners()`.
 
 With the permission model disabled, `process.binding(name)` lazily exposes three cached objects. `constants` groups the OS, filesystem, crypto and zlib tables. `buffer` exposes `kMaxLength` and `kStringMaxLength`. `uv` exposes `UV_*` error numbers, `errname(code)` and `getErrorMap()`. Other names throw. The permission model rejects all calls with `ERR_ACCESS_DENIED`.
 

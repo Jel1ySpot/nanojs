@@ -573,10 +573,9 @@ function handleFatal(error) {
         process.reallyExit(7);
     }
     enhanceError(error);
-    if (process.listenerCount("exit") && !exiting) {
+    if (!exiting && (exitFinalizers.pending || process.listenerCount("exit"))) {
         process.exitCode = 1;
-        exiting = process._exiting = true;
-        process.emit("exit", 1);
+        emitProcessEvent("exit", 1);
         if (process.exitCode !== 1) {
             nativeProcess.stderrWrite(String(error) + "\n" + (error?.stack ?? ""));
             process.reallyExit(process.exitCode);
@@ -658,7 +657,6 @@ function createFinalizers(event) {
     function remove(entry) {
         if (!entries.delete(entry)) return;
         registry.unregister(entry);
-        if (!entries.size) process.off(event, run);
     }
 
     const registry = new FinalizationRegistry(remove);
@@ -675,12 +673,15 @@ function createFinalizers(event) {
     }
 
     return {
+        run,
+        get pending() {
+            return entries.size > 0;
+        },
         add(ref, callback) {
             validateObject(ref, "ref", { allowFunction: true });
             validateFunction(callback, "callback");
             const entry = { ref: new WeakRef(ref), callback };
             registry.register(ref, entry, entry);
-            if (!entries.size) process.on(event, run);
             entries.add(entry);
             return () => remove(entry);
         },
@@ -936,10 +937,8 @@ process.exit = function exit(code) {
         process.exitCode = code;
     }
     if (!exiting) {
-        exiting = true;
-        process._exiting = true;
         try {
-            process.emit("exit", process.exitCode || 0);
+            emitProcessEvent("exit", process.exitCode || 0);
         } catch (error) {
             try {
                 process.stderr.write(String((error && error.stack) || error) + "\n");
@@ -960,13 +959,17 @@ process.reallyExit = function reallyExit(code) {
 // The native event loop asks these hooks to deliver Node's process
 // lifecycle and rejection events on the JS-owning thread.
 runtime.setHook("pendingAwaitStatus", () => njs.process.exitCode ?? 13);
-runtime.setHook("processEvent", function emitProcessEvent(name, arg) {
+function emitProcessEvent(name, arg) {
     if (name === "exit") {
         if (exiting) return;
         exiting = process._exiting = true;
+        exitFinalizers.run();
+    } else if (name === "beforeExit") {
+        beforeExitFinalizers.run();
     }
     return process.emit(name, arg);
-});
+}
+runtime.setHook("processEvent", emitProcessEvent);
 const rejected = new WeakMap();
 let rejectionId = 0;
 const rejectionExplanation =

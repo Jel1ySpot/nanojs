@@ -129,7 +129,7 @@ gh workflow run release.yml --ref main -f package=njx -f draft=true
 
 标签使用所选 Cargo 包的版本和提交短哈希。每个压缩包包含一个可执行文件、`LICENSE` 和 `README.md`。
 
-发布后，在 [`LATEST_VERSION`](https://github.com/Jel1ySpot/nanojs/blob/main/LATEST_VERSION) 中更新此次发布的工具版本号和提交短哈希。运行时使用 `nanojs` 和 `nanojs_sha`，包管理器使用 `njx` 和 `njx_sha`。[安装脚本](../#安装-njx)和 `njx update` 通过后两项定位对应的发布包。
+发布后，在 [`LATEST_VERSION`](https://github.com/Jel1ySpot/nanojs/blob/main/LATEST_VERSION) 中更新此次发布的工具版本号和提交短哈希。运行时使用 `nanojs` 和 `nanojs_sha`，包管理器使用 `njx` 和 `njx_sha`。[安装脚本](../#安装-njx)和 `njx install -U njx` 通过后两项定位对应的发布包。
 
 | 包 | 版本来源 | 标签 | 压缩包 |
 | --- | --- | --- | --- |

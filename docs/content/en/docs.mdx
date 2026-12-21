@@ -34,7 +34,7 @@ On Unix the launcher links to `$NJX_ROOT/bin/njx`, a symlink to the active execu
 
 ### Update njx
 
-Run `njx update` from either launcher. It reads the repository's latest `LATEST_VERSION` over HTTPS, verifies the release archive against `SHA256SUMS.txt`, checks the executable's version and switches the active build. The next invocation uses the new build. Earlier builds stay in `versions/`. A failed download or verification leaves the active build unchanged.
+Run `njx install -U njx` or `njx install --upgrade njx` from either launcher. It reads the repository's latest `LATEST_VERSION` over HTTPS, verifies the release archive against `SHA256SUMS.txt`, checks the executable's version and switches the active build. The next invocation uses the new build. Earlier builds stay in `versions/`. A failed download or verification leaves the active build unchanged.
 
 The command recognizes new commits with the same version number and skips older versions. It uses the running installation's directory and leaves `PATH` and other tools unchanged. For older installations without this command, rerun the installer once. For Cargo or manual installations, repeat the corresponding installation procedure.
 

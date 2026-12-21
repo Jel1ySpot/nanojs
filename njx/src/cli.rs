@@ -14,8 +14,6 @@ pub enum Cli {
     Init,
     /// Install local tool links and configure the shell PATH.
     Setup,
-    /// Update a script-installed njx to the latest published build.
-    Update,
     /// Add dependencies to the project manifest and synchronize.
     Add {
         #[arg(long, short = 'D')]
@@ -63,6 +61,9 @@ pub enum Cli {
     Bin(Invocation),
     /// Install commands from a package or the current project (.).
     Install {
+        /// Upgrade a package's installed commands, or njx itself.
+        #[arg(short = 'U', long, conflicts_with = "frozen")]
+        upgrade: bool,
         /// Explicitly download a verified host binary archive from a Git release.
         #[arg(long)]
         prebuilt: bool,
@@ -203,7 +204,8 @@ mod tests {
         for args in [
             &["sync", "--unknown"][..],
             &["init", "extra"],
-            &["update", "extra"],
+            &["install", "--upgrade", "--frozen", "pkg"],
+            &["install", "-U"],
             &["build", "--profile", "unknown", "main.ts"],
             &["build", "main.ts", "-o"],
             &["toolchain", "install"],
@@ -222,6 +224,18 @@ mod tests {
                 .kind(),
             ErrorKind::DisplayHelp
         );
+    }
+
+    #[test]
+    fn install_upgrade() {
+        for flag in ["-U", "--upgrade"] {
+            for name in ["njx", "npm:@scope/tool@^1"] {
+                let cli = Cli::try_parse_from(["njx", "install", flag, name]).unwrap();
+                assert!(
+                    matches!(cli, Cli::Install { upgrade: true, package, .. } if package == name)
+                );
+            }
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ try {
     $installer = "$dir\scripts\install.ps1"
     [void][IO.Directory]::CreateDirectory("$dir\scripts")
     Copy-Item "$PSScriptRoot\..\scripts\install.ps1" $installer
-    # Rust spawns curl directly. Serve the same offline files to njx update.
+    # Rust spawns curl directly. Serve the same offline files to njx install -U njx.
     @'
 use std::{env, fs::File, io};
 fn main() {
@@ -52,7 +52,7 @@ fn main() {
         try { & $installer; throw 'accepted invalid hash' }
         catch { if ($_ -notmatch 'SHA-256 mismatch') { throw } }
         if ($sha -eq 'bbbbbbb') {
-            & $launcher update 2>$null
+            & $launcher install -U njx 2>$null
             if (!$LASTEXITCODE -or (Get-Content "$env:NJX_ROOT\current") -ne "njx-alpha-$version-aaaaaaa") {
                 throw 'failed update changed current'
             }
@@ -60,7 +60,7 @@ fn main() {
         $digest = (Get-FileHash -LiteralPath "$dir\$name.tar.gz").Hash
         Set-Content "$dir\SHA256SUMS.txt" "$digest  $name.tar.gz" -Encoding ASCII
         if ($sha -eq 'bbbbbbb') {
-            & $launcher update
+            & $launcher install -U njx
             if ($LASTEXITCODE -or (Get-Content "$env:NJX_ROOT\current") -ne $tag) { throw 'update failed' }
         } else {
             & $installer
@@ -78,8 +78,8 @@ fn main() {
     }
     Push-Location $dir
     try {
-        Set-Content update 'throw new Error("unexpected script")'
-        if ((& $launcher update) -notmatch 'up to date' -or $LASTEXITCODE) { throw 'repeat update failed' }
+        Set-Content install 'throw new Error("unexpected script")'
+        if ((& $launcher install --upgrade njx) -notmatch 'up to date' -or $LASTEXITCODE) { throw 'repeat update failed' }
         # A valid archive checksum alone cannot authorize a mismatched binary.
         $wrong = 'njx-alpha-99.0.0-bbbbbbb-x86_64-pc-windows-msvc-release'
         [void][IO.Directory]::CreateDirectory("$dir\$wrong")
@@ -89,7 +89,7 @@ fn main() {
         $digest = (Get-FileHash -LiteralPath "$wrong.tar.gz").Hash
         Set-Content LATEST_VERSION "njx=99.0.0`nnjx_sha=bbbbbbb" -Encoding ASCII
         Set-Content SHA256SUMS.txt "$digest  $wrong.tar.gz" -Encoding ASCII
-        $result = & $launcher update 2>&1
+        $result = & $launcher install -U njx 2>&1
         if (!$LASTEXITCODE -or "$result" -notmatch 'unexpected njx version') { throw "wrong version check failed: $result" }
         if ((Get-Content "$env:NJX_ROOT\current") -ne $tag) { throw 'selected mismatched release' }
     } finally {

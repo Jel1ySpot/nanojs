@@ -19,7 +19,6 @@ pub fn execute(command: Cli) -> Result<()> {
     match command {
         Cli::Init => manifest::init(),
         Cli::Setup => setup::setup(),
-        Cli::Update => crate::update::run(),
         Cli::Task {
             invocation,
             list,
@@ -195,10 +194,11 @@ pub fn execute(command: Cli) -> Result<()> {
             None,
         ),
         Cli::Install {
+            upgrade,
             package,
             options,
             prebuilt,
-        } => crate::install::install(&package, options, prebuilt),
+        } => crate::install::install(&package, options, prebuilt, upgrade),
     }
 }
 

@@ -2,7 +2,7 @@
 
 `njx` 是 nanojs 配套的包管理、工具链管理与应用打包工具，支持从 Git Release、npm 和 JSR 解析锁定依赖、编译 NJC v2 包归档，以及构建独立可执行程序。
 
-使用[安装脚本](../#安装-njx)按版本安装 `njx`。运行 `njx update` 校验并启用最新构建。该命令使用 `curl` 直接从 GitHub 获取版本清单、校验和与压缩包，独立于 `NJX_PROXY` 设置。运行 `njx setup` 后，两个入口仍指向同一版本。
+使用[安装脚本](../#安装-njx)按版本安装 `njx`。运行 `njx install -U njx` 校验并启用最新构建。该命令使用 `curl` 直接从 GitHub 获取版本清单、校验和与压缩包，独立于 `NJX_PROXY` 设置。运行 `njx setup` 后，两个入口仍指向同一版本。
 
 通过 Cargo 安装需要 Rust 1.89 或更高版本和 C 编译器。
 
@@ -11,7 +11,7 @@ cargo install njx --locked
 njx --help
 ```
 
-运行 `njx <command> --help` 查看子命令选项。命令和选项优先于同名的本地文件。若要运行名为 `update` 的文件，请使用 `njx run ./update`。`run`、`task` 和 `bin` 会将入口文件或命令名之后的参数传给子进程。例如，`njx run --help` 显示 njx 的帮助，`njx run app.mjs --help` 则将 `--help` 传给脚本。
+运行 `njx <command> --help` 查看子命令选项。命令和选项优先于同名的本地文件。若要运行名为 `install` 的文件，请使用 `njx run ./install`。`run`、`task` 和 `bin` 会将入口文件或命令名之后的参数传给子进程。例如，`njx run --help` 显示 njx 的帮助，`njx run app.mjs --help` 则将 `--help` 传给脚本。
 
 当标准错误连接到支持彩色输出的终端时，`njx sync`、`njx run` 等命令在同步依赖时会显示当前包名和操作。依赖解析完成后，进度条会显示已安装的包数和总数。同步成功后会汇总包数、复用的编译归档数和耗时。重定向标准错误，或设置 `NO_COLOR=1` 或 `TERM=dumb` 可隐藏进度。脚本的标准输出保持不变。
 
@@ -72,6 +72,7 @@ example = "./src/main.ts"
 - `njx task dev [args...]`：运行 `[tasks]` 中定义的命令，并透传位置参数。
 - `njx bin example [args...]`：优先运行当前项目 `[bin]` 声明的命令，其次查找唯一匹配的直接依赖命令。
 - `njx install .`：将当前项目的命令编译为独立可执行文件安装到 `$NJX_ROOT/bin`；`njx install <alias>` 安装已声明依赖的命令，`njx install npm:pkg@version` 直接解析并安装外部包的命令。
+- `njx install -U <package>`（长参数 `--upgrade`）按版本约束重新解析指定包，先构建或校验所有命令，再逐个替换 `$NJX_ROOT/bin` 中的可执行文件。使用项目依赖别名时，保留项目的 `nano.lock` 与依赖索引。普通安装遇到同名文件会报错。
 
 ## 清单和命令选择
 

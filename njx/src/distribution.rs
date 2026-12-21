@@ -295,7 +295,6 @@ pub fn extract(file: &str, bytes: &[u8], commands: &Value, out: &Path) -> Result
     for name in names {
         let dest = out.join(&name);
         fs::hard_link(tmp.path().join(name), &dest)?;
-        println!("{}", dest.display());
     }
     Ok(())
 }

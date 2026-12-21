@@ -4,7 +4,7 @@ use crate::{
     cli::SyncOptions,
     manifest,
     model::{Dependency, Security},
-    project::Project,
+    project::{Project, Refresh},
     provenance,
     registry::{self, git},
     setup, spec, transport,
@@ -13,9 +13,63 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
-use std::{path::Path, process::Command};
+use std::{fs, path::Path, process::Command};
 
-pub fn install(package: &str, options: SyncOptions, prebuilt: bool) -> Result<()> {
+pub fn install(package: &str, options: SyncOptions, prebuilt: bool, upgrade: bool) -> Result<()> {
+    if upgrade && package == "njx" {
+        ensure!(
+            !prebuilt && !options.no_cooldown,
+            "package options do not apply to njx self-upgrades"
+        );
+        return crate::update::run();
+    }
+    let bin = setup::bin_dir()?;
+    fs::create_dir_all(&bin)?;
+    let stage = tempfile::tempdir_in(&bin)?;
+    stage_commands(package, options, prebuilt, upgrade, stage.path())?;
+    // Finish building and validating every command before replacing any of them.
+    let mut commands = Vec::new();
+    for entry in fs::read_dir(stage.path())? {
+        let entry = entry?;
+        let dest = bin.join(entry.file_name());
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        ensure!(entry.file_type()?.is_file(), "invalid command {name}");
+        ensure!(
+            !matches!(name.as_str(), "njx" | "njx.cmd" | "njx.exe"),
+            "reserved njx launcher"
+        );
+        if dest.try_exists()? {
+            ensure!(upgrade, "{} already exists", dest.display());
+            ensure!(
+                !dest.is_symlink()
+                    && dest.is_file()
+                    && !["nanojs", "esbuild", "tsgo"]
+                        .iter()
+                        .any(|tool| name == crate::toolchain::executable_name(tool)),
+                "refusing to replace {}",
+                dest.display()
+            );
+        }
+        commands.push((tempfile::TempPath::try_from_path(entry.path())?, dest));
+    }
+    for (command, dest) in commands {
+        if upgrade {
+            command.persist(&dest)?;
+        } else {
+            command.persist_noclobber(&dest)?;
+        }
+        println!("{}", dest.display());
+    }
+    Ok(())
+}
+
+fn stage_commands(
+    package: &str,
+    options: SyncOptions,
+    prebuilt: bool,
+    upgrade: bool,
+    out: &Path,
+) -> Result<()> {
     let (project, name) = Project::install(package)?;
     let mut security = project.root.security.clone();
     if project.isolated.is_some() && Path::new("nano.toml").exists() {
@@ -54,11 +108,11 @@ pub fn install(package: &str, options: SyncOptions, prebuilt: bool) -> Result<()
                     !options.frozen,
                     "--prebuilt requires release metadata and cannot use --frozen"
                 );
-                return binary(repo, &source, &range, explicit, &security);
+                return binary(repo, &source, &range, explicit, &security, out);
             }
             // Frozen projects and attestation policies use the locked, verified source archive.
             if !options.frozen && !security.require_attestation && !git::is_snapshot(&range) {
-                return tagged(repo, &source, &range, explicit, security, options);
+                return tagged(repo, &source, &range, explicit, security, options, out);
             }
         }
     }
@@ -67,12 +121,24 @@ pub fn install(package: &str, options: SyncOptions, prebuilt: bool) -> Result<()
         || {
             let (mut project, _) = Project::install(package)?;
             project.root.security = security.clone();
+            if upgrade && project.lock.is_some() {
+                // Use the project's constraints and other pins, but keep the
+                // installed command independent of the project's lock and index.
+                if let Some((key, dep, _)) = dep {
+                    let (source, range) = spec::parse(key, dep)?;
+                    project.refresh = Refresh::Package { source, range };
+                }
+                let tmp = tempfile::tempdir()?;
+                project.dir = tmp.path().join("deps/locked");
+                project.read_only = true;
+                project.isolated = Some(tmp);
+            }
             Ok(project)
         },
         name,
         None,
         options,
-        None,
+        Some(out),
     )
 }
 
@@ -83,6 +149,7 @@ fn tagged(
     explicit: Option<&str>,
     security: Security,
     options: SyncOptions,
+    out: &Path,
 ) -> Result<()> {
     let git_dir = tempfile::tempdir()?;
     output(
@@ -173,7 +240,7 @@ fn tagged(
             ".",
             None,
             options,
-            None,
+            Some(out),
         );
     }
     anyhow::bail!("no eligible Git tag for {source}@{range}")
@@ -185,6 +252,7 @@ fn binary(
     range: &str,
     tag: Option<&str>,
     security: &Security,
+    out: &Path,
 ) -> Result<()> {
     let releases = git::releases(repo, tag)?;
     let target = env!("NJX_TARGET");
@@ -256,8 +324,7 @@ fn binary(
             atomic(&proof.join(file), &bytes)?;
             provenance::artifact(security, identity, tag, &doc, proof, file)?;
         }
-        let out = setup::bin_dir()?;
-        return crate::distribution::extract(file, &bytes, &item["commands"], &out);
+        return crate::distribution::extract(file, &bytes, &item["commands"], out);
     }
     anyhow::bail!("no eligible prebuilt binary for {target}")
 }

@@ -31,13 +31,15 @@ pub fn prepare(
         security.cooldown = Some("0h".into());
     }
     let mut progress = Progress::default();
-    for _ in 0..32 {
+    for pass in 0..32 {
         let registry = Registry {
             progress: &progress,
             cache: &project.cache,
             compiler: &compiler,
             security: &security,
             previous: &previous,
+            // Later passes must honor the solver's unified selection.
+            refresh: (pass == 0).then_some(&project.refresh),
             frozen,
         };
         let mut sources = Sources::new(registry, &project.workspace, &project.root.replace);

@@ -23,7 +23,30 @@ pub struct Project {
     pub lock: Option<PathBuf>,
     pub frozen: bool,
     pub read_only: bool,
+    pub refresh: Refresh,
     pub isolated: Option<tempfile::TempDir>,
+}
+
+#[derive(Default)]
+pub enum Refresh {
+    #[default]
+    Locked,
+    Package {
+        source: String,
+        range: String,
+    },
+}
+
+impl Refresh {
+    pub fn matches(&self, source: &str, range: &str) -> bool {
+        match self {
+            Self::Locked => false,
+            Self::Package {
+                source: s,
+                range: r,
+            } => source == s && range == r,
+        }
+    }
 }
 
 impl Project {
@@ -37,6 +60,7 @@ impl Project {
             workspace,
             frozen: false,
             read_only: false,
+            refresh: Refresh::Locked,
             isolated: None,
         })
     }

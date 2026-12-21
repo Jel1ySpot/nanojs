@@ -45,11 +45,12 @@ pub fn run() -> Result<()> {
     let exe = env::current_exe()?;
     #[cfg(unix)]
     let exe = exe.canonicalize()?;
-    let (root, current) = installation(&exe)
-        .context("njx update requires a script installation. Run the njx installer first.")?;
+    let (root, current) = installation(&exe).context(
+        "njx install --upgrade njx requires a script installation. Run the njx installer first.",
+    )?;
     ensure!(
         active(root, current)?,
-        "run njx update from the active launcher"
+        "run njx install --upgrade njx from the active launcher"
     );
     let versions = root.join("versions");
     let target = toolchain::release_target()?;

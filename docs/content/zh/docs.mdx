@@ -34,7 +34,7 @@ curl.exe -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/i
 
 ### 更新 njx
 
-通过任一入口运行 `njx update`。该命令通过 HTTPS 读取仓库中最新的 `LATEST_VERSION`，根据 `SHA256SUMS.txt` 校验压缩包，核对可执行文件的版本后切换入口。下次运行时即使用新版本，旧版本保留在 `versions/` 下。下载或校验失败时，当前版本保持不变。
+通过任一入口运行 `njx install -U njx`（或 `njx install --upgrade njx`）。该命令通过 HTTPS 读取仓库中最新的 `LATEST_VERSION`，根据 `SHA256SUMS.txt` 校验压缩包，核对可执行文件的版本后切换入口。下次运行时即使用新版本，旧版本保留在 `versions/` 下。下载或校验失败时，当前版本保持不变。
 
 更新命令能识别版本号相同但提交不同的构建，并跳过更低的版本。它根据正在运行的程序定位安装目录，保留原有的 `PATH` 和其他工具。若旧版没有此命令，请重新运行一次安装脚本。通过 Cargo 或手动安装的用户可按原安装方式更新。
 

@@ -28,6 +28,7 @@ pub struct Registry<'a> {
     pub compiler: &'a Compiler,
     pub security: &'a Security,
     pub previous: &'a Lock,
+    pub refresh: Option<&'a crate::project::Refresh>,
     pub frozen: bool,
 }
 
@@ -103,7 +104,12 @@ pub fn fetch(
         "required GitHub SLSA provenance unavailable for {source}"
     );
 
-    let prior = version::locked(g.previous, source, range, tag, peers)?;
+    let refresh = g.refresh.is_some_and(|r| r.matches(source, range));
+    let prior = if refresh {
+        None
+    } else {
+        version::locked(g.previous, source, range, tag, peers)?
+    };
     if let Some(old) = prior {
         let h = STANDARD.decode(old.dirhash.strip_prefix("h1:").context("expected h1")?)?;
         ensure!(h.len() == 32, "invalid dirhash");
@@ -192,9 +198,19 @@ pub fn fetch(
         _ => bail!("unsupported source {source}"),
     };
     meta.version = Some(ver.clone());
-    if let Some(old) = prior {
+    // A refresh may pick a different version, but cannot change an archive
+    // or drop provenance for a version already in the lock.
+    let original = prior.or_else(|| {
+        g.previous
+            .package
+            .iter()
+            .find(|p| p.source == source && p.version == meta.version)
+    });
+    if let Some(old) = original {
         ensure!(
-            old.archive_sha256 == meta.archive_sha256 && (!old.pseudo || old.commit == meta.commit),
+            old.archive_sha256 == meta.archive_sha256
+                && (!old.pseudo || old.commit == meta.commit)
+                && (old.provenance.is_none() || old.provenance == meta.provenance),
             "locked archive changed"
         )
     }

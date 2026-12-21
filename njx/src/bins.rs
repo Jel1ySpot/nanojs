@@ -3,7 +3,6 @@ use crate::app;
 use crate::graph::Graph;
 use crate::manifest::load;
 use crate::model::{Bin, BinEntry, BinTarget, Manifest};
-use crate::setup;
 use crate::util::run;
 use crate::util::safe;
 use anyhow::{ensure, Context, Result};
@@ -162,18 +161,11 @@ pub fn execute(
         g.index.root_deps = deps.clone();
         configure(&mut g.root, target);
         let executable = crate::toolchain::executable_name(name);
-        let dest = if let Some(out) = out {
-            out.join(&executable)
-        } else if install {
-            setup::bin_dir()?.join(&executable)
-        } else {
-            temp.path().join(&executable)
-        };
+        let dest = out.unwrap_or(temp.path()).join(&executable);
         app::build(&g, &dir, &dir.join(&target.entry), &dest, false, &[])?;
         if let Some(args) = args {
             return run(Command::new(dest).args(args));
         }
-        println!("{}", dest.display());
     }
     Ok(())
 }

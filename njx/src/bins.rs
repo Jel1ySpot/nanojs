@@ -110,12 +110,7 @@ pub fn execute(
     let initial = project()?;
     let mut active = None;
     if requested == "." || args.is_some() {
-        let root = initial
-            .workspace
-            .members
-            .values()
-            .find(|(p, _)| initial.entry.starts_with(p))
-            .map_or(&initial.root, |(_, m)| m);
+        let root = initial.active_manifest();
         let targets = entries(root)?;
         let target = if requested == "." {
             targets

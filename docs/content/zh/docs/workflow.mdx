@@ -80,6 +80,8 @@ shared = { workspace = "shared", version = "^1" }
 njx sync
 ```
 
+`njx sync` 会复用兼容的锁定版本。运行 `njx update` 更新项目的所有依赖和 `nano.lock`，或运行 `njx update zod` 单独更新 `zod`。两种更新方式都遵循清单中的版本约束，精确指定的版本（如 `3.23.8`）会保持不变。
+
 在 CI 或生产构建中，使用 `--frozen` 强制要求清单哈希、解析版本、文件摘要和运行时版本与 `nano.lock` 完全一致：
 
 ```sh
@@ -126,6 +128,7 @@ njx bin my-cli --help
 ```sh
 njx install .
 njx install npm:cowsay@1.6.0
+njx install --upgrade npm:cowsay
 ```
 
 ## 5. 构建独立可执行文件（`njx build`）

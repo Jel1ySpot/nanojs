@@ -45,6 +45,12 @@ pub fn prepare(
         let mut sources = Sources::new(registry, &project.workspace, &project.root.replace);
         let resolved = resolve::solve(&mut sources, &project.root)?;
         let lock = lockfile::snapshot(&project, &tools, &resolved)?;
+        if let crate::project::Refresh::Source(source) = &project.refresh {
+            ensure!(
+                lock.package.iter().any(|p| p.source == *source),
+                "unknown dependency {source}"
+            );
+        }
         if let Some(selection) = version::unify(&lock.package)? {
             ensure!(!frozen, "inconsistent version selection");
             previous.package = selection;

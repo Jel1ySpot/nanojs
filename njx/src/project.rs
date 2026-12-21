@@ -2,7 +2,7 @@
 use crate::{
     cache::cache_dir,
     manifest::{inline, load},
-    model::{Dependency, Manifest},
+    model::{Dependency, Manifest, Overrides},
     spec,
     workspace::Workspace,
 };
@@ -31,6 +31,8 @@ pub struct Project {
 pub enum Refresh {
     #[default]
     Locked,
+    All,
+    Source(String),
     Package {
         source: String,
         range: String,
@@ -41,6 +43,8 @@ impl Refresh {
     pub fn matches(&self, source: &str, range: &str) -> bool {
         match self {
             Self::Locked => false,
+            Self::All => true,
+            Self::Source(s) => source == s,
             Self::Package {
                 source: s,
                 range: r,
@@ -68,6 +72,58 @@ impl Project {
         let workspace = Workspace::discover()?;
         let root = load(&workspace.root)?;
         Self::new(workspace, root)
+    }
+
+    fn active_project(&self) -> (&Path, &Manifest) {
+        self.workspace
+            .members
+            .values()
+            .filter(|(p, _)| self.entry.starts_with(p))
+            .max_by_key(|(p, _)| p.components().count())
+            .map_or((&self.workspace.root, &self.root), |(p, m)| (p, m))
+    }
+
+    pub fn active_manifest(&self) -> &Manifest {
+        self.active_project().1
+    }
+
+    pub fn refresh_package(&self, name: &str) -> Result<Refresh> {
+        // Prefer the active member's import key. At the workspace root a
+        // member-only alias must identify the same request in every member.
+        let (active, _) = self.active_project();
+        let mut requests = std::collections::BTreeSet::new();
+        for (path, manifest) in std::iter::once((&self.workspace.root, &self.root))
+            .chain(self.workspace.members.values().map(|(p, m)| (p, m)))
+        {
+            let Some((key, dep, _)) = manifest
+                .effective_dependencies(true)
+                .find(|(key, _, _)| key.as_str() == name)
+            else {
+                continue;
+            };
+            let replacement = if path == &self.workspace.root {
+                None
+            } else {
+                Overrides::new(&self.root)?
+                    .under(manifest)?
+                    .dependency(key, dep)?
+            };
+            let (source, range) = spec::parse(key, replacement.as_ref().unwrap_or(dep))?;
+            if active == path {
+                return Ok(Refresh::Package { source, range });
+            }
+            requests.insert((source, range));
+        }
+        anyhow::ensure!(
+            requests.len() <= 1,
+            "ambiguous dependency {name}, run update from its workspace member"
+        );
+        if let Some((source, range)) = requests.pop_first() {
+            return Ok(Refresh::Package { source, range });
+        }
+        // Transitive packages can be selected by canonical source or npm name.
+        let (source, _) = spec::parse(name, &Dependency::Range("*".into()))?;
+        Ok(Refresh::Source(source))
     }
     fn standalone(root: Manifest) -> Result<Self> {
         Self::new(

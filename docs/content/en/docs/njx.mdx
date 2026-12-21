@@ -73,6 +73,8 @@ When the runtime enables the `node` feature, `njx run` adds a local `require` to
 - `njx bin example [args...]` runs a command declared in the project's `[bin]` table, or in a direct dependency when unambiguous.
 - `njx install .` installs the project's commands into `$NJX_ROOT/bin` as standalone executables; `njx install <alias>` installs from a declared dependency, and `njx install npm:pkg@version` resolves and installs an external package directly.
 - `njx install -U <package>` (long form `--upgrade`) resolves the package within its version constraints, builds or verifies all commands, then replaces each executable in `$NJX_ROOT/bin`. Upgrading a declared alias preserves the project's `nano.lock` and dependency index. A regular install fails on existing commands.
+- `njx update` resolves direct and transitive project dependencies again within their declared ranges, refreshes `deps/locked/` and writes `nano.lock`. It preserves the manifest and applies the configured cooldown unless you pass `--no-cooldown`.
+- `njx update <package>` refreshes one dependency and reuses other compatible pins. Use a declared alias, an npm name or a canonical source such as `npm:@scope/pkg`. Shared requests resolve together. If workspace members use the same alias for different requests, run the command from the intended member.
 
 ## Manifest and command selection
 

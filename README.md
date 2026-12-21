@@ -59,6 +59,8 @@ Open a new terminal and run `njx --version`. Run `njx setup` to install the runt
 
 Run `njx install -U njx` or `njx install --upgrade njx` to switch a script installation to the latest published build. Previous builds stay in `~/.njx/versions/`. If your copy predates this command, rerun the installer once.
 
+Use `njx install --upgrade <package>` to replace a package's installed commands. In a project, `njx update` refreshes all dependencies and `nano.lock`, while `njx update <package>` targets one dependency. Both respect the version ranges in the manifest.
+
 ### Other installation options
 
 Install the runtime and the package manager separately with [the native build prerequisites](https://jel1yspot.github.io/nanojs/docs/development/#build-without-nix). Default Linux and macOS builds require ICU4C 75+. Windows uses embedded ICU4X.

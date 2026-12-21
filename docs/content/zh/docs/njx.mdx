@@ -73,6 +73,8 @@ example = "./src/main.ts"
 - `njx bin example [args...]`：优先运行当前项目 `[bin]` 声明的命令，其次查找唯一匹配的直接依赖命令。
 - `njx install .`：将当前项目的命令编译为独立可执行文件安装到 `$NJX_ROOT/bin`；`njx install <alias>` 安装已声明依赖的命令，`njx install npm:pkg@version` 直接解析并安装外部包的命令。
 - `njx install -U <package>`（长参数 `--upgrade`）按版本约束重新解析指定包，先构建或校验所有命令，再逐个替换 `$NJX_ROOT/bin` 中的可执行文件。使用项目依赖别名时，保留项目的 `nano.lock` 与依赖索引。普通安装遇到同名文件会报错。
+- `njx update` 在声明的版本范围内重新解析项目的直接和传递依赖，刷新 `deps/locked/` 并写入 `nano.lock`。项目清单保持不变。默认遵守冷却期，可传入 `--no-cooldown` 跳过。
+- `njx update <package>` 更新指定依赖，复用其他仍兼容的锁定版本。可指定声明的别名、npm 包名或 `npm:@scope/pkg` 等规范来源。相同的依赖请求会一起解析。如果工作区成员用同一别名声明了不同的依赖请求，请在目标成员目录下运行。
 
 ## 清单和命令选择
 

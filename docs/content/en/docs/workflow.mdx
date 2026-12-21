@@ -80,6 +80,8 @@ Key resolution behavior:
 njx sync
 ```
 
+`njx sync` reuses compatible locked versions. Run `njx update` to refresh all project dependencies and `nano.lock`, or `njx update zod` to refresh just `zod`. Both commands respect the manifest, so an exact pin such as `3.23.8` stays fixed.
+
 In CI or production builds, pass `--frozen` to require an exact match against `nano.lock` (manifest hash, resolved versions, digests, and runtime version):
 
 ```sh
@@ -126,6 +128,7 @@ To install a project's `[bin]` commands (or an external npm CLI package) as stan
 ```sh
 njx install .
 njx install npm:cowsay@1.6.0
+njx install --upgrade npm:cowsay
 ```
 
 ## 5. Build a standalone executable (`njx build`)

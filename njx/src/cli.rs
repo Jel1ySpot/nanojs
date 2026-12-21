@@ -30,6 +30,13 @@ pub enum Cli {
     },
     /// Resolve, lock and compile project dependencies.
     Sync(SyncOptions),
+    /// Update all dependencies or one package within manifest constraints and write nano.lock.
+    Update {
+        package: Option<String>,
+        /// Skip the minimum release age check.
+        #[arg(long)]
+        no_cooldown: bool,
+    },
     /// Write a project or inline script lockfile.
     Lock {
         script: Option<PathBuf>,
@@ -206,6 +213,8 @@ mod tests {
             &["init", "extra"],
             &["install", "--upgrade", "--frozen", "pkg"],
             &["install", "-U"],
+            &["update", "one", "two"],
+            &["update", "--frozen"],
             &["build", "--profile", "unknown", "main.ts"],
             &["build", "main.ts", "-o"],
             &["toolchain", "install"],

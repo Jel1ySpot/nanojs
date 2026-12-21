@@ -153,6 +153,22 @@ pub fn execute(command: Cli) -> Result<()> {
             sync::prepare(Project::current()?, options, None)?;
             Ok(())
         }
+        Cli::Update {
+            package,
+            no_cooldown,
+        } => {
+            let mut project = Project::current()?;
+            project.refresh = match package {
+                Some(name) => project.refresh_package(&name)?,
+                None => crate::project::Refresh::All,
+            };
+            let options = crate::cli::SyncOptions {
+                no_cooldown,
+                ..Default::default()
+            };
+            sync::prepare(project, options, None)?;
+            Ok(())
+        }
         Cli::Lock { script, options } => {
             sync::prepare(Project::lock(script.as_deref())?, options, None)?;
             Ok(())

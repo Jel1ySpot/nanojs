@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import tomllib
 
 BIN = Path(__file__).resolve().parents[1] / "target" / os.getenv("PROFILE", "debug")
 EXE = ".exe" if os.name == "nt" else ""
@@ -52,22 +53,27 @@ def test(root, port):
     env = dict(os.environ, NJX_ROOT=str(root / "tools"), NJX_CACHE_DIR=str(root / "cache"),
                NJX_PROXY=f"http://127.0.0.1:{port}", NANOJS=str(BIN / ("nanojs" + EXE)))
 
-    def run(*args, fails=False):
-        result = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True)
+    def run(*args, fails=False, cwd=root):
+        result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True)
         assert (result.returncode != 0) == fails, (args, result.stdout, result.stderr)
         return (result.stderr if fails else result.stdout).strip()
 
     manifest = root / "nano.toml"
-    manifest.write_text('schema = 1\n[dependencies]\ncli = "npm:@demo/tool@^1"\n')
-    publish("@demo/tool", "1.0.0")
+    manifest.write_text('schema = 1\n[dependencies]\ncli = "npm:@demo/tool@^1"\nother = "^1"\n')
+    original = manifest.read_bytes()
+    publish("other", "1.0.0")
+    publish("nested", "1.0.0")
+    publish("@demo/tool", "1.0.0", {"nested": "^1"})
     command = root / "tools/bin" / ("tool" + EXE)
     run(NJX, "install", "cli")
     assert run(command) == "1.0.0"
     lock = root / "nano.lock"
     index = root / "deps/locked/index.njl"
     before = lock.read_bytes(), index.read_bytes()
-    publish("@demo/tool", "1.1.0")
+    publish("@demo/tool", "1.1.0", {"nested": "^1"})
     publish("@demo/tool", "2.0.0")
+    publish("other", "1.1.0")
+    publish("nested", "1.1.0")
     run(NJX, "install", "cli", fails=True)
     assert run(command) == "1.0.0"
     run(NJX, "install", "--upgrade", "cli")
@@ -76,6 +82,57 @@ def test(root, port):
     run(NJX, "install", "-U", "@demo/tool")
     assert run(command) == "2.0.0"
     assert (lock.read_bytes(), index.read_bytes()) == before
+
+    def versions():
+        packages = tomllib.loads(lock.read_text())["package"]
+        return {p["source"]: p["version"] for p in packages}
+
+    run(NJX, "sync")
+    assert lock.read_bytes() == before[0]
+    assert "unknown dependency" in run(NJX, "update", "unknown", fails=True)
+    assert lock.read_bytes() == before[0]
+    run(NJX, "update", "cli")
+    assert versions() == {"npm:@demo/tool": "1.1.0", "npm:other": "1.0.0", "npm:nested": "1.0.0"}
+    run(NJX, "sync", "--frozen")
+    run(NJX, "update", "nested")
+    assert versions() == {"npm:@demo/tool": "1.1.0", "npm:other": "1.0.0", "npm:nested": "1.1.0"}
+    publish("nested", "1.2.0")
+    run(NJX, "update")
+    assert versions() == {"npm:@demo/tool": "1.1.0", "npm:other": "1.1.0", "npm:nested": "1.2.0"}
+    assert manifest.read_bytes() == original
+    run(NJX, "sync", "--frozen")
+    assert run(command) == "2.0.0"
+
+    # A failed refresh must leave the previous lock and installed command usable.
+    previous = lock.read_bytes(), index.read_bytes()
+    publish("other", "1.2.0")
+    Registry.files["/npm/other/-/other-1.2.0.tgz"] = b"invalid"
+    assert "integrity mismatch" in run(NJX, "update", fails=True)
+    assert (lock.read_bytes(), index.read_bytes()) == previous
+    run(NJX, "sync", "--frozen")
+    publish("@demo/tool", "2.1.0")
+    Registry.files["/npm/@demo/tool/-/tool-2.1.0.tgz"] = b"invalid"
+    assert "integrity mismatch" in run(NJX, "install", "-U", "@demo/tool", fails=True)
+    assert run(command) == "2.0.0"
+
+    workspace = root / "workspace"
+    workspace.mkdir()
+    (workspace / "package.json").write_text('{"workspaces":["one","two"]}')
+    for member in ("one", "two"):
+        publish(member, "1.0.0")
+        path = workspace / member
+        path.mkdir()
+        (path / "package.json").write_text(json.dumps({
+            "name": "member-" + member, "dependencies": {"shared": f"npm:{member}@^1"}
+        }))
+    run(NJX, "sync", cwd=workspace)
+    for member in ("one", "two"):
+        publish(member, "1.1.0")
+    assert "ambiguous dependency" in run(NJX, "update", "shared", cwd=workspace, fails=True)
+    run(NJX, "update", "shared", cwd=workspace / "two")
+    packages = tomllib.loads((workspace / "nano.lock").read_text())["package"]
+    assert {p["source"]: p["version"] for p in packages} == {"npm:one": "1.0.0", "npm:two": "1.1.0"}
+    run(NJX, "sync", "--frozen", cwd=workspace)
     print("njx upgrades passed")
 
 

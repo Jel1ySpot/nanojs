@@ -4,7 +4,7 @@ use crate::{
     cli::SyncOptions,
     manifest,
     model::{Dependency, Security},
-    project::{Project, Refresh},
+    project::Project,
     provenance,
     registry::{self, git},
     setup, spec, transport,
@@ -78,13 +78,8 @@ fn stage_commands(
     if options.no_cooldown {
         security.cooldown = None
     }
-    let manifest = project
-        .workspace
-        .members
-        .values()
-        .find(|(p, _)| project.entry.starts_with(p))
-        .map_or(&project.root, |(_, m)| m);
-    let dep = manifest
+    let dep = project
+        .active_manifest()
         .effective_dependencies(true)
         .find(|(k, _, _)| k.as_str() == name);
     if let Some((key, dep, _)) = dep {
@@ -124,9 +119,8 @@ fn stage_commands(
             if upgrade && project.lock.is_some() {
                 // Use the project's constraints and other pins, but keep the
                 // installed command independent of the project's lock and index.
-                if let Some((key, dep, _)) = dep {
-                    let (source, range) = spec::parse(key, dep)?;
-                    project.refresh = Refresh::Package { source, range };
+                if name != "." {
+                    project.refresh = project.refresh_package(name)?;
                 }
                 let tmp = tempfile::tempdir()?;
                 project.dir = tmp.path().join("deps/locked");

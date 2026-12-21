@@ -8,15 +8,48 @@
     }
 
     function Save-NjxDownload($Url, $File) {
-        curl.exe -fsSL --proto '=https' --retry 2 -o $File $Url
+        curl.exe -qfsSL --proto '=https' --retry 2 -o $File $Url
         if ($LASTEXITCODE -ne 0) { throw "Failed to download $Url" }
     }
 
     $bin = if ($env:NJX_INSTALL_DIR) { $env:NJX_INSTALL_DIR } else { Join-Path $HOME '.local\bin' }
     $bin = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bin)
     if ($bin -match '[;\r\n]') { throw 'Invalid installation directory for PATH' }
-    $destination = Join-Path $bin 'njx.exe'
-    $temp = Join-Path $bin ('.njx-install-' + [guid]::NewGuid())
+    $root = if ($env:NJX_ROOT) { $env:NJX_ROOT } else { Join-Path $HOME '.njx' }
+    $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($root)
+    $tools = Join-Path $root 'bin'
+    $temp = Join-Path $root ('.njx-install-' + [guid]::NewGuid())
+
+    function Publish-NjxFile($Path, $Text, $Encoding) {
+        $dir = Split-Path -Parent $Path
+        [void][IO.Directory]::CreateDirectory($dir)
+        $stage = Join-Path $dir ('.njx-' + [guid]::NewGuid())
+        try {
+            [IO.File]::WriteAllText($stage, $Text, $Encoding)
+            if ([IO.File]::Exists($Path)) {
+                [IO.File]::Replace($stage, $Path, "$stage.bak")
+            } else {
+                [IO.File]::Move($stage, $Path)
+            }
+        } finally {
+            [IO.File]::Delete($stage)
+            [IO.File]::Delete("$stage.bak")
+        }
+    }
+
+    function Install-NjxLauncher($Dir, $RootPath) {
+        $script = @'
+@echo off
+setlocal DisableDelayedExpansion
+set "root=ROOT_PATH"
+set "tag="
+set /p "tag="<"%root%\current"
+if not defined tag exit /b 1
+"%root%\versions\%tag%\njx.exe" %*
+'@
+        Publish-NjxFile (Join-Path $Dir 'njx.cmd') ($script.Replace('ROOT_PATH', $RootPath)) ([Console]::OutputEncoding)
+    }
+
     [void][IO.Directory]::CreateDirectory($temp)
     try {
         $manifest = if ($PSScriptRoot) { Join-Path $PSScriptRoot '..\LATEST_VERSION' }
@@ -51,13 +84,28 @@
         if ($LASTEXITCODE -ne 0) { throw 'Could not extract njx.exe' }
         $candidate = Join-Path $temp "$name\njx.exe"
         $reported = & $candidate --version
-        if ($LASTEXITCODE -ne 0 -or $reported -cne "njx $version") { throw 'Unexpected njx version' }
+        if ($LASTEXITCODE -ne 0 -or $reported -isnot [string] -or $reported -cne "njx $version") { throw 'Unexpected njx version' }
+        $release = Join-Path $root "versions\$tag"
+        [void][IO.Directory]::CreateDirectory($release)
+        $destination = Join-Path $release 'njx.exe'
         if ([IO.File]::Exists($destination)) {
-            [IO.File]::Replace($candidate, $destination, (Join-Path $temp 'previous.exe'))
+            if ((Get-FileHash -LiteralPath $destination).Hash -ne (Get-FileHash -LiteralPath $candidate).Hash) {
+                throw "Conflicting binary in $release"
+            }
         } else {
             [IO.File]::Move($candidate, $destination)
         }
-        Write-Host "Installed njx $version at $destination"
+        Install-NjxLauncher $tools '%~dp0..'
+        if ($bin -ne $tools) {
+            $path = if ($env:NJX_ROOT) { $root.Replace('%', '%%') } else { '%USERPROFILE%\.njx' }
+            Install-NjxLauncher $bin $path
+        }
+        Publish-NjxFile (Join-Path $root 'current') "$tag`n" ([Text.Encoding]::ASCII)
+        # An older installation's .exe would take priority over .cmd on PATH.
+        foreach ($dir in $tools, $bin) {
+            [IO.File]::Delete((Join-Path $dir 'njx.exe'))
+        }
+        Write-Host "Installed $tag at $bin\njx.cmd"
     } finally {
         Remove-Item -LiteralPath $temp -Recurse -Force
     }

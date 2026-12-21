@@ -28,7 +28,9 @@ curl.exe -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/i
 
 安装脚本读取 [`LATEST_VERSION`](https://github.com/Jel1ySpot/nanojs/blob/main/LATEST_VERSION)，根据 `SHA256SUMS.txt` 校验压缩包，并在替换已有程序前核对 `njx --version` 的输出。在本地仓库中运行 `sh scripts/install.sh`、`.\scripts\install.ps1` 或 `scripts\install.bat` 时，脚本会读取该仓库的版本文件。
 
-默认安装目录为 `~/.local/bin`（Windows 上为 `%USERPROFILE%\.local\bin`）。可通过 `NJX_INSTALL_DIR` 指定其他目录。脚本会将安装目录加入 shell 配置文件或 Windows 用户级 `PATH`。如需自行管理 `PATH`，请设置 `NJX_NO_MODIFY_PATH=1`。安装完成后，打开新终端并运行 `njx --version` 验证安装结果。
+每个构建保存在 `$NJX_ROOT/versions/njx-alpha-<version>-<sha>/`，其中 `NJX_ROOT` 默认为 `~/.njx`。启动入口默认放在 `~/.local/bin`（Windows 上为 `%USERPROFILE%\.local\bin`），可通过 `NJX_INSTALL_DIR` 指定其他目录。脚本会将入口目录加入 shell 配置文件或 Windows 用户级 `PATH`。如需自行管理 `PATH`，请设置 `NJX_NO_MODIFY_PATH=1`。
+
+在 Unix 上，入口链接到 `$NJX_ROOT/bin/njx`，该符号链接指向当前版本的可执行文件。在 Windows 上，两个目录中的 `njx.cmd` 都从 `$NJX_ROOT/current` 读取发布标签。运行 `njx setup` 后，两个入口仍使用同一版本。打开新终端并运行 `njx --version` 验证安装结果。
 
 ### 通过 Cargo 安装
 

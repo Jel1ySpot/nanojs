@@ -25,12 +25,16 @@ case "$os" in
     *) fail "Unsupported system: $os" ;;
 esac
 
+root=${NJX_ROOT:-"$HOME/.njx"}
 bin=${NJX_INSTALL_DIR:-"$HOME/.local/bin"}
-mkdir -p -- "$bin"
-bin=$(CDPATH= cd -- "$bin" && pwd)
+mkdir -p -- "$bin" "$root/bin" "$root/versions"
+root=$(CDPATH= cd -- "$root" && pwd -P)
+bin=$(CDPATH= cd -- "$bin" && pwd -P)
 case "$bin" in *:*|*[[:cntrl:]]*) fail "Invalid installation directory for PATH" ;; esac
-tmp=$(mktemp -d "$bin/.njx-install.XXXXXXXX")
+tmp=$(mktemp -d "$root/.njx-install.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+stage=$(mktemp -d "$bin/.njx-install.XXXXXXXX")
+trap 'rm -rf "$tmp" "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 
 manifest=$tmp/LATEST_VERSION
@@ -71,10 +75,42 @@ fi
 
 tar -xzOf "$tmp/njx.tar.gz" "$name/$exe" > "$tmp/$exe"
 chmod 755 "$tmp/$exe"
-[ "$("$tmp/$exe" --version)" = "njx $version" ] || fail "Unexpected njx version"
-[ ! -d "$bin/$exe" ] || fail "$bin/$exe is a directory"
-mv -f "$tmp/$exe" "$bin/$exe"
-printf 'Installed njx %s at %s/%s\n' "$version" "$bin" "$exe"
+reported=$("$tmp/$exe" --version)
+[ "$reported" = "njx $version" ] || fail "Unexpected njx version"
+release=$root/versions/$tag
+mkdir -p "$release"
+if [ -f "$release/$exe" ]; then
+    cmp -s "$tmp/$exe" "$release/$exe" || fail "Conflicting binary in $release"
+else
+    mv "$tmp/$exe" "$release/$exe"
+fi
+
+# Keep the setup directory and the public PATH entry on the same release.
+[ ! -d "$bin/njx" ] && [ ! -d "$root/bin/njx" ] || fail "njx launcher is a directory"
+if [ "$exe" = njx.exe ]; then
+    # MSYS may copy symbolic links. Read the same selector as the Windows launcher.
+    quoted=$(printf '%s' "$root" | sed "s/'/'\\\\''/g")
+    cat > "$tmp/launcher" <<EOF
+#!/bin/sh
+root='$quoted'
+IFS= read -r tag < "\$root/current" || exit 1
+exec "\$root/versions/\$tag/njx.exe" "\$@"
+EOF
+    chmod 755 "$tmp/launcher"
+    cp "$tmp/launcher" "$stage/njx"
+    printf '%s\n' "$tag" > "$tmp/current"
+    mv -f "$tmp/current" "$root/current"
+    mv -f "$tmp/launcher" "$root/bin/njx"
+    rm -f "$root/bin/njx.exe" "$bin/njx.exe"
+else
+    ln -s "$release/njx" "$tmp/launcher"
+    ln -s "$root/bin/njx" "$stage/njx"
+    mv -f "$tmp/launcher" "$root/bin/njx"
+fi
+if [ "$bin" != "$root/bin" ]; then
+    mv -f "$stage/njx" "$bin/njx"
+fi
+printf 'Installed %s at %s/njx\n' "$tag" "$bin"
 
 [ "${NJX_NO_MODIFY_PATH:-}" != 1 ] || exit 0
 case ":$PATH:" in *":$bin:"*) exit 0 ;; esac

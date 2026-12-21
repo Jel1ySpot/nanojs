@@ -16,8 +16,8 @@ fn home() -> Result<PathBuf> {
 
 pub fn bin_dir() -> Result<PathBuf> {
     let root = match env::var_os("NJX_ROOT") {
-        Some(p) => PathBuf::from(p),
-        None => home()?.join(".njx"),
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => home()?.join(".njx"),
     };
     Ok(std::path::absolute(root)?.join("bin"))
 }
@@ -36,6 +36,11 @@ pub fn setup() -> Result<()> {
         ("tsgo", tool("tsc")?),
     ] {
         let dest = bin.join(toolchain::executable_name(name));
+        // The installer owns the version selector, even when setup is run
+        // from a different copy of njx.
+        if name == "njx" && managed_launcher(&bin) {
+            continue;
+        }
         #[cfg(windows)]
         if name == "tsgo" {
             install_declarations(&path, &bin)?;
@@ -58,6 +63,19 @@ pub fn setup() -> Result<()> {
         install_file(&path, &dest)?;
     }
     configure_path(&bin)
+}
+
+fn managed_launcher(bin: &Path) -> bool {
+    let root = bin.parent().unwrap();
+    #[cfg(unix)]
+    {
+        fs::read_link(bin.join("njx")).is_ok_and(|target| target.starts_with(root.join("versions")))
+    }
+    #[cfg(not(unix))]
+    {
+        root.join("current").is_file()
+            && (bin.join("njx.cmd").is_file() || bin.join("njx").is_file())
+    }
 }
 
 #[cfg(windows)]

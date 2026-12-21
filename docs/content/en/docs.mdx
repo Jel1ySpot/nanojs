@@ -28,7 +28,9 @@ curl.exe -fsSL https://raw.githubusercontent.com/Jel1ySpot/nanojs/main/scripts/i
 
 The installer reads [`LATEST_VERSION`](https://github.com/Jel1ySpot/nanojs/blob/main/LATEST_VERSION), verifies the archive against `SHA256SUMS.txt`, then checks `njx --version` before replacing an existing executable. From a checkout, run `sh scripts/install.sh`, `.\scripts\install.ps1` or `scripts\install.bat` to use the checkout's version file.
 
-The default directory is `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). Set `NJX_INSTALL_DIR` to change it. The installer adds the directory to your shell profile or Windows user `PATH`. Set `NJX_NO_MODIFY_PATH=1` to manage `PATH` yourself. Open a new terminal and run `njx --version` to check the installation.
+Each build lives in `$NJX_ROOT/versions/njx-alpha-<version>-<sha>/`. `NJX_ROOT` defaults to `~/.njx`. The installer puts a launcher in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). Set `NJX_INSTALL_DIR` to change the launcher directory. The installer adds it to your shell profile or Windows user `PATH`. Set `NJX_NO_MODIFY_PATH=1` to manage `PATH` yourself.
+
+On Unix the launcher links to `$NJX_ROOT/bin/njx`, a symlink to the active executable. On Windows the `njx.cmd` launchers read the release tag from `$NJX_ROOT/current`. Both directories select the same build after `njx setup`. Open a new terminal and run `njx --version` to check the installation.
 
 ### Via Cargo
 

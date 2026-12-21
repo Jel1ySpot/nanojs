@@ -35,7 +35,7 @@ nanojs runs your JavaScript directly on QuickJS with a lean Rust `async-io` even
 
 ### Install njx
 
-Pick the command for your shell. The installer reads [`LATEST_VERSION`](LATEST_VERSION), verifies the archive against the release's SHA-256 checksum, and installs `njx` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). It adds that directory to your user `PATH`.
+Pick the command for your shell. The installer reads [`LATEST_VERSION`](LATEST_VERSION), verifies the release archive's SHA-256 checksum, and stores each build under `~/.njx/versions/<release-tag>/`. It puts a link or launcher in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows) and adds that directory to your user `PATH`.
 
 **Linux (GNU) and macOS, x64 or arm64**
 

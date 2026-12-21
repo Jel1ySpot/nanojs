@@ -1358,6 +1358,22 @@
       }
     },
     {
+      "file": "parallel/test-error-reporting.js",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "The thrown object is printed with the nanojs exception footer.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "throws_error7.js:1",
+          "{ toString: [Function: toString] }",
+          "nanojs v<nanojs-version>\\n",
+          "Node\\.js \\S+"
+        ],
+        "sha256": "88f3d3697174d2a43eeb4c3d5e4623ce53d124999655cca53b0f4362bb48a1ba"
+      }
+    },
+    {
       "file": "parallel/test-experimental-shared-value-conveyor.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -2132,6 +2148,20 @@
           "test-inspector-inspect-brk-node.js:31:23"
         ],
         "sha256": "616970a7251d535a34b073746153f7568462a1e6502aee75c19e58f1d711266d"
+      }
+    },
+    {
+      "file": "parallel/test-inspector-invalid-args.js",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "The probe needs Node's retired debugger CLI. nanojs rejects --debug before the child can perform the check.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "<binary>: bad option: --debug",
+          "test-inspector-invalid-args.js:20:14"
+        ],
+        "sha256": "9cc0332eceb152dabafb3b55562fd89de083aa3fcb4342fbe5035c12b12a0bf5"
       }
     },
     {
@@ -4977,11 +5007,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3723,
-      "failed": 572,
+      "passed": 3725,
+      "failed": 568,
       "skipped": 331,
-      "overlay": 284,
-      "rate": "86.7%"
+      "overlay": 286,
+      "rate": "86.8%"
     },
     {
       "name": "assert",
@@ -5122,10 +5152,10 @@
     {
       "name": "inspector",
       "passed": 7,
-      "failed": 41,
+      "failed": 40,
       "skipped": 2,
-      "overlay": 111,
-      "rate": "14.6%"
+      "overlay": 112,
+      "rate": "14.9%"
     },
     {
       "name": "module",
@@ -5153,11 +5183,11 @@
     },
     {
       "name": "other",
-      "passed": 273,
-      "failed": 132,
+      "passed": 274,
+      "failed": 130,
       "skipped": 12,
-      "overlay": 74,
-      "rate": "67.4%"
+      "overlay": 75,
+      "rate": "67.8%"
     },
     {
       "name": "path",
@@ -5257,11 +5287,11 @@
     },
     {
       "name": "tls",
-      "passed": 219,
-      "failed": 14,
+      "passed": 220,
+      "failed": 13,
       "skipped": 14,
       "overlay": 1,
-      "rate": "94.0%"
+      "rate": "94.4%"
     },
     {
       "name": "trace_events",

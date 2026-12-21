@@ -207,7 +207,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Skipped | Overlay | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3723 | 572 | 331 | 284 | 86.7% |
+| **Total** | 3725 | 568 | 331 | 286 | 86.8% |
 | `assert` | 15 | 3 | 0 | 1 | 83.3% |
 | `async_hooks` | 50 | 5 | 0 | 1 | 90.9% |
 | `buffer` | 57 | 11 | 0 | 3 | 83.8% |
@@ -225,11 +225,11 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `http` | 404 | 18 | 0 | 3 | 95.7% |
 | `http2` | 274 | 38 | 1 | 3 | 87.8% |
 | `https` | 71 | 2 | 1 | 2 | 97.3% |
-| `inspector` | 7 | 41 | 2 | 111 | 14.6% |
+| `inspector` | 7 | 40 | 2 | 112 | 14.9% |
 | `module` | 70 | 4 | 9 | 4 | 94.6% |
 | `net` | 169 | 8 | 0 | 0 | 95.5% |
 | `os` | 6 | 2 | 0 | 0 | 75.0% |
-| `other` | 273 | 132 | 12 | 74 | 67.4% |
+| `other` | 274 | 130 | 12 | 75 | 67.8% |
 | `path` | 16 | 0 | 1 | 0 | 100.0% |
 | `perf_hooks` | 33 | 9 | 0 | 2 | 78.6% |
 | `process` | 156 | 11 | 6 | 10 | 93.4% |
@@ -242,7 +242,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
 | `test` | 66 | 18 | 0 | 2 | 78.6% |
 | `timers` | 46 | 15 | 0 | 0 | 75.4% |
-| `tls` | 219 | 14 | 14 | 1 | 94.0% |
+| `tls` | 220 | 13 | 14 | 1 | 94.4% |
 | `trace_events` | 1 | 4 | 2 | 22 | 20.0% |
 | `tty` | 2 | 1 | 0 | 0 | 66.7% |
 | `url` | 40 | 3 | 0 | 1 | 93.0% |
@@ -361,6 +361,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-domain-thrown-error-handler-stack.js` | Standalone script | linux | upstream-assumption | The legacy domain probe inspects the private domain._stack inside an error handler. The active handler still occupies a stack entry. |
 | `parallel/test-dummy-stdio.js` | Standalone script | linux | upstream-assumption | The probe needs a private Node internal module. nanojs rejects --expose-internals before the child can perform the check. |
 | `parallel/test-err-name-deprecation.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0111 and DEP0119 deprecation warning policy. Each missed callback originates in common.expectWarning. |
+| `parallel/test-error-reporting.js` | Standalone script | linux | upstream-assumption | The thrown object is printed with the nanojs exception footer. |
 | `parallel/test-experimental-shared-value-conveyor.js` | Standalone script | linux | engine-difference | The probe needs V8's experimental shared structs. nanojs rejects --harmony-struct before the child can perform the check. |
 | `parallel/test-force-repl.js` | Standalone script | linux | upstream-assumption | The REPL identifies the actual executable and its version. |
 | `parallel/test-fs-exists.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0187 deprecation warning policy. Each missed callback originates in common.expectWarning. |
@@ -415,6 +416,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-inspector-heap-allocation-tracker.js` | Standalone script | linux | engine-difference | The probe uses V8 HeapProfiler.startTrackingHeapObjects. The local QuickJS inspector lacks the allocation tracking command. |
 | `parallel/test-inspector-host-warning.js` | Standalone script | linux | engine-difference | The probe needs remote debugging through the V8 inspector. QuickJS reports this boundary explicitly. |
 | `parallel/test-inspector-inspect-brk-node.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect-brk-node before the child can perform the check. |
+| `parallel/test-inspector-invalid-args.js` | Standalone script | linux | upstream-assumption | The probe needs Node's retired debugger CLI. nanojs rejects --debug before the child can perform the check. |
 | `parallel/test-inspector-multisession-js.js` | Standalone script | linux | engine-difference | The requested Debugger.setBreakpointByUrl command belongs to the V8 inspector protocol outside the local QuickJS session subset. |
 | `parallel/test-inspector-multisession-ws.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect-brk before the child can perform the check. |
 | `parallel/test-inspector-not-blocked-on-idle.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect before the child can perform the check. |

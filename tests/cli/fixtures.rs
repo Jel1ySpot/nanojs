@@ -328,6 +328,13 @@ const failed=insert.iterate(2);
 assert.throws(()=>failed.next(),{code:'ERR_SQLITE_ERROR'});
 assert.deepEqual(failed.next(),{__proto__:null,done:true,value:null});
 assert.deepEqual(insert.iterate(3).toArray().map(row=>row.x),[3]);
+db.function('probe', value => {
+    for (const method of ['run','get','all','iterate'])
+        assert.throws(()=>reading[method](),{code:'ERR_INVALID_STATE'});
+    return value;
+});
+const reading=db.prepare('select probe(x) as x from t order by x');
+assert.deepEqual(reading.iterate().toArray().map(row=>row.x),[2,3]);
 let authorized=false;
 db.setAuthorizer(()=>{authorized=true;return constants.SQLITE_OK});
 gc();

@@ -252,20 +252,27 @@ class StatementSync {
         this[statementState].close();
     }
 
-    get(...args) {
+    #invalidateIteration() {
+        if (!this.#iteration) return;
+        // A rejected call from a SQL function must leave the active read intact.
+        this[statementState].checkIdle();
         this.#iteration = undefined;
+    }
+
+    get(...args) {
+        this.#invalidateIteration();
         return copyRow(
             this[statementState].get(queryPublisher(this.#database), ...parameters(args))
         );
     }
     all(...args) {
-        this.#iteration = undefined;
+        this.#invalidateIteration();
         return this[statementState]
             .all(queryPublisher(this.#database), false, ...parameters(args))
             .map(copyRow);
     }
     run(...args) {
-        this.#iteration = undefined;
+        this.#invalidateIteration();
         return this[statementState].run(queryPublisher(this.#database), ...parameters(args));
     }
     columns() {

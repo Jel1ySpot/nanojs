@@ -39,7 +39,7 @@ db.close();
 - 执行：`run(...params): StatementResultingChanges`、`get(...params)`、`all(...params)`、`iterate(...params)`
 - 元数据与选项：`columns(): StatementColumnMetadata[]`、`sourceSQL`、`expandedSQL`、`setReadBigInts(enabled)`、`setReturnArrays(enabled)`、`setAllowBareNamedParameters(enabled)`、`setAllowUnknownNamedParameters(enabled)`、`close()`
 
-再次调用同一语句的 `get`、`all`、`run` 或 `iterate` 会使尚未结束的迭代器失效。后续的 `next()` 会抛出 `ERR_INVALID_STATE`。如果执行查询失败，`next()` 会抛出原始错误，之后再调用会返回 `{ done: true, value: null }`。
+在 SQL 函数中重入当前语句时，调用会被拒绝，正在使用的迭代器仍然有效。再次调用同一语句的 `get`、`all`、`run` 或 `iterate` 会使尚未结束的迭代器失效。后续的 `next()` 会抛出 `ERR_INVALID_STATE`。如果执行查询失败，`next()` 会抛出原始错误，之后再调用会返回 `{ done: true, value: null }`。
 
 ### `Session`
 

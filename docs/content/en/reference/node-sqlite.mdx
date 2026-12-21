@@ -39,7 +39,7 @@ The `sqlite.db.query` diagnostics channel reports `database`, `sql` and `duratio
 - Execution: `run(...params): StatementResultingChanges`, `get(...params)`, `all(...params)`, `iterate(...params)`
 - Metadata & config: `columns(): StatementColumnMetadata[]`, `sourceSQL`, `expandedSQL`, `setReadBigInts(enabled)`, `setReturnArrays(enabled)`, `setAllowBareNamedParameters(enabled)`, `setAllowUnknownNamedParameters(enabled)`, `close()`
 
-Reusing a statement with `get`, `all`, `run` or `iterate` invalidates its unfinished iterator. A subsequent `next()` throws `ERR_INVALID_STATE`. If execution fails, `next()` throws the original error once. Later calls return `{ done: true, value: null }`.
+A reentrant call rejected while a SQL function is executing leaves the active iterator intact. Reusing a statement with `get`, `all`, `run` or `iterate` invalidates its unfinished iterator. A subsequent `next()` throws `ERR_INVALID_STATE`. If execution fails, `next()` throws the original error once. Later calls return `{ done: true, value: null }`.
 
 ### `Session`
 

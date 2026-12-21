@@ -21,7 +21,7 @@ import { pendingFs, runInPromiseContext, runInExceptionContext } from "./async_c
 import fsWatch from "njs:native/fs_watch";
 import njs from "../std_api.js";
 import { getBuiltin, getBuiltinModule, isBuiltin, moduleLoadList } from "../registry.js";
-import EventEmitter, { domainState, invokeListeners } from "./events.js";
+import EventEmitter, { domainState, invokeListener } from "./events.js";
 
 const nativeProcess = native.process;
 if (runtime.stackTraceLimit !== undefined) Error.stackTraceLimit = runtime.stackTraceLimit;
@@ -976,7 +976,9 @@ function emitProcessEvent(name, arg) {
     // to the listener list during finalization apply to the next emission.
     const listeners = process.rawListeners(name);
     finalizers.run();
-    return invokeListeners(process, name, [arg], listeners);
+    const args = [arg];
+    for (let i = 0; i < listeners.length; i++) invokeListener(process, name, args, listeners[i]);
+    return listeners.length > 0;
 }
 runtime.setHook("processEvent", emitProcessEvent);
 const rejected = new WeakMap();

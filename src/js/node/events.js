@@ -231,7 +231,7 @@ EventEmitter.prototype.removeAllListeners = function removeAllListeners(type) {
     }
     return this;
 };
-function invokeListener(emitter, type, args, listener) {
+export function invokeListener(emitter, type, args, listener) {
     const result = Reflect.apply(listener, emitter, args);
     if (!(emitter._captureRejections ?? defaultCaptureRejections) || result == null) return;
     try {
@@ -256,10 +256,6 @@ function invokeListener(emitter, type, args, listener) {
         emitter.emit("error", error);
     }
 }
-export function invokeListeners(emitter, type, args, listeners) {
-    for (let i = 0; i < listeners.length; i++) invokeListener(emitter, type, args, listeners[i]);
-    return listeners.length > 0;
-}
 EventEmitter.prototype.emit = function emit(type, ...args) {
     if (type === "error" && this._events?.[errorMonitor]) this.emit(errorMonitor, ...args);
     const current = this._events?.[type];
@@ -278,7 +274,10 @@ EventEmitter.prototype.emit = function emit(type, ...args) {
         return raiseUnhandled(unhandledError(this, args[0], emit));
     }
     if (typeof current === "function") invokeListener(this, type, args, current);
-    else invokeListeners(this, type, args, current.slice());
+    else {
+        const listeners = current.slice();
+        for (let i = 0; i < listeners.length; i++) invokeListener(this, type, args, listeners[i]);
+    }
     return true;
 };
 function raiseUnhandled(er) {

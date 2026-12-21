@@ -1358,6 +1358,22 @@
       }
     },
     {
+      "file": "parallel/test-error-reporting.js",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "The thrown object is printed with the nanojs exception footer.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "throws_error7.js:1",
+          "{ toString: [Function: toString] }",
+          "nanojs v<nanojs-version>\\n",
+          "Node\\.js \\S+"
+        ],
+        "sha256": "88f3d3697174d2a43eeb4c3d5e4623ce53d124999655cca53b0f4362bb48a1ba"
+      }
+    },
+    {
       "file": "parallel/test-experimental-shared-value-conveyor.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -3968,20 +3984,6 @@
       }
     },
     {
-      "file": "parallel/test-trace-events-category-used.js",
-      "platform": "linux",
-      "category": "engine-difference",
-      "rationale": "The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "<binary>: bad option: --trace-event-categories",
-          "test-trace-events-category-used.js:32:10"
-        ],
-        "sha256": "af5ef1408c0ab23eee4c2e6c6bd97f00dbb347bfe8c33d930f9ca0467b33f393"
-      }
-    },
-    {
       "file": "parallel/test-trace-events-console.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -4959,20 +4961,6 @@
       }
     },
     {
-      "file": "sequential/test-runner-run-inspect.mjs",
-      "platform": "linux",
-      "category": "upstream-assumption",
-      "rationale": "The runner launches its inspector fixture with --expose-internals. CLI validation stops the child before it can announce a debug port.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "9 !== 0",
-          "spawnRunner (file://<cwd>/test/sequential/test-runner-run-inspect"
-        ],
-        "sha256": "87dabd21135bbe11f5c168a34ed04c97401f7f0d40dc68ff370e9743d71e2a2a"
-      }
-    },
-    {
       "file": "sequential/test-watch-mode-restart-esm-loading-error.mjs",
       "platform": "linux",
       "category": "engine-difference",
@@ -5005,11 +4993,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3724,
-      "failed": 569,
-      "skipped": 331,
-      "overlay": 286,
-      "rate": "86.7%"
+      "passed": 3717,
+      "failed": 573,
+      "skipped": 335,
+      "overlay": 285,
+      "rate": "86.6%"
     },
     {
       "name": "assert",
@@ -5037,11 +5025,11 @@
     },
     {
       "name": "child_process",
-      "passed": 107,
-      "failed": 12,
+      "passed": 105,
+      "failed": 14,
       "skipped": 2,
       "overlay": 0,
-      "rate": "89.9%"
+      "rate": "88.2%"
     },
     {
       "name": "cluster",
@@ -5077,11 +5065,11 @@
     },
     {
       "name": "dgram",
-      "passed": 72,
+      "passed": 71,
       "failed": 12,
-      "skipped": 0,
+      "skipped": 1,
       "overlay": 0,
-      "rate": "85.7%"
+      "rate": "85.5%"
     },
     {
       "name": "diagnostics_channel",
@@ -5125,9 +5113,9 @@
     },
     {
       "name": "http",
-      "passed": 404,
+      "passed": 403,
       "failed": 18,
-      "skipped": 0,
+      "skipped": 1,
       "overlay": 3,
       "rate": "95.7%"
     },
@@ -5150,10 +5138,10 @@
     {
       "name": "inspector",
       "passed": 7,
-      "failed": 41,
-      "skipped": 2,
+      "failed": 40,
+      "skipped": 3,
       "overlay": 111,
-      "rate": "14.6%"
+      "rate": "14.9%"
     },
     {
       "name": "module",
@@ -5165,11 +5153,11 @@
     },
     {
       "name": "net",
-      "passed": 169,
-      "failed": 8,
+      "passed": 168,
+      "failed": 9,
       "skipped": 0,
       "overlay": 0,
-      "rate": "95.5%"
+      "rate": "94.9%"
     },
     {
       "name": "os",
@@ -5181,11 +5169,11 @@
     },
     {
       "name": "other",
-      "passed": 273,
-      "failed": 132,
+      "passed": 274,
+      "failed": 130,
       "skipped": 12,
-      "overlay": 74,
-      "rate": "67.4%"
+      "overlay": 75,
+      "rate": "67.8%"
     },
     {
       "name": "path",
@@ -5205,11 +5193,11 @@
     },
     {
       "name": "process",
-      "passed": 156,
-      "failed": 11,
+      "passed": 154,
+      "failed": 13,
       "skipped": 6,
       "overlay": 10,
-      "rate": "93.4%"
+      "rate": "92.2%"
     },
     {
       "name": "querystring",
@@ -5245,11 +5233,11 @@
     },
     {
       "name": "sqlite",
-      "passed": 18,
-      "failed": 2,
+      "passed": 17,
+      "failed": 3,
       "skipped": 0,
       "overlay": 0,
-      "rate": "90.0%"
+      "rate": "85.0%"
     },
     {
       "name": "stream",
@@ -5270,10 +5258,10 @@
     {
       "name": "test",
       "passed": 66,
-      "failed": 17,
+      "failed": 18,
       "skipped": 0,
-      "overlay": 3,
-      "rate": "79.5%"
+      "overlay": 2,
+      "rate": "78.6%"
     },
     {
       "name": "timers",
@@ -5286,18 +5274,18 @@
     {
       "name": "tls",
       "passed": 219,
-      "failed": 14,
-      "skipped": 14,
+      "failed": 13,
+      "skipped": 15,
       "overlay": 1,
-      "rate": "94.0%"
+      "rate": "94.4%"
     },
     {
       "name": "trace_events",
       "passed": 1,
-      "failed": 3,
+      "failed": 4,
       "skipped": 2,
-      "overlay": 23,
-      "rate": "25.0%"
+      "overlay": 22,
+      "rate": "20.0%"
     },
     {
       "name": "tty",

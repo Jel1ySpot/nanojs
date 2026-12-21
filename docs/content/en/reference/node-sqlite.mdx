@@ -16,7 +16,7 @@ db.close();
 
 ## Functions
 
-- `backup(sourceDb: DatabaseSync, path: PathLike, options?: BackupOptions): Promise<number>` — copies pages to a destination database and resolves with total pages copied.
+- `backup(sourceDb: DatabaseSync, path: PathLike, options?: BackupOptions): Promise<number>` — copies pages to a destination database and resolves with total pages copied. It validates the source database before the path.
 
 ## Classes & Interfaces
 
@@ -30,7 +30,7 @@ Read and write SQLite limits through `db.limits`. Assign `Infinity` to restore t
 - Serialization & sessions: `serialize(dbName?): Uint8Array`, `deserialize(buffer, options?)`, `createSession(options?): Session`, `applyChangeset(changeset, options?): boolean`
 - Extensions & hooks: `function(name, options?, fn)`, `aggregate(name, options)`, `setAuthorizer(cb)`, `enableDefensive(active)`, `enableLoadExtension(allow)`, `loadExtension(path, entryPoint?)`
 
-The `sqlite.db.query` diagnostics channel reports `database`, `sql` and `duration` in nanoseconds for each profiled statement. SQL includes bound values when expansion succeeds, so treat these events as sensitive.
+The `sqlite.db.query` diagnostics channel reports `database`, `sql` and `duration` in nanoseconds for each profiled statement. SQL includes bound values when expansion succeeds, so treat these events as sensitive. Subscribers run after execution and can close the connection or issue another query. Each new query can trigger the subscriber again. Iterators publish on exhaustion, explicit return or execution failure.
 
 ### `StatementSync`
 
@@ -39,7 +39,7 @@ The `sqlite.db.query` diagnostics channel reports `database`, `sql` and `duratio
 - Execution: `run(...params): StatementResultingChanges`, `get(...params)`, `all(...params)`, `iterate(...params)`
 - Metadata & config: `columns(): StatementColumnMetadata[]`, `sourceSQL`, `expandedSQL`, `setReadBigInts(enabled)`, `setReturnArrays(enabled)`, `setAllowBareNamedParameters(enabled)`, `setAllowUnknownNamedParameters(enabled)`, `close()`
 
-Reusing a statement with `get`, `all`, `run` or `iterate` invalidates its unfinished iterator. A subsequent `next()` throws `ERR_INVALID_STATE`.
+Reusing a statement with `get`, `all`, `run` or `iterate` invalidates its unfinished iterator. A subsequent `next()` throws `ERR_INVALID_STATE`. If execution fails, `next()` throws the original error once. Later calls return `{ done: true, value: null }`.
 
 ### `Session`
 

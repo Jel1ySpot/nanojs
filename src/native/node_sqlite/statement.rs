@@ -115,12 +115,9 @@ impl StatementSync {
     }
 
     #[qjs(rename = "finishIteration")]
-    fn finish_iteration<'js>(&self, ctx: Ctx<'js>, publish: Option<Function<'js>>) -> Result<()> {
+    fn finish_iteration(&self, ctx: Ctx<'_>) -> Result<()> {
         let _busy = self.step(&ctx)?;
         self.pending.take();
-        if let Some(publish) = publish {
-            publish.call::<_, ()>(())?;
-        }
         Ok(())
     }
 
@@ -170,8 +167,7 @@ impl StatementSync {
         publish: Option<Function<'js>>,
         args: rquickjs::function::Rest<Value<'js>>,
     ) -> Result<Value<'js>> {
-        let _busy = self.step(&ctx)?;
-        self.db.profiled(&ctx, publish, || {
+        self.db.profiled(&ctx, self.step(&ctx)?, publish, || {
             let connection = self.statement_connection(&ctx)?;
             let mut statement = connection
                 .prepare_cached(&self.sql)
@@ -193,8 +189,7 @@ impl StatementSync {
         resume: bool,
         args: rquickjs::function::Rest<Value<'js>>,
     ) -> Result<Array<'js>> {
-        let _busy = self.step(&ctx)?;
-        self.db.profiled(&ctx, publish, || {
+        self.db.profiled(&ctx, self.step(&ctx)?, publish, || {
             let connection = self.statement_connection(&ctx)?;
             let mut statement = connection
                 .prepare_cached(&self.sql)
@@ -221,8 +216,7 @@ impl StatementSync {
         publish: Option<Function<'js>>,
         args: rquickjs::function::Rest<Value<'js>>,
     ) -> Result<Object<'js>> {
-        let _busy = self.step(&ctx)?;
-        self.db.profiled(&ctx, publish, || {
+        self.db.profiled(&ctx, self.step(&ctx)?, publish, || {
             let connection = self.statement_connection(&ctx)?;
             let mut statement = connection
                 .prepare_cached(&self.sql)

@@ -86,10 +86,11 @@ struct DbInner {
 
 impl DbInner {
     // The SQLite profiler runs inside sqlite3_step/reset. Copy its payload
-    // there and enter JS only after SQLite returns, with busy guards intact.
-    fn profiled<T>(
+    // there and release the execution guards before notifying subscribers.
+    fn profiled<T, G>(
         &self,
         ctx: &Ctx,
+        guards: G,
         publish: Option<Function>,
         run: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
@@ -135,6 +136,7 @@ impl DbInner {
             .expect("busy connection")
             .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
             .map_err(|error| sqlite_error(ctx, error))?;
+        drop(guards);
         let events = std::mem::take(&mut *events.lock().unwrap());
         for event in events {
             publish.call::<_, ()>(event)?;

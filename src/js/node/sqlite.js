@@ -182,7 +182,13 @@ class StatementIterator extends Iterator {
     }
     next() {
         if (this.#read) {
-            this.#rows = this.#read(this.#rows);
+            this.#handle.checkIdle();
+            try {
+                this.#rows = this.#read(this.#rows);
+            } catch (error) {
+                this.return();
+                throw error;
+            }
             if (this.#index < this.#rows.length) {
                 return { __proto__: null, done: false, value: this.#rows[this.#index++] };
             }
@@ -276,7 +282,6 @@ class StatementSync {
         return new StatementIterator(
             handle,
             (rows) => {
-                handle.checkIdle();
                 if (this.#iteration !== iteration)
                     throw nodeError("ERR_INVALID_STATE", "iterator was invalidated");
                 if (rows) return rows;
@@ -290,8 +295,8 @@ class StatementSync {
             () => {
                 if (this.#iteration !== iteration) return;
                 this.#iteration = undefined;
-                const publish = profile && queryPublisher(this.#database);
-                handle.finishIteration(publish && (() => publish(profile.sql, profile.duration)));
+                handle.finishIteration();
+                if (profile) queryPublisher(this.#database)?.(profile.sql, profile.duration);
             },
             statementToken
         );
@@ -670,9 +675,9 @@ if (typeof Symbol.dispose === "symbol") {
 
 function backup(sourceDb, path) {
     object("sourceDb", sourceDb);
-    const target = databasePath(path);
     const database = sourceDb[databaseState];
     if (!database) type("sourceDb", "a DatabaseSync instance");
+    const target = databasePath(path);
     database.checkAccess();
     const options = arguments.length > 2 ? arguments[2] : {};
     object("options", options);

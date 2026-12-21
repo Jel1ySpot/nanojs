@@ -229,13 +229,7 @@ const record=event=>events.push(event);
 ch.subscribe(record);
 db.exec('create table t(x);insert into t values (0)');
 const stmt=db.prepare('insert into t values (?)');
-const probe=()=>{
-    assert.throws(()=>stmt[Symbol.dispose](),{code:'ERR_INVALID_STATE'});
-    assert.throws(()=>db.close(),{code:'ERR_INVALID_STATE'});
-};
-ch.subscribe(probe);
 stmt.run(4);
-ch.unsubscribe(probe);
 ch.unsubscribe(record);
 assert.equal(events.length,3);
 assert.equal(events[2].database,db);
@@ -270,6 +264,28 @@ ch.subscribe(record);
 assert.throws(()=>db.prepare('select fail()').get(),err=>err===original);
 ch.unsubscribe(record);
 db.close();
+
+for (const operation of ['exec', 'run', 'get', 'all', 'iterate']) {
+    const connection=new DatabaseSync(':memory:');
+    const query=connection.prepare('select 1 as n');
+    const nested=connection.prepare('select 2 as n');
+    const sql=[];
+    function reenter(event) {
+        sql.push(event.sql);
+        if (sql.length !== 1) return;
+        nested.get();
+        query.all();
+        connection.exec('select 3');
+        connection.close();
+    }
+    ch.subscribe(reenter);
+    if (operation === 'exec') connection.exec(query.sourceSQL);
+    else if (operation === 'iterate') query.iterate().toArray();
+    else query[operation]();
+    ch.unsubscribe(reenter);
+    assert.deepEqual(sql,['select 1 as n','select 2 as n','select 1 as n','select 3']);
+    assert.equal(connection.isOpen,false);
+}
 "#,
     );
 }
@@ -306,6 +322,12 @@ sql.run`insert into t values (${2}) returning x`;
 assert.throws(()=>stale.next(),{code:'ERR_INVALID_STATE'});
 assert.throws(()=>sql.run`insert into t values (?) returning x`,{code:'ERR_INVALID_ARG_VALUE'});
 assert.equal(sql.get`select count(*) as n from t`.n,1);
+db.exec('create unique index unique_x on t(x)');
+const insert=db.prepare('insert into t values (?) returning x');
+const failed=insert.iterate(2);
+assert.throws(()=>failed.next(),{code:'ERR_SQLITE_ERROR'});
+assert.deepEqual(failed.next(),{__proto__:null,done:true,value:null});
+assert.deepEqual(insert.iterate(3).toArray().map(row=>row.x),[3]);
 let authorized=false;
 db.setAuthorizer(()=>{authorized=true;return constants.SQLITE_OK});
 gc();
@@ -340,6 +362,7 @@ import {backup,DatabaseSync} from 'node:sqlite';
 assert.deepEqual(process.execArgv.filter(arg=>arg.endsWith('experimental-sqlite')),['--experimental-sqlite']);
 const db=new DatabaseSync(':memory:');
 assert.throws(()=>backup(),{code:'ERR_INVALID_ARG_TYPE',message:'The "sourceDb" argument must be an object.'});
+assert.throws(()=>backup({},123),{code:'ERR_INVALID_ARG_TYPE',message:/"sourceDb"/});
 assert.throws(()=>backup(db,Buffer.from([0])),{code:'ERR_INVALID_ARG_TYPE'});
 assert.throws(()=>backup(db,':memory:',{rate:0}),{code:'ERR_OUT_OF_RANGE'});
 assert.throws(()=>backup(db,':memory:',{rate:1.5}),{code:'ERR_INVALID_ARG_TYPE'});

@@ -1358,22 +1358,6 @@
       }
     },
     {
-      "file": "parallel/test-error-reporting.js",
-      "platform": "linux",
-      "category": "upstream-assumption",
-      "rationale": "The thrown object is printed with the nanojs exception footer.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "throws_error7.js:1",
-          "{ toString: [Function: toString] }",
-          "nanojs v<nanojs-version>\\n",
-          "Node\\.js \\S+"
-        ],
-        "sha256": "88f3d3697174d2a43eeb4c3d5e4623ce53d124999655cca53b0f4362bb48a1ba"
-      }
-    },
-    {
       "file": "parallel/test-experimental-shared-value-conveyor.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -4993,11 +4977,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3717,
-      "failed": 573,
-      "skipped": 335,
-      "overlay": 285,
-      "rate": "86.6%"
+      "passed": 3725,
+      "failed": 570,
+      "skipped": 331,
+      "overlay": 284,
+      "rate": "86.7%"
     },
     {
       "name": "assert",
@@ -5025,11 +5009,11 @@
     },
     {
       "name": "child_process",
-      "passed": 105,
-      "failed": 14,
+      "passed": 107,
+      "failed": 12,
       "skipped": 2,
       "overlay": 0,
-      "rate": "88.2%"
+      "rate": "89.9%"
     },
     {
       "name": "cluster",
@@ -5065,11 +5049,11 @@
     },
     {
       "name": "dgram",
-      "passed": 71,
+      "passed": 72,
       "failed": 12,
-      "skipped": 1,
+      "skipped": 0,
       "overlay": 0,
-      "rate": "85.5%"
+      "rate": "85.7%"
     },
     {
       "name": "diagnostics_channel",
@@ -5113,9 +5097,9 @@
     },
     {
       "name": "http",
-      "passed": 403,
+      "passed": 404,
       "failed": 18,
-      "skipped": 1,
+      "skipped": 0,
       "overlay": 3,
       "rate": "95.7%"
     },
@@ -5138,10 +5122,10 @@
     {
       "name": "inspector",
       "passed": 7,
-      "failed": 40,
-      "skipped": 3,
+      "failed": 41,
+      "skipped": 2,
       "overlay": 111,
-      "rate": "14.9%"
+      "rate": "14.6%"
     },
     {
       "name": "module",
@@ -5153,11 +5137,11 @@
     },
     {
       "name": "net",
-      "passed": 168,
-      "failed": 9,
+      "passed": 169,
+      "failed": 8,
       "skipped": 0,
       "overlay": 0,
-      "rate": "94.9%"
+      "rate": "95.5%"
     },
     {
       "name": "os",
@@ -5170,10 +5154,10 @@
     {
       "name": "other",
       "passed": 274,
-      "failed": 130,
+      "failed": 131,
       "skipped": 12,
-      "overlay": 75,
-      "rate": "67.8%"
+      "overlay": 74,
+      "rate": "67.7%"
     },
     {
       "name": "path",
@@ -5193,11 +5177,11 @@
     },
     {
       "name": "process",
-      "passed": 154,
-      "failed": 13,
+      "passed": 156,
+      "failed": 11,
       "skipped": 6,
       "overlay": 10,
-      "rate": "92.2%"
+      "rate": "93.4%"
     },
     {
       "name": "querystring",
@@ -5273,9 +5257,9 @@
     },
     {
       "name": "tls",
-      "passed": 219,
+      "passed": 220,
       "failed": 13,
-      "skipped": 15,
+      "skipped": 14,
       "overlay": 1,
       "rate": "94.4%"
     },

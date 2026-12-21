@@ -4977,8 +4977,8 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3725,
-      "failed": 570,
+      "passed": 3723,
+      "failed": 572,
       "skipped": 331,
       "overlay": 284,
       "rate": "86.7%"
@@ -5153,11 +5153,11 @@
     },
     {
       "name": "other",
-      "passed": 274,
-      "failed": 131,
+      "passed": 273,
+      "failed": 132,
       "skipped": 12,
       "overlay": 74,
-      "rate": "67.7%"
+      "rate": "67.4%"
     },
     {
       "name": "path",
@@ -5257,11 +5257,11 @@
     },
     {
       "name": "tls",
-      "passed": 220,
-      "failed": 13,
+      "passed": 219,
+      "failed": 14,
       "skipped": 14,
       "overlay": 1,
-      "rate": "94.4%"
+      "rate": "94.0%"
     },
     {
       "name": "trace_events",

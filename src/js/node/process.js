@@ -661,7 +661,10 @@ function createFinalizers(event) {
 
     const registry = new FinalizationRegistry(remove);
     function run() {
-        for (const entry of [...entries]) {
+        if (!entries.size) return;
+        const snapshot = [...entries];
+        for (let i = 0; i < snapshot.length; i++) {
+            const entry = snapshot[i];
             if (!entries.has(entry)) continue;
             const ref = entry.ref.deref();
             remove(entry);

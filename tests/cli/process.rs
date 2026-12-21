@@ -624,6 +624,7 @@ process.nextTick = process.stderr.write = () => { throw Error("intercepted"); };
 process._rawDebug("hello %s", "world");
 process.nextTick = tick;
 process.stderr.write = write;
+delete Array.prototype[Symbol.iterator];
 "#,
     );
     let out = run(&file);

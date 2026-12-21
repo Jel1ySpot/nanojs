@@ -64,6 +64,8 @@ Capabilities & scope:
 - **`AbortSignal`**: `aborted`, `reason`, `onabort`, `throwIfAborted()`, static `AbortSignal.abort(reason?)`, `AbortSignal.timeout(ms)`, `AbortSignal.any(signals)`
 - **`DOMException`**: `name`, `message`, `code`. Pass `{ name, cause }` as the second argument to retain an error cause. Invalid Base64 input raises `InvalidCharacterError`.
 
+A timeout keeps the event loop alive while the signal or a dependent `AbortSignal.any()` has an abort listener. Removing the last listener lets the process exit while the timer is pending.
+
 ### Variables
 
 | Variable | Type | Description |

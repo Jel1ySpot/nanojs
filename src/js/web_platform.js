@@ -1,6 +1,7 @@
 import { validateUint32 } from "./validators.js";
 import { codedError } from "./errors.js";
 import runtime from "njs:native/runtime";
+import nativeTimers from "njs:native/timers";
 import { defineGlobal, lazyGlobal } from "./globals.js";
 import { TextDecoder, TextEncoder } from "./text_encoding.js";
 
@@ -260,6 +261,12 @@ function timeoutError(message = "The operation was aborted due to timeout") {
 const constructSignal = Symbol();
 const inspect = Symbol.for("nodejs.util.inspect.custom");
 const timers = new FinalizationRegistry((timer) => clearTimeout(timer));
+function referenceTimer(handle, active) {
+    // WinterTC timers use numeric IDs. Node timers expose Timeout objects.
+    if (typeof handle === "number") nativeTimers.timer_set_ref(handle, active);
+    else if (active) handle?.ref?.();
+    else handle?.unref?.();
+}
 function expireSignal(timer) {
     const target = timer.ref.deref();
     if (target) signalAbort(target, timeoutError());
@@ -333,7 +340,8 @@ class AbortSignal extends EventTarget {
         const timer = { ref: new WeakRef(signal) };
         signal.#timer = timer;
         const handle = setTimeout(expireSignal, milliseconds, timer);
-        handle?.unref?.();
+        timer.handle = handle;
+        referenceTimer(handle, false);
         timers.register(signal, handle, timer);
         return signal;
     }
@@ -343,9 +351,29 @@ class AbortSignal extends EventTarget {
     #updateRetention() {
         if (this.#aborted) return;
         const active = this.__listeners.has("abort") ? this : undefined;
-        if (this.#timer) this.#timer.active = active;
+        if (this.#timer) this.#updateTimer();
         const listener = this.#subscription?.listener.deref();
-        if (listener) listener.active = active;
+        if (listener && listener.active !== active) {
+            listener.active = active;
+            for (const source of this.#timeouts ?? []) source.#updateTimer();
+        }
+    }
+
+    #updateTimer() {
+        const timer = this.#timer;
+        if (!timer) return;
+        let observed = this.__listeners.has("abort");
+        if (!observed) {
+            for (const dependent of dependents.get(this) ?? []) {
+                if (dependent.active) {
+                    observed = true;
+                    break;
+                }
+            }
+        }
+        if (observed === !!timer.active) return;
+        timer.active = observed ? this : undefined;
+        referenceTimer(timer.handle, observed);
     }
 
     addEventListener(...args) {
@@ -418,6 +446,7 @@ class AbortSignal extends EventTarget {
                 if (target.#subscription) {
                     subscriptions.unregister(target.#subscription);
                     unsubscribe(target.#subscription);
+                    for (const source of target.#timeouts ?? []) source.#updateTimer();
                     target.#subscription = target.#timeouts = undefined;
                 }
             }

@@ -445,6 +445,34 @@ assert.throws(() => AbortSignal.timeout(-1), {code:"ERR_OUT_OF_RANGE"});
 
 #[cfg(all(feature = "winter-tc", feature = "node"))]
 #[test]
+fn abort_timeout_tracks_listener_liveness() {
+    let dir = TempDir::new("abort-ref");
+    let file = dir.write(
+        "main.mjs",
+        r#"
+import assert from "node:assert/strict";
+const count = () => process.getActiveResourcesInfo().filter(name => name === "Timeout").length;
+const baseline = count();
+const signal = AbortSignal.timeout(10);
+const listener = () => console.log("abort");
+assert.equal(count(), baseline);
+signal.addEventListener("abort", listener);
+signal.onabort = () => {};
+assert.equal(count(), baseline + 1);
+signal.removeEventListener("abort", listener);
+assert.equal(count(), baseline + 1);
+signal.onabort = null;
+assert.equal(count(), baseline);
+signal.addEventListener("abort", listener, { once: true });
+"#,
+    );
+    let out = run(&file);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "abort\n");
+}
+
+#[cfg(all(feature = "winter-tc", feature = "node"))]
+#[test]
 fn abort_composite_keeps_observed_timeouts_alive() {
     let dir = TempDir::new("abort-timeout");
     let file = dir.write(
@@ -454,11 +482,16 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 const other = new AbortController();
 const composite = AbortSignal.any([other.signal, AbortSignal.any([AbortSignal.timeout(5)])]);
-const guard = setTimeout(() => assert.fail("timeout signal was lost"), 5000);
+const stop = new AbortController();
+const unused = AbortSignal.timeout(5000);
+const cancelled = AbortSignal.any([stop.signal, unused]);
+cancelled.onabort = () => {};
 const event = once(composite, "abort");
 gc();
+assert.equal(process.getActiveResourcesInfo().filter(x=>x==="Timeout").length, 2);
+stop.abort();
+assert.equal(process.getActiveResourcesInfo().filter(x=>x==="Timeout").length, 1);
 await event;
-clearTimeout(guard);
 const reason = composite.reason;
 assert.equal(reason.name, "TimeoutError");
 assert.equal(reason.code, 23);

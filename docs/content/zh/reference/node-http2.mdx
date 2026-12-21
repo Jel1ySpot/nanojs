@@ -4,7 +4,7 @@
 
 [HTTP/2 使用指南与示例](../../docs/http2/)
 
-透過 `session.request(headers, { signal })` 傳入 AbortSignal 可用 `NGHTTP2_CANCEL` 取消串流。串流會發出錯誤碼為 `ABORT_ERR` 的 `AbortError`。
+通过 `session.request(headers, { signal })` 传入 AbortSignal 可用 `NGHTTP2_CANCEL` 取消流。流会发出错误码为 `ABORT_ERR` 的 `AbortError`。
 
 可通过 `node:http2` 或 `http2` 导入。基于内置 `nghttp2` 与 OpenSSL 实现。
 
@@ -27,7 +27,7 @@ server.listen(8082, "127.0.0.1");
 - `getDefaultSettings(): Http2Settings`
 - `getPackedSettings(settings?): Buffer`
 - `getUnpackedSettings(buf, options?): Http2Settings`
-- `performServerHandshake(socket, options?)` 在既有雙工串流上建立伺服器工作階段。用戶端可用 `createConnection` 提供傳輸串流。
+- `performServerHandshake(socket, options?)` 在既有双工流上创建服务器会话。客户端可用 `createConnection` 提供传输流。
 
 ## 类与接口
 
@@ -61,8 +61,8 @@ interface Http2Settings {
 ## 变量
 
 - `constants: Record<string, number | string>`（HTTP/2 状态码、错误码、伪头部与帧标志）
-- `sensitiveHeaders: symbol` 指定採用 HPACK 永不索引編碼的標頭名稱。
+- `sensitiveHeaders: symbol` 指定采用 HPACK 永不索引编码的头部名称。
 
-標頭區塊上限為 64 KiB、256 組標頭。`rejectUnauthorized: false` 允許連線至未受信任的 HTTP/2 伺服器。
+每个首部块最多包含 256 个字段，总大小上限为 64 KiB。`rejectUnauthorized: false` 允许连接至未受信任的 HTTP/2 服务器。
 
 通过 `maxHeaderListPairs` 限制接收的标头数量，通过 `maxSendHeaderBlockLength` 限制发送的标头块大小。接收的列表超过设置的上限时，流以 `NGHTTP2_ENHANCE_YOUR_CALM` 重置。

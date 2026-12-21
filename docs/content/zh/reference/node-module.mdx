@@ -4,11 +4,11 @@
 
 ## 函数
 
-- `createRequire(filename: string | URL): NodeRequire` 接受絕對路徑與檔案 URL。無效引數會拋出 `ERR_INVALID_ARG_VALUE`。
-- CommonJS 與 ES 模組會逐層查找上層目錄的 `node_modules`，支援套件 `main` 及明確列出的 `exports` 子路徑，分別使用 `require` 或 `import` 條件。CommonJS 也會查找 `NODE_PATH` 與全域路徑。使用 `require.resolve(id, { paths })` 指定查找起點，或透過 `require.extensions` 自訂 CommonJS 副檔名處理方式。
-- `--no-addons` 會移除 `node-addons` 匯出條件。
-- `--experimental-package-map FILE` 從 JSON 的 `packages` 物件讀取本機套件 URL 與相依套件識別碼。以最接近匯入端的套件決定相依版本，相對 URL 則以對應檔所在目錄為準。本機 `#` 匯入與萬用字元匯出路徑使用套件中繼資料。
-- `--preserve-symlinks` 或 `NODE_PRESERVE_SYMLINKS=1` 可保留相依模組的符號連結路徑。指定 `--no-experimental-require-module` 後，以 `require()` 載入 `.mjs` 會拋出 `ERR_REQUIRE_ESM`。
+- `createRequire(filename: string | URL): NodeRequire` 接受绝对路径与文件 URL。无效参数会抛出 `ERR_INVALID_ARG_VALUE`。
+- CommonJS 与 ES 模块会逐层查找上层目录的 `node_modules`，支持包的 `main` 及明确列出的 `exports` 子路径，分别使用 `require` 或 `import` 条件。CommonJS 也会查找 `NODE_PATH` 与全局路径。使用 `require.resolve(id, { paths })` 指定查找起点，或通过 `require.extensions` 自定义 CommonJS 扩展名处理方式。
+- `--no-addons` 会移除 `node-addons` 导出条件。
+- `--experimental-package-map FILE` 从 JSON 的 `packages` 对象读取本地包 URL 与依赖包标识符。以最接近导入端的包决定依赖版本，相对 URL 则以映射文件所在目录为准。本地 `#` 导入与通配符导出路径使用包元数据。
+- `--preserve-symlinks` 或 `NODE_PRESERVE_SYMLINKS=1` 可保留依赖模块的符号链接路径。指定 `--no-experimental-require-module` 后，以 `require()` 加载 `.mjs` 会抛出 `ERR_REQUIRE_ESM`。
 - `findPackageJSON(specifier, base?)` 支持相对路径、文件 URL、自引用、`#` 导入以及锁定的包名和子路径。ES 模块可用 `import.meta.url` 作为基准。
 - 每个目录都会缓存清单存在、缺失或无效的结果。解析按条件声明顺序进行，优先采用最具体的单星号模式。被屏蔽的导出抛出 `ERR_PACKAGE_PATH_NOT_EXPORTED`，无效映射和不安全的目标分别抛出 `ERR_INVALID_PACKAGE_CONFIG` 和 `ERR_INVALID_PACKAGE_TARGET`。可通过 `NODE_OPTIONS` 或 worker 的 `execArgv` 添加条件。
 - `isBuiltin(moduleName: string): boolean`
@@ -17,11 +17,11 @@
 - 启用 `async-io` 后，`--loader=MODULE`（别名 `--experimental-loader`）在独立的 QuickJS 线程中运行 ESM 钩子，并共享包归档。先运行同步钩子，再运行异步钩子，每组均按注册顺序逆序执行。钩子接收导入属性，须调用下一个钩子或设置 `shortCircuit: true`。加载钩子可为自定义 URL 提供源码或覆盖文件格式。 解析钩子可向加载链传递 `format` 和 `importAttributes`。加载钩子可处理内建模块和 `data:` URL。覆盖归档模块格式时，需要磁盘上的原始源码或钩子提供的源码。只有字节码时会抛出 `ERR_NANOJS_UNSUPPORTED`。
 - `stripTypeScriptTypes(code: string, options?: { mode?: "strip"; sourceUrl?: string }): string`
 - `findSourceMap(path, error?)`
-- `getSourceMapsSupport()`、`setSourceMapsSupport(enabled, options?)`。在載入 CommonJS 或 ES 模組前啟用來源對映，JavaScript 堆疊就會顯示原始檔案位置。
-- `eval()` 會使用 `//# sourceURL=` 指定的顯示名稱。設定 `generatedCode: true` 可對映有來源網址的動態腳本；`nodeModules: true` 則會對映 `node_modules` 下的相依套件。
-- `enableCompileCache(directory?)` 也接受 `{ directory, portable }`。快取會記錄各函式的緩衝區大小，讓編譯器為內容未變的 CommonJS 與 ES 模組預先配置記憶體。QuickJS 每次都會編譯原始碼，磁碟快取不含可執行的位元碼。預設目錄為系統暫存目錄下的 `node-compile-cache`。
-- `NODE_COMPILE_CACHE=DIR` 會在預載前啟用快取。`NODE_COMPILE_CACHE_PORTABLE=1` 使用相對於快取目錄的路徑，方便一併移動專案與快取。`portable` 選項優先於環境變數。設定 `NODE_DISABLE_COMPILE_CACHE=1` 時回傳 `DISABLED`；缺少讀取或寫入權限時回傳 `FAILED`。
-- `getCompileCacheDir()` 回傳目前使用的版本目錄或 `undefined`。可在啟動子行程等時機呼叫 `flushCompileCache()`，提前寫入原本會在結束時儲存的配置資料。撤銷目錄存取權會捨棄尚未寫入的資料。
+- `getSourceMapsSupport()`、`setSourceMapsSupport(enabled, options?)`。在加载 CommonJS 或 ES 模块前启用源映射，JavaScript 堆栈就会显示源文件位置。
+- `eval()` 会使用 `//# sourceURL=` 指定的显示名称。设置 `generatedCode: true` 可映射有源 URL的动态脚本；`nodeModules: true` 则会映射 `node_modules` 下的依赖包。
+- `enableCompileCache(directory?)` 也接受 `{ directory, portable }`。缓存会记录各函数的缓冲区大小，让编译器为内容未变的 CommonJS 与 ES 模块预先分配内存。QuickJS 每次都会编译源码，磁盘缓存不含可执行的字节码。默认目录为系统临时目录下的 `node-compile-cache`。
+- `NODE_COMPILE_CACHE=DIR` 会在预加载前启用缓存。`NODE_COMPILE_CACHE_PORTABLE=1` 使用相对于缓存目录的路径，方便一并移动项目与缓存。`portable` 选项优先于环境变量。设置 `NODE_DISABLE_COMPILE_CACHE=1` 时返回 `DISABLED`；缺少读取或写入权限时返回 `FAILED`。
+- `getCompileCacheDir()` 返回当前使用的版本目录或 `undefined`。可在启动子进程等时机调用 `flushCompileCache()`，提前写入原本会在结束时存储的配置数据。撤销目录访问权限会舍弃尚未写入的数据。
 - `runMain(main?)`。启用 `async-io` 后，`register(specifier, parentURL?, options?)` 可在运行时向加载器线程注册钩子。初始化接受有限的 JSON 数值、字符串、布尔值、null、只含可枚举数据属性的普通对象及无额外属性的稠密数组，暂不支持转移列表。文件加载钩子可提供 `module`、`commonjs` 和 `json` 源码。导入 JSON 需指定 JSON 类型属性。
 
 ## 类与接口

@@ -37,13 +37,13 @@
 
 ## `node:stream/iter`
 
-`push()` 將寫入端接到非同步可迭代物件，`duplex()` 連接兩個端點。用 `pipeTo` 或 `pipeToSync` 寫入批次，`merge` 合併來源，`broadcast` 分送寫入資料，`share` 或 `shareSync` 共用讀取結果。`fromReadable`、`fromWritable`、`toReadable`、`toReadableSync` 與 `toWritable` 可轉換傳統串流。
+`push()` 将写入端接到异步可迭代对象，`duplex()` 连接两个端点。用 `pipeTo` 或 `pipeToSync` 写入批次，`merge` 合并来源，`broadcast` 分送写入数据，`share` 或 `shareSync` 共用读取结果。`fromReadable`、`fromWritable`、`toReadable`、`toReadableSync` 与 `toWritable` 可转换传统流。
 
-使用 `--experimental-stream-iter` 啟用 `stream/iter` 與 `node:stream/iter`。`from` 和 `fromSync` 將字串、二進位資料與可迭代物件轉成一批批位元組檢視。`pull` 和 `tap` 用於轉換資料。`bytes`、`array`、`arrayBuffer` 和 `text` 會收集資料，可用 `limit` 限制位元組數。同步版本以 `Sync` 結尾。
+使用 `--experimental-stream-iter` 启用 `stream/iter` 与 `node:stream/iter`。`from` 和 `fromSync` 将字符串、二进制数据与可迭代对象转成一批批字节视图。`pull` 和 `tap` 用于转换数据。`bytes`、`array`、`arrayBuffer` 和 `text` 会收集数据，可用 `limit` 限制字节数。同步版本以 `Sync` 结尾。
 
 ## `node:stream/web`
 
-啟用 WinterTC 時，此模組與全域物件共用串流建構函式。`finished()` 與 `addAbortSignal()` 也支援 Web 串流。BYOB 讀取器可使用 `read(view, { min })`。
+启用 WinterTC 时，此模块与全局对象共用流构造函数。`finished()` 与 `addAbortSignal()` 也支持 Web 流。BYOB 读取器可使用 `read(view, { min })`。
 
 - **函数**：`ReadableStreamTee`
 - **类**：`ReadableStream`、`ReadableStreamDefaultReader`、`ReadableStreamBYOBReader`、`ReadableStreamDefaultController`、`ReadableByteStreamController`、`ReadableStreamBYOBRequest`、`WritableStream`、`WritableStreamDefaultWriter`、`WritableStreamDefaultController`、`TransformStream`、`TransformStreamDefaultController`、`ByteLengthQueuingStrategy`、`CountQueuingStrategy`、`TextEncoderStream`、`TextDecoderStream`、`CompressionStream`、`DecompressionStream`（`deflate`、`deflate-raw`、`gzip`、`brotli`）

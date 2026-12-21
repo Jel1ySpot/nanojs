@@ -1,5 +1,5 @@
 # `node:inspector`
 
-`inspector` 和 `inspector/promises` 提供本機 QuickJS `Session` 物件，使用 `connect()`、`post(method, params)` 和 `disconnect()` 操作。啟用 `--permission` 時，連線需要 `--allow-inspector`。`Runtime.evaluate` 在目前的全域環境中執行可信任的程式碼，支援 `awaitPromise`、`returnByValue` 和 `objectGroup`。使用 `Runtime.getProperties` 檢視屬性描述子，使用 `Runtime.releaseObject` 或 `Runtime.releaseObjectGroup` 釋放控制代碼，使用 `Runtime.getHeapUsage` 查看 QuickJS 記憶體配置量。
+`inspector` 和 `inspector/promises` 提供本地 QuickJS `Session` 对象，使用 `connect()`、`post(method, params)` 和 `disconnect()` 操作。启用 `--permission` 时，连接需要 `--allow-inspector`。`Runtime.evaluate` 在当前的全局环境中执行可信任的代码，支持 `awaitPromise`、`returnByValue` 和 `objectGroup`。使用 `Runtime.getProperties` 查看属性描述符，使用 `Runtime.releaseObject` 或 `Runtime.releaseObjectGroup` 释放句柄，使用 `Runtime.getHeapUsage` 查看 QuickJS 内存分配量。
 
-`Runtime.enable` 可訂閱 `inspector.console` 訊息。`Network` 和 `DOMStorage` 接受手動發布的事件。不支援遠端偵錯、跨執行緒連線、V8 效能分析和中斷點。`process.features.inspector` 为 `true`，表示支持本地会话。不支援的協定方法會傳回 `ERR_INSPECTOR_COMMAND`。
+`Runtime.enable` 可订阅 `inspector.console` 消息。`Network` 和 `DOMStorage` 接受手动发布的事件。不支持远端侦错、跨线程连接、V8 性能分析和中断点。`process.features.inspector` 为 `true`，表示支持本地会话。不支持的协议方法会返回 `ERR_INSPECTOR_COMMAND`。

@@ -36,4 +36,4 @@ interface HttpsRequestOptions extends RequestOptions {
 
 - `globalAgent: Agent`
 
-`rejectUnauthorized: false` 允許連線至未受信任的 HTTPS 伺服器。可透過已連線的 TCP `socket` 在 CONNECT 通道中傳送 HTTPS，並以 `cert` 和 `key` 提供 PEM 用戶端憑證與金鑰。伺服器支援 OpenSSL `ciphers`、`minVersion` 和 `maxVersion`。HTTPS 透過 `node:tls` 通訊端處理用戶端憑證、工作階段重用與連線升級。
+`rejectUnauthorized: false` 允许连接至未受信任的 HTTPS 服务器。可通过已连接的 TCP `socket` 在 CONNECT 通道中发送 HTTPS，并以 `cert` 和 `key` 提供 PEM 客户端证书与密钥。服务器支持 OpenSSL `ciphers`、`minVersion` 和 `maxVersion`。HTTPS 通过 `node:tls` 套接字处理客户端证书、会话重用与连接升级。

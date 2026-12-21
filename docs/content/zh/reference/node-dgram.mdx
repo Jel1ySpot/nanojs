@@ -2,7 +2,7 @@
 
 需要 `node` 和 `async-io`。
 
-自訂 `lookup` 可解析綁定、連線與傳送位址。使用預設解析器時，符合通訊協定的數字位址會略過 DNS。`sendBlockList` 以 `ERR_IP_BLOCKED` 拒絕傳送，`receiveBlockList` 會丟棄符合規則的封包。中止訊號會關閉通訊端。關閉後仍可呼叫 `await socket[Symbol.asyncDispose]()`。`getSendQueueSize()` 和 `getSendQueueCount()` 分別回報等候傳送的位元組數與封包數。
+自定义 `lookup` 可解析绑定、连接与发送地址。使用默认解析器时，符合协议的数字地址会跳过 DNS。`sendBlockList` 以 `ERR_IP_BLOCKED` 拒绝发送，`receiveBlockList` 会丢弃符合规则的数据包。中止信号会关闭套接字。关闭后仍可调用 `await socket[Symbol.asyncDispose]()`。`getSendQueueSize()` 和 `getSendQueueCount()` 分别返回等待发送的字节数与数据包数。
 
 可通过 `node:dgram` 或 `dgram` 导入。
 

@@ -2,7 +2,7 @@
 
 可通过 `node:worker_threads` 或 `worker_threads` 导入。需 `node` + `async-io`。每个 `Worker` 在独立操作系统线程上运行隔离的 QuickJS 实例。
 
-工作執行緒透過 `process.cwd()` 取得主執行緒變更後的工作目錄。在工作執行緒呼叫 `process.chdir()` 會拋出 `ERR_WORKER_UNSUPPORTED_OPERATION`。`--debug-arraybuffer-allocations` 會檢查每個執行環境結束時是否已釋放所有追蹤中的 ArrayBuffer 和 SharedArrayBuffer 物件。
+工作线程通过 `process.cwd()` 取得主线程变更后的工作目录。在工作线程调用 `process.chdir()` 会抛出 `ERR_WORKER_UNSUPPORTED_OPERATION`。`--debug-arraybuffer-allocations` 会检查每个执行环境结束时是否已释放所有跟踪中的 ArrayBuffer 和 SharedArrayBuffer 对象。
 
 ## 函数
 
@@ -10,7 +10,7 @@
 - `markAsUncloneable(object)` / `markAsUntransferable(object)` / `isMarkedAsUntransferable(object)`
 - `receiveMessageOnPort(port): { message: unknown } | undefined`
 - `postMessageToThread(threadId, value, transferList?, timeout?)`
-- `moveMessagePortToContext(port, sandbox)` 將通訊埠移至 `vm.createContext()` 建立的執行環境。請在目標環境使用 `onmessage`、`onmessageerror` 和 `start()`。
+- `moveMessagePortToContext(port, sandbox)` 将端口移至 `vm.createContext()` 创建的执行环境。请在目标环境使用 `onmessage`、`onmessageerror` 和 `start()`。
 
 ## 类与接口
 
@@ -18,7 +18,7 @@
 - **`MessageChannel`**：`{ port1: MessagePort; port2: MessagePort }`
 - **`MessagePort`**：`postMessage`、`start`、`close`、`ref`、`unref`
 
-全局 `MessageChannel` 和 `MessagePort` 与模块导出共用构造函数。使用 `new MessageChannel()` 创建一对端口。省略 `new` 调用 `MessageChannel()` 会触发 `ERR_CONSTRUCT_CALL_REQUIRED`。直接调用或构造 `MessagePort` 会触发 `ERR_CONSTRUCT_CALL_INVALID`。通道端口的 `.on('message', listener)` 接收克隆后的值，`onmessage` 和 `addEventListener` 接收 `MessageEvent`。通訊埠可轉移 ArrayBuffer、其他通訊埠，以及透過 `util.transferableAbortSignal()` 或 `util.transferableAbortController()` 標記的訊號。傳送端仍可使用訊號，取消操作會以非同步方式傳遞。Worker 和父端口訊息也會保留循環參照、日期和型別陣列。在 Windows 和 Unix 上，可用轉移清單移交尚未使用的 TCP `BoundSocket`、沒有使用中連線的 TCP 伺服器或剛建立且尚未讀寫的 TCP 連線。
+全局 `MessageChannel` 和 `MessagePort` 与模块导出共用构造函数。使用 `new MessageChannel()` 创建一对端口。省略 `new` 调用 `MessageChannel()` 会触发 `ERR_CONSTRUCT_CALL_REQUIRED`。直接调用或构造 `MessagePort` 会触发 `ERR_CONSTRUCT_CALL_INVALID`。通道端口的 `.on('message', listener)` 接收克隆后的值，`onmessage` 和 `addEventListener` 接收 `MessageEvent`。端口可转移 ArrayBuffer、其他端口，以及通过 `util.transferableAbortSignal()` 或 `util.transferableAbortController()` 标记的信号。发送端仍可使用信号，取消操作会以异步方式传递。Worker 和父端口消息也会保留循环引用、日期和类型数组。在 Windows 和 Unix 上，可用转移清单移交尚未使用的 TCP `BoundSocket`、没有使用中连接的 TCP 服务器或刚创建且尚未读写的 TCP 连接。
 - **`BroadcastChannel`**：跨线程广播频道（`name`、`postMessage`、`close`、`ref`、`unref`）
 
 ```ts
@@ -44,20 +44,20 @@ interface WorkerOptions {
 - `parentPort: MessagePort | null`
 - `workerData: unknown`
 
-Worker 啟動資料、連接埠與跨執行緒訊息會保留物件圖和固定長度的共用記憶體。使用 `transferList` 可移轉閒置的檔案控制代碼、陣列緩衝區和連接埠。廣播也會保留物件圖和共用記憶體。
+Worker 启动数据、端口与跨线程消息会保留对象图和固定长度的共享内存。使用 `transferList` 可转移闲置的文件句柄、数组缓冲区和端口。广播也会保留对象图和共享内存。
 
-使用 `eval: true` 時，模組語法會選用 ESM，`execArgv` 中的 `--input-type` 可明確指定格式。傳入 JavaScript `data:` URL 物件即可執行 ES 模組。設定 `stdin` 可透過管線輸入資料。設定 `stdout` 或 `stderr` 可直接讀取該串流，停止轉送至父執行緒。輸出送達後才會觸發結束事件。傳入 `SHARE_ENV` 可與父執行緒共用環境變數，其餘環境則使用副本。Worker 的 `execArgv` 接受預載模組、警告控制、原始碼對應與憑證來源選項，包括 `--use-system-ca` 和 `--no-use-system-ca`。
+使用 `eval: true` 时，模块语法会选用 ESM，`execArgv` 中的 `--input-type` 可明确指定格式。传入 JavaScript `data:` URL 对象即可执行 ES 模块。设置 `stdin` 可通过管道输入数据。设置 `stdout` 或 `stderr` 可直接读取该流，停止转发到父线程。输出送达后才会触发结束事件。传入 `SHARE_ENV` 可与父线程共用环境变量，其余环境则使用副本。Worker 的 `execArgv` 接受预加载模块、警告控制、源码映射与证书来源选项，包括 `--use-system-ca` 和 `--no-use-system-ca`。
 
 每个 Worker 创建时从自己的 `NODE_OPTIONS` 环境快照读取包条件、警告选项、退出跟踪和源码映射设置。父线程运行期间修改环境会影响之后创建的 Worker。显式提供 `execArgv` 可单独替换继承的命令行参数。
 
 Worker 的 `execArgv` 遇到 `--` 时停止解析，分隔符及后续参数均不计入 Worker 的 `process.execArgv`。
 
-工作執行緒預設會在結束時關閉自行開啟的檔案描述元。設定 `trackUnmanagedFds: false` 可保留描述元，改由父執行緒關閉。
+工作线程默认会在结束时关闭自行打开的文件描述符。设置 `trackUnmanagedFds: false` 可保留描述符，改由父线程关闭。
 
-使用 `worker.performance.eventLoopUtilization()` 讀取事件迴圈即時統計。`worker.cpuUsage()`、`worker.getHeapStatistics()` 與 `worker.getHeapSnapshot()` 會在工作執行緒處理事件迴圈時執行。堆積資料反映 QuickJS 的狀態。執行緒結束後，請求會以 `ERR_WORKER_NOT_RUNNING` 拒絕。
+使用 `worker.performance.eventLoopUtilization()` 读取事件循环即时统计。`worker.cpuUsage()`、`worker.getHeapStatistics()` 与 `worker.getHeapSnapshot()` 会在工作线程处理事件循环时执行。堆数据反映 QuickJS 的状态。线程结束后，请求会以 `ERR_WORKER_NOT_RUNNING` 拒绝。
 
 - `threadId: number`
 - `threadName: string`
 - `SHARE_ENV: symbol`
-- `resourceLimits: object` — `maxOldGenerationSizeMb` 以 MiB 限制 Worker 的 QuickJS 配置器，範圍涵蓋整個 JS 堆積與啟動成本。耗盡額度時會發出 `ERR_WORKER_OUT_OF_MEMORY` 並以狀態碼 1 結束。不支援 V8 分代、程式碼範圍與堆疊設定。
-- `locks: { request(name, optionsOrCallback, callback?): Promise<unknown>; query(): Promise<object> }`（也可透過 `navigator.locks` 使用）。主執行緒與其工作執行緒共用鎖定佇列。可取消等待中的請求；終止工作執行緒會釋放它持有的鎖。
+- `resourceLimits: object` — `maxOldGenerationSizeMb` 以 MiB 限制 Worker 的 QuickJS 分配器，范围覆盖整个 JS 堆与启动成本。耗尽额度时会发出 `ERR_WORKER_OUT_OF_MEMORY` 并以状态码 1 结束。不支持 V8 分代、代码范围与堆栈设置。
+- `locks: { request(name, optionsOrCallback, callback?): Promise<unknown>; query(): Promise<object> }`（也可通过 `navigator.locks` 使用）。主线程与其工作线程共用锁定队列。可取消等待中的请求；终止工作线程会释放它持有的锁。

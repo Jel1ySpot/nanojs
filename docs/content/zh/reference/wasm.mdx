@@ -4,11 +4,11 @@
 
 [查看 WASI 接口](../node-wasi/)
 
-啟用 `node` 和 `async-io` 後，設定 `shared: true` 並指定 `maximum`，即可讓 Worker 共用記憶體與頁數。擴充後請重新讀取 `memory.buffer` 取得較大的檢視，原有檢視的長度保持不變。每份記憶體上限為 256 MiB。
+启用 `node` 和 `async-io` 后，设置 `shared: true` 并指定 `maximum`，即可让 Worker 共享内存与页数。扩充后请重新读取 `memory.buffer` 取得较大的视图，原有视图的长度保持不变。每份内存上限为 256 MiB。
 
-使用單一共用 wasm32 記憶體的模組支援純量讀寫、批次記憶體操作與原子操作。由主機提供 `wasi.thread-spawn` 匯入函式即可執行 WASI Preview 1 pthread。`node:wasi` 需要 `node` 和 `wasm` 功能。僅宣告記憶體的模組也支援固定大小的共用 memory64。
+使用单个共享 wasm32 内存的模块支持标量读写、批次内存操作与原子操作。由主机提供 `wasi.thread-spawn` 导入函数即可执行 WASI Preview 1 pthread。`node:wasi` 需要 `node` 和 `wasm` 功能。仅声明内存的模块也支持固定大小的共享 memory64。
 
-在 64 位元 Linux 上，獨立的非共用記憶體會為 wasm32 預留 8 GiB 虛擬位址空間，為 memory64 預留 16 GiB。若行程的位址空間上限不超過此數值，nanojs 只配置目前需要的頁面，並在擴充時複製內容。無法預留保護區時會拋出 `RangeError`。
+在 64 位 Linux 上，独立的非共享内存会为 wasm32 预留 8 GiB 虚拟地址空间，为 memory64 预留 16 GiB。若进程的地址空间上限不超过此数值，nanojs 只分配当前所需的内存页，并在扩容时复制内容。无法预留保护区时会抛出 `RangeError`。
 
 ## 函数
 

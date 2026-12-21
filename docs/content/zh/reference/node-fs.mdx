@@ -25,7 +25,7 @@ Windows 支持 `file`、`dir` 和 `junction` 链接。创建符号链接所需�
 
 `globSync`、`glob` 和 `fs.promises.glob` 支持递归匹配 `**`、父目录 `..`、花括号展开和扩展通配符。例如，`{a,b}/**/+(c|g).txt` 可匹配 `a/c.txt` 和 `b/sub/gcg.txt`。重复匹配的路径只返回一次。
 
-`watch` 和 `fs.promises.watch` 的 `ignore` 可指定 glob、正規表示式、判斷函式或混合陣列。`readdir` 和 `opendir` 支援 `{ recursive: true }`。`Dir` 會依序處理非同步讀取與關閉；若同時呼叫同步方法，會擲出 `ERR_DIR_CONCURRENT_OPERATION`。
+`watch` 和 `fs.promises.watch` 的 `ignore` 可指定 glob、正则表达式、谓词函数或混合数组。`readdir` 和 `opendir` 支持 `{ recursive: true }`。`Dir` 会依序处理异步读取与关闭；若同时调用同步方法，会抛出 `ERR_DIR_CONCURRENT_OPERATION`。
 
 ### 类与接口
 
@@ -35,9 +35,9 @@ Windows 支持 `file`、`dir` 和 `junction` 链接。创建符号链接所需�
 - **`FileHandle`**：`fd`、`getAsyncId()`、`readLines()`、`read()`、`readv()`、`write()`、`writev()`、`readFile()`、`writeFile()`、`appendFile()`、`stat()`、`chmod()`、`chown()`、`truncate()`、`utimes()`、`sync()`、`datasync()`、`createReadStream()`、`createWriteStream()`、`readableWebStream()`、`close()`
 - **`ReadStream`**（`FileReadStream`）、**`WriteStream`**（`FileWriteStream`）、**`Utf8Stream`**
 
-`Utf8Stream` 可透過 `dest` 指定檔案路徑，或透過 `fd` 指定檔案描述元。`minLength` 控制緩衝門檻，`maxWrite` 限制單次寫入量，`periodicFlush` 設定定時寫入，`contentMode: "buffer"` 接受位元組檢視。`readFileSync(fd)` 從目前位置讀取並保留描述元。遞迴 `mkdir` 回傳第一個建立的目錄，若目錄都已存在則回傳 `undefined`。
+`Utf8Stream` 可通过 `dest` 指定文件路径，或通过 `fd` 指定文件描述符。`minLength` 控制缓冲阈值，`maxWrite` 限制单次写入量，`periodicFlush` 设置定时写入，`contentMode: "buffer"` 接受字节视图。`readFileSync(fd)` 从当前位置读取并保留描述符。递归 `mkdir` 返回第一个创建的目录，若目录都已存在则返回 `undefined`。
 
-`openAsBlob(path)` 會按需讀取檔案。若來源檔案變更，讀取與串流操作（含切片）會拋出 `NotReadableError`。檔案型 Blob 無法複製。
+`openAsBlob(path)` 会按需读取文件。若来源文件变更，读取与流操作（含切片）会抛出 `NotReadableError`。文件型 Blob 无法复制。
 
 `ReadStream` 和 `WriteStream` 可省略 `new`。将 FileHandle 作为 `options.fd` 传入，或直接调用句柄上的流方法，可复用已打开的文件描述符。Node 流和 `readLines()` 默认自动关闭句柄，设置 `autoClose: false` 可继续使用句柄。`readableWebStream()` 返回支持 BYOB 的字节流，默认 `autoClose: false`。重复调用或句柄已关闭时触发 `ERR_INVALID_STATE`。
 
@@ -73,7 +73,7 @@ interface WatchOptions {
 
 ## `node:fs/promises`
 
-啟用 `--experimental-stream-iter` 後，`FileHandle.pull()` 和 `pullSync()` 可分批讀取並接受轉換函式。`FileHandle.writer()` 提供 `write`、`writev`、`end`、對應的 `Sync` 版本和 `fail`。選項包含 `start`、`limit`、`chunkSize` 和 `autoClose`。同一時間只允許一個讀取器或寫入器占用控制代碼。
+启用 `--experimental-stream-iter` 后，`FileHandle.pull()` 和 `pullSync()` 可分批读取并接受转换函数。`FileHandle.writer()` 提供 `write`、`writev`、`end`、对应的 `Sync` 版本和 `fail`。选项包含 `start`、`limit`、`chunkSize` 和 `autoClose`。同一时间只允许一个读取器或写入器占用句柄。
 
 可通过 `node:fs/promises` 或 `fs/promises` 导入。需 `node` + `async-io`。
 

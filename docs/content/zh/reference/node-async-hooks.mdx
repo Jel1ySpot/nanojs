@@ -1,8 +1,8 @@
 # `node:async_hooks`
 
-可透過 `node:async_hooks` 或 `async_hooks` 匯入。需要時才安裝 QuickJS `JS_SetPromiseHook`。
+可通过 `node:async_hooks` 或 `async_hooks` 导入。需要时才安装 QuickJS `JS_SetPromiseHook`。
 
-建立資源時若已啟用 `destroy` 掛鉤，資源回收時會發出通知。傳入 `{ requireManualDestroy: true }` 可改由 `emitDestroy()` 手動通知。`--no-async-context-frame` 让 `AsyncLocalStorage` 通过挂钩传递状态。
+创建资源时若已启用 `destroy` 钩子，资源回收时会发出通知。传入 `{ requireManualDestroy: true }` 可改由 `emitDestroy()` 手动通知。`--no-async-context-frame` 让 `AsyncLocalStorage` 通过钩子传递状态。
 
 Node 私有的 `internal/*` 模块不对外开放。
 
@@ -15,7 +15,7 @@ Node 私有的 `internal/*` 模块不对外开放。
 
 ## 类与接口
 
-- **`AsyncLocalStorage<T>`**：`run(store, callback, ...args)`、`enterWith(store)`、`exit(callback, ...args)`、`getStore(): T | undefined`、`withScope(store)`（釋放時還原原值）、`disable()`，以及静态 `snapshot()`、`bind(fn)`
+- **`AsyncLocalStorage<T>`**：`run(store, callback, ...args)`、`enterWith(store)`、`exit(callback, ...args)`、`getStore(): T | undefined`、`withScope(store)`（释放时还原原值）、`disable()`，以及静态 `snapshot()`、`bind(fn)`
 - **`AsyncResource`**：`new AsyncResource(type, options?)`、`runInAsyncScope(fn, thisArg?, ...args)`、`emitDestroy()`、`asyncId()`、`triggerAsyncId()`、`bind(fn, thisArg?)`，以及静态 `bind(fn, type?, thisArg?)`
 
 ```ts

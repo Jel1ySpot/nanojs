@@ -18,7 +18,7 @@
 
 ### 类与接口
 
-- **`Headers`**：`append`、`delete`、`get`、`getSetCookie`、`has`、`set`、`entries`、`keys`、`values`、`forEach`、`[Symbol.iterator]` 迭代時依名稱排序，合併重複的欄位，並分別保留每個 `set-cookie` 值。
+- **`Headers`**：`append`、`delete`、`get`、`getSetCookie`、`has`、`set`、`entries`、`keys`、`values`、`forEach`、`[Symbol.iterator]` 迭代时依名称排序，合并重复的字段，并分别保留每个 `set-cookie` 值。
 - **`Request`**：`url`、`method`、`headers`、`body`、`bodyUsed`、`signal`、`redirect`、`clone()`、`text()`、`json()`、`arrayBuffer()`、`bytes()`、`blob()`、`formData()`
 - **`Response`**：`status`、`statusText`、`ok`、`url`、`redirected`、`type`、`headers`、`body`、`bodyUsed`、`clone()`、`text()`、`json()`、`arrayBuffer()`、`bytes()`、`blob()`、`formData()`，以及静态方法 `Response.json()`、`Response.redirect()`、`Response.error()`
 
@@ -62,7 +62,7 @@ interface RequestInit {
 - **`EventTarget`**：`addEventListener(type, listener, options?)`、`removeEventListener(type, listener, options?)`、`dispatchEvent(event)`（支持 `once`、`passive`、`signal`）
 - **`AbortController`**：`signal`、`abort(reason?)`
 - **`AbortSignal`**：`aborted`、`reason`、`onabort`、`throwIfAborted()`，以及静态方法 `AbortSignal.abort(reason?)`、`AbortSignal.timeout(ms)`、`AbortSignal.any(signals)`
-- **`DOMException`**：`name`、`message`、`code`。第二個引數可傳入 `{ name, cause }` 保留錯誤原因。無效的 Base64 輸入會拋出 `InvalidCharacterError`。
+- **`DOMException`**：`name`、`message`、`code`。第二个参数可传入 `{ name, cause }` 保留错误原因。无效的 Base64 输入会抛出 `InvalidCharacterError`。
 
 超时信号或依赖它的 `AbortSignal.any()` 组合信号具有 `abort` 监听器时，定时器会保持事件循环运行。移除最后一个监听器后，进程可在超时前退出。
 
@@ -84,7 +84,7 @@ interface RequestInit {
 ### 类与接口
 
 - **`TextEncoder`**：`encoding`、`encode(input?)`、`encodeInto(source, destination)`
-- **`TextDecoder`**：`encoding`、`fatal`、`ignoreBOM`、`decode(input?, options?: { stream?: boolean })`（WHATWG 編碼，包含 UTF-8、UTF-16LE、UTF-16BE 和傳統單位元組編碼）
+- **`TextDecoder`**：`encoding`、`fatal`、`ignoreBOM`、`decode(input?, options?: { stream?: boolean })`（WHATWG 编码，包含 UTF-8、UTF-16LE、UTF-16BE 和传统单字节编码）
 - **`URL`**：`href`、`origin`、`protocol`、`username`、`password`、`host`、`hostname`、`port`、`pathname`、`search`、`searchParams`、`hash`、`toString()`、`toJSON()`，以及静态方法 `URL.parse()`、`URL.canParse()`、`URL.createObjectURL()`、`URL.revokeObjectURL()`
 - **`URLSearchParams`**：`size`、`append`、`delete`、`get`、`getAll`、`has`、`set`、`sort`、`entries`、`keys`、`values`、`forEach`、`toString`
 - **`Blob`**：`size`、`type`、`slice(start?, end?, contentType?)`、`arrayBuffer()`、`bytes()`、`text()`、`stream()`

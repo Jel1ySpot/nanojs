@@ -136,7 +136,7 @@ cargo test --release --locked --features full --test node_compat windows_full_su
 
 [Node.js 兼容性页面](../node-suite/)覆盖[仓库内置归档](https://github.com/Jel1ySpot/nanojs/tree/main/vendor/node)中 Node.js v24.24.0 `test/parallel`、`test/sequential`、`test/wasi` 与 `test/wasm-allocation` 下的全部 JS 测试文件。
 
-`support.tar.xz` 提供同版上游的效能測試指令、工具、發行資訊、隨附的 npm 與文件。兩份封存檔在解壓縮前都會驗證 SHA-256。
+`support.tar.xz` 提供同版上游的性能测试命令、工具、发行信息、随附的 npm 和文档。两份归档文件在解压缩前都会验证 SHA-256。
 
 请在可清理的 Linux x64 环境（含 Python 3.12+、`util-linux` 与 Release 二进制）下运行，测试会启动子进程、监听端口并读写临时文件：
 
@@ -168,9 +168,9 @@ cargo test --release --locked --features full --test node_compat linux_full_suit
 
 ### Linux 执行器机制
 
-- 比照 Node 的 `tools/test.py`，`parallel` 和 `wasi` 目錄中的 `TEST_PARALLEL` 為 `1`，其餘目錄為 `0`。測試可據此避免同時存取同一份測試資料。
-- 每個測試檔案都在獨立的 nanojs 行程中執行。`parallel` 目錄最多同時執行 8 個檔案，其餘目錄逐一執行。每個行程限時 30 秒，位址空間上限預設為 1 GiB（上游 `// RLIMIT_AS:` 可用位元組指定上限），檔案大小上限為 2 GiB，以支援稀疏檔案的邊界測試。逾時、因訊號終止或不支援必要的 CLI 參數均計為失敗。
-- 使用執行環境的全域 `structuredClone` 直接執行各測試檔案。保留上游的全域變數外洩檢查。測試以各自工作目錄的 `test/` 為暫存路徑根目錄。執行器透過 `NODE_SKIP_FLAG_CHECK=1` 統一處理參數。執行器套用測試宣告的環境變數與 CLI 參數，保留 `--experimental-quic` 關閉狀態，讓上游在未啟用 QUIC 時自行跳過。需要此參數的測試不計為通過。
+- 比照 Node 的 `tools/test.py`，`parallel` 和 `wasi` 目录中的 `TEST_PARALLEL` 为 `1`，其余目录为 `0`。测试可据此避免同时访问同一份测试数据。
+- 每个测试文件都在独立的 nanojs 进程中执行。`parallel` 目录最多同时执行 8 个文件，其余目录逐一执行。每个进程限时 30 秒，地址空间上限默认为 1 GiB（上游 `// RLIMIT_AS:` 可用字节指定上限），文件大小上限为 2 GiB，以支持稀疏文件的边界测试。超时、因信号终止或不支持必要的 CLI 参数均计为失败。
+- 使用执行环境的全局 `structuredClone` 直接执行各测试文件。保留上游的全局变量泄漏检查。测试以各自工作目录的 `test/` 为临时路径根目录。执行器通过 `NODE_SKIP_FLAG_CHECK=1` 统一处理参数。执行器应用测试声明的环境变量与 CLI 参数，保留 `--experimental-quic` 关闭状态，让上游在未启用 QUIC 时自行跳过。需要此参数的测试不计为通过。
 - 两个平台都会运行每个选中的文件，包括涉及私有 API、V8 专属功能和旧版 API 的测试。通过率的分母只含通过和失败的文件。上游跳过和已核验差异分别计数。
 - Linux CI 会单独执行逐项审查。Linux 全量测试完成后，可运行 `python3 tests/node-suite/cases.py` 逐项审查，结果写入 `target/node-suite/case-results.json`。这项可选审查不改变正式报告的文件数、通过率和 Cargo 检查结果。文件报告使用输出的前 64 KiB。逐项审查可使用最长 1 MiB 的完整 TAP 日志，每个测试计一次，套件汇总行不重复计数。其他脚本各计一项。计划无法解析、日志不完整、取消、信号终止和超时均保留文件结果。
 - `tests/node-suite/ignore.json` 逐项列出依赖 Node 私有 API、V8 专属功能或旧版 API 的 Linux 用例。TAP 规则核验退出码 1、文件、序号、标题和归一化失败块的 SHA-256。TAP 前的输出另行核验摘要。含多个错误的子项保留失败。独立脚本需匹配退出码 1 和完整输出摘要。启动参数被拒绝时，须匹配退出码 9，且输出仅含指定参数的一条诊断，参数来自文件声明或子进程转发。每项只计入一种结果，排除项与已核验差异、上游跳过及 TODO 分列。
@@ -179,7 +179,7 @@ cargo test --release --locked --features full --test node_compat linux_full_suit
 - Node.js 和 Node-API 测试器会对照根目录的 `Cargo.toml` 核验异常末尾和 REPL 欢迎语中的 nanojs 版本号。诊断片段中的版本号用 `<nanojs-version>` 表示。报告保留实际版本，仅在计算摘要时使用原始基线版本，因此单纯发版无需更新摘要。Linux 用例审计也执行相同的核验。
 - 报告列出每个命中的用例。只有全部失败均通过核验，文件才计入 overlay。同文件内其他失败、TAP 输出不完整、用例取消、崩溃、超时和失败日志截断均计为失败。修改摘要前请核对完整输出。Windows 会在 `overlay-report.json` 中列出候选文件的实际结果。
 - 报告运行器通过 `--compiler-info` 检查 `full` 预设的全部功能。请将 `build.json` 与 `results.json` 保存在同一目录中，以便发布时核验构建信息和结果摘要。
-- 執行環境、引擎或測試集變動時會自動觸發 CI（Ubuntu 26.04）。可透過 apt 安裝原生相依套件，重現建置流程：
+- 执行环境、引擎或测试集变动时会自动触发 CI（Ubuntu 26.04）。可通过 apt 安装原生依赖，重现构建流程：
 
 ```sh
 sudo apt-get update

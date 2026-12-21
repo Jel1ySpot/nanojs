@@ -8,7 +8,7 @@
 
 - `pathToFileURL(path: string, options?: { windows?: boolean }): URL`
 - `fileURLToPath(url: string | URL, options?: { windows?: boolean }): string`
-- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer` 會保留 POSIX 路徑中以百分比編碼的非 UTF-8 位元組。
+- `fileURLToPathBuffer(url: string | URL, options?: { windows?: boolean }): Buffer` 会保留 POSIX 路径中以百分比编码的非 UTF-8 字节。
 - `domainToASCII(domain: string): string`
 - `domainToUnicode(domain: string): string`
 - `urlToHttpOptions(url: URL): HttpOptions`
@@ -18,5 +18,5 @@
 
 - **`URL`**：WHATWG URL 类（`href`、`origin`、`protocol`、`username`、`password`、`host`、`hostname`、`port`、`pathname`、`search`、`searchParams`、`hash`、`URL.parse()`、`URL.canParse()`、`URL.createObjectURL()`、`URL.revokeObjectURL()`）
 - **`URLSearchParams`**：查询参数集合
-- **`URLPattern`**：使用 `test` 與 `exec` 比對字串或元件字典。相對字串可指定基底網址，傳入 `{ ignoreCase: true }` 可忽略大小寫。
+- **`URLPattern`**：使用 `test` 与 `exec` 匹配字符串或组件字典。相对字符串可指定基础网址，传入 `{ ignoreCase: true }` 可忽略大小写。
 - **`Url`**：传统 URL 解析类

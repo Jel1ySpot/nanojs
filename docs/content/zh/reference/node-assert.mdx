@@ -18,5 +18,5 @@
 ## 类与接口
 
 - **`AssertionError`**（继承 `Error`）：`actual`、`expected`、`operator`、`generatedMessage`、`code: "ERR_ASSERTION"`
-- **`Assert`**：`new Assert({ strict, diff, skipPrototype })`。預設使用嚴格比較別名。`diff` 可選擇 `simple` 或 `full`，`skipPrototype` 會在嚴格深層比較時遞迴略過原型檢查。取出方法單獨呼叫時使用預設比較與差異顯示設定。
+- **`Assert`**：`new Assert({ strict, diff, skipPrototype })`。默认使用严格比较别名。`diff` 可选择 `simple` 或 `full`，`skipPrototype` 会在严格深层比较时递归跳过原型检查。取出方法单独调用时使用默认比较与差异显示设置。
 - **`CallTracker`**：`calls(fn?, exact?)`、`getCalls(fn)`、`report()`、`reset(fn?)`、`verify()`

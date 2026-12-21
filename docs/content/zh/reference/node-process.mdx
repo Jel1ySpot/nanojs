@@ -10,27 +10,27 @@
 
 `--force-node-api-uncaught-exceptions-policy` 将旧版线程安全回调抛出的异常交给 `uncaughtException`。对应的否定形式恢复旧版警告行为。`--report-on-fatalerror` 启用原生扩展致命错误诊断文件。加载扩展时会记录由 JavaScript 管理的系统信息，原生线程出错时即可独立写出报告。报告可能包含环境变量。
 
-`process.release.name` 为 `"node"`，`process.release.lts` 为 `"Krypton"`。`process.versions.node` 表示兼容目标。`getActiveResourcesInfo()` 列出仍被參照的計時器、通訊端、檔案監看器和待完成的檔案開啟請求。
+`process.release.name` 为 `"node"`，`process.release.lts` 为 `"Krypton"`。`process.versions.node` 表示兼容目标。`getActiveResourcesInfo()` 列出仍被引用的定时器、套接字、文件监听器和待完成的文件打开请求。
 
 目前不支持 Node 原生扩展，`process.versions.modules` 和 `process.config.variables.node_module_version` 均未定义。
 
-`process.versions` 先列出 `node`，再依字母順序列出實際連結的相依元件。`nghttp2` 需要啟用 `async-io`。ICU4C 建置提供 `icu`、`unicode` 和可取得的 `cldr`、`tz` 資料版本。`process.config.variables.icu_ver_major` 是字串形式的 ICU4C 主版本號。
+`process.versions` 先列出 `node`，再依字母顺序列出实际链接的依赖组件。`nghttp2` 需要启用 `async-io`。ICU4C 构建提供 `icu`、`unicode` 和可取得的 `cldr`、`tz` 数据版本。`process.config.variables.icu_ver_major` 是字符串形式的 ICU4C 主版本号。
 
 在 Windows 上，`Date` 和新建的 `Intl.DateTimeFormat` 实例读取 `TZ` 中的 IANA 时区名称。内嵌的 jiff 数据库提供历史偏移和夏令时转换规则。
 
-可透過 `node:process` 或 `process` 匯入，兩者與 `globalThis.process` 是同一個物件。
+可通过 `node:process` 或 `process` 导入，两者与 `globalThis.process` 是同一个对象。
 
 ## 函式
 
-- **目錄與執行控制**：`cwd()`、`chdir(directory)`、`exit(code?)`、`reallyExit(code?)`、`abort()`、`nextTick(fn, ...args)`、`kill(pid, signal?)`、`execve(file, args?, env?)`、`ref(value)`、`unref(value)`
-- **計時與診斷**：`hrtime(time?)`（含 `hrtime.bigint()`）、`uptime()`、`memoryUsage()`（含 `memoryUsage.rss()`）、`cpuUsage(previous?)`、`threadCpuUsage(previous?)`、`resourceUsage()`、`availableMemory()`、`constrainedMemory()`、`getActiveResourcesInfo()`、`emitWarning(warning, options?)`
-- **POSIX 身分與權限**：`getuid()`、`geteuid()`、`getgid()`、`getegid()`、`getgroups()`、`setuid(id)`、`seteuid(id)`、`setgid(id)`、`setegid(id)`、`setgroups(groups)`、`initgroups(user, extraGroup)`、`umask(mask?)`
-- **模組與工具**：`getBuiltinModule(id)`、`loadEnvFile(path?)`、`openStdin()`、`setSourceMapsEnabled(val)`、`hasUncaughtExceptionCaptureCallback()`、`setUncaughtExceptionCaptureCallback(fn)`
-- **EventEmitter 介面**：`on`、`once`、`off`、`emit`、`addListener`、`removeListener`、`removeAllListeners`、`listeners`、`eventNames`（支援 `beforeExit`、`exit`、`unhandledRejection`、`rejectionHandled` 與 Unix `SIG*` 訊號）
+- **目录与执行控制**：`cwd()`、`chdir(directory)`、`exit(code?)`、`reallyExit(code?)`、`abort()`、`nextTick(fn, ...args)`、`kill(pid, signal?)`、`execve(file, args?, env?)`、`ref(value)`、`unref(value)`
+- **计时与诊断**：`hrtime(time?)`（含 `hrtime.bigint()`）、`uptime()`、`memoryUsage()`（含 `memoryUsage.rss()`）、`cpuUsage(previous?)`、`threadCpuUsage(previous?)`、`resourceUsage()`、`availableMemory()`、`constrainedMemory()`、`getActiveResourcesInfo()`、`emitWarning(warning, options?)`
+- **POSIX 身份与权限**：`getuid()`、`geteuid()`、`getgid()`、`getegid()`、`getgroups()`、`setuid(id)`、`seteuid(id)`、`setgid(id)`、`setegid(id)`、`setgroups(groups)`、`initgroups(user, extraGroup)`、`umask(mask?)`
+- **模块与工具**：`getBuiltinModule(id)`、`loadEnvFile(path?)`、`openStdin()`、`setSourceMapsEnabled(val)`、`hasUncaughtExceptionCaptureCallback()`、`setUncaughtExceptionCaptureCallback(fn)`
+- **EventEmitter 接口**：`on`、`once`、`off`、`emit`、`addListener`、`removeListener`、`removeAllListeners`、`listeners`、`eventNames`（支持 `beforeExit`、`exit`、`unhandledRejection`、`rejectionHandled` 与 Unix `SIG*` 信号）
 
-若只剩 Unix 訊號監聽器，事件迴圈就會結束。
+若只剩 Unix 信号监听器，事件循环就会结束。
 
-## 介面與型別
+## 接口与类型
 
 ```ts
 interface ProcessVersions {

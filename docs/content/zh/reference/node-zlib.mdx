@@ -2,11 +2,11 @@
 
 启用 `async-io` 后，异步回调 API 在阻塞工作线程池中执行压缩任务。支持 `Deflate()` 和通过 `.call()` 初始化继承实例。
 
-Deflate、Brotli 與 Zstandard 支援字典。使用 `info: true` 取得 `{ buffer, engine }`，或用 `rejectGarbageAfterEnd: true` 拒絕解壓縮後多餘的資料。串流支援 `flush(kind?, callback?)`、`close(callback?)` 和 `reset()`。重設未完成的 gzip 或 Zstandard 輸出會觸發 `ERR_ZLIB_INCOMPLETE_FRAME`。Deflate 的 `params(level, strategy, callback)` 會先清空寫入佇列再變更設定。
+Deflate、Brotli 与 Zstandard 支持字典。使用 `info: true` 取得 `{ buffer, engine }`，或用 `rejectGarbageAfterEnd: true` 拒绝解压缩后多余的数据。流支持 `flush(kind?, callback?)`、`close(callback?)` 和 `reset()`。重置未完成的 gzip 或 Zstandard 输出会触发 `ERR_ZLIB_INCOMPLETE_FRAME`。Deflate 的 `params(level, strategy, callback)` 会先清空写入队列再变更设置。
 
-使用 `--experimental-stream-iter` 後，`node:zlib/iter` 與 `zlib/iter` 提供 `compressGzip`、`compressDeflate`、`compressBrotli`、`compressZstd`、對應的 `decompress` 解壓縮函式，以及可搭配 `pullSync` 的 `Sync` 版本。
+使用 `--experimental-stream-iter` 后，`node:zlib/iter` 与 `zlib/iter` 提供 `compressGzip`、`compressDeflate`、`compressBrotli`、`compressZstd`、对应的 `decompress` 解压缩函数，以及可搭配 `pullSync` 的 `Sync` 版本。
 
-可通过 `node:zlib` 或 `zlib` 导入。底层使用 `flate2`、`brotlic-sys` 與 `zstd`（默认解压上限 256 MiB，可通过 `maxOutputLength` 配置）。
+可通过 `node:zlib` 或 `zlib` 导入。底层使用 `flate2`、`brotlic-sys` 与 `zstd`（默认解压上限 256 MiB，可通过 `maxOutputLength` 配置）。
 
 ## 函数
 

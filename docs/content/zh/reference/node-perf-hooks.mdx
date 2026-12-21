@@ -9,15 +9,15 @@
 - `importHistogram(data: ArrayBufferView)`（兼容 Node CBOR 布局）
 - `monitorEventLoopDelay(options?: { resolution?: number }): IntervalHistogram`
 - `eventLoopUtilization(utilization1?, utilization2?): EventLoopUtilization`
-- `timerify(fn, { histogram }?)` 以奈秒記錄同步呼叫、建構子及 Promise 完成時間。
+- `timerify(fn, { histogram }?)` 以奈秒记录同步调用、构造函数及 Promise 完成时间。
 
-全域 `performance` 與 Node 模組共用同一個物件。Worker 共用行程的時間起點，各執行緒分別計算事件迴圈統計。直方圖支援 `snapshot()`、`diff(previous)`、`resetCount` 和非同步 `qrde(options?)`。若兩次快照間曾重設直方圖，就無法計算差值。
+全局 `performance` 与 Node 模块共用同一个对象。Worker 共用进程的时间起点，各线程分别计算事件循环统计。直方图支持 `snapshot()`、`diff(previous)`、`resetCount` 和异步 `qrde(options?)`。若两次快照间曾重置直方图，就无法计算差值。
 
 ## 类与接口
 
 - **`Performance`**、**`PerformanceEntry`**、**`PerformanceMark`**、**`PerformanceMeasure`**、**`PerformanceResourceTiming`**、**`PerformanceObserver`**、**`PerformanceObserverEntryList`**
 
-透過 `PerformanceObserver` 觀察 `http2` 項目，可取得工作階段訊框數、串流計時及傳輸位元組數。
+通过 `PerformanceObserver` 观察 `http2` 项目，可取得会话帧数、流计时及传输字节数。
 
 ## 变量
 

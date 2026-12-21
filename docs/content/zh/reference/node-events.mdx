@@ -2,7 +2,7 @@
 
 可通过 `node:events` 或 `events` 导入。默认导出本身是可调用的 `EventEmitter`。
 
-`error` 事件無人處理時，致命錯誤訊息會分別列出錯誤建立時的堆疊與事件發出位置。`catch` 區塊或 `uncaughtException` 監聽器收到原始錯誤，堆疊不會附加事件發出位置。
+`error` 事件无人处理时，致命错误消息会分别列出错误创建时的堆栈与事件发出位置。`catch` 区块或 `uncaughtException` 监听器收到原始错误，堆栈不会附加事件发出位置。
 
 ## 函数
 
@@ -15,7 +15,7 @@
 - `addAbortListener(signal, listener): Disposable`
 - `init()`
 
-`emitter.listenerCount(name, listener?)` 會計算一般與單次監聽器。超出上限時，每份監聽器清單只會發出一次 `MaxListenersExceededWarning`。`addAbortListener` 在 `stopImmediatePropagation()` 後仍會執行，並回傳可用 `[Symbol.dispose]()` 取消的控制物件。
+`emitter.listenerCount(name, listener?)` 会计算一般与单次监听器。超出上限时，每份监听器清单只会发出一次 `MaxListenersExceededWarning`。`addAbortListener` 在 `stopImmediatePropagation()` 后仍会执行，并返回可用 `[Symbol.dispose]()` 取消的控制对象。
 
 ## 类与接口
 

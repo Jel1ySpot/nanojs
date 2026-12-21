@@ -137,7 +137,7 @@ Use `resourceLimits.maxOldGenerationSizeMb` to cap a worker’s QuickJS heap. On
 
 Node builds search ancestor `node_modules` directories for [installed packages](docs/content/en/reference/node-module.mdx). `--experimental-package-map FILE` selects dependencies by importer. For a directory entry, the CLI tries `package.json`’s `main` and then `index.js`. Node builds also resolve extensionless entries, trying the exact file before appending `.js`. For `.js` and extensionless entries the nearest `package.json` selects `module` or `commonjs`. With no declared type, static ESM syntax or top-level `await` selects ESM and other files use CommonJS. Use `.mjs` or `--format esm` for ES modules and `.cjs` or `--format cjs` for CommonJS. `nanojs run service.mjs` and `nanojs service.mjs` are equivalent. For inline code, `--input-type module` and `--input-type commonjs` select the same formats.
 
-On Linux, `nanojs --watch app.mjs` restarts on dependency changes. `--watch-path` selects explicit paths and `--watch-kill-signal` controls shutdown.
+On Linux and Windows with `node` and `async-io`, `nanojs --watch app.mjs` restarts on dependency changes. `--watch-path` selects explicit paths and `--watch-kill-signal` controls shutdown.
 
 On Windows and POSIX, `nanojs --run NAME -- ARG...` runs a trusted `package.json` script in the package directory. Use `--use-strict` for strict CommonJS and `--stack-trace-limit=N` to set the stack trace depth.
 

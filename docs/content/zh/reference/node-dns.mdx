@@ -9,14 +9,14 @@
 - **系统解析**：`lookup(hostname, options?, callback)`、`lookupService(address, port, callback)`
 - **DNS 记录查询**：`resolve`、`resolve4`、`resolve6`、`resolveAny`、`resolveCaa`、`resolveCname`、`resolveMx`、`resolveNaptr`、`resolveNs`、`resolvePtr`、`resolveSoa`、`resolveSrv`、`resolveTlsa`、`resolveTxt`、`reverse`
 
-在 Unix 上，`reverse()` 會先查詢 `/etc/hosts`，再送出 PTR 查詢。`resolvePtr()` 則直接查詢 DNS。TLS 通訊端可作為另一層 TLS 連線的傳輸通道。
+在 Unix 上，`reverse()` 会先查询 `/etc/hosts`，再送出 PTR 查询。`resolvePtr()` 则直接查询 DNS。TLS 套接字可作为另一层 TLS 连接的传输通道。
 - **配置**：`getServers()`、`setServers(servers: string[])`、`getDefaultResultOrder()`、`setDefaultResultOrder(order)`
 
 `node:dns/promises` 提供同名 Promise 版本函数。
 
 ## 类与接口
 
-`setLocalAddress(ipv4, ipv6?)` 指定 UDP 和 TCP 的來源位址。`maxTimeout` 限制每次重試的等待時間（毫秒）。`cancel()` 以 `ECANCELLED` 中止待處理的請求。`resolve4` 與 `resolve6` 可傳入 `{ ttl: true }` 取得 `{ address, ttl }` 記錄。成功的操作會產生 `dns` 效能記錄。
+`setLocalAddress(ipv4, ipv6?)` 指定 UDP 和 TCP 的来源地址。`maxTimeout` 限制每次重试的等待时间（毫秒）。`cancel()` 以 `ECANCELLED` 中止待处理的请求。`resolve4` 与 `resolve6` 可传入 `{ ttl: true }` 取得 `{ address, ttl }` 记录。成功的操作会产生 `dns` 性能记录。
 
 - **`Resolver`**：`new Resolver(options?: { timeout?: number; tries?: number; maxTimeout?: number })`、`setServers`、`getServers`、`cancel` 以及全部 `resolve*` 与 `reverse` 方法
 

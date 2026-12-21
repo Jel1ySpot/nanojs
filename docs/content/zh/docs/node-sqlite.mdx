@@ -29,7 +29,7 @@ db.close();
 | --- | --- |
 | `readOnly` | 以只读方式打开已有数据库 |
 | `timeout` | 数据库忙时的等待时间，单位为毫秒 |
-| `limits` | 每個連線的限制，例如 `{ column: 100 }`。執行期間可透過 `db.limits.column` 調整。 |
+| `limits` | 每个连接的限制，例如 `{ column: 100 }`。执行期间可通过 `db.limits.column` 调整。 |
 | `open` | 设为 `false` 时可稍后调用 `db.open()` |
 | `enableForeignKeyConstraints` | 启用外键约束，默认 `true` |
 | `defensive` | 启用 SQLite 防御模式，默认 `true` |
@@ -123,4 +123,4 @@ SQLite 错误包含 `code`、`errcode` 和 `errstr`。自定义函数抛出的�
 | `ERR_OUT_OF_RANGE` | 整数越界 |
 | `ERR_LOAD_SQLITE_EXTENSION` | 扩展加载失败 |
 
-可用 `StatementSync.expandedSQL` 查看绑定后的值。JavaScript 数字绑定为 SQLite REAL，BigInt 绑定为 INTEGER。編譯工作階段支援需要 `libclang`，Nix 開發環境已包含此工具。
+可用 `StatementSync.expandedSQL` 查看绑定后的值。JavaScript 数字绑定为 SQLite REAL，BigInt 绑定为 INTEGER。编译会话支持需要 `libclang`，Nix 开发环境已包含此工具。

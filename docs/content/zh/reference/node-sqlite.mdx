@@ -22,7 +22,7 @@ db.close();
 
 ### `DatabaseSync`
 
-透過 `db.limits` 讀寫 SQLite 限制。指定 `Infinity` 可恢復編譯時的上限。SQLite 預設啟用。`--experimental-sqlite` 和 `--no-experimental-sqlite` 以最後一個選項為準。腳本入口的 `process.execArgv` 會列出選用的旗標，Worker 也能透過 `execArgv` 指定旗標。
+通过 `db.limits` 读写 SQLite 限制。指定 `Infinity` 可恢复编译时的上限。SQLite 默认启用。`--experimental-sqlite` 和 `--no-experimental-sqlite` 以最后一个选项为准。脚本入口的 `process.execArgv` 会列出选用的标志，Worker 也能通过 `execArgv` 指定标志。
 
 - `new DatabaseSync(location: string | Buffer | URL, options?: DatabaseSyncOptions)`（传入 `":memory:"` 创建内存库）
 - 属性：`isOpen: boolean`、`isTransaction: boolean`
@@ -34,7 +34,7 @@ db.close();
 
 ### `StatementSync`
 
-`prepare` 可用 `allowBareNamedParameters`、`allowUnknownNamedParameters`、`readBigInts` 和 `returnArrays` 覆寫資料庫預設值。
+`prepare` 可用 `allowBareNamedParameters`、`allowUnknownNamedParameters`、`readBigInts` 和 `returnArrays` 覆盖数据库默认值。
 
 - 执行：`run(...params): StatementResultingChanges`、`get(...params)`、`all(...params)`、`iterate(...params)`
 - 元数据与选项：`columns(): StatementColumnMetadata[]`、`sourceSQL`、`expandedSQL`、`setReadBigInts(enabled)`、`setReturnArrays(enabled)`、`setAllowBareNamedParameters(enabled)`、`setAllowUnknownNamedParameters(enabled)`、`close()`

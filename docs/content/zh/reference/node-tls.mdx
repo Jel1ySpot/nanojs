@@ -42,11 +42,11 @@ interface TlsConnectionOptions {
 }
 ```
 
-TLS 伺服器設定 `requestCert: true` 時，會要求用戶端提供受信任的憑證。伺服器可設定 `rejectUnauthorized: false` 來接受未提供憑證或憑證不受信任的連線，再檢查 `socket.authorized` 和 `socket.authorizationError`。可使用 PEM 憑證與金鑰或 PKCS#12 `pfx`。`getCiphers()` 列出 OpenSSL 加密套件。`tls.connect({ socket })` 可將現有雙向串流升級為 TLS，`server.addContext()` 則依 SNI 選擇憑證。
+TLS 服务器设置 `requestCert: true` 时，会要求客户端提供受信任的证书。服务器可设置 `rejectUnauthorized: false` 来接受未提供证书或证书不受信任的连接，再检查 `socket.authorized` 和 `socket.authorizationError`。可使用 PEM 证书与密钥或 PKCS#12 `pfx`。`getCiphers()` 列出 OpenSSL 加密套件。`tls.connect({ socket })` 可将现有双向流升级为 TLS，`server.addContext()` 则依 SNI 选择证书。
 
-TLS 通訊端支援 PSK 回呼、OCSP 裝訂（`requestOCSP`、`OCSPRequest` 和 `OCSPResponse`），以及依伺服器名稱區分的工作階段票證。共用監聽通訊端的叢集工作行程會共用初始票證金鑰。`--tls-keylog=FILE` 會將工作階段金鑰寫入檔案，僅供本機除錯。`node:_tls_common` 提供安全內容建構函式和 `translatePeerCertificate()`。
+TLS 套接字支持 PSK 回调、OCSP 装订（`requestOCSP`、`OCSPRequest` 和 `OCSPResponse`），以及依服务器名称区分的会话票证。共用监听套接字的集群工作进程会共用初始票证密钥。`--tls-keylog=FILE` 会将会话密钥写入文件，仅供本地调试。`node:_tls_common` 提供安全上下文构造函数和 `translatePeerCertificate()`。
 
-用戶端預設驗證憑證鏈與主機名稱。憑證鏈驗證通過後，`checkServerIdentity` 可取代主機名稱檢查。直接信任的 X.509 v1 終端憑證使用完整 DNS 通用名稱比對。`rejectUnauthorized: false` 允許連線至未受信任的對端，可檢查 `socket.authorized` 與 `socket.authorizationError`。`NODE_TLS_REJECT_UNAUTHORIZED=0` 會更改 Node TLS、HTTPS 與 HTTP/2 用戶端的預設值，明確指定 `true` 可恢復嚴格驗證。
+客户端默认验证证书链与主机名称。证书链验证通过后，`checkServerIdentity` 可取代主机名称检查。直接信任的 X.509 v1 终端证书使用完整 DNS 通用名称匹配。`rejectUnauthorized: false` 允许连接至未受信任的对端，可检查 `socket.authorized` 与 `socket.authorizationError`。`NODE_TLS_REJECT_UNAUTHORIZED=0` 会更改 Node TLS、HTTPS 与 HTTP/2 客户端的默认值，明确指定 `true` 可恢复严格验证。
 
 命令列支援 `--tls-min-v1.0`, `--tls-min-v1.1`, `--tls-min-v1.2`, `--tls-min-v1.3`, `--tls-max-v1.2`, `--tls-max-v1.3`, `--tls-cipher-list`, `--use-bundled-ca`, `--use-system-ca` 和 `--use-openssl-ca`.
 

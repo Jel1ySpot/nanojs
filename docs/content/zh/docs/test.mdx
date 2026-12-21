@@ -2,7 +2,7 @@
 
 内置 TAP 13 测试运行器支持子测试、生命周期钩子、模拟对象、虚拟计时器和快照。需启用 `node` 特性，导入时使用 `node:` 前缀。
 
-回呼式測試使用 `(t, done) => { ... }`。成功時呼叫 `done()`，失敗時呼叫 `done(error)`。請在回呼與回傳 Promise 之間擇一。
+回调式测试使用 `(t, done) => { ... }`。成功时调用 `done()`，失败时调用 `done(error)`。请在回调与返回 Promise 之间择一。
 
 ## 快速上手
 
@@ -87,21 +87,21 @@ nanojs monitor.test.mjs
 
 `nanojs --test` 默认递归扫描当前目录，也可指定多个文件和目录，如 `nanojs --test monitor.test.mjs tests/`。显式指定的文件只需扩展名为 `.js`、`.mjs` 或 `.cjs`。目录扫描按名称排序，跳过符号链接和子目录 `node_modules`、`.git`、`target`、`deps`。
 
-`test` 和 `tests` 目录下所有具有上述扩展名的文件都会运行。其他目录中的文件去掉扩展名后，名称须为 `test`、以 `test-` 开头或以 `.test`、`-test`、`_test`、`.spec` 结尾。运行器按规范路径去重，以獨立執行環境處理各檔案。`.js` 文件自动检测 CommonJS 语法，可用 `--format` 覆盖。某个文件执行失败后仍会继续运行其余文件，最终返回非零退出码。更新快照时，将 `--test-update-snapshots` 放在首个路径之前。
+`test` 和 `tests` 目录下所有具有上述扩展名的文件都会运行。其他目录中的文件去掉扩展名后，名称须为 `test`、以 `test-` 开头或以 `.test`、`-test`、`_test`、`.spec` 结尾。运行器按规范路径去重，以独立执行环境处理各文件。`.js` 文件自动检测 CommonJS 语法，可用 `--format` 覆盖。某个文件执行失败后仍会继续运行其余文件，最终返回非零退出码。更新快照时，将 `--test-update-snapshots` 放在首个路径之前。
 
 ## 通过代码运行
 
 - 导入 `node:test` 后，注册测试、套件或钩子才会启动运行器。
-- `run()` 回傳物件模式的 `Readable`，可監聽 `test:start`、`test:complete`、`test:pass`、`test:fail`、`test:log` 和 `test:summary`。略過與待辦狀態以結果上的旗標表示。
-- 啟用 `async-io` 後，`run({ files })` 會轉送獨立子行程中每項測試的事件。設定 `isolation: "none"` 可在呼叫端的執行環境載入檔案。
+- `run()` 返回对象模式的 `Readable`，可监听 `test:start`、`test:complete`、`test:pass`、`test:fail`、`test:log` 和 `test:summary`。跳过与待办状态以结果上的标志表示。
+- 启用 `async-io` 后，`run({ files })` 会转送独立子进程中每项测试的事件。设置 `isolation: "none"` 可在调用端的执行环境加载文件。
 
 ## 选项与限制
 
 - 支持 `test(fn)`、`test(options, fn)` 和 `test(name, options, fn)`，优先使用 `options.name` 和 `options.fn`。
 - 支持数字类型的 `plan`、有限正数 `timeout` 和外部 `signal` 取消。事件循环结束时仍未完成的测试会失败，退出码为 `1`。
-- 使用 `--test-randomize` 隨機排列檔案與同層測試。使用 `--test-random-seed=42` 或 `run({ files, randomSeed: 42 })` 重現相同順序。種子範圍為 0 到 4294967295。測試路徑可使用 glob 模式。
-- 使用 `--test-rerun-failures=FILE` 或 `run({ files, rerunFailuresFilePath: FILE })` 重跑失敗的測試。JSON 紀錄依原始碼位置和出現次序保留通過的測試及其耗時。`t.attempt` 從零開始。變更測試定義後請移除紀錄。重跑與隨機排序無法同時啟用。
-- 測試或掛鉤結束後，計時器回呼若拋出例外，會列出來源名稱與位置，並設定非零結束碼。
-- 使用 `mock.method(obj, name, { getter: true })` 或 `{ setter: true }` 模擬存取子。啟用 Web 全域物件時，虛擬計時器也會控制 `AbortSignal.timeout`。
-- 套件的 `concurrency` 可設為正整數或 `true`（無上限）。使用 `--test-concurrency` 設定檔案並行數、`--test-timeout` 設定單項測試逾時、`--test-reporter` 選擇 `tap`、`spec`、`dot`、`junit` 或 `lcov`。使用 `--test-only`、`--test-name-pattern`、`--test-skip-pattern` 或 `--experimental-test-tag-filter` 篩選。標籤會轉成小寫並由子測試繼承。使用 `run({ files, shard: { index: 1, total: 2 } })` 從第一個檔案開始，每隔一個檔案執行一次。在 Linux 上啟用 `async-io` 後，`--watch --test` 會在檔案變更時重新搜尋測試，全域設定會保留到監看結束。目前不提供 V8 涵蓋率。
-- `--test-global-setup=FILE` 會在執行所選檔案前後呼叫選用的 `globalSetup` 和 `globalTeardown`。啟用 `async-io` 後，可為每個 `--test-reporter` 搭配一個 `--test-reporter-destination`（檔案、`stdout` 或 `stderr`）。單一報告器預設輸出至 `stdout`。報告器可使用內建名稱、模組路徑或套件名稱。`--test-force-exit` 會在輸出報告後結束。
+- 使用 `--test-randomize` 随机排列文件与同层测试。使用 `--test-random-seed=42` 或 `run({ files, randomSeed: 42 })` 重现相同顺序。种子范围为 0 到 4294967295。测试路径可使用 glob 模式。
+- 使用 `--test-rerun-failures=FILE` 或 `run({ files, rerunFailuresFilePath: FILE })` 重跑失败的测试。JSON 记录依源码位置和出现次序保留通过的测试及其耗时。`t.attempt` 从零开始。变更测试定义后请移除记录。重跑与随机排序无法同时启用。
+- 测试或钩子结束后，定时器回调若抛出异常，会列出来源名称与位置，并设置非零退出码。
+- 使用 `mock.method(obj, name, { getter: true })` 或 `{ setter: true }` 模拟访问器。启用 Web 全局对象时，虚拟定时器也会控制 `AbortSignal.timeout`。
+- 测试套件的 `concurrency` 可设为正整数或 `true`（无上限）。使用 `--test-concurrency` 设置文件并发数、`--test-timeout` 设置单项测试超时、`--test-reporter` 选择 `tap`、`spec`、`dot`、`junit` 或 `lcov`。使用 `--test-only`、`--test-name-pattern`、`--test-skip-pattern` 或 `--experimental-test-tag-filter` 筛选。标签会转成小写并由子测试继承。使用 `run({ files, shard: { index: 1, total: 2 } })` 从第一个文件开始，每隔一个文件执行一次。在 Linux 和 Windows 上启用 `node` 和 `async-io` 后，`--watch --test` 会在文件变更时重新发现测试，全局设置会保留到监听结束。当前不提供 V8 覆盖率。
+- `--test-global-setup=FILE` 会在执行所选文件前后调用选用的 `globalSetup` 和 `globalTeardown`。启用 `async-io` 后，可为每个 `--test-reporter` 搭配一个 `--test-reporter-destination`（文件、`stdout` 或 `stderr`）。单一报告器默认输出至 `stdout`。报告器可使用内置名称、模块路径或包名。`--test-force-exit` 会在输出报告后结束。

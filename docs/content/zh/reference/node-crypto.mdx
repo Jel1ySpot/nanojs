@@ -46,7 +46,7 @@
 - `createDiffieHellman(prime, primeEncoding?, generator?, generatorEncoding?): DiffieHellman`
 - `createECDH(curveName: "prime256v1" | "secp224r1" | "secp256k1" | "secp384r1" | "secp521r1"): ECDH`、`getCurves(): string[]`
 - `diffieHellman({ privateKey, publicKey }, callback?): Buffer | undefined`
-- `secureHeapUsed()` 回報 OpenSSL 安全堆積用量。停用安全堆时，`utilization` 返回 0。`getFips()` 和 `setFips()` 讀取或設定 OpenSSL 預設 FIPS 屬性。啟用後的 OpenSSL 運算需要 FIPS 提供者。尚未支援 `setEngine()`。
+- `secureHeapUsed()` 回报 OpenSSL 安全堆用量。停用安全堆时，`utilization` 返回 0。`getFips()` 和 `setFips()` 读取或设置 OpenSSL 默认 FIPS 属性。启用后的 OpenSSL 运算需要 FIPS 提供者。尚未支持 `setEngine()`。
 - `parsePKCS12(bundle, { passphrase }?)` → `{ privateKey, certificate, additionalCertificates }`
 - `encapsulate(publicKey, callback?)` / `decapsulate(privateKey, ciphertext, callback?)`
 
@@ -60,7 +60,7 @@
 - **`Sign`**、**`Verify`**：`update`、`sign` / `verify`
 - **`X509Certificate`**：DER/PEM 解析、`subject`、`issuer`、`serialNumber`、`validFrom`、`validTo`、`fingerprint`、`fingerprint256`、`fingerprint512`、`publicKey`、`subjectAltName`、`infoAccess`、`toLegacyObject`、`checkHost`、`checkEmail`、`checkIP`、`verify`、`toString`
 
-`checkHost` 和 `checkEmail` 預設只在沒有對應類型的主體別名時比對主體。傳入 `{ subject: "always" }` 或 `{ subject: "never" }` 可調整此行為。`checkHost` 也接受 `wildcards`、`partialWildcards`、`multiLabelWildcards` 和 `singleLabelSubdomains`。
+`checkHost` 和 `checkEmail` 默认只在没有对应类型的主体别名时匹配主体。传入 `{ subject: "always" }` 或 `{ subject: "never" }` 可调整此行为。`checkHost` 也接受 `wildcards`、`partialWildcards`、`multiLabelWildcards` 和 `singleLabelSubdomains`。
 - **`Certificate`**：传统 SPKAC 辅助类
 - **`DiffieHellman`**、**`ECDH`**：`generateKeys`、`computeSecret`、`getPublicKey`、`getPrivateKey`、`setPublicKey`、`setPrivateKey`
 

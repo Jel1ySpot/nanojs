@@ -2,9 +2,9 @@
 
 需要 `node` 和 `async-io`。
 
-可透過 `node:http` 或 `http` 匯入。
+可通过 `node:http` 或 `http` 导入。
 
-舊版介面 `_http_common` 和 `node:_http_common` 提供 `HTTPParser`、`parsers.alloc()` 與 `freeParser()`。使用 `HTTPParser.REQUEST` 或 `HTTPParser.RESPONSE` 和資源物件初始化剖析器，將緩衝區傳給 `execute()`，最後呼叫 `finish()`。此介面使用 HTTP/1 剖析器與 JavaScript 串流，支援嚴格、放寬標頭值及不安全剖析模式，不支援個別 llhttp 寬鬆選項或原生串流控制代碼。
+旧版接口 `_http_common` 和 `node:_http_common` 提供 `HTTPParser`、`parsers.alloc()` 与 `freeParser()`。使用 `HTTPParser.REQUEST` 或 `HTTPParser.RESPONSE` 和资源对象初始化解析器，将缓冲区传给 `execute()`，最后调用 `finish()`。此接口使用 HTTP/1 解析器与 JavaScript 流，支持严格、放宽头部值及不安全解析模式，不支持个别 llhttp 宽松选项或原生流句柄。
 
 在 Unix 上，明文 HTTP/1.1 服务可通过 `server.listen(path, callback)` 监听 Unix 域套接字，`server.address()` 返回路径字符串。客户端可调用 `http.get({ socketPath: path, path: "/" }, callback)`。Unix 套接字的本地和远端 IP 地址均为 `undefined`。
 
@@ -28,8 +28,8 @@
 - **`IncomingMessage`** 继承 `Readable`，提供 `httpVersion`、`headers`、`rawHeaders`、`headersDistinct`、`trailers`、`rawTrailers`、`trailersDistinct`、`method`、`url`、`statusCode`、`statusMessage`、`socket`、`connection`、`signal` 和 `complete`。
 - **`ServerResponse`** 继承 `OutgoingMessage`，支持 `writeHead`、`writeContinue`、`writeProcessing`、`writeEarlyHints`、`write`、`end` 和 `assignSocket`。
 - **`Agent`** 按目标管理连接池，提供 `sockets`、`freeSockets`、`requests`、`totalSocketCount`、`maxSockets`、`maxTotalSockets`、`keepAlive` 和 `destroy()`。
-- **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`** 與 Node 全域建構函式相同。用戶端支援 `ws:`、`wss:`、子通訊協定、分段訊息、ping/pong 與關閉框架。第二个参数可传入包含 `protocols`、`headers`、`agent`、`proxyEnv`、`perMessageDeflate` 和 `maxPayload` 的选项对象。消息限制默认为 64 MiB，解压后同样生效。
-- 搭配 `node` 與 `winter-tc` 時，加入 `--experimental-eventsource` 即可使用 `new EventSource(url, { withCredentials })`。用戶端支援 UTF-8 事件串流、自訂事件、重試間隔和 `Last-Event-ID`。`close()` 會取消讀取與重連。
+- **`WebSocket`**、**`CloseEvent`**、**`MessageEvent`** 与 Node 全局构造函数相同。客户端支持 `ws:`、`wss:`、子协议、分段消息、ping/pong 与关闭帧。第二个参数可传入包含 `protocols`、`headers`、`agent`、`proxyEnv`、`perMessageDeflate` 和 `maxPayload` 的选项对象。消息限制默认为 64 MiB，解压后同样生效。
+- 搭配 `node` 与 `winter-tc` 时，加入 `--experimental-eventsource` 即可使用 `new EventSource(url, { withCredentials })`。客户端支持 UTF-8 事件流、自定义事件、重试间隔和 `Last-Event-ID`。`close()` 会取消读取与重连。
 
 ```ts
 interface RequestOptions {
@@ -66,7 +66,7 @@ interface RequestOptions {
 
 支持 URL Basic 鉴权、重复请求头、分块响应解码、keep-alive 连接池、`AbortSignal`、`timeout` 以及明文 HTTP `Connection: upgrade` 移交 `net.Socket`。
 
-HTTP/1.1 分塊傳輸可在 `end()` 前逐塊讀取本文，並於讀取結束時取得尾端標頭。固定長度的本文也會透過同一個通訊端串流傳送。伺服器可使用 `flushHeaders()` 提早傳送標頭。傳送後修改標頭會擲出 `ERR_HTTP_HEADERS_SENT`。使用 `--max-http-header-size` 設定預設標頭上限。`--insecure-http-parser` 可接受舊式標頭值。
+HTTP/1.1 分块传输可在 `end()` 前逐块读取正文，并于读取结束时取得尾端头部。固定长度的正文也会通过同一个套接字流发送。服务器可使用 `flushHeaders()` 提早发送头部。发送后修改头部会抛出 `ERR_HTTP_HEADERS_SENT`。使用 `--max-http-header-size` 设置默认头部上限。`--insecure-http-parser` 可接受旧式头部值。
 
 明文 HTTP 支持通过 `connect` 事件接管 `CONNECT` 隧道。服务端的 `shouldUpgradeCallback(request)` 可决定升级请求是否进入 `upgrade` 事件。普通请求的标头数量超过正数 `server.maxHeadersCount` 时，明文服务端通过 `clientError` 报告 `HPE_HEADER_OVERFLOW`。未注册监听器时返回 431。
 

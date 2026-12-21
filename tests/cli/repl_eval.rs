@@ -206,6 +206,16 @@ assert.throws(()=>require('node:repl').start({eval(){},breakEvalOnSigint:true}),
     {name:'TypeError',code:'ERR_INVALID_REPL_EVAL_CONFIG'});
 r.write('eval("function unfinished() {")\n');
 assert.match(output.read().toString(),/^Uncaught SyntaxError/);
+const custom=require('node:repl').start({input:new PassThrough(),output,prompt:'',terminal:false,
+    eval(cmd,ctx,file,cb) {
+        try { new (require('node:vm').Script)(cmd,{filename:file}); }
+        catch (error) { return cb(error,undefined); }
+        cb(null,42);
+    }
+});
+custom.write('const x = ;\n');
+assert.match(output.read().toString(),/^const x = ;\n *\^\n\nUncaught SyntaxError/);
+custom.close();
 r.write('1+1\n');
 assert.equal(output.read().toString(),'2\n');
 assert.notEqual(r.context.console,console);

@@ -97,9 +97,13 @@ export function evaluate(code, context, filename, callback) {
             this.clearBufferedCommand();
             return this.displayPrompt();
         }
-        if (!script) return callback(error, undefined, code);
-        return callback(error);
+        // Only compilation errors refer to the input being evaluated.
+        return callback(error, undefined, script ? null : code);
     }
-    if (asyncExpression) result.then((value) => callback(null, value), callback);
+    if (asyncExpression)
+        result.then(
+            (value) => callback(null, value),
+            (error) => callback(error, undefined, null)
+        );
     else callback(null, result);
 }

@@ -6,7 +6,7 @@ $previous = @{}
 foreach ($key in 'NJX_ROOT', 'NJX_INSTALL_DIR', 'NJX_NO_MODIFY_PATH', 'FIXTURES', 'HTTPS_PROXY', 'NO_PROXY') {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key)
 }
-$env:NJX_ROOT = "$dir\tools"
+$env:NJX_ROOT = "$dir\tools $([char]0x4e2d)"
 $env:NJX_INSTALL_DIR = "$dir\local bin"
 $env:NJX_NO_MODIFY_PATH = '1'
 function curl.exe {
@@ -65,7 +65,23 @@ fn main() {
         } else {
             & $installer
         }
-        & $installer
+        # Install with a BOM-producing encoding, then launch from another code page.
+        $inputEncoding = [Console]::InputEncoding
+        $encoding = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($true)
+            & $installer
+            foreach ($bin in "$env:NJX_ROOT\bin", $env:NJX_INSTALL_DIR) {
+                if ([IO.File]::ReadAllBytes("$bin\njx.cmd")[0] -ne 0x40) { throw 'unexpected launcher preamble' }
+            }
+            chcp.com 437 >$null
+            if ($LASTEXITCODE) { throw 'could not switch code pages' }
+            if ((& $launcher --version) -ne "njx $version") { throw 'broken Unicode launcher path' }
+            if ((chcp.com) -notmatch '437\s*$') { throw 'launcher changed the code page' }
+        } finally {
+            [Console]::InputEncoding = $inputEncoding
+            [Console]::OutputEncoding = $encoding
+        }
         # Windows searches the application directory before System32 and PATH.
         Copy-Item "$dir\curl.exe" "$env:NJX_ROOT\versions\$tag\curl.exe"
         foreach ($bin in "$env:NJX_ROOT\bin", $env:NJX_INSTALL_DIR) {

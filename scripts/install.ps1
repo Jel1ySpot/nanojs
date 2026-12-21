@@ -38,16 +38,28 @@
     }
 
     function Install-NjxLauncher($Dir, $RootPath) {
-        $script = @'
+        $setRoot = 'set "root=' + $RootPath + '"'
+        if ($RootPath -match '[^\x00-\x7f]') {
+            # Decode a literal Unicode path as UTF-8, then restore the caller's code page.
+            $setRoot = @"
+set "cp="
+for /f "tokens=2 delims=:" %%i in ('chcp') do set "cp=%%i"
+if not defined cp exit /b 1
+chcp 65001 >nul || exit /b 1
+$setRoot
+chcp %cp% >nul || exit /b 1
+"@
+        }
+        $script = @"
 @echo off
 setlocal DisableDelayedExpansion
-set "root=ROOT_PATH"
+$setRoot
 set "tag="
 set /p "tag="<"%root%\current"
 if not defined tag exit /b 1
 "%root%\versions\%tag%\njx.exe" %*
-'@
-        Publish-NjxFile (Join-Path $Dir 'njx.cmd') ($script.Replace('ROOT_PATH', $RootPath)) ([Console]::OutputEncoding)
+"@
+        Publish-NjxFile (Join-Path $Dir 'njx.cmd') $script ([Text.UTF8Encoding]::new($false))
     }
 
     [void][IO.Directory]::CreateDirectory($temp)

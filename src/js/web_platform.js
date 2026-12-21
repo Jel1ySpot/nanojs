@@ -263,7 +263,7 @@ const inspect = Symbol.for("nodejs.util.inspect.custom");
 const timers = new FinalizationRegistry((timer) => clearTimeout(timer));
 function referenceTimer(handle, active) {
     // WinterTC timers use numeric IDs. Node timers expose Timeout objects.
-    if (typeof handle === "number") nativeTimers.timer_set_ref(handle, active);
+    if (typeof handle === "number") nativeTimers?.timer_set_ref?.(handle, active);
     else if (active) handle?.ref?.();
     else handle?.unref?.();
 }

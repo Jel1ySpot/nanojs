@@ -443,6 +443,33 @@ assert.throws(() => AbortSignal.timeout(-1), {code:"ERR_OUT_OF_RANGE"});
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
+#[cfg(all(feature = "node", not(feature = "async-io")))]
+#[test]
+fn abort_timeout_accepts_custom_numeric_timers() {
+    let dir = TempDir::new("abort-custom-timer");
+    let output = run(&dir.write(
+        "main.cjs",
+        r#"
+const assert = require("node:assert/strict");
+const AbortSignal = require("node:util").transferableAbortController().signal.constructor;
+let expire;
+globalThis.setTimeout = (callback, delay, ...args) => {
+    assert.equal(delay, 10);
+    expire = () => callback(...args);
+    return 1;
+};
+const signal = AbortSignal.timeout(10);
+let calls = 0;
+signal.onabort = () => calls++;
+assert.equal(signal.aborted, false);
+expire();
+assert.equal(calls, 1);
+assert.equal(signal.reason.name, "TimeoutError");
+"#,
+    ));
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
 #[cfg(all(feature = "winter-tc", feature = "node"))]
 #[test]
 fn abort_timeout_tracks_listener_liveness() {

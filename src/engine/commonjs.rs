@@ -132,6 +132,10 @@ pub(super) fn export_names(
                 names.extend(exports);
                 continue;
             }
+            // Standalone NJC v1 has no static CommonJS export table.
+            if path.ends_with(".njc") {
+                continue;
+            }
             if let Some(check) = crate::native::hook(ctx, "moduleRead")? {
                 check.call::<_, ()>((path.as_str(),))?;
             }
@@ -203,6 +207,10 @@ fn parse_package<'js>(ctx: Ctx<'js>, source: String) -> Result<Option<Function<'
 pub(crate) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<rquickjs::Object<'js>> {
     use super::packages;
     let hooks = rquickjs::Object::new(ctx.clone())?;
+    hooks.set(
+        "requireNjc",
+        Function::new(ctx.clone(), super::bytecode::require)?,
+    )?;
     #[cfg(feature = "node")]
     crate::native::compile_cache::install(&hooks)?;
     #[cfg(feature = "node")]

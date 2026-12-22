@@ -849,6 +849,7 @@ fn create_worker<'js>(
     let builder = std::thread::Builder::new().name(thread_name);
     #[cfg(windows)]
     let builder = builder.stack_size(8 * 1024 * 1024);
+    let njc = crate::engine::bytecode::DiskModules::inherit(&ctx);
     let packages = ctx
         .userdata::<crate::engine::packages::Packages>()
         .map(|p| (*p).clone());
@@ -865,6 +866,7 @@ fn create_worker<'js>(
                 process_env,
                 startup,
                 packages,
+                njc,
                 environment,
                 id,
                 entry,
@@ -928,6 +930,7 @@ fn worker_main(
     process_env: HashMap<String, String>,
     startup: crate::engine::Startup,
     packages: Option<crate::engine::packages::Packages>,
+    njc: Option<crate::engine::bytecode::DiskModules>,
     environment: HashMap<String, Payload>,
     id: u64,
     entry: PathBuf,
@@ -997,6 +1000,10 @@ fn worker_main(
             None => Engine::new(options),
         }
         .map_err(|error| error.message().to_string())?;
+        let engine = match njc {
+            Some(njc) => engine.with_userdata(njc).map_err(|e| e.to_string())?,
+            None => engine,
+        };
         let engine = match packages {
             Some(pkgs) => engine.with_userdata(pkgs).map_err(|e| e.to_string())?,
             None => engine,

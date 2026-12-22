@@ -67,7 +67,26 @@ nanojs run app.njc --port 8080
 - Output defaults to the entry stem with a `.njc` extension and never overwrites an existing file unless a new path is given via `-o` / `--output`.
 - With `std-api`, use [`njs.compile(source)` and `njs.compileFile(path)`](../../reference/njs/) to get the complete `.njc` bytes in a script.
 - `nanojs compile` compiles only the single entry file; to package an entire dependency graph into one executable, use [`njx build`](../workflow/#5-build-a-standalone-executable-njx-build).
-- At load time, `.njc` files validate container version, engine fingerprint, and payload SHA-256 checksum. Run only trusted entries and dependency archives. The runtime checks signature framing but leaves authentication to the caller.
+- Load only trusted entries, bytecode modules and dependency archives. nanojs checks the container version, engine fingerprint, payload SHA-256 checksum and signature framing. The caller verifies authenticity.
+
+### Importing bytecode
+
+Compile `math.mjs` containing `export const answer = 42` with `nanojs compile math.mjs`. Use the explicit `.njc` extension in the importing file. Relative dependencies inside the compiled module resolve from its deployed location.
+
+```js
+// main.mjs
+import { answer } from "./math.njc";
+const math = await import("./math.njc");
+console.log(answer, math.answer); // 42 42
+```
+
+```js
+// main.cjs
+const { answer } = require("./math.njc");
+console.log(answer); // 42
+```
+
+The header selects ESM or CommonJS. ESM retains its named exports and live bindings. Synchronous `require()` of a graph with top-level `await` throws `ERR_REQUIRE_ASYNC_MODULE`. Use `import()` for those graphs. For standalone CommonJS bytecode, use the default import or `require()`. Both share the same `module.exports` value. NJC v1 stores no static CommonJS export names.
 
 ### Batch compiler mode (`compile --stdio`)
 

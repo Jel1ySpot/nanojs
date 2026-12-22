@@ -23,7 +23,7 @@ NANOJS_BYTECODE=1 cargo test             # test bytecode loading in debug builds
 NANOJS_BYTECODE=0 cargo build --release  # embed source in a release build
 ```
 
-Compiled Node built-in entry modules retain function source for `Function.prototype.toString()`. Other internal modules strip source text while preserving line numbers and virtual filenames for stack traces. User source entries always load through the source loader; `.njc` entries deserialize precompiled bytecode from a matching engine build.
+Compiled Node built-in entry modules retain function source for `Function.prototype.toString()`. Other internal modules strip source text while preserving line numbers and virtual filenames for stack traces. User source files use the source loader. The CLI deserializes trusted `.njc` entries and dependencies from a matching engine build. Rust embedders opt in to loading standalone bytecode dependencies with `unsafe { engine.with_trusted_njc() }` after establishing trust in all reachable bytecode files, including those loaded by workers and loader hooks.
 
 ## Binary formats
 

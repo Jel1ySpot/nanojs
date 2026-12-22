@@ -12,6 +12,191 @@ fn njc_command(dir: &TempDir, args: &[&str]) -> Output {
         .unwrap()
 }
 
+fn compile_module(dir: &TempDir, name: &str, text: &str) {
+    let source = dir.write(name, text);
+    let output = njc_command(dir, &["compile", name]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    fs::remove_file(source).unwrap();
+}
+
+#[test]
+fn njc_module_imports() {
+    let dir = TempDir::new("njc-import");
+    dir.write("lib/dep.mjs", "export default 41");
+    compile_module(
+        &dir,
+        "lib/mod.mjs",
+        r#"
+        import n from './dep.mjs';
+        export let value = n;
+        export function bump() { value++ }
+        export default import.meta;
+    "#,
+    );
+    compile_module(&dir, "lib/data.cjs", "module.exports = { answer: 42 };");
+    dir.write("main.mjs", r#"
+        import meta, * as mod from './lib/mod.njc';
+        import data from './lib/data.njc';
+        mod.bump();
+        if (mod !== await import('./lib/mod.njc') || mod.value !== 42) throw Error('ESM');
+        if (data !== (await import('./lib/data.njc')).default || data.answer !== 42) throw Error('CJS');
+        if (meta.main === true) throw Error('not the entry');
+    "#);
+    let output = njc_command(&dir, &["main.mjs"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "std-api")]
+#[test]
+fn njc_require_and_import_share_modules() {
+    let dir = TempDir::new("njc-require");
+    compile_module(
+        &dir,
+        "lib/a.cjs",
+        r#"
+        exports.name = __filename;
+        exports.peer = require('./b.njc');
+        if (require.main === module) throw Error('main');
+    "#,
+    );
+    compile_module(&dir, "lib/b.cjs", "module.exports = require('./a.njc');");
+    compile_module(
+        &dir,
+        "lib/mod.mjs",
+        "export const item = {}; export default 42",
+    );
+    dir.write(
+        "main.cjs",
+        r#"
+        const a = require('./lib/a.njc');
+        if (a.peer !== a || a.name !== require.resolve('./lib/a.njc')) throw Error('cycle');
+        const mod = require('./lib/mod.njc');
+        if (mod.default !== 42 || mod !== require('./lib/mod.njc')) throw Error('require');
+        Promise.all([import('./lib/a.njc'), import('./lib/mod.njc')]).then(([cjs, esm]) => {
+            if (a !== cjs.default || mod.item !== esm.item) throw Error('cache');
+            njs.process.stdout.write('ok');
+        });
+    "#,
+    );
+    let output = njc_command(&dir, &["main.cjs"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "ok");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn njc_graph_uses_normal_module_rules() {
+    let dir = TempDir::new("njc-graph");
+    compile_module(
+        &dir,
+        "lib/value.mjs",
+        "export const item = {}; export const meta = import.meta;",
+    );
+    compile_module(
+        &dir,
+        "lib/mod.mjs",
+        "export {item, meta} from './value.njc';",
+    );
+    compile_module(
+        &dir,
+        "lib/async.mjs",
+        "globalThis.started = true; export default await 42;",
+    );
+    compile_module(&dir, "lib/data.cjs", "module.exports = {value: 42}");
+    dir.write("main.mjs", r#"
+        import {createRequire, registerHooks} from 'node:module';
+        import assert from 'node:assert/strict';
+        import {item, meta} from './lib/mod.njc';
+        import data from './lib/data.njc';
+        const require = createRequire(import.meta.url);
+        assert.equal(meta.main, false);
+        assert.equal(meta.filename, require.resolve('./lib/value.njc'));
+        assert.equal(meta.url, import.meta.resolve('./lib/value.njc'));
+        assert.equal(meta.resolve('./mod.njc'), import.meta.resolve('./lib/mod.njc'));
+        assert.equal(require('./lib/mod.njc').item, item);
+        assert.equal(require('./lib/data.njc'), data);
+        assert.equal((await import(meta.url)).item, item);
+        const other = await import('./lib/value.njc?copy');
+        assert.notEqual(other.item, item);
+        assert.equal(other.meta.url, meta.url + '?copy');
+        let tick = false;
+        Promise.resolve().then(() => tick = true);
+        assert.throws(() => require('./lib/async.njc'), {code: 'ERR_REQUIRE_ASYNC_MODULE'});
+        assert.equal(tick, false);
+        assert.equal(globalThis.started, undefined);
+        assert.equal((await import('./lib/async.njc')).default, 42);
+        const hooks = registerHooks({load(url, context, next) {
+            if (url.endsWith('?override')) return {shortCircuit:true, format:'module', source:'export default 7'};
+            return next(url, context);
+        }});
+        assert.equal((await import('./lib/value.njc?hook')).meta.url, meta.url + '?hook');
+        assert.equal((await import('./lib/value.njc?override')).default, 7);
+        hooks.deregister();
+    "#);
+    let output = njc_command(&dir, &["main.mjs"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = njc_command(&dir, &["--no-experimental-require-module", "-e",
+        "require('node:assert/strict').throws(() => require('./lib/mod.njc'), {code:'ERR_REQUIRE_ESM'})"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn njc_dependencies_check_permissions_and_integrity() {
+    let dir = TempDir::new("njc-bad-dep");
+    compile_module(&dir, "dep.cjs", "throw Error('unexpected evaluation')");
+    dir.write(
+        "main.mjs",
+        r#"
+        import {createRequire} from 'node:module';
+        import assert from 'node:assert/strict';
+        const require = createRequire(import.meta.url);
+        const code = process.argv[2];
+        assert.throws(() => require('./dep.njc'), {code});
+        await assert.rejects(import('./dep.njc'), {code});
+    "#,
+    );
+    let output = njc_command(&dir, &["--permission", "main.mjs", "ERR_ACCESS_DENIED"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let path = dir.path().join("dep.njc");
+    let original = fs::read(&path).unwrap();
+    for offset in [0, 10, 24, 64] {
+        let mut bytes = original.clone();
+        bytes[offset] ^= 1;
+        fs::write(&path, bytes).unwrap();
+        let output = njc_command(&dir, &["main.mjs", "ERR_INVALID_NJC"]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+}
+
+#[cfg(all(feature = "node", feature = "async-io"))]
+#[test]
+fn njc_worker_import() {
+    let dir = TempDir::new("njc-worker");
+    compile_module(&dir, "dep.mjs", "export default 42");
+    dir.write(
+        "worker.mjs",
+        r#"
+        import {parentPort} from 'node:worker_threads';
+        import answer from './dep.njc';
+        parentPort.postMessage(answer);
+    "#,
+    );
+    dir.write(
+        "main.mjs",
+        r#"
+        import {Worker} from 'node:worker_threads';
+        import {once} from 'node:events';
+        const worker = new Worker('./worker.mjs');
+        const [answer] = await once(worker, 'message');
+        process.stdout.write(String(answer));
+    "#,
+    );
+    let output = njc_command(&dir, &["main.mjs"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "42");
+}
+
 #[cfg(feature = "std-api")]
 #[test]
 fn njc_standard_api_matches_cli() {

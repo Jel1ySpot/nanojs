@@ -406,7 +406,15 @@ impl Engine {
         })?;
         Ok(self)
     }
-    #[cfg(all(feature = "node", feature = "async-io"))]
+    /// Enable loading standalone NJC dependencies from disk.
+    ///
+    /// # Safety
+    /// Every reachable .njc file (including in workers and loaders) must be
+    /// trusted compiler output. NJC integrity checks do not authenticate it.
+    pub unsafe fn with_trusted_njc(self) -> Result<Self, EngineError> {
+        self.with_userdata(bytecode::DiskModules::default())
+    }
+
     pub(crate) fn with_userdata<
         T: 'static + for<'js> rquickjs::JsLifetime<'js, Changed<'static> = T>,
     >(
@@ -415,7 +423,7 @@ impl Engine {
     ) -> Result<Self, EngineError> {
         self.context.as_ref().unwrap().with(|ctx| {
             ctx.store_userdata(data)
-                .map_err(|_| EngineError::new("cannot install worker context"))
+                .map_err(|_| EngineError::new("cannot install engine context data"))
         })?;
         Ok(self)
     }

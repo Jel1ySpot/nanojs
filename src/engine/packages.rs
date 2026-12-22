@@ -1,6 +1,6 @@
 //! Read-only NJC v2 routing. The CLI supplies trusted local compiler output.
 //! The digest detects corruption, it cannot authenticate QuickJS bytecode.
-use super::{bytecode::njs_read_entry, loader::normalize_lexical};
+use super::{bytecode, loader::normalize_lexical};
 use nanojs_format::{
     archive::{self, File},
     index::Index,
@@ -563,15 +563,7 @@ unsafe extern "C" fn read_module(
     let path = archive_path(CStr::from_ptr(name).to_str().unwrap());
     let (_, bytes) = pkgs.get(&path).unwrap();
     let debug = CString::new(pkgs.debug_name(&path)).unwrap();
-    let v = njs_read_entry(raw, bytes.as_ptr(), bytes.len() as _, name, debug.as_ptr());
-    if qjs::JS_VALUE_GET_TAG(v) != qjs::JS_TAG_MODULE {
-        if !qjs::JS_IsException(v) {
-            qjs::JS_FreeValue(raw, v);
-            Exception::throw_message(&ctx, "expected ESM bytecode");
-        }
-        return std::ptr::null_mut();
-    }
-    qjs::JS_VALUE_GET_PTR(v).cast()
+    bytecode::read_esm(&ctx, name, debug.as_ptr(), bytes)
 }
 fn load_error<T>(ctx: &Ctx, name: &str, data: &[u8]) -> Result<T> {
     let message = String::from_utf8_lossy(data);
@@ -699,24 +691,7 @@ pub(super) fn cjs_read<'js>(ctx: Ctx<'js>, name: String) -> Result<Option<Value<
         return Err(Exception::throw_message(&ctx, "ERR_REQUIRE_ESM"));
     }
     let debug = CString::new(pkgs.debug_name(&name))?;
-    let filename = CString::new(name)?;
     // SAFETY: trusted CJS payload installed by Engine::with_packages.
-    unsafe {
-        let raw = ctx.as_raw().as_ptr();
-        let obj = njs_read_entry(
-            raw,
-            b.as_ptr(),
-            b.len() as _,
-            filename.as_ptr(),
-            debug.as_ptr(),
-        );
-        if qjs::JS_IsException(obj) {
-            return Err(rquickjs::Error::Exception);
-        }
-        let v = qjs::JS_EvalFunction(raw, obj);
-        if qjs::JS_IsException(v) {
-            return Err(rquickjs::Error::Exception);
-        }
-        Ok(Some(Value::from_raw(ctx.clone(), v)))
-    }
+    let wrapper = unsafe { bytecode::cjs_wrapper(&ctx, &name, Some(&debug), b)? };
+    Ok(Some(wrapper.into_value()))
 }

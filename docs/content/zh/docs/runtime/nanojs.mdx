@@ -23,7 +23,7 @@ NANOJS_BYTECODE=1 cargo test             # 在 Debug 构建中测试字节码加
 NANOJS_BYTECODE=0 cargo build --release  # 在 Release 构建中嵌入源码
 ```
 
-编译后的 Node 内置模块入口会保留函数源码供 `Function.prototype.toString()` 使用。其他内部模块会移除源码文字，保留行号与虚拟文件名供堆栈跟踪使用。用户的源码入口一律通过源码加载器执行；`.njc` 入口则反序列化来自相符引擎构建的预编译字节码。
+编译后的 Node 内置模块入口会保留函数源码供 `Function.prototype.toString()` 使用。其他内部模块会移除源码文字，保留行号与虚拟文件名供堆栈跟踪使用。用户的源码文件通过源码加载器执行。命令行会反序列化由匹配引擎编译的可信 `.njc` 入口和依赖。Rust 嵌入程序应确认所有可达字节码文件均可信，包括工作线程和加载钩子加载的文件，再用 `unsafe { engine.with_trusted_njc() }` 启用独立字节码依赖。
 
 ## 二进制格式
 

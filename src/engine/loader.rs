@@ -521,6 +521,9 @@ impl Loader for NanoLoader {
             if let Some(module) = super::packages::load(ctx, id, format)? {
                 return Ok(module);
             }
+            if path.extension().is_some_and(|ext| ext == "njc") {
+                return super::bytecode::load(ctx, id, name, format);
+            }
             disk = std::fs::read_to_string(path).map_err(|e| {
                 Error::new_loading_message(name, format!("{}: {e}", path.display()))
             })?;

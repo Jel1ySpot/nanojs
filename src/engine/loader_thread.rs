@@ -34,6 +34,7 @@ impl LoaderThread {
         program: String,
     ) -> Result<Self, EngineError> {
         let mut startup = options.clone();
+        let njc = super::bytecode::DiskModules::inherit(ctx);
         let packages = ctx
             .userdata::<super::packages::Packages>()
             .map(|v| (*v).clone());
@@ -50,7 +51,7 @@ impl LoaderThread {
             .name("nanojs-loader".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                if let Err(error) = serve(program, startup, packages, names, rx, &ready) {
+                if let Err(error) = serve(program, startup, packages, njc, names, rx, &ready) {
                     let _ = ready.send(Err(error));
                 }
             })
@@ -108,6 +109,7 @@ fn serve(
     program: String,
     startup: Startup,
     packages: Option<super::packages::Packages>,
+    njc: Option<super::bytecode::DiskModules>,
     names: Vec<String>,
     requests: Receiver<Request>,
     ready: &Sender<Result<(), EngineError>>,
@@ -123,6 +125,9 @@ fn serve(
         String::new(),
     )?
     .with_userdata(startup)?;
+    if let Some(njc) = njc {
+        engine = engine.with_userdata(njc)?;
+    }
     if let Some(packages) = packages {
         engine = engine.with_userdata(packages)?;
     }

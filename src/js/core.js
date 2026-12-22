@@ -878,7 +878,8 @@ function cjsLoadResolved(filename, parentFilename, supplied, cacheKey = filename
         if (cached.loaded === false) cjsHooks.circular?.(cached);
         return cached.exports;
     }
-    let ext = path.extname(filename);
+    const extension = path.extname(filename);
+    let ext = extension;
     const kind = cjsHooks.packageKind?.(filename);
     const hooked =
         supplied ??
@@ -895,10 +896,19 @@ function cjsLoadResolved(filename, parentFilename, supplied, cacheKey = filename
         (kind == null && (ext === ".js" || !ext) && cjsHooks.isModule?.(filename))
     )
         ext = ".mjs";
-    const hookedSource =
-        hooked && hooked.source !== undefined && hooked.source !== null
-            ? String(hooked.source)
-            : undefined;
+    // Load hooks normalize source to text. A bytecode facade supplies the
+    // already compiled CommonJS wrapper directly.
+    let hookedSource = hooked?.source ?? undefined;
+    if (kind == null && extension === ".njc" && hookedSource === undefined) {
+        const result = cjsHooks.requireNjc(filename, hooked?.format, (id) => ({
+            exports: cjsRequireModule(id),
+        }));
+        if (typeof result !== "function") {
+            cjsCache[cacheKey] = cjsModuleRecord(filename, parentFilename, result.exports, true);
+            return result.exports;
+        }
+        hookedSource = result;
+    }
     if (
         !hooked?.format &&
         hookedSource === undefined &&

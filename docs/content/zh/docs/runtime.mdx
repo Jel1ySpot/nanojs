@@ -67,7 +67,26 @@ nanojs run app.njc --port 8080
 - 默认输出路径为同名 `.njc` 文件，且不会覆盖已有文件，需通过 `-o` / `--output` 指定新路径。
 - 启用 `std-api` 后，可在脚本中使用 [`njs.compile(source)` 和 `njs.compileFile(path)`](../../reference/njs/) 获取完整的 `.njc` 字节。
 - `nanojs compile` 仅编译单个入口文件；如需将整个依赖图打包为独立二进制，请使用 [`njx build`](../workflow/#5-构建独立可执行文件njx-build)。
-- 加载 `.njc` 时，运行时会校验容器版本、引擎指纹与载荷 SHA-256 摘要。只运行可信的入口和依赖归档。运行时仅检查签名记录的结构，签名真实性由调用方验证。
+- 只加载可信的入口、字节码模块和依赖归档。nanojs 校验容器版本、引擎指纹、载荷 SHA-256 摘要和签名记录结构。真实性由调用方验证。
+
+### 导入字节码
+
+在 `math.mjs` 中写入 `export const answer = 42`，运行 `nanojs compile math.mjs` 编译。导入时显式写出 `.njc` 扩展名。编译后模块内部的相对依赖以部署时的文件位置为基准解析。
+
+```js
+// main.mjs
+import { answer } from "./math.njc";
+const math = await import("./math.njc");
+console.log(answer, math.answer); // 42 42
+```
+
+```js
+// main.cjs
+const { answer } = require("./math.njc");
+console.log(answer); // 42
+```
+
+文件头指定 ESM 或 CommonJS 格式。ESM 保留具名导出和实时绑定。同步 `require()` 加载含顶层 `await` 的依赖图时会抛出 `ERR_REQUIRE_ASYNC_MODULE`，此时请使用 `import()`。独立的 CommonJS 字节码可通过默认导入或 `require()` 加载，两者共享同一个 `module.exports` 值。NJC v1 未存储 CommonJS 的静态导出名称。
 
 ### 批量编译协议（`compile --stdio`）
 

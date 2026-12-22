@@ -35,6 +35,7 @@ export function load(url, context) {
     const filename = urls.fileURLToPath(url);
     const kind = cjsHooks.packageKind?.(filename);
     if (kind != null) return { format: context.format ?? ["module", "commonjs", "json"][kind] };
+    if (path.extname(filename) === ".njc") return { format: context.format };
     const source = getBuiltin("fs").readFileSync(filename);
     const format =
         context.format ??

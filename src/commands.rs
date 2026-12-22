@@ -101,7 +101,10 @@ pub fn run() -> Result<i32, String> {
         .map_err(|e| e.to_string())?;
         // SAFETY: embedded archives belong to the trusted executable.
         let engine = unsafe {
-            engine.with_packages(std::path::Path::new("."), &app.index, Some(app.blobs))?
+            engine
+                .with_trusted_njc()
+                .map_err(|e| e.to_string())?
+                .with_packages(std::path::Path::new("."), &app.index, Some(app.blobs))?
         };
         let mut args = app.startup_args;
         nanojs_format::index::expand_grants(&mut args)?;
@@ -711,6 +714,8 @@ fn detect(source: &str) -> Format {
 }
 
 fn with_dependencies(engine: Engine, deps: Option<&Path>) -> Result<Engine, String> {
+    // SAFETY: the CLI requires trusted bytecode throughout the dependency graph.
+    let engine = unsafe { engine.with_trusted_njc() }.map_err(|e| e.to_string())?;
     let Some(dir) = deps else { return Ok(engine) };
     let index = read(&dir.join("index.njl"))?;
     // SAFETY: CLI project dependencies have the same trust requirement as the entry.

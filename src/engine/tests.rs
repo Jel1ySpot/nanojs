@@ -14,6 +14,21 @@ fn engine(source: &str) -> Engine {
 }
 
 #[test]
+fn njc_dependencies_require_embedder_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dep.njc");
+    let bytes = crate::njc::compile(b"export default 42", None).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let url = crate::node_url::from_file_path(&path).unwrap();
+    let source = format!("import {};", loader::js_string(&url));
+    let error = engine(&source).run().err().expect("implicit NJC execution");
+    assert!(
+        error.message().contains("NJC dependencies is disabled"),
+        "{error}"
+    );
+}
+
+#[test]
 fn nested_engines_have_independent_handles() {
     // A nested run on the same OS thread tears down its own handles while the
     // outer engine still has an open listener, timer, VM realm and database.

@@ -201,10 +201,14 @@ With `std-api`, the built-in [`nanojs` module](docs/content/en/reference/njs.mdx
 import njs, { compile, compileFile } from "nanojs";
 
 const bytes = compile("export const answer = 42");
+njs.fs.writeFileSync("answer.njc", bytes);
+const { answer } = await import("./answer.njc");
 njs.fs.writeFileSync("service.njc", compileFile("service.mjs"));
 ```
 
-Run only trusted entries and dependency archives. nanojs checks the NJC version, engine fingerprint, payload checksum and signature record structure. The runtime does not authenticate signatures. When deploying binaries to another host, ship any external asset files alongside the executable. ICU4C builds need compatible shared libraries on the target host. Windows builds and builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
+Use an explicit `.njc` path with `import`, `import()` or `require()`. The header selects ESM or CommonJS. Import CommonJS bytecode through its default export. Use `import()` for ES modules whose dependency graph uses top-level `await`.
+
+Run only trusted entries, bytecode modules and dependency archives. nanojs checks the NJC version, engine fingerprint, payload checksum and signature record structure. The caller verifies authenticity. When deploying binaries to another host, ship any external asset files alongside the executable. ICU4C builds need compatible shared libraries on the target host. Windows builds and builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
 
 <!-- node-suite:start -->
 ## Node.js test results

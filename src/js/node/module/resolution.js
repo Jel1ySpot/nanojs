@@ -1,4 +1,4 @@
-import { loadedBuiltin } from "../../registry.js";
+import { loadedBuiltin, resolveBuiltin } from "../../registry.js";
 import runtime from "njs:native/runtime";
 import { loadMap } from "./package_map.js";
 import std from "njs:native/std";
@@ -285,7 +285,7 @@ export function scopeTarget(request, directory, esm) {
         );
         if (target.startsWith("./"))
             return exactTarget(path.dirname(info.pjsonPath), target, conditions);
-        if (isBuiltin(target)) return target.startsWith("node:") ? target : "node:" + target;
+        if (isBuiltin(target)) return resolveBuiltin(target);
         return target;
     }
     if (
@@ -340,7 +340,8 @@ function resolveRequest(request, directory, options, esm = false) {
     if (!relative && !path.isAbsolute(request)) {
         const target = scopeTarget(request, directory, esm);
         if (target) {
-            if (path.isAbsolute(target) || target.startsWith("node:")) return target;
+            if (path.isAbsolute(target) || target.startsWith("node:") || isBuiltin(target))
+                return target;
             return resolveRequest(target, path.dirname(scope(directory).pjsonPath), undefined, esm);
         }
     }

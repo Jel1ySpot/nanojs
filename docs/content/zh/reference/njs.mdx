@@ -2,7 +2,11 @@
 
 启用 `std-api` 特性（默认启用）会挂载 `globalThis.njs`，提供字节码编译、文件系统、进程、操作系统和 QuickJS 堆诊断 API。
 
+内置模块 `"nanojs"` 的默认导出、`require("nanojs")` 和 `globalThis.njs` 指向同一个对象。可按名称导入 `compile`、`compileFile`、`fs`、`process`、`os` 和 `heap`。模块的规范标识为 `"nanojs:std"`。启用 `node` 时，`process.getBuiltinModule("nanojs")` 也返回同一对象。
+
 ```js
+import njs from "nanojs";
+
 const host = njs.os.hostname();
 const { memoryUsedSize } = njs.heap.statistics();
 console.log(host, memoryUsedSize);
@@ -18,9 +22,11 @@ console.log(host, memoryUsedSize);
 `format` 默认为 `"auto"`。字符串输入根据模块语法选择 ESM，否则使用 CommonJS。文件输入沿用命令行的扩展名和包作用域规则，包括 `nano.toml` 和 `package.json`。可显式指定 `"esm"`（`"module"`）或 `"cjs"`（`"commonjs"`）。参数类型或格式名无效时抛出 `TypeError`。读取失败、传入 `.njc` 文件或编译失败时同步抛出异常。
 
 ```js
-const bytes = njs.compile("export const answer = 42");
-njs.fs.writeFileSync("answer.njc", bytes);
-njs.fs.writeFileSync("service.njc", njs.compileFile("service.mjs"));
+import { compile, compileFile, fs } from "nanojs";
+
+const bytes = compile("export const answer = 42");
+fs.writeFileSync("answer.njc", bytes);
+fs.writeFileSync("service.njc", compileFile("service.mjs"));
 ```
 
 ## `njs.fs`

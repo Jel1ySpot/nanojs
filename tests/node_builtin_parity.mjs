@@ -4,7 +4,7 @@ import { builtinModules, createRequire, isBuiltin } from "node:module";
 const require = createRequire(import.meta.url);
 
 async function inspect(name) {
-    const id = name.startsWith("node:") ? name : "node:" + name;
+    const id = name === "nanojs" ? "nanojs:std" : name.startsWith("node:") ? name : "node:" + name;
     const value = require(name);
     const ns = await import(id);
     if (
@@ -49,9 +49,24 @@ if (process.versions.nanojs) {
     const output = execFileSync(process.argv[2] || "./target/release/nanojs", [process.argv[1]]);
     const records = Object.entries(JSON.parse(output));
     assert(records.length > 0);
+    let modules = 0;
     let count = 0;
     for (const [name, actual] of records) {
+        if (name === "nanojs") {
+            // Runtime extension. inspect() also checks both spellings and object identity.
+            assert.deepEqual(actual.types, {
+                compile: "function",
+                compileFile: "function",
+                default: "object",
+                fs: "object",
+                heap: "object",
+                os: "object",
+                process: "object",
+            });
+            continue;
+        }
         assert(builtinModules.includes(name), "unexpected public spelling " + name);
+        modules++;
         const expected = await inspect(name);
         assert.deepEqual(actual.shape, expected.shape, name);
         for (const key of expected.keys) assert(actual.keys.includes(key), name + "." + key);
@@ -64,7 +79,7 @@ if (process.versions.nanojs) {
         "Node " +
             process.version +
             " matched " +
-            records.length +
+            modules +
             " built-ins, " +
             count +
             " exports checked (see README for allowed differences)."

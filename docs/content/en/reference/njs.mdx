@@ -2,7 +2,11 @@
 
 The `std-api` feature exposes `globalThis.njs` for bytecode compilation, filesystem access, process and OS information, and QuickJS heap diagnostics.
 
+The default export of the built-in `"nanojs"` module, `require("nanojs")`, and `globalThis.njs` share one object. Named exports include `compile`, `compileFile`, `fs`, `process`, `os`, and `heap`. The canonical module ID is `"nanojs:std"`. With `node` enabled, `process.getBuiltinModule("nanojs")` returns the same object.
+
 ```js
+import njs from "nanojs";
+
 const host = njs.os.hostname();
 const { memoryUsedSize } = njs.heap.statistics();
 console.log(host, memoryUsedSize);
@@ -18,9 +22,11 @@ Both methods use the `nanojs compile` compiler and synchronously return a comple
 With the default `"auto"` format, strings with module syntax use ESM and other strings use CommonJS. Files follow the CLI's extension and package scope rules, including `nano.toml` and `package.json`. To override detection, pass `"esm"` (`"module"`) or `"cjs"` (`"commonjs"`). Invalid argument types and format names throw `TypeError`. Read errors, `.njc` input files and compilation failures throw synchronously.
 
 ```js
-const bytes = njs.compile("export const answer = 42");
-njs.fs.writeFileSync("answer.njc", bytes);
-njs.fs.writeFileSync("service.njc", njs.compileFile("service.mjs"));
+import { compile, compileFile, fs } from "nanojs";
+
+const bytes = compile("export const answer = 42");
+fs.writeFileSync("answer.njc", bytes);
+fs.writeFileSync("service.njc", compileFile("service.mjs"));
 ```
 
 ## `njs.fs`

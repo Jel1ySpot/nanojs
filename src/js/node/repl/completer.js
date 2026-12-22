@@ -1,4 +1,4 @@
-import { builtinModules, getBuiltin } from "../../registry.js";
+import { builtinModules, getBuiltin, resolveBuiltin } from "../../registry.js";
 import bridge from "njs:native/registry";
 import nativeVm from "njs:native/vm";
 import { contextHandles } from "../vm/options.js";
@@ -12,9 +12,7 @@ const keywords =
     "async await break case catch class const continue debugger default delete do else export extends false finally for function if import in instanceof let new null return static super switch this throw true try typeof var void while with yield".split(
         " "
     );
-const prefixed = builtinModules
-    .filter((name) => !name.startsWith("_"))
-    .map((name) => (name.startsWith("node:") ? name : "node:" + name));
+const prefixed = builtinModules.filter((name) => !name.startsWith("_")).map(resolveBuiltin);
 export function property(object, name) {
     while (object != null && !bridge.isProxy(object)) {
         const descriptor = Object.getOwnPropertyDescriptor(object, name);

@@ -1,4 +1,5 @@
 import bridge from "njs:native/registry";
+import runtime from "njs:native/runtime";
 // Per-realm records. The catalog controls availability independently of
 // evaluation. QuickJS caches the implementation module, including failures.
 import { cjsHooks } from "./core.js";
@@ -26,7 +27,7 @@ function initialize(record) {
         const value = load(entry)[binding];
         if (value === undefined) throw new Error("Missing builtin export: " + id);
         record.value = value;
-        moduleLoadList.push("NativeModule " + id.slice(5));
+        moduleLoadList.push("NativeModule " + (id.startsWith("node:") ? id.slice(5) : id));
     }
     return record.value;
 }
@@ -66,7 +67,7 @@ export function resolveBuiltin(name) {
 
 export function tryBuiltin(name) {
     if (resolveBuiltin(name)) return publicRecord(name).value;
-    if (name.startsWith("node:")) {
+    if (runtime.node && name.startsWith("node:")) {
         const error = new Error("No such built-in module: " + name);
         error.code = "ERR_UNKNOWN_BUILTIN_MODULE";
         throw error;

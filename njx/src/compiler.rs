@@ -75,6 +75,9 @@ impl crate::model::Build {
                 .join(",");
             cmd.arg("--bundle")
                 .arg(format!("--conditions={conditions}"));
+            if compiler.features.iter().any(|v| v == "std-api") {
+                cmd.args(["--external:nanojs", "--external:nanojs:std"]);
+            }
             // esbuild leaves calls to require Node built-ins in bundled CommonJS.
             if compiler.features.iter().any(|v| v == "node") {
                 cmd.arg("--banner:js=import {createRequire as __njxRequire} from 'node:module';const require=__njxRequire(import.meta.url);");

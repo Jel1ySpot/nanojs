@@ -465,7 +465,8 @@ for (const name of builtinModules) {
     const value = require(name);
     if (!value) throw new Error("unloadable builtin: " + name);
     const ns = await import(name);
-    const id = name.startsWith("node:") ? name : "node:" + name;
+    const id = name === "nanojs" ? "nanojs:std" : name.startsWith("node:") ? name : "node:" + name;
+    if (import.meta.resolve(name) !== id) throw new Error("incorrect builtin URL: " + name);
     if (ns.default !== value || ns !== await import(id) || require(id) !== value) {
         throw new Error("inconsistent builtin identity: " + name);
     }

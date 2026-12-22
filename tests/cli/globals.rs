@@ -236,6 +236,46 @@ fn node_uses_shared_constructors_with_or_without_wintertc() {
     assert_eq!(stdout(&output).trim(), "node-private-web ok");
 }
 
+#[cfg(feature = "std-api")]
+#[test]
+fn nanojs_builtin_shares_the_standard_api() {
+    let dir = TempDir::new("nanojs-builtin");
+    let esm = dir.write("entry.mjs", r#"
+        import api, { compile, compileFile, fs, heap, os, process as proc } from "nanojs";
+        import * as ns from "nanojs";
+        import { features } from "nanojs:runtime-info";
+        if (api !== globalThis.njs || ns.default !== api || ns !== await import("nanojs:std"))
+            throw Error("module identity");
+        for (const [key, value] of Object.entries({compile, compileFile, fs, heap, os, process: proc}))
+            if (api[key] !== value) throw Error(key);
+        if (!(compile("export default 42") instanceof Uint8Array)) throw Error("compile");
+        if (features().includes("node")) {
+            const { isBuiltin, builtinModules, createRequire, syncBuiltinESMExports } = await import("node:module");
+            const require = createRequire(import.meta.url);
+            if (!isBuiltin("nanojs") || !builtinModules.includes("nanojs") || isBuiltin("node:nanojs"))
+                throw Error("catalog");
+            if (require("nanojs") !== api || process.getBuiltinModule("nanojs") !== api ||
+                import.meta.resolve("nanojs") !== "nanojs:std") throw Error("lookup");
+            api.compile = () => 42;
+            syncBuiltinESMExports();
+            if (compile !== api.compile) throw Error("sync");
+        }
+    "#);
+    let cjs = dir.write(
+        "entry.cjs",
+        r#"
+        const api = require("nanojs");
+        if (api !== globalThis.njs || require.resolve("nanojs") !== "nanojs" ||
+            require("nanojs:std") !== api) throw Error("require");
+        if (!(api.compileFile(__filename) instanceof Uint8Array)) throw Error("compileFile");
+    "#,
+    );
+    for entry in [esm, cjs] {
+        let output = run(&entry);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+}
+
 #[test]
 fn native_modules_are_private_in_every_build() {
     let dir = TempDir::new("private-native");
@@ -256,7 +296,11 @@ fn native_modules_are_private_in_every_build() {
             try { await p; } catch { return; }
             throw Error('private module loaded');
         };
-        for (const name of ['runtime','codec','commonjs','std','net','sqlite','vm','stack'])
+        if (!enabled.includes('std-api')) {
+            await denied(import('nanojs'));
+            await denied(import('nanojs:std'));
+        }
+        for (const name of ['runtime','codec','commonjs','std','registry','net','sqlite','vm','stack'])
             await denied(import('njs:native/'+name));
         if (enabled.includes('node')) {
             const vm = await import('node:vm');

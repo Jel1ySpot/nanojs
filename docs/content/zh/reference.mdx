@@ -18,7 +18,7 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 
 | 子系统 | 参考页面 | 所需 Cargo 特性 |
 | --- | --- | --- |
-| `globalThis.njs` | [`njs` 系统对象](./njs/) | `std-api`（异步 `njs.fs` 另需 `async-io`） |
+| `nanojs`、`globalThis.njs` | [`njs` 系统对象](./njs/) | `std-api`（异步 `njs.fs` 另需 `async-io`） |
 | Web 全局与 Fetch | [Web 全局 API](./web/) | `winter-tc`（隐式启用 `async-io`） |
 | ECMA-402 `Intl` | [`Intl` 国际化](./intl/) | `winter-tc` 或 `node`（`icu4x` / `full` 内嵌数据） |
 | `WebAssembly` 与 `node:wasi` | [WebAssembly](./wasm/) 与 [WASI](./node-wasi/) | `wasm`（`node:wasi` 需 `node` + `wasm`） |

@@ -1,6 +1,6 @@
 import runtime from "njs:native/runtime";
 import { path, cjsHooks } from "../../core.js";
-import { isBuiltin } from "../../registry.js";
+import { isBuiltin, resolveBuiltin } from "../../registry.js";
 import { codedError } from "../errors.js";
 import url from "../url.js";
 import { resolveRequest, findPath } from "./resolution.js";
@@ -14,7 +14,7 @@ runtime.setHook("runModule", function runModule(meta, evaluate) {
 
 export function resolveURL(specifier, parent) {
     const text = String(specifier);
-    if (isBuiltin(text)) return text.startsWith("node:") ? text : "node:" + text;
+    if (isBuiltin(text)) return resolveBuiltin(text);
     // Absolute ESM specifiers are URL paths. Preserve existing percent escapes.
     if (path.isAbsolute(text)) {
         if (path.sep === "\\" && !text.startsWith("/")) {

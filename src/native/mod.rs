@@ -579,8 +579,16 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
         "webcrypto" => node_webcrypto::bindings(ctx)?,
         #[cfg(any(feature = "winter-tc", feature = "node"))]
         "intl" => crate::engine::intl::bindings(ctx)?,
-        #[cfg(feature = "node")]
-        "registry" => registry::bindings(ctx)?,
+        #[cfg(feature = "std-api")]
+        "registry" => {
+            let bridge = Object::new(ctx.clone())?;
+            #[cfg(feature = "node")]
+            registry::install(&bridge)?;
+            bridge.set("catalog", crate::builtins::facade::catalog(ctx)?)?;
+            bridge.set("load", js_load_internal)?;
+            bridge.set("sync", crate::builtins::facade::js_sync_builtin)?;
+            bridge
+        }
         #[cfg(feature = "node")]
         "stack" => crate::engine::debug::bindings(ctx)?,
         #[cfg(feature = "node")]

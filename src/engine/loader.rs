@@ -158,7 +158,7 @@ impl Resolver for NanoResolver {
                 } else {
                     url
                 }
-            } else if url.starts_with("node:") || url == "nanojs:runtime-info" {
+            } else if url.starts_with("node:") || url.starts_with("nanojs:") {
                 self.resolve_public(ctx, base, &url)?
             } else {
                 url
@@ -322,7 +322,7 @@ impl NanoResolver {
             if Path::new(base).is_absolute() {
                 if let Some(resolve) = crate::native::hook(ctx, "packageImport")? {
                     let target: String = resolve.call((name, base))?;
-                    if target.starts_with("node:") {
+                    if target.starts_with("node:") || target.starts_with("nanojs:") {
                         return self.resolve_public(ctx, base, &target);
                     }
                     return Ok(target);
@@ -499,7 +499,7 @@ impl Loader for NanoLoader {
         let source = transformed.as_ref().and_then(|v| v["source"].as_str());
         #[cfg(not(feature = "node"))]
         let (format, source): (Option<&str>, Option<&str>) = (None, None);
-        #[cfg(feature = "node")]
+        #[cfg(feature = "std-api")]
         if id.starts_with("njs:builtin:")
             && source.is_none()
             && matches!(format, None | Some("builtin"))

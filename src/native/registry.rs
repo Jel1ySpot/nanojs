@@ -1,5 +1,5 @@
-//! Metadata for JS builtin lookups, independent of builtin initialization.
-use rquickjs::{Array, Ctx, Object, Result, TypedArray, Value};
+//! Node-specific value inspection helpers on the private registry bridge.
+use rquickjs::{Ctx, Object, Result, TypedArray, Value};
 
 extern "C" {
     fn njs_plain_typed_array(value: rquickjs_sys::JSValue) -> bool;
@@ -77,8 +77,7 @@ fn find_bytes<'js>(
     found.map_or(-1, |index| index as i32)
 }
 
-pub(super) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    let bridge = Object::new(ctx.clone())?;
+pub(super) fn install(bridge: &Object<'_>) -> Result<()> {
     bridge.set("isProxy", super::js_is_proxy)?;
     bridge.set("proxyField", js_proxy_field)?;
     bridge.set("isPromise", js_is_promise)?;
@@ -88,18 +87,5 @@ pub(super) fn bindings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     bridge.set("mapEntries", js_map_entries)?;
     bridge.set("findBytes", js_find_bytes)?;
 
-    let catalog = Array::new(ctx.clone())?;
-    for (index, spec) in crate::builtins::catalog(ctx).enumerate() {
-        let entry = Object::new(ctx.clone())?;
-        entry.set("id", spec.id)?;
-        entry.set("name", spec.name)?;
-        entry.set("entry", spec.entry)?;
-        entry.set("binding", spec.binding)?;
-        entry.set("enabled", spec.enabled())?;
-        catalog.set(index, entry)?;
-    }
-    bridge.set("catalog", catalog)?;
-    bridge.set("load", super::js_load_internal)?;
-    bridge.set("sync", crate::builtins::facade::js_sync_builtin)?;
-    Ok(bridge)
+    Ok(())
 }

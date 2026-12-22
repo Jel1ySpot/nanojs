@@ -26,7 +26,8 @@ export function sourceText(source) {
     return codec.decodeBytes(source, "utf8");
 }
 export function load(url, context) {
-    if (url.startsWith("node:")) return { format: context.format ?? "builtin" };
+    if (url.startsWith("node:") || resolveBuiltin(url))
+        return { format: context.format ?? "builtin" };
     if (url.startsWith("data:"))
         return { format: context.format ?? "module", source: dataSource(url) };
     if (!url.startsWith("file:"))

@@ -1,4 +1,4 @@
-//! Shared Node module catalog and native ESM facades.
+//! Shared built-in module catalog and native ESM facades.
 mod catalog;
 pub use catalog::BUILTINS;
 
@@ -33,25 +33,45 @@ pub fn resolve(ctx: &rquickjs::Ctx<'_>, specifier: &str) -> Resolution {
     let spec = catalog(ctx).find(|s| s.name == specifier || s.id == specifier);
     match spec {
         None if !specifier.starts_with("node:") => Resolution::NotBuiltin,
+        Some(s) if s.enabled() => Resolution::Enabled(s.id),
+        Some(s) if s.id.starts_with("nanojs:") => {
+            Resolution::Unsupported("this built-in module requires the `std-api` feature")
+        }
         _ if !cfg!(feature = "node") => {
             Resolution::Unsupported("Node built-in modules require the `node` feature")
         }
         None => Resolution::Unknown,
-        Some(s) if !s.enabled() => {
+        Some(_) => {
             Resolution::Unsupported("this Node built-in module requires the `async-io` feature")
         }
-        Some(s) => Resolution::Enabled(s.id),
     }
 }
 
-#[cfg(feature = "node")]
+#[cfg(feature = "std-api")]
 pub(crate) mod facade {
     use crate::engine::internal;
     use rquickjs::{
         module::{Declarations, Exports, ModuleDef},
-        Ctx, Error, Function, Module, Object, Result, Value,
+        Array, Ctx, Error, Function, Module, Object, Result, Value,
     };
     use std::ffi::CString;
+
+    pub fn catalog<'js>(ctx: &Ctx<'js>) -> Result<Array<'js>> {
+        let catalog = Array::new(ctx.clone())?;
+        for (index, spec) in super::catalog(ctx)
+            .filter(|s| cfg!(feature = "node") || s.enabled())
+            .enumerate()
+        {
+            let entry = Object::new(ctx.clone())?;
+            entry.set("id", spec.id)?;
+            entry.set("name", spec.name)?;
+            entry.set("entry", spec.entry)?;
+            entry.set("binding", spec.binding)?;
+            entry.set("enabled", spec.enabled())?;
+            catalog.set(index, entry)?;
+        }
+        Ok(catalog)
+    }
 
     pub struct Builtin;
 

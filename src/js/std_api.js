@@ -1,4 +1,5 @@
 import native from "njs:native/std";
+import "./registry.js";
 import runtime from "njs:native/runtime";
 import { defineGlobal } from "./globals.js";
 import { environmentObjects } from "./clone_state.js";

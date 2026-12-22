@@ -58,6 +58,13 @@ njx build app.mjs --bundle -o packed
 test "$(./packed)" = 42
 if grep -aq remove-me-by-tree-shaking packed; then exit 1; fi
 grep -q 'runtime_features' nano.lock
+cat >standard.mjs <<'JS'
+import api, { compile } from "nanojs";
+import { fs } from "nanojs:std";
+console.log(api === globalThis.njs, fs === api.fs, compile("export default 1") instanceof Uint8Array);
+JS
+njx build standard.mjs --bundle -o standard
+test "$(./standard)" = "true true true"
 # Keep an ESM export so the bundled CommonJS module needs a local require.
 echo 'module.exports = require("path").basename("dir/demo")' >dep.cjs
 cat >interop.ts <<'TS'

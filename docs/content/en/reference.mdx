@@ -18,7 +18,7 @@ console.log(fs === process.getBuiltinModule("fs")); // true
 
 | Subsystem | Pages | Required Cargo features |
 | --- | --- | --- |
-| `globalThis.njs` | [`njs`](./njs/) | `std-api` (async `njs.fs` adds `async-io`) |
+| `nanojs`, `globalThis.njs` | [`njs`](./njs/) | `std-api` (async `njs.fs` adds `async-io`) |
 | Web globals & Fetch | [Web Globals](./web/) | `winter-tc` (implies `async-io`) |
 | ECMA-402 `Intl` | [`Intl`](./intl/) | `winter-tc` or `node` (`icu4x` / `full` embeds data) |
 | `WebAssembly` & `node:wasi` | [WebAssembly](./wasm/) and [WASI](./node-wasi/) | `wasm` (`node` + `wasm` for `node:wasi`) |

@@ -26,8 +26,12 @@ impl Builtin {
         self
     }
 
-    pub const fn enabled(&self) -> bool {
-        cfg!(feature = "node") && (!self.io || cfg!(feature = "async-io"))
+    pub fn enabled(&self) -> bool {
+        if self.id.starts_with("nanojs:") {
+            cfg!(feature = "std-api")
+        } else {
+            cfg!(feature = "node") && (!self.io || cfg!(feature = "async-io"))
+        }
     }
 
     const fn io(mut self) -> Self {
@@ -46,6 +50,7 @@ macro_rules! builtin {
 }
 
 pub const BUILTINS: &[Builtin] = &[
+    Builtin::new("nanojs", "nanojs:std", "std_api.js"),
     builtin!("assert", "node/assert"),
     builtin!("assert/strict", "node/assert").binding("strict"),
     builtin!("async_hooks", "node/async_hooks"),

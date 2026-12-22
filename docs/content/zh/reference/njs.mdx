@@ -1,11 +1,26 @@
 # `njs` 系统对象
 
-启用 `std-api` 特性（默认启用）会挂载 `globalThis.njs`，提供底层文件系统、进程、操作系统与 QuickJS 堆诊断原语。
+启用 `std-api` 特性（默认启用）会挂载 `globalThis.njs`，提供字节码编译、文件系统、进程、操作系统和 QuickJS 堆诊断 API。
 
 ```js
 const host = njs.os.hostname();
 const { memoryUsedSize } = njs.heap.statistics();
 console.log(host, memoryUsedSize);
+```
+
+## `njs.compile` 和 `njs.compileFile`
+
+- `njs.compile(source: string, format?: string): Uint8Array` 编译 JavaScript 源码字符串。
+- `njs.compileFile(path: string, format?: string): Uint8Array` 从文件读取 UTF-8 源码。相对路径以当前工作目录为基准。
+
+两个方法都使用 `nanojs compile` 的编译器，同步返回包含文件头的完整 `.njc` 字节。编译仅处理入口，执行入口和加载依赖发生在运行字节码时。需要保存时可调用 `njs.fs.writeFileSync`。
+
+`format` 默认为 `"auto"`。字符串输入根据模块语法选择 ESM，否则使用 CommonJS。文件输入沿用命令行的扩展名和包作用域规则，包括 `nano.toml` 和 `package.json`。可显式指定 `"esm"`（`"module"`）或 `"cjs"`（`"commonjs"`）。参数类型或格式名无效时抛出 `TypeError`。读取失败、传入 `.njc` 文件或编译失败时同步抛出异常。
+
+```js
+const bytes = njs.compile("export const answer = 42");
+njs.fs.writeFileSync("answer.njc", bytes);
+njs.fs.writeFileSync("service.njc", njs.compileFile("service.mjs"));
 ```
 
 ## `njs.fs`

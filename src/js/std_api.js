@@ -15,7 +15,20 @@ function select(source, names) {
     );
 }
 
+function compile(input, format, file) {
+    if (typeof input !== "string")
+        throw new TypeError((file ? "path" : "source") + " must be a string");
+    if (typeof format !== "string") throw new TypeError("format must be a string");
+    return native.compile(input, format, file);
+}
+
 const njs = {
+    compile(source, format = "auto") {
+        return compile(source, format, false);
+    },
+    compileFile(path, format = "auto") {
+        return compile(path, format, true);
+    },
     fs: select(native.fs, [
         "readFileSync",
         "readTextFileSync",

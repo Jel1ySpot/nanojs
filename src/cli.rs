@@ -1,7 +1,7 @@
 //! Command syntax and validation, independent of the filesystem and runtime.
 use clap::builder::{OsStringValueParser, TypedValueParser};
-use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
-use nanojs::Format;
+use clap::{ArgAction, Args, Parser, Subcommand};
+pub use nanojs::njc::ModuleFormat;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -37,25 +37,6 @@ pub enum Command {
     Run(Run),
     /// Compile JavaScript to a trusted NJC bytecode file.
     Compile(Compile),
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum ModuleFormat {
-    Auto,
-    #[value(alias = "module")]
-    Esm,
-    #[value(alias = "commonjs")]
-    Cjs,
-}
-
-impl ModuleFormat {
-    pub fn explicit(self) -> Option<Format> {
-        match self {
-            Self::Auto => None,
-            Self::Esm => Some(Format::Esm),
-            Self::Cjs => Some(Format::Cjs),
-        }
-    }
 }
 
 #[derive(Args, Debug)]

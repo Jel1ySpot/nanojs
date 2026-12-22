@@ -65,6 +65,7 @@ nanojs run app.njc --port 8080
 ```
 
 - 默认输出路径为同名 `.njc` 文件，且不会覆盖已有文件，需通过 `-o` / `--output` 指定新路径。
+- 启用 `std-api` 后，可在脚本中使用 [`njs.compile(source)` 和 `njs.compileFile(path)`](../../reference/njs/) 获取完整的 `.njc` 字节。
 - `nanojs compile` 仅编译单个入口文件；如需将整个依赖图打包为独立二进制，请使用 [`njx build`](../workflow/#5-构建独立可执行文件njx-build)。
 - 加载 `.njc` 时，运行时会校验容器版本、引擎指纹与载荷 SHA-256 摘要。只运行可信的入口和依赖归档。运行时仅检查签名记录的结构，签名真实性由调用方验证。
 
@@ -137,7 +138,7 @@ wasm-simd = ["wasm", "nanojs-wasm/simd"]
 ### 各子系统说明
 
 - **`async-io`**：基于 reactor 的事件循环、定时器调度、有界阻塞工作线程池、`async-process`、`hickory-proto` DNS、`libnghttp2-sys` 与 `rustls`。
-- **`std-api`**：挂载 `globalThis.njs`（`fs`、`process`、`os`、`heap`），并编译供 `njs.heap` 与 `node:v8` 使用的只读 QuickJS GC 遍历器。与 `async-io` 组合时追加异步 `njs.fs` 方法。
+- **`std-api`**：挂载 `globalThis.njs`（`compile`、`compileFile`、`fs`、`process`、`os`、`heap`），并编译供 `njs.heap` 与 `node:v8` 使用的只读 QuickJS GC 遍历器。与 `async-io` 组合时追加异步 `njs.fs` 方法。
 - **`winter-tc`**：安装 Web 全局对象（`console`、`fetch`、`URL`、`TextEncoder`/`TextDecoder`、`AbortController`、Web Streams、定时器、`Blob`/`File`、`FormData`、`Intl`）。单独启用时保持 `njs` 与 Node 模块私有。
 - **`wasm`**：独立于事件循环安装 `globalThis.WebAssembly`。与 `node` 组合时启用 `node:wasi`。
 - **`node`**：安装 `process`、`Buffer`、`global`、WebCrypto、`Intl` 与同步 Node 内置模块（`fs`、`path`、`crypto`、`zlib`、`vm`、`v8`、`node:sqlite`、`node:test` 等）。与 `async-io` 组合后启用 `fs/promises`、`timers`、`net`、`dgram`、`http`、`http2`、`https`、`tls`、`dns`、`tty`、`worker_threads`、`child_process` 与 `cluster`。

@@ -246,7 +246,7 @@ fn native_modules_are_private_in_every_build() {
         const clean = () => check(!Object.getOwnPropertyNames(globalThis).some(key => key.startsWith('__njs_')), 'private global');
         clean();
         if (enabled.includes('std-api')) {
-            check(Object.keys(njs).sort().join() === 'fs,heap,os,process', 'unexpected njs API');
+            check(Object.keys(njs).sort().join() === 'compile,compileFile,fs,heap,os,process', 'unexpected njs API');
             for (const key of ['envSnapshot','setEnv','unsetEnv','setExitCode','stdoutWrite','stderrWrite'])
                 check(!(key in njs.process), key);
             for (const api of Object.values(njs))

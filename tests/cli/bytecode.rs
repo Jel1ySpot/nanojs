@@ -12,6 +12,89 @@ fn njc_command(dir: &TempDir, args: &[&str]) -> Output {
         .unwrap()
 }
 
+#[cfg(feature = "std-api")]
+#[test]
+fn njc_standard_api_matches_cli() {
+    let dir = TempDir::new("njc-api");
+    dir.write("package.json", r#"{"type":"module"}"#);
+    dir.write("entry.js", "njs.process.stdout.write('你好');");
+    dir.write("module.mjs", "export const value = 42;");
+    dir.write("script.cjs", "module.exports = 42;");
+    dir.write("bad.js", "export const = ;");
+    for file in ["entry.js", "module.mjs", "script.cjs"] {
+        let output = njc_command(&dir, &["compile", file]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    dir.write("build.mjs", r#"
+        function same(bytes, file) {
+            const expected = njs.fs.readFileSync(file);
+            if (!(bytes instanceof Uint8Array) || bytes.length !== expected.length ||
+                bytes.some((b, i) => b !== expected[i])) throw Error(file);
+        }
+        for (const name of ["module.mjs", "script.cjs"]) {
+            const file = name.split(".")[0] + ".njc";
+            same(njs.compileFile(name), file);
+            same(njs.compile(njs.fs.readTextFileSync(name)), file);
+        }
+        const source = njs.fs.readTextFileSync("entry.js");
+        same(njs.compile(source, "module"), "entry.njc");
+        const entry = njs.compileFile("entry.js", "auto");
+        same(entry, "entry.njc");
+        njs.fs.writeFileSync("app.njc", entry);
+        njs.fs.writeFileSync("override.njc", njs.compile(source, "commonjs"));
+        same(njs.compileFile("entry.js", "cjs"), "override.njc");
+        for (const [fn, expected] of [
+            [() => njs.compile(42), TypeError],
+            [() => njs.compileFile(null), TypeError],
+            [() => njs.compile("", "invalid"), TypeError],
+            [() => njs.compileFile("entry.js", {}), TypeError],
+            [() => njs.compile("const ="), Error],
+            [() => njs.compileFile("bad.js"), Error],
+            [() => njs.compileFile("app.njc", "esm"), Error],
+            [() => njs.compileFile("missing.js"), "ENOENT"],
+        ]) {
+            try { fn(); } catch (e) {
+                if (typeof expected === "string" ? e.code === expected : e instanceof expected) continue;
+                throw e;
+            }
+            throw Error("expected failure: " + fn);
+        }
+    "#);
+    let output = njc_command(&dir, &["build.mjs"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    assert!(!dir.path().join("bad.njc").exists());
+    let output = njc_command(&dir, &["app.njc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "你好");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn njc_compile_file_checks_source_and_manifest_permissions() {
+    let dir = TempDir::new("njc-permission");
+    dir.write("package.json", r#"{"type":"module"}"#);
+    dir.write("entry.js", "export default 1");
+    dir.write(
+        "build.mjs",
+        r#"
+        for (const path of ["denied.mjs", "entry.js"]) {
+            try { njs.compileFile(path); } catch (e) {
+                if (e.code === "ERR_ACCESS_DENIED") continue;
+                throw e;
+            }
+            throw Error("unexpected access: " + path);
+        }
+        njs.compileFile("entry.js", "esm");
+    "#,
+    );
+    let output = njc_command(
+        &dir,
+        &["--permission", "--allow-fs-read=entry.js", "build.mjs"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
 #[test]
 fn njc_roundtrip_and_validation() {
     let dir = TempDir::new("njc");

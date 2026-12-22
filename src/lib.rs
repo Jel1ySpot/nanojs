@@ -9,6 +9,7 @@ pub mod cjs_exports;
 pub mod engine;
 pub mod info;
 mod native;
+pub mod njc;
 #[cfg(feature = "node")]
 pub mod node_url;
 pub use nanojs_format::signatures;

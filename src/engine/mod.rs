@@ -54,6 +54,14 @@ use rquickjs::{
 pub use nanojs_format::Format;
 use nanojs_package_json::PackageType;
 
+pub(crate) fn detect_source_format(source: &str) -> Format {
+    if crate::cjs_exports::scan(source).module_syntax {
+        Format::Esm
+    } else {
+        Format::Cjs
+    }
+}
+
 /// Apply extension and scope rules before consulting syntax.
 pub fn determine_js_format(
     path: &std::path::Path,
@@ -66,8 +74,7 @@ pub fn determine_js_format(
         _ => match pkg_type {
             Some(PackageType::Module) => Format::Esm,
             Some(PackageType::CommonJs) => Format::Cjs,
-            None if crate::cjs_exports::scan(source).module_syntax => Format::Esm,
-            None => Format::Cjs,
+            None => detect_source_format(source),
         },
     }
 }

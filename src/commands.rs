@@ -15,7 +15,7 @@ mod large_pages;
 ))]
 mod watch;
 use clap::{CommandFactory, FromArgMatches};
-use nanojs::{Engine, EngineOptions, Format};
+use nanojs::{njc::infer_format, Engine, EngineOptions, Format};
 use std::{
     fs,
     io::{self, IsTerminal},
@@ -378,70 +378,18 @@ fn compile_command(options: Compile) -> Result<i32, String> {
         return batch::serve().map(|_| 0).map_err(|e| e.to_string());
     }
     let entry = options.source.ok_or("missing source file")?;
-    if entry.extension().is_some_and(|ext| ext == "njc") {
-        return Err("compile expects JavaScript source".into());
-    }
-    let source = read(&entry)?;
-    let format = match options.format.and_then(ModuleFormat::explicit) {
-        Some(format) => format,
-        None if entry.extension().is_none_or(|ext| ext == "js") => {
-            let text = std::str::from_utf8(&source).map_err(|e| e.to_string())?;
-            let scope = dunce::canonicalize(&entry).map_err(|e| e.to_string())?;
-            let manifest = scope
-                .ancestors()
-                .skip(1)
-                .take_while(|dir| !dir.ends_with("node_modules"))
-                .find_map(|dir| {
-                    ["nano.toml", "package.json"]
-                        .into_iter()
-                        .map(|name| dir.join(name))
-                        .find(|p| p.is_file())
-                });
-            let ty = if let Some(path) = manifest {
-                if path.ends_with("nano.toml") {
-                    let bytes = read(&path)?;
-                    nanojs_package_json::nano_scope(
-                        std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,
-                    )
-                    .map_err(|e| format!("{e}: {}", path.display()))?;
-                    None
-                } else {
-                    nanojs_package_json::PackageJson::parse(&read(&path)?)
-                        .map_err(|e| format!("{e}: {}", path.display()))?
-                        .package_type
-                }
-            } else {
-                None
-            };
-            nanojs::engine::determine_js_format(&entry, text, ty)
-        }
-        None => infer_format(&entry)?,
-    };
-    let bytes = compile(&source, format)?;
+    let bytes = njc::compile_file(
+        &entry,
+        options.format.and_then(ModuleFormat::explicit),
+        read,
+        |e| e,
+    )?;
     let output = options
         .output
         .unwrap_or_else(|| entry.with_extension("njc"));
     executable::write(&output, &bytes)
         .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
     Ok(0)
-}
-
-pub(super) fn compile(source: &[u8], format: Format) -> Result<Vec<u8>, String> {
-    let text = std::str::from_utf8(source).map_err(|e| e.to_string())?;
-    nanojs::engine::bytecode::compile(text, format)
-        .map(|payload| njc::encode(format, &payload))
-        .map_err(|e| e.to_string())
-}
-
-fn infer_format(entry: &Path) -> Result<Format, String> {
-    match entry.extension().and_then(|extension| extension.to_str()) {
-        Some("mjs") | Some("js") => Ok(Format::Esm),
-        Some("cjs") => Ok(Format::Cjs),
-        _ => Err(format!(
-            "cannot infer module format for '{}'; use --format esm or --format cjs",
-            entry.display()
-        )),
-    }
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {

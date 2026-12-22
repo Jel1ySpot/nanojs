@@ -195,6 +195,8 @@ njx build service.mjs -o service
 ./service
 ```
 
+With `std-api`, [`njs.compile(source)` and `njs.compileFile(path)`](docs/content/en/reference/njs.mdx) return the same `.njc` bytes as `nanojs compile` for the same source and module format.
+
 Run only trusted entries and dependency archives. nanojs checks the NJC version, engine fingerprint, payload checksum and signature record structure. The runtime does not authenticate signatures. When deploying binaries to another host, ship any external asset files alongside the executable. ICU4C builds need compatible shared libraries on the target host. Windows builds and builds with `icu4x` or `full` carry their own internationalization data. See the [project workflow guide](https://jel1yspot.github.io/nanojs/docs/workflow/#deploying-as-a-service) for a systemd service unit.
 
 <!-- node-suite:start -->

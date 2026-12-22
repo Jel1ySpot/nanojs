@@ -4,6 +4,8 @@
 //! use the same private primitives without exposing `njs`.
 
 #[cfg(feature = "std-api")]
+mod compile;
+#[cfg(feature = "std-api")]
 pub mod fs;
 #[cfg(feature = "std-api")]
 pub mod heap;
@@ -530,6 +532,7 @@ pub(crate) fn bindings<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Object<
             #[cfg(feature = "async-io")]
             async_fs::install(&native_fs)?;
             obj.set("nativeFs", native_fs)?;
+            obj.set("compile", compile::js_compile)?;
             heap::install(ctx, &obj)?;
             process::install(ctx, &obj, &shared(ctx)?)?;
             obj

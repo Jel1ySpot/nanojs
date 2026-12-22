@@ -1,11 +1,26 @@
 # `njs`
 
-The `std-api` feature exposes `globalThis.njs` with direct filesystem, process, operating system, and QuickJS heap primitives.
+The `std-api` feature exposes `globalThis.njs` for bytecode compilation, filesystem access, process and OS information, and QuickJS heap diagnostics.
 
 ```js
 const host = njs.os.hostname();
 const { memoryUsedSize } = njs.heap.statistics();
 console.log(host, memoryUsedSize);
+```
+
+## `njs.compile` and `njs.compileFile`
+
+- `njs.compile(source: string, format?: string): Uint8Array` compiles a JavaScript source string.
+- `njs.compileFile(path: string, format?: string): Uint8Array` reads UTF-8 source from a file. Relative paths resolve from the current working directory.
+
+Both methods use the `nanojs compile` compiler and synchronously return a complete `.njc` file in memory, including its header. Only the entry is compiled. Execution and dependency loading happen when you run the bytecode. Use `njs.fs.writeFileSync` to save the result.
+
+With the default `"auto"` format, strings with module syntax use ESM and other strings use CommonJS. Files follow the CLI's extension and package scope rules, including `nano.toml` and `package.json`. To override detection, pass `"esm"` (`"module"`) or `"cjs"` (`"commonjs"`). Invalid argument types and format names throw `TypeError`. Read errors, `.njc` input files and compilation failures throw synchronously.
+
+```js
+const bytes = njs.compile("export const answer = 42");
+njs.fs.writeFileSync("answer.njc", bytes);
+njs.fs.writeFileSync("service.njc", njs.compileFile("service.mjs"));
 ```
 
 ## `njs.fs`

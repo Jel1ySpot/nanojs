@@ -1,4 +1,4 @@
-use crate::commands::compile;
+use nanojs::njc::compile;
 use nanojs::Format;
 
 // Each request and response starts with a tag and a little-endian u32 byte count.
@@ -16,8 +16,8 @@ pub fn serve() -> std::io::Result<()> {
         let mut src = vec![0; n];
         input.read_exact(&mut src)?;
         let result = match head[0] {
-            0 => compile(&src, Format::Esm),
-            1 => compile(&src, Format::Cjs),
+            0 => compile(&src, Some(Format::Esm)),
+            1 => compile(&src, Some(Format::Cjs)),
             _ => Err("invalid format tag".into()),
         };
         let status = u8::from(result.is_err());

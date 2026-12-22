@@ -2,7 +2,7 @@ mod batch;
 mod cli;
 mod commands;
 mod executable;
-mod njc;
+use nanojs::njc;
 #[cfg(all(feature = "node", target_os = "linux", target_env = "gnu"))]
 mod process_title;
 mod repl;

@@ -98,20 +98,17 @@ function parseHead(text, method, loose, relaxed) {
         ?.toLowerCase()
         .split(",")
         .map((v) => v.trim());
-    info.invalidTransfer = !method && codings && codings.at(-1) !== "chunked";
-    if (
-        codings &&
-        codings.slice(0, -1).includes("chunked") &&
-        !(loose && codings.at(-1) === "chunked")
-    )
+    const chunked = codings?.at(-1) === "chunked";
+    if (codings && codings.slice(0, -1).includes("chunked") && !(loose && chunked))
         throw failure("INVALID_TRANSFER_ENCODING", "Invalid `Transfer-Encoding` header value");
+    info.invalidTransfer = !method && codings !== undefined && !chunked;
     const noBody =
         method &&
         (method === "HEAD" ||
             info.statusCode < 200 ||
             info.statusCode === 204 ||
             info.statusCode === 304);
-    info.chunked = !noBody && codings?.at(-1) === "chunked";
+    info.chunked = !noBody && chunked;
     info.remaining = noBody ? 0 : (length ?? (method ? Infinity : 0));
     if (!info.chunked && info.remaining === Infinity) info.keepAlive = false;
     return info;
@@ -182,7 +179,11 @@ export class Parser {
         if (this.busy) return;
         this.busy = true;
         try {
-            while (this.state !== "detached" && !this.socket?.destroyed && this.step()) {}
+            while (
+                this.state !== "detached" &&
+                !this.socket?.destroyed &&
+                this.step(chunk.length)
+            ) {}
         } catch (error) {
             if (!error.code?.startsWith("HPE_")) throw error;
             error.bytesParsed ??= chunk.length;
@@ -224,7 +225,7 @@ export class Parser {
         if (!msg.destroyed) msg.push(null);
         return true;
     }
-    step() {
+    step(packetLength) {
         const buf = this.buffer;
         if (this.paused || !buf.length || this.incoming?.req?.aborted) return false;
         if (this.state === "done") {
@@ -274,7 +275,8 @@ export class Parser {
                 error.bytesParsed ??= i;
                 throw error;
             }
-            this.buffer = buf.subarray(i + 4);
+            const rest = buf.subarray(i + 4);
+            this.buffer = rest;
             if (this.method && info.statusCode < 200 && info.statusCode !== 101) {
                 this.owner.information(info);
                 return true;
@@ -282,10 +284,13 @@ export class Parser {
             this.state = info.chunked ? "size" : "body";
             this.remaining = info.remaining;
             this.incoming = this.owner.headers(info, this);
+            // Node dispatches the headers before checking the final request coding.
+            // Count only the bytes consumed from the current packet, excluding the body.
             if (info.invalidTransfer)
                 throw failure(
                     "INVALID_TRANSFER_ENCODING",
-                    "Invalid \u0060Transfer-Encoding\u0060 header value"
+                    "Request has invalid `Transfer-Encoding`",
+                    Math.max(0, packetLength - rest.length)
                 );
             if (this.state === "detached" || this.state === "handoff") return false;
             if (this.state === "body" && !this.remaining) return this.finish();

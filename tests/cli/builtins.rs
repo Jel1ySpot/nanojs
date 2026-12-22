@@ -675,6 +675,50 @@ for (const id of ["agent","client","incoming","outgoing","server"]) {
 
 #[cfg(feature = "async-io")]
 #[test]
+fn http_invalid_transfer_reports_the_header_boundary_after_request() {
+    let dir = TempDir::new("http-transfer-encoding");
+    let entry = dir.write(
+        "entry.mjs",
+        r#"
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { duplexPair } from 'node:stream';
+import { once } from 'node:events';
+
+for (const split of [false, true]) {
+    const [client, peer] = duplexPair();
+    const events = [];
+    const server = http.createServer((req, res) => {
+        events.push('request');
+        req.on('data', () => assert.fail('invalid body delivered'));
+        req.on('end', () => assert.fail('invalid request completed'));
+    });
+    const head = 'POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: gzip\r\n\r\n';
+    const offset = split ? head.length - 2 : 0;
+    const last = head.slice(offset) + 'abc';
+    server.on('clientError', (error, socket) => {
+        events.push(error.code);
+        assert.equal(error.bytesParsed, head.length - offset);
+        assert.equal(error.rawPacket.toString(), last);
+        socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    });
+    server.emit('connection', peer);
+    const ended = once(client, 'end');
+    client.resume();
+    if (split) client.write(head.slice(0, offset));
+    client.write(last);
+    await ended;
+    assert.deepEqual(events, ['request', 'HPE_INVALID_TRANSFER_ENCODING']);
+    client.destroy();
+}
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "async-io")]
+#[test]
 fn http_agent_contract_and_invalid_transfer() {
     let dir = TempDir::new("http-agent-contract");
     let entry=dir.write("entry.mjs",r#"
@@ -708,7 +752,8 @@ await new Promise(resolve=>{assert.equal(req.write('late',e=>{assert.equal(e.cod
 const raw=net.connect(opts);raw.resume();
 raw.write('POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: gzip\r\n\r\n');
 await once(raw,'close');
-assert.equal(count,1);
+// The request handler runs before the parser reports the invalid final coding.
+assert.equal(count,2);
 const pool=new http.Agent({maxSockets:1});
 const a=http.get({...opts,agent:pool});a.on('error',()=>{});
 const b=http.get({...opts,agent:pool});const failed=once(b,'error');

@@ -68,6 +68,8 @@ interface RequestOptions {
 
 HTTP/1.1 分块传输可在 `end()` 前逐块读取正文，并于读取结束时取得尾端头部。固定长度的正文也会通过同一个套接字流发送。服务器可使用 `flushHeaders()` 提早发送头部。发送后修改头部会抛出 `ERR_HTTP_HEADERS_SENT`。使用 `--max-http-header-size` 设置默认头部上限。`--insecure-http-parser` 可接受旧式头部值。
 
+对于 `Transfer-Encoding: gzip` 等缺少 `chunked` 编码的请求，服务器先触发 `request`，再通过 `clientError` 报告 `HPE_INVALID_TRANSFER_ENCODING`。请求体不会交给处理器，请求保持未完成状态。默认情况下，如果仍能发送响应，服务器会返回 400，随后关闭连接。自定义 `clientError` 监听器需负责关闭套接字。若 `chunked` 出现在编码列表中间，解析器会在分发请求前报错。
+
 明文 HTTP 支持通过 `connect` 事件接管 `CONNECT` 隧道。服务端的 `shouldUpgradeCallback(request)` 可决定升级请求是否进入 `upgrade` 事件。普通请求的标头数量超过正数 `server.maxHeadersCount` 时，明文服务端通过 `clientError` 报告 `HPE_HEADER_OVERFLOW`。未注册监听器时返回 431。
 
 别名 `_http_agent`、`_http_client`、`_http_incoming`、`_http_outgoing` 和 `_http_server` 与 `http` 共享构造函数。代理模块共享 `globalAgent` 访问器，入站消息模块提供 `readStart` 和 `readStop`。

@@ -68,6 +68,8 @@ Supports URL Basic auth, repeated headers, chunked responses, keep-alive pooling
 
 HTTP/1.1 chunked transfers deliver body chunks before `end()` and expose trailers at EOF. Fixed-length bodies stream through the same socket. Servers can send headers early with `flushHeaders()`. Changing headers after sending them throws `ERR_HTTP_HEADERS_SENT`. Use `--max-http-header-size` to change the default header limit. `--insecure-http-parser` allows legacy header values.
 
+For a request with a final transfer coding such as `gzip` and no `chunked` coding, the server emits `request` before reporting `HPE_INVALID_TRANSFER_ENCODING` through `clientError`. The request body stays unread and the request remains incomplete. By default the server sends 400 if it can still write a response, then closes the connection. A custom `clientError` listener must close the socket. A misplaced `chunked` coding fails during header parsing, before dispatch.
+
 Plain HTTP hands off `CONNECT` tunnels through the `connect` event. The server option `shouldUpgradeCallback(request)` selects which upgrade requests go to the `upgrade` event. Exceeding a positive `server.maxHeadersCount` on a plain HTTP server reports `HPE_HEADER_OVERFLOW` through `clientError` and defaults to a 431 response when no listener is registered.
 
 The `_http_agent`, `_http_client`, `_http_incoming`, `_http_outgoing` and `_http_server` aliases share constructors with `http`. The agent alias shares its live `globalAgent` accessor. The incoming alias includes `readStart` and `readStop`.

@@ -216,7 +216,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Skipped | Overlay | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3725 | 569 | 331 | 285 | 86.7% |
+| **Total** | 3719 | 576 | 331 | 284 | 86.6% |
 | `assert` | 15 | 3 | 0 | 1 | 83.3% |
 | `async_hooks` | 50 | 5 | 0 | 1 | 90.9% |
 | `buffer` | 57 | 11 | 0 | 3 | 83.8% |
@@ -234,19 +234,19 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `http` | 404 | 18 | 0 | 3 | 95.7% |
 | `http2` | 274 | 38 | 1 | 3 | 87.8% |
 | `https` | 71 | 2 | 1 | 2 | 97.3% |
-| `inspector` | 7 | 40 | 2 | 112 | 14.9% |
-| `module` | 70 | 4 | 9 | 4 | 94.6% |
-| `net` | 169 | 8 | 0 | 0 | 95.5% |
+| `inspector` | 7 | 41 | 2 | 111 | 14.6% |
+| `module` | 69 | 5 | 9 | 4 | 93.2% |
+| `net` | 168 | 9 | 0 | 0 | 94.9% |
 | `os` | 6 | 2 | 0 | 0 | 75.0% |
-| `other` | 273 | 133 | 12 | 73 | 67.2% |
+| `other` | 273 | 132 | 12 | 74 | 67.4% |
 | `path` | 16 | 0 | 1 | 0 | 100.0% |
 | `perf_hooks` | 33 | 9 | 0 | 2 | 78.6% |
-| `process` | 156 | 11 | 6 | 10 | 93.4% |
+| `process` | 155 | 13 | 6 | 9 | 92.3% |
 | `querystring` | 4 | 0 | 0 | 0 | 100.0% |
 | `quic` | 0 | 5 | 259 | 0 | 0.0% |
 | `readline` | 15 | 7 | 0 | 0 | 68.2% |
-| `repl` | 83 | 18 | 2 | 1 | 82.2% |
-| `sqlite` | 18 | 2 | 0 | 0 | 90.0% |
+| `repl` | 81 | 20 | 2 | 1 | 80.2% |
+| `sqlite` | 17 | 3 | 0 | 0 | 85.0% |
 | `stream` | 288 | 22 | 0 | 0 | 92.9% |
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
 | `test` | 66 | 18 | 0 | 2 | 78.6% |
@@ -370,6 +370,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-domain-thrown-error-handler-stack.js` | Standalone script | linux | upstream-assumption | The legacy domain probe inspects the private domain._stack inside an error handler. The active handler still occupies a stack entry. |
 | `parallel/test-dummy-stdio.js` | Standalone script | linux | upstream-assumption | The probe needs a private Node internal module. nanojs rejects --expose-internals before the child can perform the check. |
 | `parallel/test-err-name-deprecation.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0111 and DEP0119 deprecation warning policy. Each missed callback originates in common.expectWarning. |
+| `parallel/test-error-reporting.js` | Standalone script | linux | upstream-assumption | The thrown object is printed with the nanojs exception footer. |
 | `parallel/test-experimental-shared-value-conveyor.js` | Standalone script | linux | engine-difference | The probe needs V8's experimental shared structs. nanojs rejects --harmony-struct before the child can perform the check. |
 | `parallel/test-force-repl.js` | Standalone script | linux | upstream-assumption | The REPL identifies the actual executable and its version. |
 | `parallel/test-fs-exists.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0187 deprecation warning policy. Each missed callback originates in common.expectWarning. |
@@ -379,6 +380,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-fs-rmdir-recursive-warns-not-found.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0147 deprecation warning policy. Each missed callback originates in common.expectWarning. |
 | `parallel/test-fs-rmdir-recursive-warns-on-file.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0147 deprecation warning policy. Each missed callback originates in common.expectWarning. |
 | `parallel/test-fs-watch-recursive-assert-leaks.js` | Standalone script | linux | upstream-assumption | The probe calls Node's private process._getActiveHandles() hook, which nanojs does not expose. |
+| `parallel/test-hash-seed.mjs` | Standalone script | linux | upstream-assumption | Concurrent V8 hash seed probes require internal/test/binding. The first rejected --expose-internals child determines the Promise.all index. |
 | `parallel/test-heap-prof-basic.js` | Standalone script | linux | engine-difference | The probe needs V8 heap profiling. nanojs rejects --heap-prof before the child can perform the check. |
 | `parallel/test-heap-prof-dir-absolute.js` | Standalone script | linux | engine-difference | The probe needs V8 heap profiling. nanojs rejects --heap-prof before the child can perform the check. |
 | `parallel/test-heap-prof-dir-name.js` | Standalone script | linux | engine-difference | The probe needs V8 heap profiling. nanojs rejects --heap-prof before the child can perform the check. |
@@ -423,7 +425,6 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-inspector-heap-allocation-tracker.js` | Standalone script | linux | engine-difference | The probe uses V8 HeapProfiler.startTrackingHeapObjects. The local QuickJS inspector lacks the allocation tracking command. |
 | `parallel/test-inspector-host-warning.js` | Standalone script | linux | engine-difference | The probe needs remote debugging through the V8 inspector. QuickJS reports this boundary explicitly. |
 | `parallel/test-inspector-inspect-brk-node.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect-brk-node before the child can perform the check. |
-| `parallel/test-inspector-invalid-args.js` | Standalone script | linux | upstream-assumption | The probe needs Node's retired debugger CLI. nanojs rejects --debug before the child can perform the check. |
 | `parallel/test-inspector-multisession-js.js` | Standalone script | linux | engine-difference | The requested Debugger.setBreakpointByUrl command belongs to the V8 inspector protocol outside the local QuickJS session subset. |
 | `parallel/test-inspector-multisession-ws.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect-brk before the child can perform the check. |
 | `parallel/test-inspector-not-blocked-on-idle.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect before the child can perform the check. |
@@ -488,7 +489,6 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-process-env-allowed-flags.js` | Standalone script | linux | upstream-assumption | The environment flag list expects the V8 perf profiler switch in NODE_OPTIONS. |
 | `parallel/test-process-env-deprecation.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0104 deprecation warning policy. Each missed callback originates in common.expectWarning. |
 | `parallel/test-process-exception-capture-should-abort-on-uncaught-setflagsfromstring.js` | Standalone script | linux | engine-difference | The script calls v8.setFlagsFromString to configure V8 at runtime. QuickJS cannot apply these engine flags. |
-| `parallel/test-process-exit-code-validation.js` | Standalone script | linux | engine-difference | QuickJS rejects deleting the nonconfigurable exitCode with a generic TypeError. |
 | `parallel/test-process-getactivehandles.js` | Standalone script | linux | upstream-assumption | The probe calls Node's private process._getActiveHandles() hook, which nanojs does not expose. |
 | `parallel/test-process-getactiverequests.js` | Standalone script | linux | upstream-assumption | The probe calls Node's private process._getActiveRequests() hook, which nanojs does not expose. |
 | `parallel/test-process-warnings.mjs` | 4. should silence all deprecation warnings | linux | upstream-assumption | The warning probe depends on Node's legacy deprecation suppression flag. The child rejects --no-deprecation. |
@@ -557,7 +557,6 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-trace-events-vm.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-worker-metadata-with-name.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
 | `parallel/test-trace-events-worker-metadata.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
-| `parallel/test-tracing-no-crash.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-url-parse-deprecation.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0169 deprecation warning policy. Each missed callback originates in common.expectWarning. |
 | `parallel/test-util-format.js` | Standalone script | linux | engine-difference | After an object's prototype is removed, QuickJS does not retain the original constructor name for inspection. |
 | `parallel/test-v8-collect-gc-profile-exit-before-stop.js` | Standalone script | linux | engine-difference | The test requests V8 GC event profiling. QuickJS does not supply V8's collection event stream. |

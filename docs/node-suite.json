@@ -1358,6 +1358,22 @@
       }
     },
     {
+      "file": "parallel/test-error-reporting.js",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "The thrown object is printed with the nanojs exception footer.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "throws_error7.js:1",
+          "{ toString: [Function: toString] }",
+          "nanojs v<nanojs-version>\\n",
+          "Node\\.js \\S+"
+        ],
+        "sha256": "88f3d3697174d2a43eeb4c3d5e4623ce53d124999655cca53b0f4362bb48a1ba"
+      }
+    },
+    {
       "file": "parallel/test-experimental-shared-value-conveyor.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -1490,6 +1506,24 @@
           "TypeError: not a function"
         ],
         "sha256": "39b88d1e8ed10545980aa1df0e198ed438354420c29780094b8a74ffbc38d204"
+      }
+    },
+    {
+      "file": "parallel/test-hash-seed.mjs",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "Concurrent V8 hash seed probes require internal/test/binding. The first rejected --expose-internals child determines the Promise.all index.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "<binary>: bad option: --expose-internals",
+          "test-hash-seed.mjs:21",
+          "internalBinding(\"v8\").getHashSeed()"
+        ],
+        "sha256": [
+          "3cf0f3e515fab6767f4a64addc9ef9c4ebae691982a493987c80fd4d655f908b",
+          "0ae119ec6b2da816be9696549ce234984badc04717846bff3a72778cb0373fb1"
+        ]
       }
     },
     {
@@ -2114,20 +2148,6 @@
           "test-inspector-inspect-brk-node.js:31:23"
         ],
         "sha256": "616970a7251d535a34b073746153f7568462a1e6502aee75c19e58f1d711266d"
-      }
-    },
-    {
-      "file": "parallel/test-inspector-invalid-args.js",
-      "platform": "linux",
-      "category": "upstream-assumption",
-      "rationale": "The probe needs Node's retired debugger CLI. nanojs rejects --debug before the child can perform the check.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "<binary>: bad option: --debug",
-          "test-inspector-invalid-args.js:20:14"
-        ],
-        "sha256": "9cc0332eceb152dabafb3b55562fd89de083aa3fcb4342fbe5035c12b12a0bf5"
       }
     },
     {
@@ -3198,20 +3218,6 @@
       }
     },
     {
-      "file": "parallel/test-process-exit-code-validation.js",
-      "platform": "linux",
-      "category": "engine-difference",
-      "rationale": "QuickJS rejects deleting the nonconfigurable exitCode with a generic TypeError.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "Cannot delete property 'exitCode'",
-          "TypeError: could not delete property"
-        ],
-        "sha256": "c3cb7a8222f415042ef67592116d6f64bfd895a2ef1be6b92b729b2e7b302cee"
-      }
-    },
-    {
       "file": "parallel/test-process-getactivehandles.js",
       "platform": "linux",
       "category": "upstream-assumption",
@@ -4229,20 +4235,6 @@
       }
     },
     {
-      "file": "parallel/test-tracing-no-crash.js",
-      "platform": "linux",
-      "category": "engine-difference",
-      "rationale": "The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "<binary>: bad option: --trace-event-categories",
-          "test-tracing-no-crash.js:20:3"
-        ],
-        "sha256": "f48f5d929960ef3e9833fdb65e7e34bf6a037ec9e4e1e8f5d1a4007bb4096853"
-      }
-    },
-    {
       "file": "parallel/test-url-parse-deprecation.js",
       "platform": "linux",
       "category": "upstream-assumption",
@@ -4987,11 +4979,11 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3725,
-      "failed": 569,
+      "passed": 3719,
+      "failed": 576,
       "skipped": 331,
-      "overlay": 285,
-      "rate": "86.7%"
+      "overlay": 284,
+      "rate": "86.6%"
     },
     {
       "name": "assert",
@@ -5132,26 +5124,26 @@
     {
       "name": "inspector",
       "passed": 7,
-      "failed": 40,
+      "failed": 41,
       "skipped": 2,
-      "overlay": 112,
-      "rate": "14.9%"
+      "overlay": 111,
+      "rate": "14.6%"
     },
     {
       "name": "module",
-      "passed": 70,
-      "failed": 4,
+      "passed": 69,
+      "failed": 5,
       "skipped": 9,
       "overlay": 4,
-      "rate": "94.6%"
+      "rate": "93.2%"
     },
     {
       "name": "net",
-      "passed": 169,
-      "failed": 8,
+      "passed": 168,
+      "failed": 9,
       "skipped": 0,
       "overlay": 0,
-      "rate": "95.5%"
+      "rate": "94.9%"
     },
     {
       "name": "os",
@@ -5164,10 +5156,10 @@
     {
       "name": "other",
       "passed": 273,
-      "failed": 133,
+      "failed": 132,
       "skipped": 12,
-      "overlay": 73,
-      "rate": "67.2%"
+      "overlay": 74,
+      "rate": "67.4%"
     },
     {
       "name": "path",
@@ -5187,11 +5179,11 @@
     },
     {
       "name": "process",
-      "passed": 156,
-      "failed": 11,
+      "passed": 155,
+      "failed": 13,
       "skipped": 6,
-      "overlay": 10,
-      "rate": "93.4%"
+      "overlay": 9,
+      "rate": "92.3%"
     },
     {
       "name": "querystring",
@@ -5219,19 +5211,19 @@
     },
     {
       "name": "repl",
-      "passed": 83,
-      "failed": 18,
+      "passed": 81,
+      "failed": 20,
       "skipped": 2,
       "overlay": 1,
-      "rate": "82.2%"
+      "rate": "80.2%"
     },
     {
       "name": "sqlite",
-      "passed": 18,
-      "failed": 2,
+      "passed": 17,
+      "failed": 3,
       "skipped": 0,
       "overlay": 0,
-      "rate": "90.0%"
+      "rate": "85.0%"
     },
     {
       "name": "stream",

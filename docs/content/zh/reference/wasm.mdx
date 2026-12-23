@@ -10,6 +10,24 @@
 
 在 64 位 Linux 上，独立的非共享内存会为 wasm32 预留 8 GiB 虚拟地址空间，为 memory64 预留 16 GiB。若进程的地址空间上限不超过此数值，nanojs 只分配当前所需的内存页，并在扩容时复制内容。无法预留保护区时会抛出 `RangeError`。
 
+## `externref`
+
+`wasm` 特性支持可空的 `externref` 类型，等价写法为 `(ref null extern)`。当前 wasmi 后端尚不支持非空的 `(ref extern)`，也不支持 WasmGC 的 `any.convert_extern` 和 `extern.convert_any` 转换指令。
+
+`externref` 可通过参数、单个或多个返回值、导入、全局变量和表传递任意 JavaScript 值。对象和函数保持原有身份。只有 `null` 映射到 Wasm 空引用。在 JavaScript 中省略实参或 `externref` 初始值时，默认值为 `undefined`。Wasm 局部变量和隐式初始化的 Wasm 表项默认值为 `null`。
+
+```js
+const item = { id: 42 };
+const table = new WebAssembly.Table({ element: "externref", initial: 1 }, item);
+const ref = new WebAssembly.Global({ value: "externref", mutable: true });
+ref.value = table.get(0);
+console.log(ref.value === item); // true
+table.set(0);
+console.log(table.get(0) === undefined); // true
+```
+
+导入可变全局变量需要类型匹配的 `WebAssembly.Global`。不可变的 `externref` 全局变量也可以直接导入 JavaScript 值。对于 `address: "i64"` 的表，大小和索引均使用 `bigint`。
+
 ## 函数
 
 | 函数 | 签名 |
@@ -26,7 +44,7 @@
 - **`WebAssembly.Module`**：`new Module(bytes)`、静态方法 `Module.exports(module)`、`Module.imports(module)`、`Module.customSections(module, sectionName)`
 - **`WebAssembly.Instance`**：`new Instance(module, imports?)`、`exports`
 - **`WebAssembly.Memory`**：`new Memory(descriptor)`、`buffer`、`grow(delta)`（支持 `address: "i64"` 与 `bigint`，非共享内存上限 256 MiB）
-- **`WebAssembly.Table`**：`new Table(descriptor, value?)`、`length`、`get(index)`、`set(index, value)`、`grow(delta, value?)`（上限 1,000,000 项）
+- **`WebAssembly.Table`**：`new Table(descriptor, value?)`、`length`、`get(index)`、`set(index, value?)`、`grow(delta, value?)`（上限 1,000,000 项）
 - **`WebAssembly.Global`**：`new Global(descriptor, value?)`、`value`、`valueOf()`
 - **`WebAssembly.Suspending`**：`new Suspending(fn)`，用于包装返回 Promise 的 JS 导入函数
 - **`WebAssembly.CompileError`**、**`WebAssembly.LinkError`**、**`WebAssembly.RuntimeError`**

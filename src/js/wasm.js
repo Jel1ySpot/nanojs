@@ -81,11 +81,16 @@ function uint(value) {
         throw new TypeError("Invalid WebAssembly index");
     return n;
 }
-function addressIndex(value, is64, max = 0xffffffff) {
-    if (!is64) return uint(value);
+function uint64(value) {
     if (typeof value === "number") throw new TypeError("Expected a BigInt index");
     value = BigInt(value);
-    if (value < 0n || value > BigInt(max)) throw new RangeError("Invalid WebAssembly index");
+    if (value < 0n || value > 0xffffffffffffffffn) throw new TypeError("Invalid WebAssembly index");
+    return value;
+}
+function addressIndex(value, is64, max = 0xffffffff) {
+    if (!is64) return uint(value);
+    value = uint64(value);
+    if (value > BigInt(max)) throw new RangeError("Invalid WebAssembly index");
     return Number(value);
 }
 function limits(desc, max, max64 = max) {
@@ -94,8 +99,15 @@ function limits(desc, max, max64 = max) {
         throw new TypeError("Invalid WebAssembly address type");
     const is64 = address === "i64";
     if (is64) max = max64;
-    const initial = addressIndex(desc.initial ?? desc.minimum, is64, max);
-    const maximum = desc.maximum === undefined ? undefined : addressIndex(desc.maximum, is64, max);
+    const requested = desc.initial;
+    const initial = addressIndex(requested === undefined ? desc.minimum : requested, is64, max);
+    const limit = desc.maximum;
+    const maximum =
+        limit === undefined
+            ? undefined
+            : typeof max === "bigint"
+              ? uint64(limit)
+              : addressIndex(limit, is64, max);
     if (initial > max || maximum > max || maximum < initial)
         throw new RangeError("Invalid WebAssembly limits");
     return { initial, maximum, is64 };
@@ -116,6 +128,8 @@ function bind(state, g) {
     const id = g.machine.resource(state);
     state.id = id;
     state.g = g;
+    if (state.kind === "table") delete state.entries;
+    if (state.kind === "global") delete state.initial;
     if (state.kind === "memory" && state.buffer) {
         native.buffer(g.machine, id, state.buffer);
         state.reservation = undefined;
@@ -194,6 +208,8 @@ class Memory {
 }
 function convert(type, v) {
     switch (type) {
+        case "externref":
+            return v;
         case "i32":
             return v | 0;
         case "i64":
@@ -206,76 +222,107 @@ function convert(type, v) {
             throw new TypeError("Unsupported WebAssembly.Global type");
     }
 }
+function resource(value, kind) {
+    const state = requireEntry(resources, value);
+    if (state.kind !== kind) throw new TypeError("Incompatible WebAssembly object");
+    return state;
+}
+function globalValue(global) {
+    const s = resource(global, "global");
+    return s.g ? s.g.machine.get(s.id, 0) : s.initial;
+}
 class Global {
-    constructor(desc, value = desc.value === "i64" ? 0n : 0) {
+    constructor(desc, value = undefined) {
+        const mutable = !!desc.mutable;
         const type = String(desc.value);
+        if (value === undefined && type !== "externref") value = type === "i64" ? 0n : 0;
         resources.set(this, {
             kind: "global",
             value: type,
-            mutable: !!desc.mutable,
+            mutable,
             initial: convert(type, value),
         });
     }
     get value() {
-        const s = requireEntry(resources, this);
-        return s.g ? s.g.machine.get(s.id, 0) : s.initial;
+        return globalValue(this);
     }
     set value(value) {
-        const s = requireEntry(resources, this);
+        const s = resource(this, "global");
         if (!s.mutable) throw new TypeError("Immutable WebAssembly.Global");
         if (s.g) s.g.machine.set(s.id, 0, [value]);
         else s.initial = convert(s.value, value);
     }
     valueOf() {
-        return this.value;
+        return globalValue(this);
     }
 }
+function tableValue(s, value) {
+    if (s.element === "externref") return value;
+    if (value === null) return null;
+    const fn = requireEntry(functions, value);
+    bind(s, fn.g);
+    return fn.id;
+}
+function tableSize(s) {
+    return s.g ? s.g.machine.size(s.id) : s.initial;
+}
 class Table {
-    constructor(desc, value = null) {
-        if (desc.element !== "anyfunc") throw new TypeError("Only anyfunc tables are supported");
-        const { initial, maximum, is64 } = limits(desc, 0xffffffff);
+    constructor(desc, value = undefined) {
+        const element = String(desc.element);
+        if (element !== "anyfunc" && element !== "externref")
+            throw new TypeError("Invalid WebAssembly table element");
+        const { initial, maximum, is64 } = limits(desc, 0xffffffff, 0xffffffffffffffffn);
         if (initial > 1000000) throw new RangeError("WebAssembly.Table too large");
-        resources.set(this, { kind: "table", initial, maximum, is64 });
-        if (value !== null) {
-            for (let i = 0; i < initial; i++) this.set(is64 ? BigInt(i) : i, value);
+        const s = { kind: "table", element, initial, maximum, is64 };
+        if (element === "externref") {
+            s.entries = new Array(initial).fill(value);
+        } else if (value !== undefined && value !== null) {
+            const fn = requireEntry(functions, value);
+            s.fill = fn.id;
+            bind(s, fn.g);
         }
+        resources.set(this, s);
     }
     get length() {
-        const s = requireEntry(resources, this);
-        const size = s.g ? s.g.machine.size(s.id) : s.initial;
+        const s = resource(this, "table");
+        const size = tableSize(s);
         return s.is64 ? BigInt(size) : size;
     }
     get(index) {
-        const s = requireEntry(resources, this);
+        const s = resource(this, "table");
         const i = addressIndex(index, s.is64);
-        if (i >= this.length) throw new RangeError("Table index out of bounds");
-        if (!s.g) return null;
-        const id = s.g.machine.get(s.id, i);
-        return id === null ? null : wrapFunction(s.g, id, i);
+        if (i >= tableSize(s)) throw new RangeError("Table index out of bounds");
+        if (!s.g) return s.entries ? s.entries[i] : null;
+        const value = s.g.machine.get(s.id, i);
+        return s.element === "externref" || value === null ? value : wrapFunction(s.g, value, i);
     }
-    set(index, value = null) {
-        const s = requireEntry(resources, this);
+    set(index, value = undefined) {
+        const s = resource(this, "table");
         const i = addressIndex(index, s.is64);
-        if (i >= this.length) throw new RangeError("Table index out of bounds");
-        const fn = value === null ? null : requireEntry(functions, value);
-        if (fn) bind(s, fn.g);
-        if (s.g) s.g.machine.set(s.id, i, [fn?.id]);
+        if (i >= tableSize(s)) throw new RangeError("Table index out of bounds");
+        if (arguments.length < 2 && s.element === "anyfunc") value = null;
+        const entry = tableValue(s, value);
+        if (s.g) s.g.machine.set(s.id, i, [entry]);
+        else if (s.entries) s.entries[i] = entry;
     }
-    grow(delta, value = null) {
-        const s = requireEntry(resources, this);
+    grow(delta, value = undefined) {
+        const s = resource(this, "table");
         const n = addressIndex(delta, s.is64);
-        const old = Number(this.length);
-        const { is64 } = s;
-        if (value !== null) bind(s, requireEntry(functions, value).g);
-        if (s.g) s.g.machine.grow(s.id, n);
+        if (arguments.length < 2 && s.element === "anyfunc") value = null;
+        const entry = tableValue(s, value);
+        let old;
+        if (s.g) old = s.g.machine.grow(s.id, n, entry);
         else {
+            old = s.initial;
             if (old + n > 1000000 || old + n > s.maximum)
                 throw new RangeError("Table growth exceeds limit");
+            if (s.entries) {
+                s.entries.length = old + n;
+                s.entries.fill(entry, old);
+            }
             s.initial += n;
         }
-        if (value !== null)
-            for (let i = old; i < old + n; i++) this.set(is64 ? BigInt(i) : i, value);
-        return is64 ? BigInt(old) : old;
+        return s.is64 ? BigInt(old) : old;
     }
 }
 
@@ -286,44 +333,51 @@ class Suspending {
     }
 }
 function results(count, value) {
-    if (count === 0) return [];
-    if (count === 1) return [value];
-    const list = Array.from(value);
+    if (count < 2) return undefined;
+    const list = [...value];
     if (list.length !== count) throw new TypeError("Incorrect WebAssembly result count");
     return list;
 }
-// The common path passes positional arguments and returns a scalar. Only a
-// suspended call returns a native continuation, and only multi-values use arrays.
-function execute(g, id, async, many, a, b, c, pause) {
+async function resume(g, id, pause, count, promise) {
+    let value, many;
+    try {
+        value = await promise;
+        many = results(count, value);
+    } catch (e) {
+        g.machine.cancel(pause);
+        throw e;
+    }
+    return execute(g, id, "promising", many, value, undefined, undefined, pause);
+}
+// An externref result may be any JS value, including arrays and revoked proxies.
+// Only the native continuation brand distinguishes a suspended call.
+function execute(g, id, mode, many, a, b, c, pause) {
+    const start = mode === "start";
     for (;;) {
         let step;
         try {
-            step = many ? g.machine.run(id, pause, ...many) : g.machine.run(id, pause, a, b, c);
+            step = many
+                ? g.machine.run(id, pause, start, ...many)
+                : g.machine.run(id, pause, start, a, b, c);
         } catch (e) {
             if (e instanceof TypeError) throw e;
             throw new RuntimeError(e.message);
         }
-        if (typeof step !== "object" || Array.isArray(step)) return step;
+        if (typeof step !== "object" || step === null || !native.isPause(step)) return step;
         pause = step;
         const { fn, suspend, count, params } = g.callbacks[step.callback];
-        const value = params === 0 ? fn() : params === 1 ? fn(step.args) : fn(...step.args);
-        if (suspend && value instanceof Promise) {
-            if (!async) throw new SuspendError("Wasm execution cannot suspend here");
-            return value.then((v) =>
-                execute(
-                    g,
-                    id,
-                    true,
-                    count > 1 ? results(count, v) : undefined,
-                    v,
-                    undefined,
-                    undefined,
-                    pause
-                )
-            );
+        try {
+            a = params === 0 ? fn() : params === 1 ? fn(step.args) : fn(...step.args);
+            if (suspend && a instanceof Promise) {
+                if (mode !== "promising")
+                    throw new SuspendError("Wasm execution cannot suspend here");
+                return resume(g, id, pause, count, a);
+            }
+            many = results(count, a);
+        } catch (e) {
+            g.machine.cancel(pause);
+            throw e;
         }
-        a = value;
-        many = count > 1 ? results(count, value) : undefined;
     }
 }
 function wrapFunction(g, id, index) {
@@ -331,8 +385,8 @@ function wrapFunction(g, id, index) {
     const { length } = g.machine.describe(id);
     const fn =
         length <= 3
-            ? (a, b, c) => execute(g, id, false, undefined, a, b, c)
-            : (...args) => execute(g, id, false, args);
+            ? (a, b, c) => execute(g, id, "call", undefined, a, b, c)
+            : (...args) => execute(g, id, "call", args);
     Object.defineProperties(fn, { length: { value: length }, name: { value: String(index) } });
     functions.set(fn, { g, id });
     g.functions.set(id, fn);
@@ -340,7 +394,7 @@ function wrapFunction(g, id, index) {
 }
 function promising(fn) {
     const { g, id } = requireEntry(functions, fn);
-    return async (...args) => execute(g, id, true, args);
+    return async (...args) => execute(g, id, "promising", args);
 }
 
 function registerShared(memory, storage, is64, pages, maximum) {
@@ -422,8 +476,15 @@ class Instance {
                 inputs.push({ fn, suspend, params: item.params, count: item.results });
                 continue;
             }
-            if (item.kind === "global" && !item.mutable && !resources.has(value)) {
-                if (typeof value !== (item.value === "i64" ? "bigint" : "number"))
+            if (
+                item.kind === "global" &&
+                !item.mutable &&
+                resources.get(value)?.kind !== "global"
+            ) {
+                if (
+                    item.value !== "externref" &&
+                    typeof value !== (item.value === "i64" ? "bigint" : "number")
+                )
                     throw new LinkError("Invalid global import");
                 value = new Global(item, value);
             }
@@ -445,30 +506,18 @@ class Instance {
         }
         for (const s of inputs) ids.push(s.fn ? g.callbacks.push(s) - 1 : bind(s, g));
         const exports = Object.create(null);
-        let handles,
-            callbackFailed = false;
+        let handles;
         try {
             handles = g.machine.link(
                 info.module,
                 ids,
-                info.exports.map((e) => e.name),
-                (id, args, buffers) => {
-                    for (let i = 0; i < buffers.length; i++)
-                        resources.get(byKind.memory[i]).buffer = buffers[i];
-                    const { fn, count } = g.callbacks[id];
-                    try {
-                        return results(count, fn(...args));
-                    } catch (e) {
-                        callbackFailed = true;
-                        throw e;
-                    }
-                }
+                info.exports.map((e) => e.name)
             );
         } catch (e) {
-            if (callbackFailed) throw e;
             if (e.name === "RuntimeError") throw new RuntimeError(e.message);
             throw new LinkError(e.message);
         }
+        if (info.start) execute(g, handles.pop(), "start", []);
         let handle = 0;
         for (const { name, kind, index } of info.publicExports ?? info.exports) {
             if (plan && kind === "memory") {

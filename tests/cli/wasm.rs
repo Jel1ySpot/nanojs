@@ -1,5 +1,77 @@
 use super::common::*;
 
+#[cfg(feature = "wasm")]
+#[test]
+fn wasm_externref() {
+    let dir = TempDir::new("wasm-externref");
+    let entry = dir.write("entry.mjs", include_str!("../wasm_externref.mjs"));
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(all(feature = "wasm", feature = "node", feature = "async-io"))]
+#[test]
+fn externref_lifetime() {
+    let dir = TempDir::new("externref-lifetime");
+    let file = dir.write(
+        "main.mjs",
+        r#"
+import assert from "node:assert/strict";
+const W = WebAssembly;
+// Export a table, a mutable global and an identity function in the same store.
+const module = new W.Module(Uint8Array.of(
+    0,97,115,109,1,0,0,0,1,6,1,96,1,111,1,111,3,2,1,0,4,4,1,111,0,1,
+    6,6,1,111,1,208,111,11,7,13,3,1,116,1,0,1,103,3,0,1,102,0,0,
+    10,6,1,4,0,32,0,11
+));
+const {t,g,f} = new W.Instance(module).exports;
+function store() {
+    const value = { t, g };
+    t.set(0,value);
+    g.value = value;
+    return new WeakRef(value);
+}
+function transient() {
+    return new WeakRef(f({}));
+}
+async function collect() {
+    await new Promise(resolve => process.nextTick(resolve));
+    gc();
+}
+const live = store(), gone = transient();
+await collect();
+assert.equal(gone.deref(), undefined);
+assert.equal(live.deref().g, g);
+g.value = null;
+await collect();
+assert.equal(live.deref().t, t);
+t.set(0,null);
+await collect();
+assert.equal(live.deref(), undefined);
+const callback = new W.Module(Uint8Array.of(
+    0,97,115,109,1,0,0,0,1,6,1,96,1,111,1,111,2,7,1,1,106,1,99,0,0,
+    3,2,1,0,7,5,1,1,102,0,1,10,8,1,6,0,32,0,16,0,11
+));
+const error = new Error("import failed");
+const sync = new W.Instance(callback,{j:{c(){throw error}}}).exports.f;
+const asyncFn = new W.Instance(callback,{j:{c:new W.Suspending(async()=>{throw error})}}).exports.f;
+let value = {};
+const aborted = new WeakRef(value);
+assert.throws(() => sync(value), e => e === error);
+await assert.rejects(W.promising(asyncFn)(value), e => e === error);
+value = null;
+await collect();
+assert.equal(aborted.deref(), undefined);
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--expose-gc")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
 #[test]
 fn wasm_profile() {
     let dir = TempDir::new("wasm");

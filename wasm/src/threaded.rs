@@ -190,7 +190,7 @@ impl Reencode for Lower {
 }
 
 pub(super) struct Threaded {
-    module: Module,
+    module: Compiled,
     exports: Vec<(String, u32)>,
     memory: wasmparser::MemoryType,
     import: Option<(usize, String, String)>,
@@ -289,7 +289,7 @@ impl Threaded {
             .ok()?;
         let out = out.finish();
         let module = Module::new(&ENGINE, &out).ok()?;
-        let exports = export_indices(&out).ok()?;
+        let (module, exports) = Compiled::prepare(module, &out).ok()?;
         Some(Self {
             module,
             exports,

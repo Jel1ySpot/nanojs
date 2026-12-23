@@ -1,6 +1,7 @@
 //! Private QuickJS bindings. Each connected group of instances owns a wasmi
 //! store. JS owns the callbacks and can collect the entire group together.
 
+mod externref;
 mod memory;
 mod shared;
 mod threaded;
@@ -11,10 +12,10 @@ use rquickjs::{
     Object, Result, TypedArray, Value,
 };
 use smallvec::SmallVec;
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, rc::Rc, sync::LazyLock};
 use wasmi::{
     core::{UntypedVal, ValType},
-    Engine, Extern, ExternType, Func, FuncRef, Global, Linker, Memory, MemoryType, Module,
+    Engine, Extern, ExternType, Func, FuncRef, Global, Instance, Memory, MemoryType, Module,
     Mutability, ResumableCall, ResumableCallHostTrap, Store, StoreLimits, StoreLimitsBuilder,
     Table, TableType, Val,
 };
@@ -31,10 +32,13 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
 #[rquickjs::class]
 struct Compiled {
     module: Module,
+    roots: Vec<String>,
+    start: Option<String>,
 }
 #[rquickjs::class]
 struct Pause {
-    state: Option<Continuation>,
+    state: Option<(Continuation, Rc<u64>)>,
+    start_fuel: Option<u64>,
 }
 
 enum Continuation {
@@ -63,18 +67,10 @@ mod reservation;
 pub mod wasi;
 
 type Vals = SmallVec<[Val; 4]>;
-#[derive(Clone)]
-struct Start<'js> {
-    callback: Function<'js>,
-    owner: Object<'js>,
-    memories: Vec<(usize, Memory)>,
-}
 struct Host<'js> {
     views: Vec<memory::View<'js>>,
     interrupt: fn(&Ctx) -> bool,
     limits: StoreLimits,
-    start: Option<Start<'js>>,
-    error: Option<rquickjs::Error>,
     pending: Option<(usize, Vals)>,
 }
 #[rquickjs::class]
@@ -82,19 +78,17 @@ struct Machine<'js> {
     store: Store<Host<'js>>,
     items: Vec<Extern>,
     functions: HashMap<u64, usize>,
+    refs: externref::References<'js>,
 }
 impl<'js> Trace<'js> for Machine<'js> {
     fn trace<'a>(&self, t: Tracer<'a, 'js>) {
-        if let Some(start) = &self.store.data().start {
-            start.callback.trace(t);
-            start.owner.trace(t);
-        }
+        self.refs.trace(t);
         for view in &self.store.data().views {
             view.buffer.trace(t)
         }
     }
 }
-// Both the start callback and live ArrayBuffer views are traced above.
+// Both external references and live ArrayBuffer views are traced above.
 unsafe impl<'js> JsLifetime<'js> for Machine<'js> {
     type Changed<'to> = Machine<'to>;
 }
@@ -139,23 +133,10 @@ fn compile<'js>(ctx: Ctx<'js>, bytes: TypedArray<'js, u8>) -> Result<Object<'js>
         .map_err(|e| error(&ctx, e))?
         .describe(ctx)
 }
-fn export_indices(bytes: &[u8]) -> wasmparser::Result<Vec<(String, u32)>> {
-    // wasmi exposes exports in map order. Preserve declaration order and
-    // indices for aliases (including re-exported imports).
-    let mut exports = vec![];
-    for part in Parser::new(0).parse_all(bytes) {
-        if let Payload::ExportSection(section) = part? {
-            for item in section {
-                let item = item?;
-                exports.push((item.name.to_owned(), item.index));
-            }
-            break;
-        }
-    }
-    Ok(exports)
-}
-fn describe_module(ctx: Ctx, module: Module, exports: Vec<(String, u32)>) -> Result<Object> {
+fn describe_module(ctx: Ctx, compiled: Compiled, exports: Vec<(String, u32)>) -> Result<Object> {
+    let module = &compiled.module;
     let info = Object::new(ctx.clone())?;
+    info.set("start", compiled.start.is_some())?;
     let inputs = Array::new(ctx.clone())?;
     for (index, item) in module.imports().enumerate() {
         let obj = Object::new(ctx.clone())?;
@@ -185,7 +166,7 @@ fn describe_module(ctx: Ctx, module: Module, exports: Vec<(String, u32)>) -> Res
     }
     info.set("imports", inputs)?;
     info.set("exports", outputs)?;
-    info.set("module", Class::instance(ctx, Compiled { module })?)?;
+    info.set("module", Class::instance(ctx, compiled)?)?;
     Ok(info)
 }
 
@@ -214,55 +195,79 @@ impl<'js> FromParam<'js> for Arguments<'js> {
         Ok(Self((0..params.len()).map(|_| params.arg()).collect()))
     }
 }
-impl Arguments<'_> {
-    fn convert(&self, ctx: &Ctx, types: &[ValType]) -> Result<Vals> {
+impl<'js> Arguments<'js> {
+    fn convert(
+        &self,
+        machine: &mut Machine<'js>,
+        ctx: &Ctx<'js>,
+        types: &[ValType],
+    ) -> Result<Vals> {
         types
             .iter()
             .enumerate()
             .map(|(i, t)| match self.0.get(i) {
-                Some(v) => read(v, *t),
-                None => read(&Value::new_undefined(ctx.clone()), *t),
+                Some(v) => machine.read(v, *t),
+                None => machine.read(&Value::new_undefined(ctx.clone()), *t),
             })
             .collect()
     }
 }
 
-fn read(v: &Value, t: ValType) -> Result<Val> {
-    Ok(match t {
-        ValType::I32 => Val::I32(v.get::<Coerced<i32>>()?.0),
-        ValType::I64 => Val::I64(v.get::<BigInt>()?.to_i64()?),
-        ValType::F32 => Val::F32((v.get::<Coerced<f64>>()?.0 as f32).into()),
-        ValType::F64 => Val::F64(v.get::<Coerced<f64>>()?.0.into()),
-        _ => {
-            return Err(Exception::throw_type(
-                v.ctx(),
-                "Unsupported Wasm value type",
-            ))
-        }
-    })
-}
+impl<'js> Machine<'js> {
+    fn read(&mut self, v: &Value<'js>, t: ValType) -> Result<Val> {
+        Ok(match t {
+            ValType::ExternRef => self.refs.insert(&mut self.store, v),
+            ValType::I32 => Val::I32(v.get::<Coerced<i32>>()?.0),
+            ValType::I64 => Val::I64(v.get::<BigInt>()?.to_i64()?),
+            ValType::F32 => Val::F32((v.get::<Coerced<f64>>()?.0 as f32).into()),
+            ValType::F64 => Val::F64(v.get::<Coerced<f64>>()?.0.into()),
+            _ => {
+                return Err(Exception::throw_type(
+                    v.ctx(),
+                    "Unsupported Wasm value type",
+                ))
+            }
+        })
+    }
 
-fn scalar<'js>(ctx: &Ctx<'js>, v: &Val) -> Result<Value<'js>> {
-    match v {
-        Val::I32(x) => x.into_js(ctx),
-        Val::I64(x) => Value::new_big_int(ctx.clone(), *x),
-        Val::F32(x) => f32::from(*x).into_js(ctx),
-        Val::F64(x) => f64::from(*x).into_js(ctx),
-        _ => Err(Exception::throw_type(ctx, "Unsupported Wasm value type")),
+    fn scalar(&self, ctx: &Ctx<'js>, v: &Val) -> Result<Value<'js>> {
+        match v {
+            Val::ExternRef(x) => self.refs.get(&self.store, ctx, *x),
+            Val::I32(x) => x.into_js(ctx),
+            Val::I64(x) => Value::new_big_int(ctx.clone(), *x),
+            Val::F32(x) => f32::from(*x).into_js(ctx),
+            Val::F64(x) => f64::from(*x).into_js(ctx),
+            _ => Err(Exception::throw_type(ctx, "Unsupported Wasm value type")),
+        }
     }
-}
-fn values<'js>(ctx: &Ctx<'js>, vals: &[Val]) -> Result<Array<'js>> {
-    let out = Array::new(ctx.clone())?;
-    for (i, v) in vals.iter().enumerate() {
-        out.set(i, scalar(ctx, v)?)?;
+    fn returned(&self, ctx: &Ctx<'js>, vals: &[Val]) -> Result<Value<'js>> {
+        match vals {
+            [] => Ok(Value::new_undefined(ctx.clone())),
+            [v] => self.scalar(ctx, v),
+            _ => {
+                let out = Array::new(ctx.clone())?;
+                for (i, v) in vals.iter().enumerate() {
+                    out.set(i, self.scalar(ctx, v)?)?;
+                }
+                Ok(out.into_value())
+            }
+        }
     }
-    Ok(out)
-}
-fn returned<'js>(ctx: &Ctx<'js>, vals: &[Val]) -> Result<Value<'js>> {
-    match vals {
-        [] => Ok(Value::new_undefined(ctx.clone())),
-        [v] => scalar(ctx, v),
-        _ => values(ctx, vals).map(Array::into_value),
+
+    fn table_value(&mut self, ctx: &Ctx<'js>, ty: ValType, value: Value<'js>) -> Result<Val> {
+        if ty == ValType::ExternRef {
+            return self.read(&value, ty);
+        }
+        let func = match value.get::<Option<usize>>()? {
+            Some(id) => Some(
+                self.items
+                    .get(id)
+                    .and_then(|v| v.into_func())
+                    .ok_or_else(|| error(ctx, "missing function"))?,
+            ),
+            None => None,
+        };
+        Ok(Val::FuncRef(FuncRef::new(func)))
     }
 }
 
@@ -276,8 +281,6 @@ fn create<'js>(ctx: Ctx<'js>, interrupt: fn(&Ctx) -> bool) -> Result<Class<'js, 
         Host {
             interrupt,
             limits,
-            start: None,
-            error: None,
             pending: None,
             views: vec![],
         },
@@ -289,6 +292,7 @@ fn create<'js>(ctx: Ctx<'js>, interrupt: fn(&Ctx) -> bool) -> Result<Class<'js, 
             store,
             items: vec![],
             functions: HashMap::new(),
+            refs: Default::default(),
         },
     )
 }
@@ -325,27 +329,56 @@ impl<'js> Machine<'js> {
             )
             .map_err(|e| error(&ctx, e))?
             .into(),
-            "table" => Table::new(
-                &mut self.store,
-                if desc.get("is64")? {
-                    TableType::new64(ValType::FuncRef, desc.get("initial")?, desc.get("maximum")?)
+            "table" => {
+                let external = desc.get::<_, String>("element")? == "externref";
+                let element = if external {
+                    ValType::ExternRef
                 } else {
-                    TableType::new(ValType::FuncRef, desc.get("initial")?, desc.get("maximum")?)
-                },
-                Val::FuncRef(FuncRef::null()),
-            )
-            .map_err(|e| error(&ctx, e))?
-            .into(),
+                    ValType::FuncRef
+                };
+                let ty = if desc.get("is64")? {
+                    let maximum = desc
+                        .get::<_, Option<BigInt>>("maximum")?
+                        .map(|n| n.to_i64().map(|n| n as u64))
+                        .transpose()?;
+                    TableType::new64(element, desc.get("initial")?, maximum)
+                } else {
+                    TableType::new(element, desc.get("initial")?, desc.get("maximum")?)
+                };
+                let initial = if external {
+                    Val::default(element)
+                } else {
+                    self.table_value(&ctx, element, desc.get("fill")?)?
+                };
+                let table = Table::new(&mut self.store, ty, initial).map_err(|e| error(&ctx, e))?;
+                if external {
+                    let entries: Array = desc.get("entries")?;
+                    let mut last = None;
+                    for (i, value) in entries.iter::<Value>().enumerate() {
+                        let value = value?;
+                        let entry = match &last {
+                            Some((previous, entry)) if previous == &value => entry,
+                            _ => &last.insert((value.clone(), self.read(&value, element)?)).1,
+                        };
+                        table
+                            .set(&mut self.store, i as u64, entry.clone())
+                            .map_err(|e| error(&ctx, e))?;
+                    }
+                    self.refs.tables.push(table);
+                }
+                table.into()
+            }
             _ => {
                 let ty = match desc.get::<_, String>("value")?.as_str() {
                     "i32" => ValType::I32,
                     "i64" => ValType::I64,
                     "f32" => ValType::F32,
                     "f64" => ValType::F64,
+                    "externref" => ValType::ExternRef,
                     _ => return Err(Exception::throw_type(&ctx, "Invalid global type")),
                 };
-                let val = read(&desc.get("initial")?, ty)?;
-                Global::new(
+                let val = self.read(&desc.get("initial")?, ty)?;
+                let global = Global::new(
                     &mut self.store,
                     val,
                     if desc.get("mutable")? {
@@ -353,8 +386,11 @@ impl<'js> Machine<'js> {
                     } else {
                         Mutability::Const
                     },
-                )
-                .into()
+                );
+                if ty == ValType::ExternRef {
+                    self.refs.globals.push(global);
+                }
+                global.into()
             }
         };
         self.items.push(item);
@@ -364,61 +400,15 @@ impl<'js> Machine<'js> {
     fn link(
         &mut self,
         ctx: Ctx<'js>,
-        this: rquickjs::function::This<Object<'js>>,
         module: Class<'js, Compiled>,
         ids: Vec<usize>,
         names: Vec<String>,
-        start: Function<'js>,
     ) -> Result<Vec<usize>> {
-        let module = &module.borrow().module;
-        let mut linker = Linker::new(&ENGINE);
-        let mut memories = Vec::new();
-        for (item, id) in module.imports().zip(ids) {
-            if matches!(item.ty(), ExternType::Memory(_)) {
-                let memory = self
-                    .items
-                    .get(id)
-                    .and_then(|v| v.into_memory())
-                    .ok_or_else(|| error(&ctx, "missing memory"))?;
-                memories.push((id, memory));
-            }
-            if linker
-                .get(&self.store, item.module(), item.name())
-                .is_some()
-            {
-                continue;
-            }
+        let compiled = module.borrow();
+        let mut imports = Vec::with_capacity(ids.len());
+        for (item, id) in compiled.module.imports().zip(ids) {
             let value = if let ExternType::Func(ty) = item.ty() {
-                let results = ty.results().to_vec();
-                Func::new(&mut self.store, ty.clone(), move |mut caller, args, out| {
-                    // A synchronous start callback cannot reborrow Machine. Supply
-                    // its imported memory views directly from the live Caller.
-                    if let Some(start) = caller.data().start.clone() {
-                        memory::invalidate(&mut caller, None);
-                        let invoke = || -> Result<()> {
-                            let f = start.callback;
-                            let mut buffers = Vec::with_capacity(start.memories.len());
-                            for (slot, memory) in start.memories {
-                                buffers.push(memory::view(
-                                    &mut caller,
-                                    start.owner.as_value(),
-                                    slot,
-                                    memory,
-                                    None,
-                                )?);
-                            }
-                            let returned: Array = f.call((id, values(f.ctx(), args)?, buffers))?;
-                            for (i, t) in results.iter().enumerate() {
-                                out[i] = read(&returned.get(i)?, *t)?;
-                            }
-                            Ok(())
-                        };
-                        return invoke().map_err(|e| {
-                            caller.data_mut().error = Some(e);
-                            wasmi::Error::new("start import failed")
-                        });
-                    }
-                    // Ordinary calls release the store and resume after JS returns.
+                Func::new(&mut self.store, ty.clone(), move |mut caller, args, _| {
                     caller.data_mut().pending = Some((id, args.iter().cloned().collect()));
                     Err(wasmi::Error::new("JS import"))
                 })
@@ -429,38 +419,35 @@ impl<'js> Machine<'js> {
                     .get(id)
                     .ok_or_else(|| error(&ctx, "invalid import"))?
             };
-            linker
-                .define(item.module(), item.name(), value)
-                .map_err(|e| error(&ctx, e))?;
+            imports.push(value);
         }
-        let pre = linker
-            .instantiate(&mut self.store, module)
-            .map_err(|e| error(&ctx, e))?;
-        // wasmi runs the start section synchronously, without a continuation.
-        self.store
-            .set_fuel(100_000_000)
-            .map_err(|e| error(&ctx, e))?;
-        self.store.data_mut().start = Some(Start {
-            callback: start,
-            owner: this.0,
-            memories,
-        });
-        let result = pre.start(&mut self.store);
-        memory::invalidate(&mut self.store, None);
-        self.store.data_mut().start = None;
-        if let Some(e) = self.store.data_mut().error.take() {
-            return Err(e);
-        }
-        let instance = match result {
+        let instance = match Instance::new(&mut self.store, &compiled.module, &imports) {
             Ok(instance) => instance,
             Err(e) => {
-                let exception = Exception::from_message(ctx.clone(), &e.to_string())?;
-                exception.as_object().set("name", "RuntimeError")?;
-                return Err(exception.throw());
+                use wasmi::errors::{ErrorKind, InstantiationError};
+                if matches!(
+                    e.kind(),
+                    ErrorKind::Instantiation(InstantiationError::ElementSegmentDoesNotFit { .. })
+                ) {
+                    let trap = Exception::from_message(
+                        ctx.clone(),
+                        "WebAssembly element segment is out of bounds",
+                    )?;
+                    trap.as_object().set("name", "RuntimeError")?;
+                    return Err(trap.throw());
+                }
+                return Err(error(&ctx, e));
             }
         };
+        for name in &compiled.roots {
+            match instance.get_export(&self.store, name) {
+                Some(Extern::Global(g)) => self.refs.globals.push(g),
+                Some(Extern::Table(t)) => self.refs.tables.push(t),
+                _ => return Err(error(&ctx, "missing externref storage")),
+            }
+        }
         let mut ids = vec![];
-        for name in names {
+        for name in names.into_iter().chain(compiled.start.iter().cloned()) {
             let value = instance
                 .get_export(&self.store, &name)
                 .ok_or_else(|| error(&ctx, "missing export"))?;
@@ -482,13 +469,20 @@ impl<'js> Machine<'js> {
             Extern::Global(g) => {
                 obj.set("mutable", g.ty(&self.store).mutability() == Mutability::Var)?;
             }
-            Extern::Table(t) if t.ty(&self.store).element() != ValType::FuncRef => {
-                return Err(error(&ctx, "Unsupported table element"))
-            }
             Extern::Memory(m) => obj.set("is64", m.ty(&self.store).is_64())?,
-            Extern::Table(t) => obj.set("is64", t.ty(&self.store).is_64())?,
+            Extern::Table(t) => {
+                let ty = t.ty(&self.store);
+                obj.set("is64", ty.is_64())?;
+                obj.set("element", type_name(ty.element()))?;
+            }
         }
         Ok(obj)
+    }
+
+    // An import that throws (or rejects) never resumes its guest stack.
+    fn cancel(&mut self, pause: Class<'js, Pause>) {
+        pause.borrow_mut().state.take();
+        self.refs.collect(&self.store);
     }
 
     fn run(
@@ -496,14 +490,35 @@ impl<'js> Machine<'js> {
         ctx: Ctx<'js>,
         id: usize,
         pause: Option<Class<'js, Pause>>,
+        start: bool,
         args: Arguments<'js>,
+    ) -> Result<Value<'js>> {
+        let fuel = if let Some(p) = &pause {
+            p.borrow().start_fuel
+        } else {
+            start.then_some(100_000_000)
+        };
+        let result = self.execute(ctx, id, pause, args, fuel);
+        self.refs.collect(&self.store);
+        result
+    }
+    #[qjs(skip)]
+    fn execute(
+        &mut self,
+        ctx: Ctx<'js>,
+        id: usize,
+        pause: Option<Class<'js, Pause>>,
+        args: Arguments<'js>,
+        start_fuel: Option<u64>,
     ) -> Result<Value<'js>> {
         // Periodically check VM deadlines and Worker.terminate() even during
         // a tight guest loop. There is no total fuel budget on exported calls.
         const QUANTUM: u64 = 1_000_000;
-        self.store.set_fuel(QUANTUM).map_err(|e| error(&ctx, e))?;
+        self.store
+            .set_fuel(start_fuel.unwrap_or(QUANTUM))
+            .map_err(|e| error(&ctx, e))?;
         let (mut result, mut out) = if let Some(p) = pause {
-            let continuation = p
+            let (continuation, _) = p
                 .borrow_mut()
                 .state
                 .take()
@@ -515,13 +530,13 @@ impl<'js> Machine<'js> {
                         let arg = args.0.get(i).ok_or_else(|| {
                             Exception::throw_type(&ctx, "Missing WebAssembly result")
                         })?;
-                        *v = read(arg, v.ty())?;
+                        *v = self.read(arg, v.ty())?;
                     }
-                    return returned(&ctx, &out);
+                    return self.returned(&ctx, &out);
                 }
             };
             let ty = trap.host_func().ty(&self.store);
-            let input = args.convert(&ctx, ty.results())?;
+            let input = args.convert(self, &ctx, ty.results())?;
             (trap.resume(&mut self.store, &input, &mut out), out)
         } else {
             let func = self
@@ -537,7 +552,7 @@ impl<'js> Machine<'js> {
                     "Cannot return v128 to JavaScript",
                 ));
             }
-            let input = args.convert(&ctx, ty.params())?;
+            let input = args.convert(self, &ctx, ty.params())?;
             let mut out = ty
                 .results()
                 .iter()
@@ -548,6 +563,9 @@ impl<'js> Machine<'js> {
         };
         memory::invalidate(&mut self.store, None);
         while let Ok(ResumableCall::OutOfFuel(call)) = result {
+            if start_fuel.is_some() {
+                return Err(error(&ctx, "Wasm start exhausted fuel"));
+            }
             if (self.store.data().interrupt)(&ctx) {
                 return Err(Exception::throw_internal(&ctx, "interrupted"));
             }
@@ -558,7 +576,7 @@ impl<'js> Machine<'js> {
             memory::invalidate(&mut self.store, None);
         }
         let continuation = match result {
-            Ok(ResumableCall::Finished) => return returned(&ctx, &out),
+            Ok(ResumableCall::Finished) => return self.returned(&ctx, &out),
             Ok(ResumableCall::HostTrap(trap)) => Continuation::Resume(trap, out),
             Err(_) if self.store.data().pending.is_some() => Continuation::Return(out),
             Err(e) => return Err(error(&ctx, e)),
@@ -575,16 +593,27 @@ impl<'js> Machine<'js> {
         let pause = Class::instance(
             ctx.clone(),
             Pause {
-                state: Some(continuation),
+                state: Some((continuation, self.refs.suspend())),
+                start_fuel: if start_fuel.is_some() {
+                    Some(self.store.get_fuel().map_err(|e| error(&ctx, e))?)
+                } else {
+                    None
+                },
             },
         )?;
         pause.set("callback", id)?;
-        pause.set("args", returned(&ctx, &input)?)?;
+        pause.set("args", self.returned(&ctx, &input)?)?;
         Ok(pause.into_value())
     }
 
-    fn grow(&mut self, ctx: Ctx<'js>, id: usize, n: u32) -> Result<u32> {
-        match self.items.get(id) {
+    fn grow(
+        &mut self,
+        ctx: Ctx<'js>,
+        id: usize,
+        n: u32,
+        fill: rquickjs::function::Opt<Value<'js>>,
+    ) -> Result<u32> {
+        match self.items.get(id).copied() {
             Some(Extern::Memory(m)) => {
                 let old = m
                     .grow(&mut self.store, n.into())
@@ -592,10 +621,19 @@ impl<'js> Machine<'js> {
                 memory::invalidate(&mut self.store, Some(id));
                 Ok(old as u32)
             }
-            Some(Extern::Table(t)) => t
-                .grow(&mut self.store, n.into(), Val::FuncRef(FuncRef::null()))
-                .map_err(|e| Exception::throw_range(&ctx, &e.to_string()))
-                .map(|v| v as u32),
+            Some(Extern::Table(t)) => {
+                let value = self.table_value(
+                    &ctx,
+                    t.ty(&self.store).element(),
+                    fill.0.unwrap_or_else(|| Value::new_undefined(ctx.clone())),
+                )?;
+                let result = t
+                    .grow(&mut self.store, n.into(), value)
+                    .map_err(|e| Exception::throw_range(&ctx, &e.to_string()))
+                    .map(|v| v as u32);
+                self.refs.collect(&self.store);
+                result
+            }
             _ => Err(error(&ctx, "cannot grow")),
         }
     }
@@ -609,12 +647,14 @@ impl<'js> Machine<'js> {
     }
     fn get(&mut self, ctx: Ctx<'js>, id: usize, index: u32) -> Result<Value<'js>> {
         match self.items.get(id) {
-            Some(Extern::Global(g)) => scalar(&ctx, &g.get(&self.store)),
+            Some(Extern::Global(g)) => self.scalar(&ctx, &g.get(&self.store)),
             Some(Extern::Table(t)) => {
                 let val = t
                     .get(&self.store, index.into())
                     .ok_or_else(|| Exception::throw_range(&ctx, "Table index out of bounds"))?;
-                if let Some(func) = val.funcref().and_then(FuncRef::func) {
+                if matches!(val, Val::ExternRef(_)) {
+                    self.scalar(&ctx, &val)
+                } else if let Some(func) = val.funcref().and_then(FuncRef::func) {
                     self.intern((*func).into()).into_js(&ctx)
                 } else {
                     Ok(Value::new_null(ctx))
@@ -624,27 +664,22 @@ impl<'js> Machine<'js> {
         }
     }
     fn set(&mut self, ctx: Ctx<'js>, id: usize, index: u32, args: Array<'js>) -> Result<()> {
-        match self.items.get(id) {
+        let value = args.get(0)?;
+        let result = match self.items.get(id).copied() {
             Some(Extern::Global(g)) => {
-                let val = read(&args.get(0)?, g.ty(&self.store).content())?;
+                let val = self.read(&value, g.ty(&self.store).content())?;
                 g.set(&mut self.store, val)
                     .map_err(|e| Exception::throw_type(&ctx, &e.to_string()))
             }
             Some(Extern::Table(t)) => {
-                let f = match args.get::<Option<usize>>(0)? {
-                    Some(id) => Some(
-                        self.items
-                            .get(id)
-                            .and_then(|v| v.into_func())
-                            .ok_or_else(|| error(&ctx, "missing function"))?,
-                    ),
-                    None => None,
-                };
-                t.set(&mut self.store, index.into(), Val::FuncRef(FuncRef::new(f)))
+                let val = self.table_value(&ctx, t.ty(&self.store).element(), value)?;
+                t.set(&mut self.store, index.into(), val)
                     .map_err(|e| Exception::throw_range(&ctx, &e.to_string()))
             }
             _ => Err(error(&ctx, "cannot write")),
-        }
+        };
+        self.refs.collect(&self.store);
+        result
     }
 }
 
@@ -655,6 +690,10 @@ pub fn bindings<'js>(
 ) -> Result<Object<'js>> {
     let obj = Object::new(ctx.clone())?;
     compiler::install(ctx, &obj, schedule)?;
+    obj.set(
+        "isPause",
+        Function::new(ctx.clone(), |obj: Object| obj.instance_of::<Pause>())?,
+    )?;
     obj.set("validate", Function::new(ctx.clone(), validate)?)?;
     obj.set("compile", Function::new(ctx.clone(), compile)?)?;
     obj.set("buffer", Function::new(ctx.clone(), memory::buffer)?)?;

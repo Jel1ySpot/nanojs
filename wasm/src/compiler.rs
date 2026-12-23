@@ -6,8 +6,129 @@ use async_channel::{Receiver, Sender};
 use rquickjs::Promise;
 use std::io::{self, Read};
 
+type Exports = Vec<(String, u32)>;
+
+impl Compiled {
+    // wasmi only exposes exported storage. Give private externref roots
+    // internal names, and invoke start through the normal resumable call
+    // path so its imports can reenter the store. The original, validated
+    // binary remains authoritative for JS reflection and worker cloning.
+    pub(super) fn prepare(
+        module: Module,
+        bytes: &[u8],
+    ) -> std::result::Result<(Self, Exports), String> {
+        use wasm_encoder::{ExportKind, ExportSection, RawSection};
+        use wasmparser::{ExternalKind, TypeRef};
+        let mut exports = vec![];
+        let mut roots = vec![];
+        let mut start = None;
+        let mut globals = 0;
+        let mut tables = 0;
+        let mut section = ExportSection::new();
+        let mut serial = 0;
+        let mut private = || loop {
+            serial += 1;
+            let name = format!("njs:{serial}");
+            if module.get_export(&name).is_none() {
+                break name;
+            }
+        };
+        let parse_error = |e: wasmparser::BinaryReaderError| e.to_string();
+        for part in Parser::new(0).parse_all(bytes) {
+            match part.map_err(parse_error)? {
+                Payload::ImportSection(s) => {
+                    for item in s {
+                        match item.map_err(parse_error)?.ty {
+                            TypeRef::Global(_) => globals += 1,
+                            TypeRef::Table(_) => tables += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                Payload::TableSection(s) => {
+                    for t in s {
+                        if t.map_err(parse_error)?.ty.element_type.is_extern_ref() {
+                            let name = private();
+                            section.export(&name, ExportKind::Table, tables);
+                            roots.push(name);
+                        }
+                        tables += 1;
+                    }
+                }
+                Payload::GlobalSection(s) => {
+                    for g in s {
+                        if g.map_err(parse_error)?.ty.content_type == wasmparser::ValType::EXTERNREF
+                        {
+                            let name = private();
+                            section.export(&name, ExportKind::Global, globals);
+                            roots.push(name);
+                        }
+                        globals += 1;
+                    }
+                }
+                Payload::ExportSection(s) => {
+                    for item in s {
+                        let item = item.map_err(parse_error)?;
+                        let kind = match item.kind {
+                            ExternalKind::Func => ExportKind::Func,
+                            ExternalKind::Global => ExportKind::Global,
+                            ExternalKind::Table => ExportKind::Table,
+                            ExternalKind::Memory => ExportKind::Memory,
+                            ExternalKind::Tag => ExportKind::Tag,
+                        };
+                        section.export(item.name, kind, item.index);
+                        exports.push((item.name.to_owned(), item.index));
+                    }
+                }
+                Payload::StartSection { func, .. } => {
+                    let name = private();
+                    section.export(&name, ExportKind::Func, func);
+                    start = Some(name);
+                }
+                Payload::CodeSectionStart { .. } | Payload::DataSection(_) => break,
+                _ => {}
+            }
+        }
+        let module = if roots.is_empty() && start.is_none() {
+            module
+        } else {
+            let mut out = wasm_encoder::Module::new();
+            let mut pending = Some(section);
+            for part in Parser::new(0).parse_all(bytes) {
+                let Some((id, range)) = part.map_err(parse_error)?.as_section() else {
+                    continue;
+                };
+                if (7..=12).contains(&id) {
+                    if let Some(section) = pending.take() {
+                        out.section(&section);
+                    }
+                    if matches!(id, 7 | 8) {
+                        continue;
+                    }
+                }
+                out.section(&RawSection {
+                    id,
+                    data: &bytes[range],
+                });
+            }
+            if let Some(section) = pending {
+                out.section(&section);
+            }
+            Module::new(&ENGINE, &out.finish()).map_err(|e| e.to_string())?
+        };
+        Ok((
+            Self {
+                module,
+                roots,
+                start,
+            },
+            exports,
+        ))
+    }
+}
+
 pub(super) enum Plan {
-    Interpreted(Module, Vec<(String, u32)>),
+    Interpreted(Compiled, Vec<(String, u32)>),
     Shared(shared::MemoryModule),
     Threaded(Box<threaded::Threaded>),
 }
@@ -17,10 +138,10 @@ impl Plan {
         bytes: &[u8],
     ) -> std::result::Result<Self, String> {
         match result {
-            Ok(module) => Ok(Self::Interpreted(
-                module,
-                export_indices(bytes).map_err(|e| e.to_string())?,
-            )),
+            Ok(module) => {
+                let (module, exports) = Compiled::prepare(module, bytes)?;
+                Ok(Self::Interpreted(module, exports))
+            }
             Err(err) => shared::MemoryModule::parse(bytes)
                 .map(Self::Shared)
                 .or_else(|| {

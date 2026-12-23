@@ -10,6 +10,24 @@ Modules with one shared wasm32 memory support scalar loads and stores, bulk memo
 
 On 64-bit Linux, standalone unshared memory reserves 8 GiB of virtual address space for wasm32 or 16 GiB for memory64. When the process address-space limit is at most that size, nanojs allocates only the current pages and copies them on growth. Exhausting the guarded address space raises `RangeError`.
 
+## `externref`
+
+The `wasm` feature supports the nullable `externref` type, also written `(ref null extern)`. The current wasmi backend does not support non-nullable `(ref extern)` or WasmGC conversions such as `any.convert_extern` and `extern.convert_any`.
+
+An `externref` carries any JavaScript value through parameters, single or multiple results, imports, globals and tables. Objects and functions keep their identity. Only `null` maps to a Wasm null reference. A missing argument or omitted `externref` initializer in JavaScript yields `undefined`. Wasm locals and implicitly initialized Wasm table entries start as `null`.
+
+```js
+const item = { id: 42 };
+const table = new WebAssembly.Table({ element: "externref", initial: 1 }, item);
+const ref = new WebAssembly.Global({ value: "externref", mutable: true });
+ref.value = table.get(0);
+console.log(ref.value === item); // true
+table.set(0);
+console.log(table.get(0) === undefined); // true
+```
+
+A mutable global import requires a matching `WebAssembly.Global`. An immutable `externref` import also accepts a plain JavaScript value. For tables with `address: "i64"`, use `bigint` for sizes and indices.
+
 ## Functions
 
 | Function | Signature |
@@ -26,7 +44,7 @@ On 64-bit Linux, standalone unshared memory reserves 8 GiB of virtual address sp
 - **`WebAssembly.Module`**: `new Module(bytes)`, static `Module.exports(module)`, `Module.imports(module)`, `Module.customSections(module, sectionName)`
 - **`WebAssembly.Instance`**: `new Instance(module, imports?)`, `exports`
 - **`WebAssembly.Memory`**: `new Memory(descriptor)`, `buffer`, `grow(delta)` (supports `address: "i64"` with `bigint`, up to 256 MiB unshared)
-- **`WebAssembly.Table`**: `new Table(descriptor, value?)`, `length`, `get(index)`, `set(index, value)`, `grow(delta, value?)` (up to 1,000,000 entries)
+- **`WebAssembly.Table`**: `new Table(descriptor, value?)`, `length`, `get(index)`, `set(index, value?)`, `grow(delta, value?)` (up to 1,000,000 entries)
 - **`WebAssembly.Global`**: `new Global(descriptor, value?)`, `value`, `valueOf()`
 - **`WebAssembly.Suspending`**: `new Suspending(fn)` for Promise-returning JS imports
 - **`WebAssembly.CompileError`**, **`WebAssembly.LinkError`**, **`WebAssembly.RuntimeError`**

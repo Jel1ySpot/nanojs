@@ -12,13 +12,17 @@ struct Slot<'js> {
     generation: u64,
 }
 
+pub(super) enum Root {
+    Table(Table),
+    Global(Global),
+}
+
 #[derive(Default)]
 pub(super) struct References<'js> {
     slots: Vec<Slot<'js>>,
     free: Vec<usize>,
     budget: usize,
-    pub tables: Vec<Table>,
-    pub globals: Vec<Global>,
+    pub roots: Vec<Root>,
     generation: u64,
     stacks: Vec<Weak<u64>>,
 }
@@ -79,6 +83,14 @@ impl<'js> References<'js> {
             .ok_or_else(|| error(ctx, "Invalid WebAssembly external reference"))
     }
 
+    // A start import can instantiate another module in this store. Remove only
+    // the roots registered before the call, preserving all nested instances.
+    pub fn discard(&mut self, store: &Store<Host<'js>>, range: std::ops::Range<usize>) {
+        self.roots.drain(range);
+        self.budget = 0;
+        self.collect(store);
+    }
+
     // Called after returning to JS, including traps. Passive element segments
     // can only hold null or values from immutable globals, already rooted here.
     pub fn collect(&mut self, store: &Store<Host<'js>>) {
@@ -97,16 +109,21 @@ impl<'js> References<'js> {
                 }
             }
         };
-        for g in &self.globals {
-            mark(g.get(store));
-        }
-        let mut size = self.globals.len();
-        for t in &self.tables {
-            let len = t.size(store);
-            size += len as usize;
-            for index in 0..len {
-                if let Some(val) = t.get(store, index) {
-                    mark(val);
+        let mut size = 0;
+        for root in &self.roots {
+            match root {
+                Root::Global(g) => {
+                    size += 1;
+                    mark(g.get(store));
+                }
+                Root::Table(t) => {
+                    let len = t.size(store);
+                    size += len as usize;
+                    for index in 0..len {
+                        if let Some(val) = t.get(store, index) {
+                            mark(val);
+                        }
+                    }
                 }
             }
         }

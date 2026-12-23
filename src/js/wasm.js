@@ -113,7 +113,12 @@ function limits(desc, max, max64 = max) {
     return { initial, maximum, is64 };
 }
 function group() {
-    return { machine: native.create(), callbacks: [], functions: new Map() };
+    return {
+        machine: native.create(),
+        callbacks: new Map(),
+        nextCallback: 0,
+        functions: new Map(),
+    };
 }
 // Materialize standalone resources when first linked. This lets independent
 // Memory, Global and Table constructors participate in a single store.
@@ -368,7 +373,7 @@ function execute(g, id, mode, many, a, b, c, pause) {
         }
         if (typeof step !== "object" || step === null || !native.isPause(step)) return step;
         pause = step;
-        const { fn, suspend, count, params } = g.callbacks[step.callback];
+        const { fn, suspend, count, params } = g.callbacks.get(step.callback);
         try {
             a = params === 0 ? fn() : params === 1 ? fn(step.args) : fn(...step.args);
             if (suspend && a instanceof Promise) {
@@ -490,6 +495,9 @@ class Instance {
                 )
                     throw new LinkError("Invalid global import");
                 value = new Global(item, value);
+                byKind.global.push(value);
+                inputs.push({ owned: resources.get(value) });
+                continue;
             }
             const state = resources.get(value);
             if (state?.kind !== item.kind) throw new LinkError("Invalid " + item.kind + " import");
@@ -499,28 +507,47 @@ class Instance {
         }
         g ??= group();
         const ids = [];
+        const callbacks = [];
+        function register(callback) {
+            const id = g.nextCallback++;
+            callbacks.push(id);
+            g.callbacks.set(id, callback);
+            return id;
+        }
+        // Bind caller-owned resources first. Their state, including guest
+        // writes before a trap, outlives a failed instantiation.
+        for (const s of inputs) if (s.kind) bind(s, g);
+        const firstRoot = g.machine.roots();
         if (plan) {
             memory ??= new Memory({ shared: true, initial: plan.initial, maximum: plan.maximum });
             const operations = memoryOperations(memory, plan, RuntimeError);
             for (const [i, fn] of operations.entries()) {
                 const item = info.imports[i];
-                ids.push(g.callbacks.push({ fn, params: item.params, count: item.results }) - 1);
+                ids.push(register({ fn, params: item.params, count: item.results }));
             }
         }
-        for (const s of inputs) ids.push(s.fn ? g.callbacks.push(s) - 1 : bind(s, g));
+        for (const s of inputs) ids.push(s.fn ? register(s) : s.owned ? bind(s.owned, g) : s.id);
         const exports = Object.create(null);
-        let handles;
+        let handles, endRoot;
         try {
             handles = g.machine.link(
                 info.module,
                 ids,
                 info.exports.map((e) => e.name)
             );
+            if (info.start) {
+                endRoot = g.machine.roots();
+                execute(g, handles.pop(), "start", []);
+            }
         } catch (e) {
+            if (!info.mayEscape) {
+                g.machine.discard(firstRoot, endRoot ?? g.machine.roots());
+                for (const id of callbacks) g.callbacks.delete(id);
+            }
+            if (handles) throw e;
             if (e.name === "RuntimeError") throw new RuntimeError(e.message);
             throw new LinkError(e.message);
         }
-        if (info.start) execute(g, handles.pop(), "start", []);
         let handle = 0;
         for (const { name, kind, index } of info.publicExports ?? info.exports) {
             if (plan && kind === "memory") {

@@ -8,6 +8,66 @@ use std::io::{self, Read};
 
 type Exports = Vec<(String, u32)>;
 
+// Even if start traps, a function published through an imported table or
+// mutable global may still call this instance. Check the possible destinations
+// without treating private function tables as observable.
+fn functions_can_escape(module: &Module, bytes: &[u8]) -> wasmparser::Result<bool> {
+    use wasmparser::{ElementKind, Operator};
+    let mut tables = Vec::new();
+    let mut globals = Vec::new();
+    for item in module.imports() {
+        match item.ty() {
+            ExternType::Table(t) => tables.push(t.element() == ValType::FuncRef),
+            ExternType::Global(g) => {
+                globals.push(g.content() == ValType::FuncRef && g.mutability() == Mutability::Var)
+            }
+            _ => {}
+        }
+    }
+    if !tables.contains(&true) && !globals.contains(&true) {
+        return Ok(false);
+    }
+    let imported_table = |index: u32| tables.get(index as usize) == Some(&true);
+    let mut start = false;
+    for part in Parser::new(0).parse_all(bytes) {
+        match part? {
+            Payload::StartSection { .. } => start = true,
+            Payload::ElementSection(section) => {
+                for segment in section {
+                    if let ElementKind::Active { table_index, .. } = segment?.kind {
+                        if imported_table(table_index.unwrap_or(0)) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+            Payload::CodeSectionStart { .. } if !start => break,
+            Payload::CodeSectionEntry(body) => {
+                for op in body.get_operators_reader()? {
+                    let publishes = match op? {
+                        Operator::TableSet { table }
+                        | Operator::TableInit { table, .. }
+                        | Operator::TableGrow { table }
+                        | Operator::TableFill { table }
+                        | Operator::TableCopy {
+                            dst_table: table, ..
+                        } => imported_table(table),
+                        Operator::GlobalSet { global_index } => {
+                            globals.get(global_index as usize) == Some(&true)
+                        }
+                        _ => false,
+                    };
+                    if publishes {
+                        return Ok(true);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 impl Compiled {
     // wasmi only exposes exported storage. Give private externref roots
     // internal names, and invoke start through the normal resumable call
@@ -116,11 +176,13 @@ impl Compiled {
             }
             Module::new(&ENGINE, &out.finish()).map_err(|e| e.to_string())?
         };
+        let may_escape = functions_can_escape(&module, bytes).map_err(parse_error)?;
         Ok((
             Self {
                 module,
                 roots,
                 start,
+                may_escape,
             },
             exports,
         ))

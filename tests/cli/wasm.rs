@@ -72,6 +72,97 @@ assert.equal(aborted.deref(), undefined);
     assert!(out.status.success(), "{}", stderr(&out));
 }
 
+#[cfg(all(feature = "wasm", feature = "node", feature = "async-io"))]
+#[test]
+fn failed_start_releases_private_roots() {
+    let dir = TempDir::new("wasm-start-gc");
+    let file = dir.write(
+        "main.mjs",
+        r#"
+import assert from "node:assert/strict";
+const W = WebAssembly;
+const ref = 0x6f;
+const section = (id, ...data) => [id, data.length, ...data];
+const moduleOf = (...parts) => new W.Module(Uint8Array.of(0,97,115,109,1,0,0,0, ...parts.flat()));
+const body = (...ops) => section(10, 1, ops.length+2, 0, ...ops, 11);
+const table = new W.Table({element:"externref",initial:128});
+const funcs = new W.Table({element:"anyfunc",initial:1});
+const shared = [1,106,1,116,1,ref,0,1];
+const globalSection = section(6,1,ref,1,208,ref,11);
+const privateTable = section(4,1,ref,0,1);
+// A start import reenters the store and successfully creates this instance.
+const nested = moduleOf(
+    section(1,1,96,0,1,ref),section(2,2,...shared,1,106,1,99,0,0),
+    section(3,1,0),globalSection,section(7,2,1,103,3,0,1,102,0,1),
+    body(16,0)
+);
+const failing = moduleOf(
+    section(1,2,96,0,1,ref,96,0,0),
+    section(2,4,...shared,1,106,1,102,1,112,0,1,1,106,1,99,0,0,1,106,1,118,3,ref,0),
+    section(3,1,1),privateTable,globalSection,section(8,1),
+    body(16,0,36,1,             // private global
+         65,0,16,0,38,2,       // private table
+         65,0,16,0,38,0,       // observable write to imported table
+         16,0,26,0)            // throw in JS or trap in Wasm
+);
+const sentinel = new Error("start failed");
+async function collect() {
+    await new Promise(resolve => setImmediate(resolve));
+    gc();
+}
+function answer() { return 42; }
+function attempt(hostThrows) {
+    let count=0, surviving;
+    const dead=[];
+    const v={};
+    dead.push(new WeakRef(v));
+    function c() {
+        if (++count === 3) {
+            surviving = new W.Instance(nested,{j:{t:table,c:answer}}).exports;
+            surviving.g.value={nested:true};
+            return {visible:true};
+        }
+        if (count === 4 && hostThrows) throw sentinel;
+        const value={count};
+        dead.push(new WeakRef(value));
+        return value;
+    }
+    dead.push(new WeakRef(c));
+    assert.throws(()=>new W.Instance(failing,{j:{t:table,f:funcs,c,v}}),
+        e=>hostThrows ? e===sentinel : e instanceof W.RuntimeError);
+    return {dead,surviving};
+}
+for (const hostThrows of [false,true]) {
+    const {dead,surviving}=attempt(hostThrows);
+    await collect();
+    assert.equal(table.get(0).visible,true);
+    assert.equal(surviving.g.value.nested,true);
+    assert.equal(surviving.f(),42);
+    for (const ref of dead) assert.equal(ref.deref(),undefined);
+}
+// Active elements can publish a callable function even if start traps.
+const escapes = moduleOf(
+    section(1,2,96,0,1,ref,96,0,0),
+    section(2,2,1,106,1,116,1,112,0,1,1,106,1,99,0,0),
+    section(3,2,1,0),globalSection,section(8,1),
+    section(9,1,0,65,0,11,1,2),
+    section(10,2,7,0,16,0,36,0,0,11,7,0,16,0,26,35,0,11)
+);
+let calls=0;
+assert.throws(()=>new W.Instance(escapes,{j:{t:funcs,c:()=>({n:++calls})}}),W.RuntimeError);
+await collect();
+assert.equal(funcs.get(0)().n,1);
+assert.equal(calls,2);
+"#,
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))
+        .arg("--expose-gc")
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
 #[test]
 fn wasm_profile() {
     let dir = TempDir::new("wasm");

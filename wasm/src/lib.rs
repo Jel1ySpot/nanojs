@@ -5,6 +5,7 @@ mod externref;
 mod memory;
 mod shared;
 mod threaded;
+use externref::Root;
 use rquickjs::{
     class::{Trace, Tracer},
     function::{FromParam, ParamRequirement, ParamsAccessor},
@@ -34,6 +35,7 @@ struct Compiled {
     module: Module,
     roots: Vec<String>,
     start: Option<String>,
+    may_escape: bool,
 }
 #[rquickjs::class]
 struct Pause {
@@ -137,6 +139,7 @@ fn describe_module(ctx: Ctx, compiled: Compiled, exports: Vec<(String, u32)>) ->
     let module = &compiled.module;
     let info = Object::new(ctx.clone())?;
     info.set("start", compiled.start.is_some())?;
+    info.set("mayEscape", compiled.may_escape)?;
     let inputs = Array::new(ctx.clone())?;
     for (index, item) in module.imports().enumerate() {
         let obj = Object::new(ctx.clone())?;
@@ -364,7 +367,7 @@ impl<'js> Machine<'js> {
                             .set(&mut self.store, i as u64, entry.clone())
                             .map_err(|e| error(&ctx, e))?;
                     }
-                    self.refs.tables.push(table);
+                    self.refs.roots.push(Root::Table(table));
                 }
                 table.into()
             }
@@ -388,13 +391,21 @@ impl<'js> Machine<'js> {
                     },
                 );
                 if ty == ValType::ExternRef {
-                    self.refs.globals.push(global);
+                    self.refs.roots.push(Root::Global(global));
                 }
                 global.into()
             }
         };
         self.items.push(item);
         Ok(self.items.len() - 1)
+    }
+
+    fn roots(&self) -> usize {
+        self.refs.roots.len()
+    }
+
+    fn discard(&mut self, first: usize, end: usize) {
+        self.refs.discard(&self.store, first..end);
     }
 
     fn link(
@@ -441,8 +452,8 @@ impl<'js> Machine<'js> {
         };
         for name in &compiled.roots {
             match instance.get_export(&self.store, name) {
-                Some(Extern::Global(g)) => self.refs.globals.push(g),
-                Some(Extern::Table(t)) => self.refs.tables.push(t),
+                Some(Extern::Global(g)) => self.refs.roots.push(Root::Global(g)),
+                Some(Extern::Table(t)) => self.refs.roots.push(Root::Table(t)),
                 _ => return Err(error(&ctx, "missing externref storage")),
             }
         }

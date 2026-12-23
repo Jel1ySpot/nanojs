@@ -220,7 +220,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Skipped | Overlay | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3719 | 575 | 331 | 285 | 86.6% |
+| **Total** | 3721 | 574 | 331 | 284 | 86.6% |
 | `assert` | 15 | 3 | 0 | 1 | 83.3% |
 | `async_hooks` | 50 | 5 | 0 | 1 | 90.9% |
 | `buffer` | 57 | 11 | 0 | 3 | 83.8% |
@@ -250,12 +250,12 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `quic` | 0 | 5 | 259 | 0 | 0.0% |
 | `readline` | 15 | 7 | 0 | 0 | 68.2% |
 | `repl` | 81 | 20 | 2 | 1 | 80.2% |
-| `sqlite` | 17 | 3 | 0 | 0 | 85.0% |
+| `sqlite` | 18 | 2 | 0 | 0 | 90.0% |
 | `stream` | 288 | 22 | 0 | 0 | 92.9% |
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
-| `test` | 66 | 17 | 0 | 3 | 79.5% |
+| `test` | 66 | 18 | 0 | 2 | 78.6% |
 | `timers` | 46 | 15 | 0 | 0 | 75.4% |
-| `tls` | 219 | 14 | 14 | 1 | 94.0% |
+| `tls` | 220 | 13 | 14 | 1 | 94.4% |
 | `trace_events` | 1 | 4 | 2 | 22 | 20.0% |
 | `tty` | 2 | 1 | 0 | 0 | 66.7% |
 | `url` | 40 | 3 | 0 | 1 | 93.0% |
@@ -610,7 +610,6 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `sequential/test-diagnostic-dir-cpu-prof.js` | Standalone script | linux | engine-difference | The probe needs V8 CPU profiling. nanojs rejects --cpu-prof before the child can perform the check. |
 | `sequential/test-diagnostic-dir-heap-prof.js` | Standalone script | linux | engine-difference | The probe needs V8 heap profiling. nanojs rejects --heap-prof before the child can perform the check. |
 | `sequential/test-inspector-open-dispose.mjs` | Standalone script | linux | engine-difference | The probe needs remote debugging through the V8 inspector. QuickJS reports this boundary explicitly. |
-| `sequential/test-runner-run-inspect.mjs` | Standalone script | linux | upstream-assumption | The runner launches its inspector fixture with --expose-internals. CLI validation stops the child before it can announce a debug port. |
 | `sequential/test-watch-mode-restart-esm-loading-error.mjs` | Standalone script | linux | engine-difference | The watched module fails to parse at the unterminated string. QuickJS reports the end of the string directly. |
 | `sequential/test-worker-prof.js` | Standalone script | linux | engine-difference | The probe needs the V8 tick profiler. nanojs rejects --prof before the child can perform the check. |
 <!-- node-suite:end -->

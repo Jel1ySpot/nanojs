@@ -12,6 +12,10 @@ on:
           - nanojs
           - njx
         default: nanojs
+      skip_macos:
+        description: Build only Linux and Windows archives
+        type: boolean
+        default: false
       draft:
         description: Create as a draft release for review before publishing
         type: boolean
@@ -35,6 +39,7 @@ jobs:
       sha: ${{ steps.meta.outputs.sha }}
       tag: ${{ steps.meta.outputs.tag }}
       commit: ${{ steps.meta.outputs.commit }}
+      targets: ${{ steps.matrix.outputs.targets }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -84,23 +89,34 @@ jobs:
             echo "- **Draft**: \`${{ inputs.draft }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Select release targets
+        id: matrix
+        env:
+          SKIP_MACOS: ${{ inputs.skip_macos }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+
+          targets = [
+              {"target": "x86_64-unknown-linux-gnu", "os": "ubuntu-26.04"},
+              {"target": "aarch64-unknown-linux-gnu", "os": "ubuntu-26.04-arm"},
+              {"target": "x86_64-pc-windows-msvc", "os": "windows-2025"},
+          ]
+          if os.environ["SKIP_MACOS"] != "true":
+              targets.extend([
+                  {"target": "aarch64-apple-darwin", "os": "macos-15"},
+                  {"target": "x86_64-apple-darwin", "os": "macos-15-intel"},
+              ])
+          print("targets=" + json.dumps(targets))
+          PY
+
   build:
     needs: prepare
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: aarch64-apple-darwin
-            os: macos-15
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-26.04
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-26.04-arm
-          - target: x86_64-pc-windows-msvc
-            os: windows-2025
+        include: ${{ fromJSON(needs.prepare.outputs.targets) }}
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}

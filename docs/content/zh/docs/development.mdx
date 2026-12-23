@@ -310,7 +310,7 @@ gh workflow run release.yml --ref main -f package=nanojs
 gh workflow run release.yml --ref main -f package=njx -f draft=true
 ```
 
-所选的包决定版本号、标签和压缩包名称。两个工具均支持 Linux GNU 和 macOS 的 x64 与 arm64，以及 Windows MSVC 的 x64。只有 `nanojs` 启用 `full`，其 Windows 和 macOS 构建静态链接 OpenSSL 并附带许可声明，Linux 构建使用系统 OpenSSL 动态库。
+所选的包决定版本号、标签和压缩包名称。默认情况下，两个工具均发布 Linux GNU 和 macOS 的 x64 与 arm64 版本，以及 Windows MSVC 的 x64 版本。添加 `-f skip_macos=true` 可仅发布 Linux 和 Windows 版本。只有 `nanojs` 启用 `full`，其 Windows 和 macOS 构建静态链接 OpenSSL 并附带许可声明，Linux 构建使用系统 OpenSSL 动态库。
 
 文件名、冒烟测试和溯源验证详见 [GitHub 发布工作流](../github-release/)。
 

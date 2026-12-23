@@ -298,7 +298,7 @@ gh workflow run release.yml --ref main -f package=nanojs
 gh workflow run release.yml --ref main -f package=njx -f draft=true
 ```
 
-The selected package determines the version, tag and archive name. Both tools ship for Linux GNU and macOS on x64 and arm64, and Windows MSVC on x64. Only `nanojs` enables `full`. Its Windows and macOS builds link OpenSSL statically and include its license. Linux builds use the system OpenSSL shared libraries.
+The selected package determines the version, tag and archive name. By default, both tools ship for Linux GNU and macOS on x64 and arm64, and Windows MSVC on x64. Add `-f skip_macos=true` for a Linux and Windows release. Only `nanojs` enables `full`. Its Windows and macOS builds link OpenSSL statically and include its license. Linux builds use the system OpenSSL shared libraries.
 
 See the [GitHub release workflow](../github-release/) for filenames, smoke tests and provenance verification.
 

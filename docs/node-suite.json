@@ -1358,22 +1358,6 @@
       }
     },
     {
-      "file": "parallel/test-error-reporting.js",
-      "platform": "linux",
-      "category": "upstream-assumption",
-      "rationale": "The thrown object is printed with the nanojs exception footer.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "throws_error7.js:1",
-          "{ toString: [Function: toString] }",
-          "nanojs v<nanojs-version>\\n",
-          "Node\\.js \\S+"
-        ],
-        "sha256": "88f3d3697174d2a43eeb4c3d5e4623ce53d124999655cca53b0f4362bb48a1ba"
-      }
-    },
-    {
       "file": "parallel/test-experimental-shared-value-conveyor.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -1824,6 +1808,24 @@
           "false !== true"
         ],
         "sha256": "297b51b1b1c9e9cf902529927a29679b50369e222d60af04de288f9a7b96a5b3"
+      }
+    },
+    {
+      "file": "parallel/test-inspect-support-for-node_options.js",
+      "platform": "linux",
+      "category": "engine-difference",
+      "rationale": "Both cluster workers reject the V8 inspector flag in NODE_OPTIONS. Their stderr lines can interleave.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "For NODE_OPTIONS \"--inspect\", failed to start cluster",
+          "false !== true",
+          "--inspect is not allowed in NODE_OPTIONS"
+        ],
+        "sha256": [
+          "44f5da9841baa7544bec231adaf9006cd6df36906c2750cbfade0fb1f6cbeb1b",
+          "dad1f4a384c26a0cc18f9c4c89c0d0be7be364332501943a2c7b1a89bc6b0ab9"
+        ]
       }
     },
     {
@@ -3970,20 +3972,6 @@
       }
     },
     {
-      "file": "parallel/test-trace-events-category-used.js",
-      "platform": "linux",
-      "category": "engine-difference",
-      "rationale": "The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "<binary>: bad option: --trace-event-categories",
-          "test-trace-events-category-used.js:32:10"
-        ],
-        "sha256": "af5ef1408c0ab23eee4c2e6c6bd97f00dbb347bfe8c33d930f9ca0467b33f393"
-      }
-    },
-    {
       "file": "parallel/test-trace-events-console.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -4232,6 +4220,20 @@
           "ERR_ASSERTION"
         ],
         "sha256": "4ca90b0472b6f8978dd9c9589976bf2a0dae12d260e306d9e0df87cae4aef614"
+      }
+    },
+    {
+      "file": "parallel/test-tracing-no-crash.js",
+      "platform": "linux",
+      "category": "engine-difference",
+      "rationale": "The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "<binary>: bad option: --trace-event-categories",
+          "test-tracing-no-crash.js:20:3"
+        ],
+        "sha256": "f48f5d929960ef3e9833fdb65e7e34bf6a037ec9e4e1e8f5d1a4007bb4096853"
       }
     },
     {
@@ -4947,6 +4949,20 @@
       }
     },
     {
+      "file": "sequential/test-runner-run-inspect.mjs",
+      "platform": "linux",
+      "category": "upstream-assumption",
+      "rationale": "The runner launches its inspector fixture with --expose-internals. CLI validation stops the child before it can announce a debug port.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "9 !== 0",
+          "spawnRunner (file://<cwd>/test/sequential/test-runner-run-inspect"
+        ],
+        "sha256": "87dabd21135bbe11f5c168a34ed04c97401f7f0d40dc68ff370e9743d71e2a2a"
+      }
+    },
+    {
       "file": "sequential/test-watch-mode-restart-esm-loading-error.mjs",
       "platform": "linux",
       "category": "engine-difference",
@@ -4980,9 +4996,9 @@
     {
       "name": "Total",
       "passed": 3719,
-      "failed": 576,
+      "failed": 575,
       "skipped": 331,
-      "overlay": 284,
+      "overlay": 285,
       "rate": "86.6%"
     },
     {
@@ -5139,11 +5155,11 @@
     },
     {
       "name": "net",
-      "passed": 168,
-      "failed": 9,
+      "passed": 169,
+      "failed": 8,
       "skipped": 0,
       "overlay": 0,
-      "rate": "94.9%"
+      "rate": "95.5%"
     },
     {
       "name": "os",
@@ -5156,10 +5172,10 @@
     {
       "name": "other",
       "passed": 273,
-      "failed": 132,
+      "failed": 131,
       "skipped": 12,
-      "overlay": 74,
-      "rate": "67.4%"
+      "overlay": 75,
+      "rate": "67.6%"
     },
     {
       "name": "path",
@@ -5244,10 +5260,10 @@
     {
       "name": "test",
       "passed": 66,
-      "failed": 18,
+      "failed": 17,
       "skipped": 0,
-      "overlay": 2,
-      "rate": "78.6%"
+      "overlay": 3,
+      "rate": "79.5%"
     },
     {
       "name": "timers",
@@ -5259,19 +5275,19 @@
     },
     {
       "name": "tls",
-      "passed": 220,
-      "failed": 13,
+      "passed": 219,
+      "failed": 14,
       "skipped": 14,
       "overlay": 1,
-      "rate": "94.4%"
+      "rate": "94.0%"
     },
     {
       "name": "trace_events",
       "passed": 1,
-      "failed": 3,
+      "failed": 4,
       "skipped": 2,
-      "overlay": 23,
-      "rate": "25.0%"
+      "overlay": 22,
+      "rate": "20.0%"
     },
     {
       "name": "tty",

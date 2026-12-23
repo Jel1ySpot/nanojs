@@ -220,7 +220,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Skipped | Overlay | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3719 | 576 | 331 | 284 | 86.6% |
+| **Total** | 3719 | 575 | 331 | 285 | 86.6% |
 | `assert` | 15 | 3 | 0 | 1 | 83.3% |
 | `async_hooks` | 50 | 5 | 0 | 1 | 90.9% |
 | `buffer` | 57 | 11 | 0 | 3 | 83.8% |
@@ -240,9 +240,9 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `https` | 71 | 2 | 1 | 2 | 97.3% |
 | `inspector` | 7 | 41 | 2 | 111 | 14.6% |
 | `module` | 69 | 5 | 9 | 4 | 93.2% |
-| `net` | 168 | 9 | 0 | 0 | 94.9% |
+| `net` | 169 | 8 | 0 | 0 | 95.5% |
 | `os` | 6 | 2 | 0 | 0 | 75.0% |
-| `other` | 273 | 132 | 12 | 74 | 67.4% |
+| `other` | 273 | 131 | 12 | 75 | 67.6% |
 | `path` | 16 | 0 | 1 | 0 | 100.0% |
 | `perf_hooks` | 33 | 9 | 0 | 2 | 78.6% |
 | `process` | 155 | 13 | 6 | 9 | 92.3% |
@@ -253,10 +253,10 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `sqlite` | 17 | 3 | 0 | 0 | 85.0% |
 | `stream` | 288 | 22 | 0 | 0 | 92.9% |
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
-| `test` | 66 | 18 | 0 | 2 | 78.6% |
+| `test` | 66 | 17 | 0 | 3 | 79.5% |
 | `timers` | 46 | 15 | 0 | 0 | 75.4% |
-| `tls` | 220 | 13 | 14 | 1 | 94.4% |
-| `trace_events` | 1 | 3 | 2 | 23 | 25.0% |
+| `tls` | 219 | 14 | 14 | 1 | 94.0% |
+| `trace_events` | 1 | 4 | 2 | 22 | 20.0% |
 | `tty` | 2 | 1 | 0 | 0 | 66.7% |
 | `url` | 40 | 3 | 0 | 1 | 93.0% |
 | `util` | 29 | 16 | 2 | 1 | 64.4% |
@@ -374,7 +374,6 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-domain-thrown-error-handler-stack.js` | Standalone script | linux | upstream-assumption | The legacy domain probe inspects the private domain._stack inside an error handler. The active handler still occupies a stack entry. |
 | `parallel/test-dummy-stdio.js` | Standalone script | linux | upstream-assumption | The probe needs a private Node internal module. nanojs rejects --expose-internals before the child can perform the check. |
 | `parallel/test-err-name-deprecation.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0111 and DEP0119 deprecation warning policy. Each missed callback originates in common.expectWarning. |
-| `parallel/test-error-reporting.js` | Standalone script | linux | upstream-assumption | The thrown object is printed with the nanojs exception footer. |
 | `parallel/test-experimental-shared-value-conveyor.js` | Standalone script | linux | engine-difference | The probe needs V8's experimental shared structs. nanojs rejects --harmony-struct before the child can perform the check. |
 | `parallel/test-force-repl.js` | Standalone script | linux | upstream-assumption | The REPL identifies the actual executable and its version. |
 | `parallel/test-fs-exists.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0187 deprecation warning policy. Each missed callback originates in common.expectWarning. |
@@ -406,6 +405,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-https-server-close-destroy-timeout.js` | Standalone script | linux | upstream-assumption | The assertion reads _destroyed on Node's private _http_server connection-check timer. nanojs does not publish this timer through kConnectionsCheckingInterval. |
 | `parallel/test-inspect-address-in-use.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect before the child can perform the check. |
 | `parallel/test-inspect-publish-uid.js` | Standalone script | linux | engine-difference | The assertion expects a remote V8 inspector WebSocket address in the child process stderr stream. |
+| `parallel/test-inspect-support-for-node_options.js` | Standalone script | linux | engine-difference | Both cluster workers reject the V8 inspector flag in NODE_OPTIONS. Their stderr lines can interleave. |
 | `parallel/test-inspector-async-call-stack-abort.js` | Standalone script | linux | upstream-assumption | The child starts with --expose-internals to call internalBinding('inspector').registerAsyncHook. It exits at CLI validation before the abort probe. |
 | `parallel/test-inspector-async-context-brk.js` | Standalone script | linux | engine-difference | The requested Debugger.setBreakpointByUrl command belongs to the V8 inspector protocol outside the local QuickJS session subset. |
 | `parallel/test-inspector-async-hook-setup-at-inspect-brk.js` | Standalone script | linux | engine-difference | The probe needs the remote V8 inspector. nanojs rejects --inspect-brk before the child can perform the check. |
@@ -543,7 +543,6 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-trace-events-async-hooks.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
 | `parallel/test-trace-events-binding.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
 | `parallel/test-trace-events-bootstrap.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
-| `parallel/test-trace-events-category-used.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-console.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-environment.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-file-pattern.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
@@ -561,6 +560,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-trace-events-vm.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-worker-metadata-with-name.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
 | `parallel/test-trace-events-worker-metadata.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
+| `parallel/test-tracing-no-crash.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-url-parse-deprecation.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0169 deprecation warning policy. Each missed callback originates in common.expectWarning. |
 | `parallel/test-util-format.js` | Standalone script | linux | engine-difference | After an object's prototype is removed, QuickJS does not retain the original constructor name for inspection. |
 | `parallel/test-v8-collect-gc-profile-exit-before-stop.js` | Standalone script | linux | engine-difference | The test requests V8 GC event profiling. QuickJS does not supply V8's collection event stream. |
@@ -610,6 +610,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `sequential/test-diagnostic-dir-cpu-prof.js` | Standalone script | linux | engine-difference | The probe needs V8 CPU profiling. nanojs rejects --cpu-prof before the child can perform the check. |
 | `sequential/test-diagnostic-dir-heap-prof.js` | Standalone script | linux | engine-difference | The probe needs V8 heap profiling. nanojs rejects --heap-prof before the child can perform the check. |
 | `sequential/test-inspector-open-dispose.mjs` | Standalone script | linux | engine-difference | The probe needs remote debugging through the V8 inspector. QuickJS reports this boundary explicitly. |
+| `sequential/test-runner-run-inspect.mjs` | Standalone script | linux | upstream-assumption | The runner launches its inspector fixture with --expose-internals. CLI validation stops the child before it can announce a debug port. |
 | `sequential/test-watch-mode-restart-esm-loading-error.mjs` | Standalone script | linux | engine-difference | The watched module fails to parse at the unterminated string. QuickJS reports the end of the string directly. |
 | `sequential/test-worker-prof.js` | Standalone script | linux | engine-difference | The probe needs the V8 tick profiler. nanojs rejects --prof before the child can perform the check. |
 <!-- node-suite:end -->

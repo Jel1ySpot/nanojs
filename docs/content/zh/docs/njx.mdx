@@ -263,7 +263,7 @@ console.log(encodeBase64("nanojs"));
 - 启用 `std-api` 时，`--bundle` 保留内置模块 `nanojs` 和 `nanojs:std` 的导入，由运行时加载。
 - `--bundle`：把已锁定的依赖源码图交给 `esbuild` 做 tree-shaking，合并为单份精简字节码（如果依赖需要按模块读取静态资源或动态查找，使用默认多包模式即可）。Windows 上请使用本地 NTFS 临时目录，打包时通过普通用户权限即可创建的目录联接关联各个包。
 - `--profile <minimal|no-node|node|node-io|winter-tc|wasm|full>`：在 nanojs 源码目录中通过 Cargo 构建精简特性运行时（可通过 `NJX_NANOJS_SOURCE` 指定源码路径）；需要本机原生构建依赖且不能同时锁定发行版运行时。
-- `njx build --profile wasm app.mjs` 选择独立 WebAssembly 运行时。需要 `node:wasi` 时使用 `full`。使用 SIMD 模块时，在 `[runtime].features` 中声明 `"wasm-simd"`，并使用添加了 `--features wasm-simd` 的运行时。
+- `njx build --profile wasm app.mjs` 选择独立 WebAssembly 运行时。`--profile full` 同时支持 `node:wasi` 和 WebAssembly SIMD。使用 SIMD 模块时，在 `[runtime].features` 中声明 `"wasm-simd"`。
 - `[assets].embed`：将包内静态资源直接内嵌进 NJC v2 归档，通过 `import.meta.asset("data.txt")` 零解压读取。
 - `[assets].include` 与 `--include 'public/**'`：将磁盘资源以 zstd 压缩进 `NJSAP2` 容器，首次运行时按摘要幂等解压至 `NANOJS_EXTRACT_DIR`、`$XDG_CACHE_HOME/nanojs/extract`、`~/.cache/nanojs/extract` 或 Unix 下的 `$TMPDIR/nanojs-<uid>`（目录名取 16 位十六进制前缀，完整性按完整摘要校验）。未压缩磁盘资源超过 10 MiB 时会输出体积提示。
 

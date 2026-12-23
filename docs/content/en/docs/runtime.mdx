@@ -125,7 +125,7 @@ The default build enables five features. Disable default features to produce a s
 | --- | --- | --- |
 | `minimal` | `async-io`, `std-api` | None |
 | `no-node` | `minimal`, `winter-tc` | Embedded ICU4X on Windows or with `no-node,icu4x`, system ICU4C elsewhere |
-| `full` | All 5 defaults + `icu4x` + `debug` | Embedded ICU4X (matches prebuilt releases) |
+| `full` | All 5 defaults + `icu4x` + `debug` + `wasm-simd` | Embedded ICU4X (matches prebuilt releases) |
 
 ```sh
 cargo build -p nanojs --release --no-default-features --features minimal
@@ -135,7 +135,7 @@ cargo build -p nanojs --release --no-default-features --features node,async-io
 cargo build -p nanojs --release --features full
 ```
 
-Add `--features wasm-simd` to enable SIMD instructions inside wasmi.
+The `full` preset and prebuilt releases include WebAssembly SIMD. To add SIMD to the default build, use `--features wasm-simd`.
 
 The `full` preset includes `debug`. Selecting `debug` explicitly also enables `full`. Rust hosts can call `nanojs::engine::debug::capture(&ctx, limit)` inside a native callback to copy synchronous script frames, innermost first. Frames contain script and function names, line and column numbers, and eval and constructor flags. Native dispatch and embedded modules are excluded. The JavaScript `debugger` statement continues immediately.
 
@@ -147,7 +147,7 @@ During a native callback, `nanojs::engine::debug::locals(&ctx, index)` reads nam
 default = ["async-io", "std-api", "winter-tc", "node", "wasm"]
 minimal = ["async-io", "std-api"]
 no-node = ["minimal", "winter-tc"]
-full = ["default", "icu4x", "debug"]
+full = ["default", "icu4x", "debug", "wasm-simd"]
 debug = ["full", "rquickjs-sys/nanojs-debug"]
 icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]
 wasm = ["dep:nanojs-wasm"]

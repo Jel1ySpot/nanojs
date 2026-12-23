@@ -413,16 +413,20 @@ pub enum Profile {
     Wasm,
 }
 
-pub fn profile(profile: Profile) -> Result<PathBuf> {
-    let (name, features) = match profile {
+fn profile_features(profile: Profile) -> (&'static str, &'static str) {
+    match profile {
         Profile::Minimal => ("minimal", ""),
         Profile::NoNode => ("no-node", "async-io,winter-tc,std-api,wasm"),
         Profile::NodeIo => ("node-io", "node,async-io"),
         Profile::Node => ("node", "node"),
         Profile::WinterTc => ("winter-tc", "winter-tc"),
         Profile::Wasm => ("wasm", "wasm"),
-        Profile::Full => ("full", "node,async-io,winter-tc,std-api,wasm"),
-    };
+        Profile::Full => ("full", "full"),
+    }
+}
+
+pub fn profile(profile: Profile) -> Result<PathBuf> {
+    let (name, features) = profile_features(profile);
     let source = env::var_os("NJX_NANOJS_SOURCE")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -461,6 +465,11 @@ pub fn profile(profile: Profile) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_profile_delegates_to_the_cargo_preset() {
+        assert_eq!(profile_features(Profile::Full), ("full", "full"));
+    }
 
     #[test]
     fn runtime_archive_only_requires_nanojs() -> Result<()> {

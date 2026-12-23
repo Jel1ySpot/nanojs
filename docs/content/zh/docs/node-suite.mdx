@@ -317,7 +317,7 @@ TLS 套接字、SNI、ALPN、客户端证书和会话票据由 OpenSSL 提供。
 
 <NodeSuite name="wasm" lang={props.lang} />
 
-全局 `WebAssembly` 由 wasmi 提供，支持 wasm32 和 memory64。每份内存上限为 256 MiB。使用 SIMD 需要启用 `wasm-simd` 构建特性。
+全局 `WebAssembly` 由 wasmi 提供，支持 wasm32 和 memory64。每份内存上限为 256 MiB。`full` 预设包含 `wasm-simd` 特性。
 
 ### 其他测试
 

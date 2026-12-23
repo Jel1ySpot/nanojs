@@ -138,6 +138,6 @@ After publishing, update the released package's version and short commit SHA in 
 
 Both packages use `--release --locked` on `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`. The runtime build enables `full` and includes the ICU4X and CLDR license notices.
 
-The workflow extracts each archive, checks the executable version and tests `Intl`, crypto and SQLite for `nanojs` or project initialization and task execution for `njx`. Once all five targets pass, it generates `SHA256SUMS.txt` and `SOURCE_COMMIT`, signs the archives and checksums with `actions/attest`, verifies `provenance.intoto.jsonl` with `gh attestation verify` and creates the GitHub pre-release.
+The workflow extracts each archive, checks the executable version and verifies that `nanojs` reports `wasm-simd`. It tests `Intl`, crypto and SQLite for `nanojs` or project initialization and task execution for `njx`. Once all five targets pass, it generates `SHA256SUMS.txt` and `SOURCE_COMMIT`, signs the archives and checksums with `actions/attest`, verifies `provenance.intoto.jsonl` with `gh attestation verify` and creates the GitHub pre-release.
 
 `njx setup` and `njx toolchain install nanojs@<tag>` use the `alpha-…` runtime releases. Upgrade older `njx` versions that expect both executables in the runtime archive before installing a runtime-only release.

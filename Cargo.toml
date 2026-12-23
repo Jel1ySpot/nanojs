@@ -26,7 +26,7 @@ minimal = ["async-io", "std-api"]
 no-node = ["minimal", "winter-tc"]
 # The host debugger is only supported in the full preset. Selecting it
 # explicitly also pulls in the full runtime.
-full = ["default", "icu4x", "debug"]
+full = ["default", "icu4x", "debug", "wasm-simd"]
 debug = ["full", "rquickjs-sys/nanojs-debug"]
 
 icu4x = ["dep:icu", "dep:fixed_decimal", "dep:writeable", "dep:jiff"]

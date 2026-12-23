@@ -71,7 +71,7 @@ class CaseTests(unittest.TestCase):
             info = dict(features=sorted(run.FULL_FEATURES), results_sha256=cases.digest("[]"))
             manifest.write_text(json.dumps(info))
             report.verify_build(directory)
-            for feature in ("debug", "icu4x"):
+            for feature in ("debug", "icu4x", "wasm-simd"):
                 manifest.write_text(json.dumps(dict(info, features=sorted(run.FULL_FEATURES - {feature}))))
                 with self.assertRaises(ValueError):
                     report.verify_build(directory)

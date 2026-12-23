@@ -24,7 +24,7 @@ OUT = ROOT / "target/node-suite"
 WINDOWS = os.name == "nt"
 BINARY = ROOT / ("target/release/nanojs.exe" if WINDOWS else "target/release/nanojs")
 RESULT_DIR = OUT / "windows" if WINDOWS else OUT
-FULL_FEATURES = {"async-io", "std-api", "winter-tc", "node", "wasm", "debug", "icu4x"}
+FULL_FEATURES = {"async-io", "std-api", "winter-tc", "node", "wasm", "wasm-simd", "debug", "icu4x"}
 ARCHIVES = {
     "test.tar.xz": (HERE / "test.tar.xz.sha256").read_text(encoding="ascii").strip(),
     "support.tar.xz": "da6c26bbde3577f782646713bd0b2e6f858203ed13bee18be31bc5cb20f25bb2",

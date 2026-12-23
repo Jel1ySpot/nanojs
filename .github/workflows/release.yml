@@ -195,6 +195,7 @@ jobs:
             exit 0
           fi
           test ! -e "./$ARCHIVE/njx$EXT"
+          "$bin" --compiler-info | grep -F '"wasm-simd"'
           "${bin}" -e '
             const assert = require("node:assert");
             const { DatabaseSync } = require("node:sqlite");

@@ -208,5 +208,9 @@ codegen-units = 1
 strip = true
 
 [workspace]
+exclude = ["vendor/wasmi"]
 members = ["crates/package-json", "crates/format", "njx", "quickjs", "wasm"]
 default-members = [".", "njx", "crates/package-json"]
+
+[patch.crates-io]
+wasmi = { path = "vendor/wasmi" }

@@ -11,6 +11,7 @@ on:
       - Cargo.lock
       - vendor/node/**
       - vendor/rquickjs-sys/**
+      - vendor/wasmi/**
       - tests/node-suite/**
       - tests/node_compat.rs
       - .github/workflows/node-suite.yml

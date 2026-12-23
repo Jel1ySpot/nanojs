@@ -1,4 +1,8 @@
 vendor/node/LICENSE -whitespace
+vendor/wasmi/** text eol=lf
+vendor/wasmi/src/engine/tests/wat/many_params.wat -whitespace
+vendor/wasmi/src/engine/translator/tests/op/local_preserve.rs -whitespace
+vendor/wasmi/src/engine/translator/tests/op/local_set.rs -whitespace
 
 # Keep formatter inputs and Bash scripts consistent with Unix CI on Windows.
 build.rs text eol=lf

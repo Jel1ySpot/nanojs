@@ -28,7 +28,9 @@ console.log(table.get(0) === undefined); // true
 
 导入可变全局变量需要类型匹配的 `WebAssembly.Global`。不可变的 `externref` 全局变量也可以直接导入 JavaScript 值。对于 `address: "i64"` 的表，大小和索引均使用 `bigint`。
 
-实例化时，导入类型不匹配会抛出 `WebAssembly.LinkError`，活动数据段或元素段越界会抛出 `WebAssembly.RuntimeError`。若启动函数失败，此前对导入资源的写入仍然可见。对于可能通过导入的函数表或可变函数引用全局变量向外传递函数的模块，nanojs 会保守地保留其回调和引用，以便这些函数仍可调用。
+实例化时，导入类型不匹配会抛出 `WebAssembly.LinkError`，活动数据段或元素段越界会抛出 `WebAssembly.RuntimeError`。若启动函数失败，此前对导入资源的写入仍然可见。
+
+启动失败前写入函数表的 Wasm 函数仍可通过该表或从表中取得的 JavaScript 函数调用。当存活的 Wasm 表和全局变量、挂起的调用及 JavaScript 包装函数都无法再访问该实例的函数时，nanojs 会释放失败实例的私有引用和回调。若表中直接存入了宿主函数，则只需保留对应的回调。JavaScript 垃圾回收的具体时机因引擎而异。
 
 ## 函数
 

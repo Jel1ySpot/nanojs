@@ -103,7 +103,8 @@ const failing = moduleOf(
     body(16,0,36,1,             // private global
          65,0,16,0,38,2,       // private table
          65,0,16,0,38,0,       // observable write to imported table
-         16,0,26,0)            // throw in JS or trap in Wasm
+         16,0,26,0,            // throw in JS or trap in Wasm
+         65,0,208,112,38,1)    // an unreachable write to the function table
 );
 const sentinel = new Error("start failed");
 async function collect() {
@@ -141,18 +142,102 @@ for (const hostThrows of [false,true]) {
     for (const ref of dead) assert.equal(ref.deref(),undefined);
 }
 // Active elements can publish a callable function even if start traps.
-const escapes = moduleOf(
+const escaping = index => moduleOf(
     section(1,2,96,0,1,ref,96,0,0),
     section(2,2,1,106,1,116,1,112,0,1,1,106,1,99,0,0),
     section(3,2,1,0),globalSection,section(8,1),
-    section(9,1,0,65,0,11,1,2),
+    section(9,1,0,65,0,11,1,index),
     section(10,2,7,0,16,0,36,0,0,11,7,0,16,0,26,35,0,11)
 );
-let calls=0;
-assert.throws(()=>new W.Instance(escapes,{j:{t:funcs,c:()=>({n:++calls})}}),W.RuntimeError);
+const escapes = escaping(2);
+function publish(t, duringStart, module = escapes) {
+    let calls=0;
+    const dead=[];
+    function c() {
+        if (++calls===1) duringStart?.();
+        const value={n:calls};
+        dead.push(new WeakRef(value));
+        return value;
+    }
+    dead.push(new WeakRef(c));
+    assert.throws(()=>new W.Instance(module,{j:{t,c}}),W.RuntimeError);
+    return dead;
+}
+const cleared=publish(funcs,()=>funcs.set(0,null));
+const overwritten=publish(funcs);
+const live=publish(funcs);
+await collect();
+for (const ref of [...cleared,...overwritten]) assert.equal(ref.deref(),undefined);
+assert.equal(funcs.get(0)().n,1);
+assert.equal(live.length,3);
+funcs.set(0,null);
+await collect();
+await collect();
+for (const ref of live) assert.equal(ref.deref(),undefined);
+
+// A wrapper saved by a start import survives the removal of its table entry.
+let saved;
+const held=publish(funcs,()=>{
+    saved=funcs.get(0);
+    assert.equal(funcs.get(0),saved);
+    funcs.set(0,null);
+});
+await collect();
+assert.equal(saved().n,1);
+saved=null;
+await collect();
+await collect();
+for (const ref of held) assert.equal(ref.deref(),undefined);
+
+// A directly published host function needs no guest globals.
+const host=publish(funcs,undefined,escaping(0));
+await collect();
+assert.equal(host[1].deref(),undefined);
+assert.equal(funcs.get(0)().n,2);
+funcs.set(0,null);
+await collect();
+await collect();
+for (const ref of host) assert.equal(ref.deref(),undefined);
+
+// Another instance moves the function into a private table during start.
+const code = (...ops) => [ops.length+2,0,...ops,11];
+const keeper = new W.Instance(moduleOf(
+    section(1,2,96,0,1,ref,96,0,0),
+    section(2,1,1,106,1,116,1,112,0,1),section(3,3,1,0,1),
+    section(4,1,112,0,1),section(7,3,1,109,0,0,1,102,0,1,1,100,0,2),
+    section(10,3,
+        ...code(65,0,65,0,37,0,38,1,65,0,208,112,38,0),
+        ...code(65,0,17,0,1),
+        ...code(65,0,208,112,38,1))
+),{j:{t:funcs}}).exports;
+const dynamic=moduleOf(
+    section(1,2,96,0,1,ref,96,0,0),
+    section(2,2,1,106,1,116,1,112,0,1,1,106,1,99,0,0),
+    section(3,2,1,0),globalSection,section(8,1),
+    section(9,1,3,0,1,2), // declare ref.func 2
+    section(10,2,...code(65,0,210,2,38,0,16,0,36,0,0),...code(16,0,26,35,0))
+);
+const moved=publish(funcs,keeper.m,dynamic);
+await collect();
+assert.equal(funcs.get(0),null);
+assert.equal(keeper.f().n,1);
+keeper.d();
+await collect();
+for (const ref of moved) assert.equal(ref.deref(),undefined);
+
+// The first element segment publishes a host callback before the second traps.
+const partial=moduleOf(
+    section(1,1,96,0,1,ref),
+    section(2,2,1,106,1,116,1,112,0,1,1,106,1,99,0,0),
+    section(9,2,0,65,0,11,1,0,0,65,1,11,1,0)
+);
+const published=publish(funcs,undefined,partial);
 await collect();
 assert.equal(funcs.get(0)().n,1);
-assert.equal(calls,2);
+funcs.set(0,null);
+await collect();
+await collect();
+for (const ref of published) assert.equal(ref.deref(),undefined);
 "#,
     );
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_nanojs"))

@@ -118,7 +118,23 @@ function group() {
         callbacks: new Map(),
         nextCallback: 0,
         functions: new Map(),
+        failed: false,
     };
+}
+// A wrapper can outlive its table entry. Keep the identity cache weak so it
+// does not itself keep a trapped instance and its imports alive.
+const collectedFunctions = new FinalizationRegistry(({ group, id }) => {
+    const g = group.deref();
+    if (g && !g.functions.get(id)?.deref()) {
+        g.functions.delete(id);
+        sweep(g);
+    }
+});
+function sweep(g) {
+    if (!g.failed) return;
+    const [pending, released] = g.machine.sweep([...g.functions.keys()]);
+    g.failed = pending;
+    for (const id of released) g.callbacks.delete(id);
 }
 // Materialize standalone resources when first linked. This lets independent
 // Memory, Global and Table constructors participate in a single store.
@@ -311,8 +327,10 @@ class Table {
         const i = addressIndex(index, s.is64);
         if (i >= tableSize(s)) throw new RangeError("Table index out of bounds");
         const entry = tableValue(s, value, arguments.length > 1);
-        if (s.g) s.g.machine.set(s.id, i, [entry]);
-        else if (s.entries) s.entries[i] = entry;
+        if (s.g) {
+            s.g.machine.set(s.id, i, [entry]);
+            if (s.element === "anyfunc") sweep(s.g);
+        } else if (s.entries) s.entries[i] = entry;
     }
     grow(delta, value = undefined) {
         const s = resource(this, "table");
@@ -353,6 +371,7 @@ async function resume(g, id, pause, count, promise) {
         many = results(count, value);
     } catch (e) {
         g.machine.cancel(pause);
+        sweep(g);
         throw e;
     }
     return execute(g, id, "promising", many, value, undefined, undefined, pause);
@@ -370,6 +389,8 @@ function execute(g, id, mode, many, a, b, c, pause) {
         } catch (e) {
             if (e instanceof TypeError) throw e;
             throw new RuntimeError(e.message);
+        } finally {
+            sweep(g);
         }
         if (typeof step !== "object" || step === null || !native.isPause(step)) return step;
         pause = step;
@@ -384,12 +405,14 @@ function execute(g, id, mode, many, a, b, c, pause) {
             many = results(count, a);
         } catch (e) {
             g.machine.cancel(pause);
+            sweep(g);
             throw e;
         }
     }
 }
 function wrapFunction(g, id, index) {
-    if (g.functions.has(id)) return g.functions.get(id);
+    const cached = g.functions.get(id)?.deref();
+    if (cached) return cached;
     const { length } = g.machine.describe(id);
     const fn =
         length <= 3
@@ -397,12 +420,16 @@ function wrapFunction(g, id, index) {
             : (...args) => execute(g, id, "call", args);
     Object.defineProperties(fn, { length: { value: length }, name: { value: String(index) } });
     functions.set(fn, { g, id });
-    g.functions.set(id, fn);
+    g.functions.set(id, new WeakRef(fn));
+    collectedFunctions.register(fn, { group: new WeakRef(g), id });
     return fn;
 }
 function promising(fn) {
-    const { g, id } = requireEntry(functions, fn);
-    return async (...args) => execute(g, id, "promising", args);
+    requireEntry(functions, fn);
+    return async (...args) => {
+        const { g, id } = requireEntry(functions, fn);
+        return execute(g, id, "promising", args);
+    };
 }
 
 function registerShared(memory, storage, is64, pages, maximum) {
@@ -507,17 +534,15 @@ class Instance {
         }
         g ??= group();
         const ids = [];
-        const callbacks = [];
         function register(callback) {
             const id = g.nextCallback++;
-            callbacks.push(id);
             g.callbacks.set(id, callback);
             return id;
         }
         // Bind caller-owned resources first. Their state, including guest
         // writes before a trap, outlives a failed instantiation.
         for (const s of inputs) if (s.kind) bind(s, g);
-        const firstRoot = g.machine.roots();
+        const attempt = g.machine.begin();
         if (plan) {
             memory ??= new Memory({ shared: true, initial: plan.initial, maximum: plan.maximum });
             const operations = memoryOperations(memory, plan, RuntimeError);
@@ -528,25 +553,23 @@ class Instance {
         }
         for (const s of inputs) ids.push(s.fn ? register(s) : s.owned ? bind(s.owned, g) : s.id);
         const exports = Object.create(null);
-        let handles, endRoot;
+        let handles;
         try {
             handles = g.machine.link(
                 info.module,
                 ids,
-                info.exports.map((e) => e.name)
+                info.exports.map((e) => e.name),
+                attempt
             );
-            if (info.start) {
-                endRoot = g.machine.roots();
-                execute(g, handles.pop(), "start", []);
-            }
+            if (info.start) execute(g, handles.pop(), "start", []);
         } catch (e) {
-            if (!info.mayEscape) {
-                g.machine.discard(firstRoot, endRoot ?? g.machine.roots());
-                for (const id of callbacks) g.callbacks.delete(id);
-            }
+            g.machine.discard(info.module, attempt);
+            g.failed = true;
             if (handles) throw e;
             if (e.name === "RuntimeError") throw new RuntimeError(e.message);
             throw new LinkError(e.message);
+        } finally {
+            sweep(g);
         }
         let handle = 0;
         for (const { name, kind, index } of info.publicExports ?? info.exports) {

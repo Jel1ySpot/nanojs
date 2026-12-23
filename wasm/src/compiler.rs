@@ -8,68 +8,23 @@ use std::io::{self, Read};
 
 type Exports = Vec<(String, u32)>;
 
-// Even if start traps, a function published through an imported table or
-// mutable global may still call this instance. Check the possible destinations
-// without treating private function tables as observable.
-fn functions_can_escape(module: &Module, bytes: &[u8]) -> wasmparser::Result<bool> {
-    use wasmparser::{ElementKind, Operator};
-    let mut tables = Vec::new();
-    let mut globals = Vec::new();
-    for item in module.imports() {
-        match item.ty() {
-            ExternType::Table(t) => tables.push(t.element() == ValType::FuncRef),
-            ExternType::Global(g) => {
-                globals.push(g.content() == ValType::FuncRef && g.mutability() == Mutability::Var)
-            }
-            _ => {}
+// Validation requires ref.func targets to be declared outside function
+// bodies. Collect declarations in initializers, elements and exports without
+// scanning the instruction stream or exposing internal names to JS.
+fn declared_functions(
+    expr: wasmparser::ConstExpr,
+    indices: &mut std::collections::BTreeSet<u32>,
+) -> wasmparser::Result<()> {
+    for op in expr.get_operators_reader() {
+        if let wasmparser::Operator::RefFunc { function_index } = op? {
+            indices.insert(function_index);
         }
     }
-    if !tables.contains(&true) && !globals.contains(&true) {
-        return Ok(false);
-    }
-    let imported_table = |index: u32| tables.get(index as usize) == Some(&true);
-    let mut start = false;
-    for part in Parser::new(0).parse_all(bytes) {
-        match part? {
-            Payload::StartSection { .. } => start = true,
-            Payload::ElementSection(section) => {
-                for segment in section {
-                    if let ElementKind::Active { table_index, .. } = segment?.kind {
-                        if imported_table(table_index.unwrap_or(0)) {
-                            return Ok(true);
-                        }
-                    }
-                }
-            }
-            Payload::CodeSectionStart { .. } if !start => break,
-            Payload::CodeSectionEntry(body) => {
-                for op in body.get_operators_reader()? {
-                    let publishes = match op? {
-                        Operator::TableSet { table }
-                        | Operator::TableInit { table, .. }
-                        | Operator::TableGrow { table }
-                        | Operator::TableFill { table }
-                        | Operator::TableCopy {
-                            dst_table: table, ..
-                        } => imported_table(table),
-                        Operator::GlobalSet { global_index } => {
-                            globals.get(global_index as usize) == Some(&true)
-                        }
-                        _ => false,
-                    };
-                    if publishes {
-                        return Ok(true);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(false)
+    Ok(())
 }
 
 impl Compiled {
-    // wasmi only exposes exported storage. Give private externref roots
+    // wasmi only exposes exported storage. Give private reference storage
     // internal names, and invoke start through the normal resumable call
     // path so its imports can reenter the store. The original, validated
     // binary remains authoritative for JS reflection and worker cloning.
@@ -81,6 +36,12 @@ impl Compiled {
         use wasmparser::{ExternalKind, TypeRef};
         let mut exports = vec![];
         let mut roots = vec![];
+        let mut functions = vec![];
+        let mut declared = std::collections::BTreeSet::new();
+        let mut imported_functions = 0;
+        let mut shared_functions = false;
+        let mut imported_tables = vec![];
+        let mut active_tables = vec![];
         let mut start = None;
         let mut globals = 0;
         let mut tables = 0;
@@ -97,17 +58,31 @@ impl Compiled {
         for part in Parser::new(0).parse_all(bytes) {
             match part.map_err(parse_error)? {
                 Payload::ImportSection(s) => {
-                    for item in s {
+                    for (index, item) in s.into_iter().enumerate() {
                         match item.map_err(parse_error)?.ty {
-                            TypeRef::Global(_) => globals += 1,
-                            TypeRef::Table(_) => tables += 1,
+                            TypeRef::Func(_) => imported_functions += 1,
+                            TypeRef::Global(g) => {
+                                globals += 1;
+                                shared_functions |=
+                                    g.mutable && g.content_type == wasmparser::ValType::FUNCREF;
+                            }
+                            TypeRef::Table(t) => {
+                                tables += 1;
+                                shared_functions |= t.element_type.is_func_ref();
+                                imported_tables.push(t.element_type.is_func_ref().then_some(index));
+                            }
                             _ => {}
                         }
                     }
                 }
                 Payload::TableSection(s) => {
                     for t in s {
-                        if t.map_err(parse_error)?.ty.element_type.is_extern_ref() {
+                        let table = t.map_err(parse_error)?;
+                        if let wasmparser::TableInit::Expr(expr) = table.init {
+                            declared_functions(expr, &mut declared).map_err(parse_error)?;
+                        }
+                        let ty = table.ty.element_type;
+                        if ty.is_extern_ref() || ty.is_func_ref() {
                             let name = private();
                             section.export(&name, ExportKind::Table, tables);
                             roots.push(name);
@@ -117,7 +92,14 @@ impl Compiled {
                 }
                 Payload::GlobalSection(s) => {
                     for g in s {
-                        if g.map_err(parse_error)?.ty.content_type == wasmparser::ValType::EXTERNREF
+                        let global = g.map_err(parse_error)?;
+                        let ty = global.ty;
+                        if shared_functions && ty.content_type == wasmparser::ValType::FUNCREF {
+                            declared_functions(global.init_expr, &mut declared)
+                                .map_err(parse_error)?;
+                        }
+                        if ty.content_type == wasmparser::ValType::EXTERNREF
+                            || (ty.mutable && ty.content_type == wasmparser::ValType::FUNCREF)
                         {
                             let name = private();
                             section.export(&name, ExportKind::Global, globals);
@@ -130,7 +112,12 @@ impl Compiled {
                     for item in s {
                         let item = item.map_err(parse_error)?;
                         let kind = match item.kind {
-                            ExternalKind::Func => ExportKind::Func,
+                            ExternalKind::Func => {
+                                if shared_functions && item.index >= imported_functions {
+                                    functions.push(item.name.to_owned());
+                                }
+                                ExportKind::Func
+                            }
                             ExternalKind::Global => ExportKind::Global,
                             ExternalKind::Table => ExportKind::Table,
                             ExternalKind::Memory => ExportKind::Memory,
@@ -145,8 +132,50 @@ impl Compiled {
                     section.export(&name, ExportKind::Func, func);
                     start = Some(name);
                 }
+                Payload::ElementSection(s) if shared_functions => {
+                    for segment in s {
+                        use wasmparser::{ElementItems, ElementKind};
+                        let segment = segment.map_err(parse_error)?;
+                        if let ElementKind::Active { table_index, .. } = segment.kind {
+                            if let Some(Some(index)) =
+                                imported_tables.get(table_index.unwrap_or(0) as usize)
+                            {
+                                active_tables.push(*index);
+                            }
+                        }
+                        if start.is_some() {
+                            match segment.items {
+                                ElementItems::Functions(items) => {
+                                    for item in items {
+                                        declared.insert(item.map_err(parse_error)?);
+                                    }
+                                }
+                                ElementItems::Expressions(_, items) => {
+                                    for item in items {
+                                        declared_functions(
+                                            item.map_err(parse_error)?,
+                                            &mut declared,
+                                        )
+                                        .map_err(parse_error)?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 Payload::CodeSectionStart { .. } | Payload::DataSection(_) => break,
                 _ => {}
+            }
+        }
+        active_tables.sort_unstable();
+        active_tables.dedup();
+        if start.is_some() && shared_functions {
+            for index in declared {
+                if index >= imported_functions {
+                    let name = private();
+                    section.export(&name, ExportKind::Func, index);
+                    functions.push(name);
+                }
             }
         }
         let module = if roots.is_empty() && start.is_none() {
@@ -176,13 +205,13 @@ impl Compiled {
             }
             Module::new(&ENGINE, &out.finish()).map_err(|e| e.to_string())?
         };
-        let may_escape = functions_can_escape(&module, bytes).map_err(parse_error)?;
         Ok((
             Self {
                 module,
                 roots,
                 start,
-                may_escape,
+                functions,
+                active_tables,
             },
             exports,
         ))

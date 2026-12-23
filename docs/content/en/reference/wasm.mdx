@@ -28,7 +28,9 @@ console.log(table.get(0) === undefined); // true
 
 A mutable global import requires a matching `WebAssembly.Global`. An immutable `externref` import also accepts a plain JavaScript value. For tables with `address: "i64"`, use `bigint` for sizes and indices.
 
-During instantiation, an incompatible import raises `WebAssembly.LinkError`. An out-of-bounds active data or element segment raises `WebAssembly.RuntimeError`. If the start function fails, earlier writes to imported resources remain visible. When a module can publish functions through an imported function table or mutable function-reference global, nanojs conservatively retains its callbacks and references so those functions remain callable.
+During instantiation, an incompatible import raises `WebAssembly.LinkError`. An out-of-bounds active data or element segment raises `WebAssembly.RuntimeError`. If the start function fails, earlier writes to imported resources remain visible.
+
+A Wasm function published before a failed start remains callable through a table or a JavaScript function obtained from it. nanojs releases the failed instance’s private references and callbacks once its functions are unreachable from live Wasm storage, suspended calls and JavaScript wrappers. A directly published host function keeps only its own callback alive. The timing of JavaScript garbage collection varies by engine.
 
 ## Functions
 

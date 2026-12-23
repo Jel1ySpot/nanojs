@@ -17,13 +17,51 @@ pub(super) enum Root {
     Global(Global),
 }
 
+impl Root {
+    pub fn visit_functions(&self, store: &Store<Host>, mut visit: impl FnMut(u64)) {
+        self.visit(store, ValType::FuncRef, |val| {
+            if let Some(func) = val.funcref().and_then(FuncRef::func) {
+                visit(func_key(*func));
+            }
+        });
+    }
+
+    fn visit(&self, store: &Store<Host>, ty: ValType, mut visit: impl FnMut(Val)) -> usize {
+        match self {
+            Self::Global(g) if g.ty(store).content() == ty => {
+                visit(g.get(store));
+                1
+            }
+            Self::Table(t) if t.ty(store).element() == ty => {
+                let len = t.size(store);
+                for index in 0..len {
+                    if let Some(value) = t.get(store, index) {
+                        visit(value);
+                    }
+                }
+                len as usize
+            }
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Failed {
+    pub roots: Vec<Root>,
+    pub functions: Vec<u64>,
+    pub imports: Vec<(u64, usize)>,
+    pub generation: u64,
+}
+
 #[derive(Default)]
 pub(super) struct References<'js> {
     slots: Vec<Slot<'js>>,
     free: Vec<usize>,
     budget: usize,
     pub roots: Vec<Root>,
-    generation: u64,
+    pub failed: Vec<Failed>,
+    pub generation: u64,
     stacks: Vec<Weak<u64>>,
 }
 
@@ -83,12 +121,83 @@ impl<'js> References<'js> {
             .ok_or_else(|| error(ctx, "Invalid WebAssembly external reference"))
     }
 
-    // A start import can instantiate another module in this store. Remove only
-    // the roots registered before the call, preserving all nested instances.
-    pub fn discard(&mut self, store: &Store<Host<'js>>, range: std::ops::Range<usize>) {
-        self.roots.drain(range);
-        self.budget = 0;
-        self.collect(store);
+    // A trapped start has no JS Instance. Only published functions and
+    // suspended guest stacks can still reach its private storage. Follow
+    // function references transitively, so private cycles cannot root themselves.
+    pub fn sweep(
+        &mut self,
+        store: &Store<Host<'js>>,
+        wrappers: impl Iterator<Item = u64>,
+    ) -> Vec<usize> {
+        let pinned = self.stacks.iter().rev().find_map(Weak::upgrade);
+        let mut owners = HashMap::new();
+        let mut hosts = HashMap::new();
+        let mut marked = vec![false; self.failed.len()];
+        let mut pending = vec![];
+        for (index, group) in self.failed.iter().enumerate() {
+            for &key in &group.functions {
+                owners.insert(key, index);
+            }
+            for &(key, _) in &group.imports {
+                hosts.insert(key, false);
+            }
+            if pinned
+                .as_ref()
+                .is_some_and(|limit| group.generation <= **limit)
+            {
+                marked[index] = true;
+                pending.push(index);
+            }
+        }
+        let mut mark = |key, pending: &mut Vec<usize>| {
+            if let Some(&index) = owners.get(&key) {
+                if !marked[index] {
+                    marked[index] = true;
+                    pending.push(index);
+                }
+            } else if let Some(live) = hosts.get_mut(&key) {
+                *live = true;
+            }
+        };
+        for key in wrappers {
+            mark(key, &mut pending);
+        }
+        let mut scan = |roots: &[Root], pending: &mut Vec<usize>| {
+            for root in roots {
+                root.visit_functions(store, |key| mark(key, pending));
+            }
+        };
+        scan(&self.roots, &mut pending);
+        while let Some(index) = pending.pop() {
+            scan(&self.failed[index].roots, &mut pending);
+        }
+
+        let mut released = vec![];
+        let mut removed = false;
+        let mut marks = marked.into_iter();
+        self.failed.retain_mut(|group| {
+            if marks.next().unwrap() {
+                return true;
+            }
+            // A table may contain a host import directly. It needs just
+            // the callback, with no dependency on the guest's private roots.
+            removed |= !group.roots.is_empty();
+            group.roots = vec![];
+            group.functions = vec![];
+            group.imports.retain(|(key, callback)| {
+                if hosts[key] {
+                    return true;
+                }
+                released.push(*callback);
+                false
+            });
+            !group.imports.is_empty()
+        });
+        if removed || !released.is_empty() {
+            self.budget = 0;
+            self.collect(store);
+        }
+        released
     }
 
     // Called after returning to JS, including traps. Passive element segments
@@ -110,22 +219,12 @@ impl<'js> References<'js> {
             }
         };
         let mut size = 0;
-        for root in &self.roots {
-            match root {
-                Root::Global(g) => {
-                    size += 1;
-                    mark(g.get(store));
-                }
-                Root::Table(t) => {
-                    let len = t.size(store);
-                    size += len as usize;
-                    for index in 0..len {
-                        if let Some(val) = t.get(store, index) {
-                            mark(val);
-                        }
-                    }
-                }
-            }
+        for root in self
+            .roots
+            .iter()
+            .chain(self.failed.iter().flat_map(|group| &group.roots))
+        {
+            size += root.visit(store, ValType::ExternRef, &mut mark);
         }
         let pinned = self.stacks.last().and_then(Weak::upgrade);
         for (i, slot) in self.slots.iter_mut().enumerate() {

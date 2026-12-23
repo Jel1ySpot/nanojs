@@ -301,6 +301,25 @@ const active = (offset) =>
 same(link(active(0), { g: obj }).t.get(0), obj);
 throws(W.RuntimeError, () => link(active(1), { g: obj }));
 
+// A data segment traps during instantiation, after import type checking.
+const dataSegment = (pages) => binary(section(5, 1, 0, pages), section(11, 1, 0, 65, 0, 11, 1, 42));
+link(dataSegment(1));
+const overflow = dataSegment(0);
+same(W.validate(overflow), true);
+throws(W.RuntimeError, () => link(overflow));
+try {
+    await W.instantiate(overflow);
+    throw Error("expected a data segment trap");
+} catch (e) {
+    if (!(e instanceof W.RuntimeError)) throw e;
+}
+const importedMemory = binary(
+    section(2, 1, 1, 106, 1, 109, 2, 0, 1),
+    section(11, 1, 0, 65, 0xff, 0xff, 3, 11, 2, 1, 2)
+);
+throws(W.LinkError, () => link(importedMemory, { m: new W.Memory({ initial: 0 }) }));
+throws(W.RuntimeError, () => link(importedMemory, { m: new W.Memory({ initial: 1 }) }));
+
 // Reading a host-initialized table64 from Wasm requires a BigInt index.
 const wide = new W.Table(
     { element: "externref", address: "i64", initial: 2n, maximum: 1n << 48n },

@@ -425,18 +425,18 @@ impl<'js> Machine<'js> {
             Ok(instance) => instance,
             Err(e) => {
                 use wasmi::errors::{ErrorKind, InstantiationError};
-                if matches!(
-                    e.kind(),
-                    ErrorKind::Instantiation(InstantiationError::ElementSegmentDoesNotFit { .. })
-                ) {
-                    let trap = Exception::from_message(
-                        ctx.clone(),
-                        "WebAssembly element segment is out of bounds",
-                    )?;
-                    trap.as_object().set("name", "RuntimeError")?;
-                    return Err(trap.throw());
-                }
-                return Err(error(&ctx, e));
+                let message = match e.kind() {
+                    ErrorKind::Instantiation(InstantiationError::ElementSegmentDoesNotFit {
+                        ..
+                    }) => "WebAssembly element segment is out of bounds",
+                    ErrorKind::Memory(wasmi::core::MemoryError::OutOfBoundsAccess) => {
+                        "WebAssembly data segment is out of bounds"
+                    }
+                    _ => return Err(error(&ctx, e)),
+                };
+                let trap = Exception::from_message(ctx.clone(), message)?;
+                trap.as_object().set("name", "RuntimeError")?;
+                return Err(trap.throw());
             }
         };
         for name in &compiled.roots {

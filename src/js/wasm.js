@@ -256,10 +256,13 @@ class Global {
         return globalValue(this);
     }
 }
-function tableValue(s, value) {
+function tableFunction(value, supplied) {
+    return !supplied || value === null ? null : requireEntry(functions, value);
+}
+function tableValue(s, value, supplied) {
     if (s.element === "externref") return value;
-    if (value === null) return null;
-    const fn = requireEntry(functions, value);
+    const fn = tableFunction(value, supplied);
+    if (!fn) return null;
     bind(s, fn.g);
     return fn.id;
 }
@@ -276,10 +279,12 @@ class Table {
         const s = { kind: "table", element, initial, maximum, is64 };
         if (element === "externref") {
             s.entries = new Array(initial).fill(value);
-        } else if (value !== undefined && value !== null) {
-            const fn = requireEntry(functions, value);
-            s.fill = fn.id;
-            bind(s, fn.g);
+        } else {
+            const fn = tableFunction(value, arguments.length > 1);
+            if (fn) {
+                s.fill = fn.id;
+                bind(s, fn.g);
+            }
         }
         resources.set(this, s);
     }
@@ -300,16 +305,14 @@ class Table {
         const s = resource(this, "table");
         const i = addressIndex(index, s.is64);
         if (i >= tableSize(s)) throw new RangeError("Table index out of bounds");
-        if (arguments.length < 2 && s.element === "anyfunc") value = null;
-        const entry = tableValue(s, value);
+        const entry = tableValue(s, value, arguments.length > 1);
         if (s.g) s.g.machine.set(s.id, i, [entry]);
         else if (s.entries) s.entries[i] = entry;
     }
     grow(delta, value = undefined) {
         const s = resource(this, "table");
         const n = addressIndex(delta, s.is64);
-        if (arguments.length < 2 && s.element === "anyfunc") value = null;
-        const entry = tableValue(s, value);
+        const entry = tableValue(s, value, arguments.length > 1);
         let old;
         if (s.g) old = s.g.machine.grow(s.id, n, entry);
         else {

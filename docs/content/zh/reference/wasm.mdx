@@ -49,6 +49,8 @@ console.log(table.get(0) === undefined); // true
 - **`WebAssembly.Suspending`**：`new Suspending(fn)`，用于包装返回 Promise 的 JS 导入函数
 - **`WebAssembly.CompileError`**、**`WebAssembly.LinkError`**、**`WebAssembly.RuntimeError`**
 
+对于 `anyfunc` 表，构造函数、`set` 和 `grow` 在省略值时使用 `null`，显式传入 `undefined` 时抛出 `TypeError`。对于 `externref` 表，这两种写法都会存入 `undefined`。
+
 ## 类型
 
 ```ts
@@ -69,7 +71,7 @@ interface TableDescriptor {
 }
 
 interface GlobalDescriptor {
-  value: "i32" | "i64" | "f32" | "f64" | "anyfunc" | "externref";
+  value: "i32" | "i64" | "f32" | "f64" | "externref";
   mutable?: boolean;
 }
 

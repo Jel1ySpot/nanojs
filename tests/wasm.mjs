@@ -47,6 +47,33 @@ try {
 const table = new W.Table({ initial: 1, element: "anyfunc" });
 table.set(0, instance.exports.add);
 check(table.get(0) === instance.exports.add);
+const functions = { initial: 1, element: "anyfunc" };
+check(new W.Table(functions).get(0) === null);
+check(new W.Table(functions, null).get(0) === null);
+check(new W.Table(functions, instance.exports.add).get(0) === instance.exports.add);
+for (const invalid of [
+    () => new W.Table(functions, undefined),
+    () => new W.Table({ ...functions, initial: 0 }, undefined),
+    () => table.set(0, undefined),
+    () => table.grow(0, undefined),
+]) {
+    try {
+        invalid();
+        throw Error("expected anyfunc conversion to fail");
+    } catch (e) {
+        check(e instanceof TypeError);
+    }
+}
+check(table.length === 1 && table.get(0) === instance.exports.add);
+table.set(0);
+check(table.get(0) === null && table.grow(1) === 1 && table.get(1) === null);
+const externs = new W.Table({ initial: 1, element: "externref" }, undefined);
+check(externs.get(0) === undefined);
+externs.set(0, null);
+externs.set(0, undefined);
+check(
+    externs.get(0) === undefined && externs.grow(1, undefined) === 1 && externs.get(1) === undefined
+);
 const asyncFn = run(new W.Suspending(async (x) => x + 1));
 check((await W.promising(asyncFn)(41)) === 42);
 // Import memory as j.m, re-export it and load its first i32.

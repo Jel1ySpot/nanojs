@@ -49,6 +49,8 @@ A mutable global import requires a matching `WebAssembly.Global`. An immutable `
 - **`WebAssembly.Suspending`**: `new Suspending(fn)` for Promise-returning JS imports
 - **`WebAssembly.CompileError`**, **`WebAssembly.LinkError`**, **`WebAssembly.RuntimeError`**
 
+For `anyfunc` tables, the constructor, `set` and `grow` use `null` when the value is omitted. Passing `undefined` explicitly throws `TypeError`. For `externref` tables, both forms store `undefined`.
+
 ## Types
 
 ```ts
@@ -69,7 +71,7 @@ interface TableDescriptor {
 }
 
 interface GlobalDescriptor {
-  value: "i32" | "i64" | "f32" | "f64" | "anyfunc" | "externref";
+  value: "i32" | "i64" | "f32" | "f64" | "externref";
   mutable?: boolean;
 }
 

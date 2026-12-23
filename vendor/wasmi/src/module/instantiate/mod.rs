@@ -69,8 +69,32 @@ impl Module {
         self.extract_exports(&mut builder);
         self.extract_start_fn(&mut builder);
 
-        self.initialize_table_elements(&mut context, &mut builder)?;
-        self.initialize_memory_data(&mut context, &mut builder)?;
+        if let Err(error) = self.initialize_table_elements(&mut context, &mut builder)
+            .and_then(|()| self.initialize_memory_data(&mut context, &mut builder))
+        {
+            // Earlier active elements can expose guest functions. Complete
+            // their instance without performing any more writes or running
+            // start. Unapplied segments still have their original contents.
+            let (elements, data) = builder.segment_counts();
+            for segment in &self.module_header().element_segments[elements..] {
+                let element = ElementSegment::new(
+                    context.as_context_mut(),
+                    segment,
+                    |index| builder.get_func(index),
+                    |index| builder.get_global(index),
+                );
+                builder.push_element_segment(element);
+            }
+            for segment in (&self.inner.data_segments).into_iter().skip(data) {
+                let bytes = match segment {
+                    InitDataSegment::Active { bytes, .. } => bytes.into(),
+                    InitDataSegment::Passive { bytes } => bytes,
+                };
+                builder.push_data_segment(DataSegment::new_passive(context.as_context_mut(), bytes));
+            }
+            context.inner.initialize_instance(handle, builder.finish());
+            return Err(error);
+        }
 
         // At this point the module instantiation is nearly done.
         // The only thing that is missing is to run the `start` function.

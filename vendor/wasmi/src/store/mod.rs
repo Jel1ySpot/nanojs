@@ -6,11 +6,10 @@ mod typeid;
 use self::pruned::PrunedStoreVTable;
 pub use self::{
     context::{AsContext, AsContextMut, StoreContext, StoreContextMut},
-    inner::{StoreInner, Stored},
+    inner::{StoreAllocations, StoreInner, Stored},
     pruned::PrunedStore,
 };
 use crate::{
-    collections::arena::Arena,
     core::{Memory as CoreMemory, ResourceLimiter, ResourceLimiterRef},
     func::{FuncInOut, HostFuncEntity, Trampoline, TrampolineEntity, TrampolineIdx},
     Engine,
@@ -19,6 +18,7 @@ use crate::{
     Memory,
 };
 use alloc::boxed::Box;
+use inner::{Allocation, Arena};
 use core::{
     any::{type_name, TypeId},
     fmt::{self, Debug},
@@ -194,6 +194,7 @@ impl<T> Store<T> {
     /// Allocates a new [`TrampolineEntity`] and returns a [`Trampoline`] reference to it.
     pub(super) fn alloc_trampoline(&mut self, func: TrampolineEntity<T>) -> Trampoline {
         let idx = self.typed.trampolines.alloc(func);
+        self.inner.record(Allocation::Trampoline(idx));
         Trampoline::from_inner(self.inner.wrap_stored(idx))
     }
 

@@ -1,5 +1,9 @@
+mod allocations;
+pub use allocations::StoreAllocations;
+pub(super) use allocations::{Allocation, Arena};
+
 use crate::{
-    collections::arena::{Arena, ArenaIndex, GuardedEntity},
+    collections::arena::{ArenaIndex, GuardedEntity},
     core::{
         ElementSegment as CoreElementSegment,
         Fuel,
@@ -76,6 +80,7 @@ pub struct StoreInner {
     ///
     /// Used to protect against invalid entity indices.
     store_idx: StoreIdx,
+    recording: Option<StoreAllocations>,
     /// Stored Wasm or host functions.
     funcs: Arena<FuncIdx, FuncEntity>,
     /// Stored linear memories.
@@ -112,6 +117,7 @@ impl StoreInner {
         StoreInner {
             engine: engine.clone(),
             store_idx: StoreIdx::new(),
+            recording: None,
             funcs: Arena::new(),
             memories: Arena::new(),
             tables: Arena::new(),
@@ -205,30 +211,35 @@ impl StoreInner {
     /// Allocates a new [`CoreGlobal`] and returns a [`Global`] reference to it.
     pub fn alloc_global(&mut self, global: CoreGlobal) -> Global {
         let global = self.globals.alloc(global);
+        self.record(Allocation::Global(global));
         Global::from_inner(self.wrap_stored(global))
     }
 
     /// Allocates a new [`CoreTable`] and returns a [`Table`] reference to it.
     pub fn alloc_table(&mut self, table: CoreTable) -> Table {
         let table = self.tables.alloc(table);
+        self.record(Allocation::Table(table));
         Table::from_inner(self.wrap_stored(table))
     }
 
     /// Allocates a new [`CoreMemory`] and returns a [`Memory`] reference to it.
     pub fn alloc_memory(&mut self, memory: CoreMemory) -> Memory {
         let memory = self.memories.alloc(memory);
+        self.record(Allocation::Memory(memory));
         Memory::from_inner(self.wrap_stored(memory))
     }
 
     /// Allocates a new [`DataSegmentEntity`] and returns a [`DataSegment`] reference to it.
     pub fn alloc_data_segment(&mut self, segment: DataSegmentEntity) -> DataSegment {
         let segment = self.datas.alloc(segment);
+        self.record(Allocation::DataSegment(segment));
         DataSegment::from_inner(self.wrap_stored(segment))
     }
 
     /// Allocates a new [`CoreElementSegment`] and returns a [`ElementSegment`] reference to it.
     pub fn alloc_element_segment(&mut self, segment: CoreElementSegment) -> ElementSegment {
         let segment = self.elems.alloc(segment);
+        self.record(Allocation::ElementSegment(segment));
         ElementSegment::from_inner(self.wrap_stored(segment))
     }
 
@@ -249,6 +260,7 @@ impl StoreInner {
     ///   method. Afterwards the [`Instance`] may be used.
     pub fn alloc_instance(&mut self) -> Instance {
         let instance = self.instances.alloc(InstanceEntity::uninitialized());
+        self.record(Allocation::Instance(instance));
         Instance::from_inner(self.wrap_stored(instance))
     }
 
@@ -617,6 +629,7 @@ impl StoreInner {
     /// Allocates a new Wasm or host [`FuncEntity`] and returns a [`Func`] reference to it.
     pub fn alloc_func(&mut self, func: FuncEntity) -> Func {
         let idx = self.funcs.alloc(func);
+        self.record(Allocation::Func(idx));
         Func::from_inner(self.wrap_stored(idx))
     }
 

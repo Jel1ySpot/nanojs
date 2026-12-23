@@ -2438,6 +2438,7 @@ dependencies = [
  "libc",
  "nanojs-quickjs",
  "rquickjs",
+ "slab",
  "smallvec",
  "wasi-common",
  "wasm-encoder",
@@ -4305,6 +4306,7 @@ version = "0.46.0"
 dependencies = [
  "arrayvec",
  "multi-stash",
+ "slab",
  "smallvec",
  "spin",
  "wasmi_collections",

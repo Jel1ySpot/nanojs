@@ -2,6 +2,55 @@ use super::common::*;
 
 #[cfg(feature = "wasm")]
 #[test]
+fn failed_instantiations_reuse_store_capacity() {
+    let dir = TempDir::new("wasm-failed-capacity");
+    let entry = dir.write(
+        "main.mjs",
+        r#"
+const W = WebAssembly;
+const section = (id,...data) => [id,data.length,...data];
+const moduleOf = (...parts) => new W.Module(Uint8Array.of(0,97,115,109,1,0,0,0,...parts.flat()));
+const table = new W.Table({element:"anyfunc", initial:1});
+const shared = section(2,1,1,106,1,116,1,112,0,1);
+const imports = {j:{t:table}};
+const good = moduleOf(shared,section(7,1,1,116,1,0));
+const failing = moduleOf(
+    section(1,1,96,0,0),shared,section(3,1,0),
+    section(4,1,111,0,1),section(5,1,0,0),
+    section(7,2,1,109,2,0,1,102,0,0),section(8,0),
+    section(10,1,3,0,0,11)
+);
+const overflow = moduleOf(shared,section(5,1,0,0),section(11,1,0,65,0,11,1,7));
+const mismatch = moduleOf(section(2,1,1,106,1,116,1,112,0,2));
+function trap(module, error) {
+    try { new W.Instance(module,imports); }
+    catch (e) { if (e instanceof error) return; throw e; }
+    throw Error("expected failed instantiation");
+}
+// Active elements can publish a guest before a later segment traps. Keep
+// its private global reachable only via a JS wrapper throughout slot reuse.
+const partial = moduleOf(
+    section(1,1,96,0,1,127),shared,section(3,1,0),section(5,1,0,0),
+    section(6,1,127,0,65,42,11),section(9,1,0,65,0,11,1,0),
+    section(10,1,4,0,35,0,11),section(11,1,0,65,0,11,1,7)
+);
+trap(partial,W.RuntimeError);
+const saved = table.get(0);
+table.set(0,null);
+// Use the same store beyond wasmi's default limit for each failure phase.
+for (const [module,error] of [[failing,W.RuntimeError],[overflow,W.RuntimeError],[mismatch,W.LinkError]]) {
+    for (let i=0;i<10001;i++) trap(module,error);
+    if (new W.Instance(good,imports).exports.t !== table) throw Error("lost shared table");
+    if (saved() !== 42) throw Error("lost published function");
+}
+"#,
+    );
+    let output = run(&entry);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[cfg(feature = "wasm")]
+#[test]
 fn wasm_externref() {
     let dir = TempDir::new("wasm-externref");
     let entry = dir.write("entry.mjs", include_str!("../wasm_externref.mjs"));

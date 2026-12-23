@@ -93,6 +93,10 @@ default-features = false
 [dependencies.multi-stash]
 version = "0.2.0"
 
+[dependencies.slab]
+version = "0.4.12"
+default-features = false
+
 [dependencies.smallvec]
 version = "1.13.1"
 features = ["union"]

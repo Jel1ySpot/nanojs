@@ -57,6 +57,12 @@ pub struct PassiveDataSegmentBytes {
     bytes: Arc<[u8]>,
 }
 
+impl From<&[u8]> for PassiveDataSegmentBytes {
+    fn from(bytes: &[u8]) -> Self {
+        Self { bytes: bytes.into() }
+    }
+}
+
 impl AsRef<[u8]> for PassiveDataSegmentBytes {
     fn as_ref(&self) -> &[u8] {
         &self.bytes[..]

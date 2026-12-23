@@ -17,8 +17,8 @@ use std::{collections::HashMap, rc::Rc, sync::LazyLock};
 use wasmi::{
     core::{UntypedVal, ValType},
     Engine, Extern, ExternType, Func, FuncRef, Global, Instance, Memory, MemoryType, Module,
-    Mutability, ResumableCall, ResumableCallHostTrap, Store, StoreLimits, StoreLimitsBuilder,
-    Table, TableType, Val,
+    Mutability, ResumableCall, ResumableCallHostTrap, Store, StoreAllocations, StoreLimits,
+    StoreLimitsBuilder, Table, TableType, Val,
 };
 use wasmparser::{Parser, Payload};
 
@@ -33,10 +33,7 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
 #[rquickjs::class]
 struct Compiled {
     module: Module,
-    roots: Vec<String>,
     start: Option<String>,
-    functions: Vec<String>,
-    active_tables: Vec<usize>,
 }
 #[rquickjs::class]
 struct Pause {
@@ -70,10 +67,18 @@ native_class!(Pause);
 struct Attempt {
     first: usize,
     end: Option<usize>,
-    instance: Option<Instance>,
+    private_items: Vec<usize>,
     failed: externref::Failed,
 }
 native_class!(Attempt);
+
+// The JS function's WeakMap entry holds this lease. Reclamation never
+// relies on JS enumeration or the scheduling of finalization callbacks.
+#[rquickjs::class]
+struct FunctionLease {
+    _live: Rc<()>,
+}
+native_class!(FunctionLease);
 
 fn func_key(func: Func) -> u64 {
     u64::from(UntypedVal::from(FuncRef::from(func)))
@@ -94,8 +99,8 @@ struct Host<'js> {
 #[rquickjs::class]
 struct Machine<'js> {
     store: Store<Host<'js>>,
-    items: Vec<Extern>,
-    functions: HashMap<u64, usize>,
+    items: slab::Slab<Extern>,
+    functions: HashMap<u64, (usize, std::rc::Weak<()>)>,
     refs: externref::References<'js>,
 }
 impl<'js> Trace<'js> for Machine<'js> {
@@ -308,7 +313,7 @@ fn create<'js>(ctx: Ctx<'js>, interrupt: fn(&Ctx) -> bool) -> Result<Class<'js, 
         ctx,
         Machine {
             store,
-            items: vec![],
+            items: slab::Slab::new(),
             functions: HashMap::new(),
             refs: Default::default(),
         },
@@ -320,19 +325,24 @@ impl Machine<'_> {
     fn intern(&mut self, value: Extern) -> usize {
         if let Extern::Func(f) = value {
             let key = func_key(f);
-            if let Some(id) = self.functions.get(&key) {
-                return *id;
-            }
-            self.functions.insert(key, self.items.len());
+            return self
+                .functions
+                .entry(key)
+                .or_insert_with(|| (self.items.insert(value), std::rc::Weak::new()))
+                .0;
         }
-        self.items.push(value);
-        self.items.len() - 1
+        self.items.insert(value)
     }
 }
 
 #[rquickjs::methods]
 impl<'js> Machine<'js> {
-    fn resource(&mut self, ctx: Ctx<'js>, desc: Object<'js>) -> Result<usize> {
+    fn resource(
+        &mut self,
+        ctx: Ctx<'js>,
+        desc: Object<'js>,
+        attempt: Option<Class<'js, Attempt>>,
+    ) -> Result<usize> {
         let item = match desc.get::<_, String>("kind")?.as_str() {
             "memory" => Memory::new(
                 &mut self.store,
@@ -396,30 +406,40 @@ impl<'js> Machine<'js> {
                     _ => return Err(Exception::throw_type(&ctx, "Invalid global type")),
                 };
                 let val = self.read(&desc.get("initial")?, ty)?;
-                let global = Global::new(
-                    &mut self.store,
-                    val,
-                    if desc.get("mutable")? {
-                        Mutability::Var
-                    } else {
-                        Mutability::Const
-                    },
-                );
+                let mutable = if desc.get("mutable")? {
+                    Mutability::Var
+                } else {
+                    Mutability::Const
+                };
+                let global = if let Some(attempt) = &attempt {
+                    // An immutable value import creates a private Global.
+                    // Its pooled ExternRef, if any, has independent ownership.
+                    let (global, owned) = self
+                        .store
+                        .track_allocations(|store| Global::new(store, val, mutable));
+                    attempt.borrow_mut().failed.owned.push(owned);
+                    global
+                } else {
+                    Global::new(&mut self.store, val, mutable)
+                };
                 if ty == ValType::ExternRef {
                     self.refs.roots.push(Root::Global(global));
                 }
                 global.into()
             }
         };
-        self.items.push(item);
-        Ok(self.items.len() - 1)
+        let id = self.items.insert(item);
+        if let Some(attempt) = attempt {
+            attempt.borrow_mut().private_items.push(id);
+        }
+        Ok(id)
     }
 
     fn begin(&self) -> Attempt {
         Attempt {
             first: self.refs.roots.len(),
             end: None,
-            instance: None,
+            private_items: vec![],
             failed: externref::Failed {
                 generation: self.refs.generation,
                 ..Default::default()
@@ -427,29 +447,38 @@ impl<'js> Machine<'js> {
         }
     }
 
-    fn discard(&mut self, module: Class<'js, Compiled>, attempt: Class<'js, Attempt>) {
+    fn discard(&mut self, attempt: Class<'js, Attempt>) {
         let mut attempt = attempt.borrow_mut();
         let end = attempt.end.unwrap_or(self.refs.roots.len());
         let mut failed = std::mem::take(&mut attempt.failed);
         failed
             .roots
             .extend(self.refs.roots.drain(attempt.first..end));
-        if let Some(instance) = attempt.instance {
-            for name in &module.borrow().functions {
-                let func = instance
-                    .get_func(&self.store, name)
-                    .expect("private function export");
-                failed.functions.push(func_key(func));
-            }
+        // No exported object was returned. Functions may have escaped via
+        // shared tables, so remove their interned handles only during sweep.
+        for id in attempt.private_items.drain(..) {
+            self.items.remove(id);
         }
         self.refs.failed.push(failed);
     }
 
-    fn sweep(&mut self, wrappers: Vec<usize>) -> rquickjs::prelude::List<(bool, Vec<usize>)> {
-        let live = wrappers
-            .into_iter()
-            .filter_map(|id| self.items.get(id)?.into_func().map(func_key));
-        let released = self.refs.sweep(&self.store, live);
+    fn sweep(&mut self) -> rquickjs::prelude::List<(bool, Vec<usize>)> {
+        let live = self
+            .functions
+            .iter()
+            .filter_map(|(&key, (_, lease))| (lease.strong_count() > 0).then_some(key));
+        let (released, dead) = self.refs.sweep(&self.store, live);
+        for owned in dead {
+            for func in owned.functions() {
+                if let Some((id, _)) = self.functions.remove(&func_key(func)) {
+                    self.items.remove(id);
+                }
+            }
+            // SAFETY: recorded allocations exclude imports and reentrant calls.
+            // Sweep has ruled out live function leases, Wasm references and
+            // suspended stacks. Private memories never acquired JS views.
+            unsafe { self.store.release_allocations(owned) };
+        }
         rquickjs::prelude::List((!self.refs.failed.is_empty(), released))
     }
 
@@ -466,11 +495,13 @@ impl<'js> Machine<'js> {
         let mut imports = Vec::with_capacity(ids.len());
         for (item, id) in compiled.module.imports().zip(ids) {
             let value = if let ExternType::Func(ty) = item.ty() {
-                let func = Func::new(&mut self.store, ty.clone(), move |mut caller, args, _| {
-                    caller.data_mut().pending = Some((id, args.iter().cloned().collect()));
-                    Err(wasmi::Error::new("JS import"))
+                let (func, owned) = self.store.track_allocations(|store| {
+                    Func::new(store, ty.clone(), move |mut caller, args, _| {
+                        caller.data_mut().pending = Some((id, args.iter().cloned().collect()));
+                        Err(wasmi::Error::new("JS import"))
+                    })
                 });
-                attempt.failed.imports.push((func_key(func), id));
+                attempt.failed.imports.push((func_key(func), id, owned));
                 func.into()
             } else {
                 *self
@@ -480,22 +511,25 @@ impl<'js> Machine<'js> {
             };
             imports.push(value);
         }
-        // A later segment can trap after an active element has published
-        // functions. wasmi returns no Instance in that case. No guest code
-        // runs during linking, so only newly installed functions can escape.
-        let published = |store: &Store<Host<'js>>| {
-            let mut keys = std::collections::HashSet::new();
-            for &idx in &compiled.active_tables {
-                if let Extern::Table(table) = imports[idx] {
-                    Root::Table(table).visit_functions(store, |key| {
-                        keys.insert(key);
-                    });
-                }
-            }
-            keys
-        };
-        let before = published(&self.store);
-        let instance = match Instance::new(&mut self.store, &compiled.module, &imports) {
+        // Record even a partial link. Stop recording before start can reenter
+        // JS or allocate unrelated resources in this store.
+        let (instance, owned) = self
+            .store
+            .track_allocations(|store| Instance::new(store, &compiled.module, &imports));
+        self.refs.roots.extend(owned.tables().map(Root::Table));
+        self.refs.roots.extend(
+            owned
+                .globals()
+                .filter(|g| {
+                    matches!(
+                        g.ty(&self.store).content(),
+                        ValType::ExternRef | ValType::FuncRef
+                    )
+                })
+                .map(Root::Global),
+        );
+        attempt.failed.owned.push(owned);
+        let instance = match instance {
             Ok(instance) => instance,
             Err(e) => {
                 use wasmi::errors::{ErrorKind, InstantiationError};
@@ -508,40 +542,27 @@ impl<'js> Machine<'js> {
                     }
                     _ => return Err(error(&ctx, e)),
                 };
-                let after = published(&self.store);
-                let hosts: std::collections::HashSet<_> =
-                    attempt.failed.imports.iter().map(|&(key, _)| key).collect();
-                attempt.failed.functions.extend(
-                    after
-                        .difference(&before)
-                        .filter(|key| !hosts.contains(*key))
-                        .copied(),
-                );
                 let trap = Exception::from_message(ctx.clone(), message)?;
                 trap.as_object().set("name", "RuntimeError")?;
                 return Err(trap.throw());
             }
         };
-        for name in &compiled.roots {
-            match instance.get_export(&self.store, name) {
-                Some(Extern::Global(g)) => self.refs.roots.push(Root::Global(g)),
-                Some(Extern::Table(t)) => self.refs.roots.push(Root::Table(t)),
-                _ => return Err(error(&ctx, "missing reference storage")),
-            }
-        }
         let mut ids = vec![];
         for name in names.into_iter().chain(compiled.start.iter().cloned()) {
             let value = instance
                 .get_export(&self.store, &name)
                 .ok_or_else(|| error(&ctx, "missing export"))?;
-            ids.push(self.intern(value));
+            let id = self.intern(value);
+            if !matches!(value, Extern::Func(_)) {
+                attempt.private_items.push(id);
+            }
+            ids.push(id);
         }
         attempt.end = Some(self.refs.roots.len());
-        attempt.instance = Some(instance);
         Ok(ids)
     }
 
-    fn describe(&self, ctx: Ctx<'js>, id: usize) -> Result<Object<'js>> {
+    fn describe(&mut self, ctx: Ctx<'js>, id: usize) -> Result<Object<'js>> {
         let item = self
             .items
             .get(id)
@@ -549,6 +570,13 @@ impl<'js> Machine<'js> {
         let obj = Object::new(ctx.clone())?;
         match item {
             Extern::Func(f) => {
+                let (_, lease) = self
+                    .functions
+                    .get_mut(&func_key(*f))
+                    .expect("interned function");
+                let live = lease.upgrade().unwrap_or_default();
+                *lease = Rc::downgrade(&live);
+                obj.set("lease", FunctionLease { _live: live })?;
                 obj.set("length", f.ty(&self.store).params().len())?;
             }
             Extern::Global(g) => {

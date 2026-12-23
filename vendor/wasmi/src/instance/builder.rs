@@ -182,6 +182,11 @@ impl InstanceEntityBuilder {
         self.elem_segments.push(segment);
     }
 
+    /// Number of segments initialized before a trap.
+    pub(crate) fn segment_counts(&self) -> (usize, usize) {
+        (self.elem_segments.len(), self.data_segments.len())
+    }
+
     /// Finishes constructing the [`InstanceEntity`].
     pub fn finish(self) -> InstanceEntity {
         InstanceEntity {

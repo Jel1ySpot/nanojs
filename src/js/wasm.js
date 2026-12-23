@@ -132,13 +132,13 @@ const collectedFunctions = new FinalizationRegistry(({ group, id }) => {
 });
 function sweep(g) {
     if (!g.failed) return;
-    const [pending, released] = g.machine.sweep([...g.functions.keys()]);
+    const [pending, released] = g.machine.sweep();
     g.failed = pending;
     for (const id of released) g.callbacks.delete(id);
 }
 // Materialize standalone resources when first linked. This lets independent
 // Memory, Global and Table constructors participate in a single store.
-function bind(state, g) {
+function bind(state, g, attempt) {
     if (state.shared)
         throw new LinkError("Guest access to shared WebAssembly memory requires threads support");
     if (state.g) {
@@ -146,7 +146,7 @@ function bind(state, g) {
             throw new LinkError("Cannot combine resources from independent Wasm stores");
         return state.id;
     }
-    const id = g.machine.resource(state);
+    const id = g.machine.resource(state, attempt);
     state.id = id;
     state.g = g;
     if (state.kind === "table") delete state.entries;
@@ -413,13 +413,13 @@ function execute(g, id, mode, many, a, b, c, pause) {
 function wrapFunction(g, id, index) {
     const cached = g.functions.get(id)?.deref();
     if (cached) return cached;
-    const { length } = g.machine.describe(id);
+    const { length, lease } = g.machine.describe(id);
     const fn =
         length <= 3
             ? (a, b, c) => execute(g, id, "call", undefined, a, b, c)
             : (...args) => execute(g, id, "call", args);
     Object.defineProperties(fn, { length: { value: length }, name: { value: String(index) } });
-    functions.set(fn, { g, id });
+    functions.set(fn, { g, id, lease });
     g.functions.set(id, new WeakRef(fn));
     collectedFunctions.register(fn, { group: new WeakRef(g), id });
     return fn;
@@ -551,7 +551,8 @@ class Instance {
                 ids.push(register({ fn, params: item.params, count: item.results }));
             }
         }
-        for (const s of inputs) ids.push(s.fn ? register(s) : s.owned ? bind(s.owned, g) : s.id);
+        for (const s of inputs)
+            ids.push(s.fn ? register(s) : s.owned ? bind(s.owned, g, attempt) : s.id);
         const exports = Object.create(null);
         let handles;
         try {
@@ -563,7 +564,7 @@ class Instance {
             );
             if (info.start) execute(g, handles.pop(), "start", []);
         } catch (e) {
-            g.machine.discard(info.module, attempt);
+            g.machine.discard(attempt);
             g.failed = true;
             if (handles) throw e;
             if (e.name === "RuntimeError") throw new RuntimeError(e.message);

@@ -49,8 +49,8 @@ impl Root {
 #[derive(Default)]
 pub(super) struct Failed {
     pub roots: Vec<Root>,
-    pub functions: Vec<u64>,
-    pub imports: Vec<(u64, usize)>,
+    pub owned: Vec<StoreAllocations>,
+    pub imports: Vec<(u64, usize, StoreAllocations)>,
     pub generation: u64,
 }
 
@@ -128,17 +128,17 @@ impl<'js> References<'js> {
         &mut self,
         store: &Store<Host<'js>>,
         wrappers: impl Iterator<Item = u64>,
-    ) -> Vec<usize> {
+    ) -> (Vec<usize>, Vec<StoreAllocations>) {
         let pinned = self.stacks.iter().rev().find_map(Weak::upgrade);
         let mut owners = HashMap::new();
         let mut hosts = HashMap::new();
         let mut marked = vec![false; self.failed.len()];
         let mut pending = vec![];
         for (index, group) in self.failed.iter().enumerate() {
-            for &key in &group.functions {
-                owners.insert(key, index);
+            for func in group.owned.iter().flat_map(StoreAllocations::functions) {
+                owners.insert(func_key(func), index);
             }
-            for &(key, _) in &group.imports {
+            for &(key, _, _) in &group.imports {
                 hosts.insert(key, false);
             }
             if pinned
@@ -173,7 +173,7 @@ impl<'js> References<'js> {
         }
 
         let mut released = vec![];
-        let mut removed = false;
+        let mut dead = vec![];
         let mut marks = marked.into_iter();
         self.failed.retain_mut(|group| {
             if marks.next().unwrap() {
@@ -181,23 +181,23 @@ impl<'js> References<'js> {
             }
             // A table may contain a host import directly. It needs just
             // the callback, with no dependency on the guest's private roots.
-            removed |= !group.roots.is_empty();
             group.roots = vec![];
-            group.functions = vec![];
-            group.imports.retain(|(key, callback)| {
-                if hosts[key] {
-                    return true;
+            dead.append(&mut group.owned);
+            for (key, callback, owned) in std::mem::take(&mut group.imports) {
+                if hosts[&key] {
+                    group.imports.push((key, callback, owned));
+                } else {
+                    released.push(callback);
+                    dead.push(owned);
                 }
-                released.push(*callback);
-                false
-            });
+            }
             !group.imports.is_empty()
         });
-        if removed || !released.is_empty() {
+        if !dead.is_empty() {
             self.budget = 0;
             self.collect(store);
         }
-        released
+        (released, dead)
     }
 
     // Called after returning to JS, including traps. Passive element segments

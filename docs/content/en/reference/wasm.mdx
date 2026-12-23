@@ -30,7 +30,9 @@ A mutable global import requires a matching `WebAssembly.Global`. An immutable `
 
 During instantiation, an incompatible import raises `WebAssembly.LinkError`. An out-of-bounds active data or element segment raises `WebAssembly.RuntimeError`. If the start function fails, earlier writes to imported resources remain visible.
 
-A Wasm function published before a failed start remains callable through a table or a JavaScript function obtained from it. nanojs releases the failed instance’s private references and callbacks once its functions are unreachable from live Wasm storage, suspended calls and JavaScript wrappers. A directly published host function keeps only its own callback alive. The timing of JavaScript garbage collection varies by engine.
+A function written to an imported table before a segment or start trap remains callable, including through a JavaScript wrapper obtained from the table. A directly published host function keeps only its own callback alive.
+
+When a link or start fails, nanojs releases the failed instance’s private memory, tables, globals and callbacks and returns its slots to the shared wasmi store once no live Wasm storage, suspended call or JavaScript wrapper can reach its functions. Imported resources and successful nested instances keep their state. JavaScript garbage collection can delay the release of a wrapper.
 
 ## Functions
 

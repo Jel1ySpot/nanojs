@@ -13,7 +13,11 @@ use rquickjs::{
     Object, Result, TypedArray, Value,
 };
 use smallvec::SmallVec;
-use std::{collections::HashMap, rc::Rc, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, Mutex, Weak},
+};
 use wasmi::{
     core::{UntypedVal, ValType},
     Engine, Extern, ExternType, Func, FuncRef, Global, Instance, Memory, MemoryType, Module,
@@ -22,18 +26,29 @@ use wasmi::{
 };
 use wasmparser::{Parser, Payload};
 
-static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
+// wasmi's code map is append-only. Give each compilation its own lifetime,
+// including unsuccessful and abandoned streaming compilations.
+fn new_engine() -> Engine {
     let mut config = wasmi::Config::default();
     config.wasm_memory64(true).consume_fuel(true);
     #[cfg(feature = "simd")]
     config.wasm_simd(true);
     Engine::new(&config)
-});
+}
+
+// A resource can connect independently compiled modules to the same store.
+// Reuse translations across all stores sharing the first module's engine.
+#[derive(Default)]
+struct LinkedModules {
+    copies: Mutex<HashMap<Arc<[u8]>, (Weak<LinkedModules>, Module)>>,
+}
 
 #[rquickjs::class]
 struct Compiled {
     module: Module,
     start: Option<String>,
+    link_bytes: Option<Arc<[u8]>>,
+    linked: Arc<LinkedModules>,
 }
 #[rquickjs::class]
 struct Pause {
@@ -99,6 +114,7 @@ struct Host<'js> {
 #[rquickjs::class]
 struct Machine<'js> {
     store: Store<Host<'js>>,
+    linked: Arc<LinkedModules>,
     items: slab::Slab<Extern>,
     functions: HashMap<u64, (usize, std::rc::Weak<()>)>,
     refs: externref::References<'js>,
@@ -143,7 +159,7 @@ fn validate<'js>(ctx: Ctx<'js>, data: TypedArray<'js, u8>, shared: bool) -> Resu
     // Validation only borrows the bytes and makes no JS calls.
     let bytes =
         unsafe { data.as_bytes() }.ok_or_else(|| Exception::throw_type(&ctx, "Detached buffer"))?;
-    Ok(Module::validate(&ENGINE, bytes).is_ok()
+    Ok(Module::validate(&new_engine(), bytes).is_ok()
         || (shared
             && (shared::MemoryModule::parse(bytes).is_some()
                 || threaded::Threaded::compile(bytes).is_some())))
@@ -152,7 +168,7 @@ fn compile<'js>(ctx: Ctx<'js>, bytes: TypedArray<'js, u8>) -> Result<Object<'js>
     // No JS calls while accessing the backing store.
     let bytes = unsafe { bytes.as_bytes() }
         .ok_or_else(|| Exception::throw_type(&ctx, "Detached buffer"))?;
-    compiler::Plan::compile(Module::new(&ENGINE, bytes), bytes)
+    compiler::Plan::compile(bytes)
         .map_err(|e| error(&ctx, e))?
         .describe(ctx)
 }
@@ -294,13 +310,25 @@ impl<'js> Machine<'js> {
     }
 }
 
-fn create<'js>(ctx: Ctx<'js>, interrupt: fn(&Ctx) -> bool) -> Result<Class<'js, Machine<'js>>> {
+fn create<'js>(
+    ctx: Ctx<'js>,
+    module: Option<Class<'js, Compiled>>,
+    interrupt: fn(&Ctx) -> bool,
+) -> Result<Class<'js, Machine<'js>>> {
+    let (engine, linked) = match module {
+        Some(module) => {
+            let module = module.borrow();
+            (module.module.engine().clone(), module.linked.clone())
+        }
+        // WASI can bind standalone memory before any module is linked.
+        None => (new_engine(), Arc::default()),
+    };
     let limits = StoreLimitsBuilder::new()
         .memory_size(256 * 1024 * 1024)
         .table_elements(1_000_000)
         .build();
     let mut store = Store::new(
-        &ENGINE,
+        &engine,
         Host {
             interrupt,
             limits,
@@ -313,6 +341,7 @@ fn create<'js>(ctx: Ctx<'js>, interrupt: fn(&Ctx) -> bool) -> Result<Class<'js, 
         ctx,
         Machine {
             store,
+            linked,
             items: slab::Slab::new(),
             functions: HashMap::new(),
             refs: Default::default(),
@@ -491,9 +520,12 @@ impl<'js> Machine<'js> {
         attempt: Class<'js, Attempt>,
     ) -> Result<Vec<usize>> {
         let compiled = module.borrow();
+        let module = compiled
+            .for_store(self.store.engine(), &self.linked)
+            .map_err(|e| error(&ctx, e))?;
         let mut attempt = attempt.borrow_mut();
         let mut imports = Vec::with_capacity(ids.len());
-        for (item, id) in compiled.module.imports().zip(ids) {
+        for (item, id) in module.imports().zip(ids) {
             let value = if let ExternType::Func(ty) = item.ty() {
                 let (func, owned) = self.store.track_allocations(|store| {
                     Func::new(store, ty.clone(), move |mut caller, args, _| {
@@ -515,7 +547,7 @@ impl<'js> Machine<'js> {
         // JS or allocate unrelated resources in this store.
         let (instance, owned) = self
             .store
-            .track_allocations(|store| Instance::new(store, &compiled.module, &imports));
+            .track_allocations(|store| Instance::new(store, &module, &imports));
         self.refs.roots.extend(owned.tables().map(Root::Table));
         self.refs.roots.extend(
             owned
@@ -819,7 +851,9 @@ pub fn bindings<'js>(
     obj.set("sections", Function::new(ctx.clone(), sections)?)?;
     obj.set(
         "create",
-        Function::new(ctx.clone(), move |ctx| create(ctx, interrupt))?,
+        Function::new(ctx.clone(), move |ctx, module| {
+            create(ctx, module, interrupt)
+        })?,
     )?;
     obj.set(
         "detach",

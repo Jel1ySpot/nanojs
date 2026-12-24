@@ -9,6 +9,36 @@ use std::io::{self, Read};
 type Exports = Vec<(String, u32)>;
 
 impl Compiled {
+    pub(super) fn for_store(
+        &self,
+        engine: &Engine,
+        linked: &LinkedModules,
+    ) -> std::result::Result<Module, wasmi::Error> {
+        if Engine::same(self.module.engine(), engine) {
+            return Ok(self.module.clone());
+        }
+        // Function imports go through JS. Only an already bound memory,
+        // table or global can select a different engine.
+        let bytes = self
+            .link_bytes
+            .as_ref()
+            .ok_or_else(|| wasmi::Error::new("Missing WebAssembly resource import"))?;
+        let mut copies = linked.copies.lock().unwrap();
+        if let Some((source, module)) = copies.get_mut(bytes) {
+            *source = Arc::downgrade(&self.linked);
+            return Ok(module.clone());
+        }
+        // The engine owns the instructions needed by live instances. Keep
+        // source bytes and module metadata only for reusable translations.
+        copies.retain(|_, (source, _)| source.strong_count() != 0);
+        let module = Module::new(engine, bytes)?;
+        copies.insert(
+            bytes.clone(),
+            (Arc::downgrade(&self.linked), module.clone()),
+        );
+        Ok(module)
+    }
+
     // Run start through the resumable call path so imports can reenter the
     // store. Keep the validated original for JS reflection and worker cloning.
     pub(super) fn prepare(
@@ -56,8 +86,9 @@ impl Compiled {
                 _ => {}
             }
         }
-        let module = if start.is_none() {
-            module
+        let rewritten;
+        let (module, bytes) = if start.is_none() {
+            (module, bytes)
         } else {
             let mut out = wasm_encoder::Module::new();
             let mut pending = Some(section);
@@ -81,9 +112,25 @@ impl Compiled {
             if let Some(section) = pending {
                 out.section(&section);
             }
-            Module::new(&ENGINE, &out.finish()).map_err(|e| e.to_string())?
+            // Discard the original translation before compiling the new one.
+            drop(module);
+            rewritten = out.finish();
+            let module = Module::new(&new_engine(), &rewritten).map_err(|e| e.to_string())?;
+            (module, rewritten.as_slice())
         };
-        Ok((Self { module, start }, exports))
+        let link_bytes = module
+            .imports()
+            .any(|item| !matches!(item.ty(), ExternType::Func(_)))
+            .then(|| Arc::from(bytes));
+        Ok((
+            Self {
+                module,
+                start,
+                link_bytes,
+                linked: Arc::default(),
+            },
+            exports,
+        ))
     }
 }
 
@@ -93,7 +140,10 @@ pub(super) enum Plan {
     Threaded(Box<threaded::Threaded>),
 }
 impl Plan {
-    pub(super) fn compile(
+    pub(super) fn compile(bytes: &[u8]) -> std::result::Result<Self, String> {
+        Self::from_result(Module::new(&new_engine(), bytes), bytes)
+    }
+    fn from_result(
         result: std::result::Result<Module, wasmi::Error>,
         bytes: &[u8],
     ) -> std::result::Result<Self, String> {
@@ -124,15 +174,6 @@ pub struct Compilation {
     bytes: Vec<u8>,
 }
 impl Compilation {
-    fn finish(
-        result: std::result::Result<Module, wasmi::Error>,
-        bytes: Vec<u8>,
-    ) -> std::result::Result<Self, String> {
-        Ok(Self {
-            plan: Plan::compile(result, &bytes)?,
-            bytes,
-        })
-    }
     pub fn into_js<'js>(self, ctx: &Ctx<'js>) -> Result<Value<'js>> {
         let info = self.plan.describe(ctx.clone())?;
         info.set("data", TypedArray::new(ctx.clone(), self.bytes)?)?;
@@ -159,7 +200,7 @@ fn compile_async<'js>(
     let bytes = snapshot(data)?;
     let (tx, rx) = async_channel::bounded(1);
     blocking::unblock(move || {
-        let result = Compilation::finish(Module::new(&ENGINE, &bytes), bytes);
+        let result = Plan::compile(&bytes).map(|plan| Compilation { plan, bytes });
         let _ = tx.try_send(result.map(Some));
     })
     .detach();
@@ -227,7 +268,7 @@ fn stream(ctx: Ctx) -> Result<Class<Stream>> {
                 pos: 0,
                 eof: false,
             };
-            let result = Module::new_streaming(&ENGINE, &mut reader);
+            let result = Module::new_streaming(&new_engine(), &mut reader);
             if result.is_err() && shared::declares_shared(&reader.bytes) && !reader.eof {
                 // The interpreter stops at the first shared declaration.
                 if let Err(err) = io::copy(&mut reader, &mut io::sink()) {
@@ -235,7 +276,8 @@ fn stream(ctx: Ctx) -> Result<Class<Stream>> {
                     return;
                 }
             }
-            let result = Compilation::finish(result, reader.bytes);
+            let bytes = reader.bytes;
+            let result = Plan::from_result(result, &bytes).map(|plan| Compilation { plan, bytes });
             let _ = reader.replies.try_send(result.map(Some));
         })
         .map_err(|e| error(&ctx, e))?;
@@ -275,4 +317,62 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, schedule: Schedule
         })?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compile(bytes: &[u8]) -> Compiled {
+        let Plan::Interpreted(compiled, _) = Plan::compile(bytes).unwrap() else {
+            panic!("expected an interpreted module")
+        };
+        compiled
+    }
+
+    #[test]
+    fn compiled_code_lives_only_as_long_as_its_module_or_store() {
+        // (module (func (export "f") (result i32) i32.const 42))
+        let bytes = b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\
+                      \x07\x05\x01\x01f\0\0\x0a\x06\x01\x04\0\x41\x2a\x0b";
+        let first = compile(bytes);
+        let engine = first.module.engine().weak();
+        let mut store = Store::new(first.module.engine(), ());
+        store.set_fuel(1000).unwrap();
+        let instance = Instance::new(&mut store, &first.module, &[]).unwrap();
+        drop(first);
+        for _ in 0..8 {
+            let other = compile(bytes);
+            let temporary = other.module.engine().weak();
+            drop(other);
+            assert!(temporary.upgrade().is_none());
+        }
+        let f = instance.get_typed_func::<(), i32>(&store, "f").unwrap();
+        assert_eq!(f.call(&mut store, ()).unwrap(), 42);
+        drop(store);
+        assert!(engine.upgrade().is_none());
+    }
+
+    #[test]
+    fn linked_code_is_reused_without_pinning_the_source_engine() {
+        // (module (import "j" "t" (table 1 funcref)) (func) (start 0))
+        let bytes = b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x02\x09\x01\x01j\x01t\x01\x70\0\x01\
+                      \x03\x02\x01\0\x08\x01\0\x0a\x04\x01\x02\0\x0b";
+        let compiled = compile(bytes);
+        let source = compiled.module.engine().weak();
+        let engine = new_engine();
+        let linked = LinkedModules::default();
+        for _ in 0..3 {
+            let copy = compiled.for_store(&engine, &linked).unwrap();
+            assert!(Engine::same(copy.engine(), &engine));
+            assert!(copy.get_export(compiled.start.as_ref().unwrap()).is_some());
+        }
+        assert_eq!(linked.copies.lock().unwrap().len(), 1);
+        drop(compiled);
+        assert!(source.upgrade().is_none());
+        let target = engine.weak();
+        drop(engine);
+        drop(linked);
+        assert!(target.upgrade().is_none());
+    }
 }

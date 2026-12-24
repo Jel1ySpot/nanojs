@@ -288,7 +288,7 @@ impl Threaded {
             .parse_core_module(&mut out, Parser::new(0), bytes)
             .ok()?;
         let out = out.finish();
-        let module = Module::new(&ENGINE, &out).ok()?;
+        let module = Module::new(&new_engine(), &out).ok()?;
         let (module, exports) = Compiled::prepare(module, &out).ok()?;
         Some(Self {
             module,

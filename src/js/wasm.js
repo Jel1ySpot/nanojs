@@ -112,9 +112,9 @@ function limits(desc, max, max64 = max) {
         throw new RangeError("Invalid WebAssembly limits");
     return { initial, maximum, is64 };
 }
-function group() {
+function group(module) {
     return {
-        machine: native.create(),
+        machine: native.create(module),
         callbacks: new Map(),
         nextCallback: 0,
         functions: new Map(),
@@ -532,7 +532,7 @@ class Instance {
             byKind[item.kind].push(value);
             inputs.push(state);
         }
-        g ??= group();
+        g ??= group(info.module);
         const ids = [];
         function register(callback) {
             const id = g.nextCallback++;

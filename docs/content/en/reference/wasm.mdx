@@ -6,6 +6,8 @@ The independent `wasm` feature installs `globalThis.WebAssembly` backed by wasmi
 
 Compiled code belongs to a module and the stores that use its engine. Importing a memory, table or global already bound to another store can require a new translation in that store's engine. The engine releases its code when the last module, store and suspended call using it are gone. A long-lived shared store can therefore retain code from multiple modules.
 
+On Linux with glibc, nanojs calls `malloc_trim(0)` after engines collectively release at least 16 MiB of code storage. The drop in resident memory depends on how many heap pages are fully free.
+
 With `node` and `async-io`, set `shared: true` and specify `maximum`. Workers share the backing store and page count. After growth, read `memory.buffer` again for the larger view; existing views retain their length. The runtime caps each memory at 256 MiB.
 
 Modules with one shared wasm32 memory support scalar loads and stores, bulk memory, atomic operations and WASI Preview 1 pthreads with a host-provided `wasi.thread-spawn` import. `node:wasi` requires the `node` and `wasm` features. Memory-only modules also support fixed-size shared memory64.

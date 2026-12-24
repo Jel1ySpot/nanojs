@@ -6,6 +6,8 @@
 
 编译代码由模块和使用同一引擎的 Store 共同持有。导入已绑定到其他 Store 的内存、表或全局变量时，可能需要在目标 Store 的引擎中重新编译。最后一个使用该引擎的模块、Store 和挂起调用都释放后，引擎才会释放编译代码。因此，长期存活的共享 Store 可能保留多个模块的代码。
 
+在使用 glibc 的 Linux 上，各引擎累计释放至少 16 MiB 的编译代码存储空间后，nanojs 会调用 `malloc_trim(0)`。常驻内存的降幅取决于堆中完全空闲的内存页数量。
+
 启用 `node` 和 `async-io` 后，设置 `shared: true` 并指定 `maximum`，即可让 Worker 共享内存与页数。扩充后请重新读取 `memory.buffer` 取得较大的视图，原有视图的长度保持不变。每份内存上限为 256 MiB。
 
 使用单个共享 wasm32 内存的模块支持标量读写、批次内存操作与原子操作。由主机提供 `wasi.thread-spawn` 导入函数即可执行 WASI Preview 1 pthread。`node:wasi` 需要 `node` 和 `wasm` 功能。仅声明内存的模块也支持固定大小的共享 memory64。

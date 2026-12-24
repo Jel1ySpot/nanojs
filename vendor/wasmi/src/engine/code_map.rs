@@ -72,6 +72,27 @@ impl ArenaIndex for EngineFunc {
 pub struct CodeMap {
     funcs: Mutex<Arena<EngineFunc, FuncEntity>>,
     features: WasmFeatures,
+    on_release: Option<fn(usize)>,
+}
+
+impl Drop for CodeMap {
+    fn drop(&mut self) {
+        let Some(report) = self.on_release else {
+            return;
+        };
+        let funcs = mem::take(self.funcs.get_mut());
+        if funcs.is_empty() {
+            return;
+        }
+        let mut bytes = funcs.len() * mem::size_of::<FuncEntity>();
+        for (_, func) in &funcs {
+            if let FuncEntity::Compiled(body) = func {
+                bytes += mem::size_of_val(&*body.instrs) + mem::size_of_val(&*body.consts);
+            }
+        }
+        drop(funcs);
+        report(bytes);
+    }
 }
 
 /// A range of [`EngineFunc`]s with contiguous indices.
@@ -214,6 +235,7 @@ impl CodeMap {
         Self {
             funcs: Mutex::new(Arena::default()),
             features: config.wasm_features(),
+            on_release: config.code_release,
         }
     }
 

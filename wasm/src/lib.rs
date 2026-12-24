@@ -5,6 +5,8 @@ mod externref;
 mod memory;
 mod shared;
 mod threaded;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod trim;
 use externref::Root;
 use rquickjs::{
     class::{Trace, Tracer},
@@ -33,6 +35,8 @@ fn new_engine() -> Engine {
     config.wasm_memory64(true).consume_fuel(true);
     #[cfg(feature = "simd")]
     config.wasm_simd(true);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    config.on_code_release(trim::released);
     Engine::new(&config)
 }
 

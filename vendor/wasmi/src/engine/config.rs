@@ -26,6 +26,7 @@ pub struct Config {
     compilation_mode: CompilationMode,
     /// Enforced limits for Wasm module parsing and compilation.
     limits: EnforcedLimits,
+    pub(super) code_release: Option<fn(usize)>,
 }
 
 /// The chosen mode of Wasm to Wasmi bytecode compilation.
@@ -56,11 +57,19 @@ impl Default for Config {
             fuel_costs: FuelCostsProvider::default(),
             compilation_mode: CompilationMode::default(),
             limits: EnforcedLimits::default(),
+            code_release: None,
         }
     }
 }
 
 impl Config {
+    /// Reports the function arena, instructions and constants in bytes after
+    /// the engine frees its code map. The callback may run on any thread.
+    pub fn on_code_release(&mut self, callback: fn(usize)) -> &mut Self {
+        self.code_release = Some(callback);
+        self
+    }
+
     /// Returns the default [`WasmFeatures`].
     fn default_features() -> WasmFeatures {
         let mut features = WasmFeatures::empty();

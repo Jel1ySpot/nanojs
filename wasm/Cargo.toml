@@ -25,5 +25,5 @@ wasi-common = { version = "31", default-features = false, features = ["sync"], o
 wiggle = { version = "31", default-features = false, optional = true }
 cap-std = { version = "3", optional = true }
 
-[target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
+[target.'cfg(all(target_os = "linux", any(target_pointer_width = "64", target_env = "gnu")))'.dependencies]
 libc = "0.2"

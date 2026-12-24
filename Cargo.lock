@@ -2331,7 +2331,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nanojs"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-channel 2.5.0",
  "async-io",
@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "njx"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

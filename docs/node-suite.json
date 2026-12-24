@@ -3972,6 +3972,20 @@
       }
     },
     {
+      "file": "parallel/test-trace-events-category-used.js",
+      "platform": "linux",
+      "category": "engine-difference",
+      "rationale": "The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check.",
+      "verify": {
+        "exit": 1,
+        "contains": [
+          "<binary>: bad option: --trace-event-categories",
+          "test-trace-events-category-used.js:32:10"
+        ],
+        "sha256": "af5ef1408c0ab23eee4c2e6c6bd97f00dbb347bfe8c33d930f9ca0467b33f393"
+      }
+    },
+    {
       "file": "parallel/test-trace-events-console.js",
       "platform": "linux",
       "category": "engine-difference",
@@ -4220,20 +4234,6 @@
           "ERR_ASSERTION"
         ],
         "sha256": "4ca90b0472b6f8978dd9c9589976bf2a0dae12d260e306d9e0df87cae4aef614"
-      }
-    },
-    {
-      "file": "parallel/test-tracing-no-crash.js",
-      "platform": "linux",
-      "category": "engine-difference",
-      "rationale": "The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check.",
-      "verify": {
-        "exit": 1,
-        "contains": [
-          "<binary>: bad option: --trace-event-categories",
-          "test-tracing-no-crash.js:20:3"
-        ],
-        "sha256": "f48f5d929960ef3e9833fdb65e7e34bf6a037ec9e4e1e8f5d1a4007bb4096853"
       }
     },
     {
@@ -4981,8 +4981,8 @@
   "results": [
     {
       "name": "Total",
-      "passed": 3721,
-      "failed": 574,
+      "passed": 3719,
+      "failed": 576,
       "skipped": 331,
       "overlay": 284,
       "rate": "86.6%"
@@ -5158,10 +5158,10 @@
     {
       "name": "other",
       "passed": 273,
-      "failed": 131,
+      "failed": 132,
       "skipped": 12,
-      "overlay": 75,
-      "rate": "67.6%"
+      "overlay": 74,
+      "rate": "67.4%"
     },
     {
       "name": "path",
@@ -5221,11 +5221,11 @@
     },
     {
       "name": "sqlite",
-      "passed": 18,
-      "failed": 2,
+      "passed": 17,
+      "failed": 3,
       "skipped": 0,
       "overlay": 0,
-      "rate": "90.0%"
+      "rate": "85.0%"
     },
     {
       "name": "stream",
@@ -5261,19 +5261,19 @@
     },
     {
       "name": "tls",
-      "passed": 220,
-      "failed": 13,
+      "passed": 219,
+      "failed": 14,
       "skipped": 14,
       "overlay": 1,
-      "rate": "94.4%"
+      "rate": "94.0%"
     },
     {
       "name": "trace_events",
       "passed": 1,
-      "failed": 4,
+      "failed": 3,
       "skipped": 2,
-      "overlay": 22,
-      "rate": "20.0%"
+      "overlay": 23,
+      "rate": "25.0%"
     },
     {
       "name": "tty",

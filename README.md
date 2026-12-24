@@ -220,7 +220,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 
 | Module | Passed | Failed | Skipped | Overlay | Pass rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Total** | 3721 | 574 | 331 | 284 | 86.6% |
+| **Total** | 3719 | 576 | 331 | 284 | 86.6% |
 | `assert` | 15 | 3 | 0 | 1 | 83.3% |
 | `async_hooks` | 50 | 5 | 0 | 1 | 90.9% |
 | `buffer` | 57 | 11 | 0 | 3 | 83.8% |
@@ -242,7 +242,7 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `module` | 69 | 5 | 9 | 4 | 93.2% |
 | `net` | 169 | 8 | 0 | 0 | 95.5% |
 | `os` | 6 | 2 | 0 | 0 | 75.0% |
-| `other` | 273 | 131 | 12 | 75 | 67.6% |
+| `other` | 273 | 132 | 12 | 74 | 67.4% |
 | `path` | 16 | 0 | 1 | 0 | 100.0% |
 | `perf_hooks` | 33 | 9 | 0 | 2 | 78.6% |
 | `process` | 155 | 13 | 6 | 9 | 92.3% |
@@ -250,13 +250,13 @@ passed ÷ (passed + failed). A dash means no files contributed to the rate.
 | `quic` | 0 | 5 | 259 | 0 | 0.0% |
 | `readline` | 15 | 7 | 0 | 0 | 68.2% |
 | `repl` | 81 | 20 | 2 | 1 | 80.2% |
-| `sqlite` | 18 | 2 | 0 | 0 | 90.0% |
+| `sqlite` | 17 | 3 | 0 | 0 | 85.0% |
 | `stream` | 288 | 22 | 0 | 0 | 92.9% |
 | `string_decoder` | 3 | 0 | 0 | 0 | 100.0% |
 | `test` | 66 | 18 | 0 | 2 | 78.6% |
 | `timers` | 46 | 15 | 0 | 0 | 75.4% |
-| `tls` | 220 | 13 | 14 | 1 | 94.4% |
-| `trace_events` | 1 | 4 | 2 | 22 | 20.0% |
+| `tls` | 219 | 14 | 14 | 1 | 94.0% |
+| `trace_events` | 1 | 3 | 2 | 23 | 25.0% |
 | `tty` | 2 | 1 | 0 | 0 | 66.7% |
 | `url` | 40 | 3 | 0 | 1 | 93.0% |
 | `util` | 29 | 16 | 2 | 1 | 64.4% |
@@ -543,6 +543,7 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-trace-events-async-hooks.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
 | `parallel/test-trace-events-binding.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
 | `parallel/test-trace-events-bootstrap.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
+| `parallel/test-trace-events-category-used.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-console.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-environment.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-file-pattern.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
@@ -560,7 +561,6 @@ TAP failure or standalone script output. Matches in failed files are included be
 | `parallel/test-trace-events-vm.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-trace-events-worker-metadata-with-name.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
 | `parallel/test-trace-events-worker-metadata.js` | Standalone script | linux | engine-difference | The assertion looks for the trace file produced by Node's trace event recorder. QuickJS does not generate that trace stream. |
-| `parallel/test-tracing-no-crash.js` | Standalone script | linux | engine-difference | The probe needs Node's trace event recorder. nanojs rejects --trace-event-categories before the child can perform the check. |
 | `parallel/test-url-parse-deprecation.js` | Standalone script | linux | upstream-assumption | The unmatched callbacks check Node's legacy DEP0169 deprecation warning policy. Each missed callback originates in common.expectWarning. |
 | `parallel/test-util-format.js` | Standalone script | linux | engine-difference | After an object's prototype is removed, QuickJS does not retain the original constructor name for inspection. |
 | `parallel/test-v8-collect-gc-profile-exit-before-stop.js` | Standalone script | linux | engine-difference | The test requests V8 GC event profiling. QuickJS does not supply V8's collection event stream. |
